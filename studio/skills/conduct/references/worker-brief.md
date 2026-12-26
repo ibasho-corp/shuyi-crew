@@ -220,8 +220,10 @@ turns long, and the worker reads it itself.
     sends those lines (`journal-events.md`).
     **Where the project names `land.merge`** (ticket 0131), `land` merges
     the pull request once it is ready, and the brief says so instead: the
-    worker pushes its branch and opens the pull request before `land`, as
-    a draft with its `Waits on:` line when it waits for another (0114).
+    first `land` pushes the branch, never the worker by hand (the
+    allowlist has no push), and says no pull request is open; the worker
+    opens it, as a draft with its `Waits on:` line when it waits for
+    another (0114), and lands again.
     `land` exits 3 while the checks run: land again when they have ended.
     On a draft's `[shuyi-landed]`, after `gh pr ready`, it lands again,
     so `land` sees it open. A draft, a sign-off item and a change to

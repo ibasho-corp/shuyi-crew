@@ -330,7 +330,8 @@ pub struct Land {
     /// answer for the course's open pull requests.
     #[serde(default)]
     pub pr_ready: Option<String>,
-    /// Merges the pull request of the branch `{branch}` (of `{item}`) now,
+    /// Merges the pull request of the branch `{branch}` (of `{item}`, at
+    /// the commit `{head}`) now,
     /// or fails: naming it has `land` merge a pull request it finds open
     /// and ready (ticket 0131). Never one that leaves a merge for the host
     /// to make later. Only by pull request, with [`Self::pr_state`] and
@@ -688,13 +689,17 @@ fn check_land(land: &Land) -> Result<(), (String, String)> {
             return Err(("land.pr_wait".to_owned(), why.to_owned()));
         }
     }
-    if land.merge.is_some() {
+    if let Some(merge) = &land.merge {
         let why = if land.to != Target::PullRequest {
             Some("merges a pull request, and `land.to` is LocalMain")
         } else if land.pr_state.is_none() {
             Some("needs `land.pr_state`, to know that the pull request is open and not a draft")
         } else if land.pr_ready.is_none() {
             Some("needs `land.pr_ready`, to know that the pull request is green")
+        } else if !merge.contains("{head}") {
+            Some(
+                "has no `{head}`, the commit `land` checked: the command must merge that one or fail",
+            )
         } else {
             None
         };
@@ -1247,10 +1252,11 @@ mod tests {
         // it is green (ticket 0131).
         let state = "pr_state: Some(\"s {branch}\")";
         let ready = "pr_ready: Some(\"r {branch}\")";
-        let merge = "merge: Some(\"m {branch}\")";
+        let merge = "merge: Some(\"m {branch} {head}\")";
         for land in [
             format!("(to: LocalMain, {state}, {ready}, {merge})"),
-            format!("(to: PullRequest, {state}, {ready}, merge: Some(\"m\"))"),
+            format!("(to: PullRequest, {state}, {ready}, merge: Some(\"m {{head}}\"))"),
+            format!("(to: PullRequest, {state}, {ready}, merge: Some(\"m {{branch}}\"))"),
             format!("(to: PullRequest, {ready}, {merge})"),
             format!("(to: PullRequest, {state}, {merge})"),
         ] {
@@ -1258,7 +1264,7 @@ mod tests {
         }
         let land = format!("(to: PullRequest, {state}, {ready}, {merge})");
         let config = parse(&with_land(&land)).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(config.land.merge.as_deref(), Some("m {branch}"));
+        assert_eq!(config.land.merge.as_deref(), Some("m {branch} {head}"));
         assert_eq!(Land::default().merge, None);
         assert_names(
             &with_land("(to: LocalMain, host_checks: true)"),

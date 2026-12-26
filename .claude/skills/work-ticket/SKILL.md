@@ -404,8 +404,9 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
 
    **Where the project names `land.merge`** in its `shuyi-crew.ron`
    (ticket 0131; this repository doesn't, so Nick merges), `shuyi-crew
-   land` merges the pull request itself once it is ready. Open it before
-   `land`, as a draft with its `Waits on:` line when one applies. On its
+   land` merges the pull request itself once it is ready. If none is
+   open, its first run pushes the branch and says so: open it, as a draft
+   with its `Waits on:` line when one applies, and run `land` again. On its
    `[shuyi-landed]`, after `gh pr ready`, run `land` again, so it sees the
    pull request open. Never merge one by hand: `land` is the only way an
    agent merges.

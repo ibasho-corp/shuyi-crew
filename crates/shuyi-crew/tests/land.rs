@@ -4120,7 +4120,8 @@ impl Host {
             command("ready.sh")
         );
         if merge {
-            land = format!("{land}, merge: Some({:?})", command("merge.sh"));
+            let merge = format!("{} {{head}}", command("merge.sh"));
+            land = format!("{land}, merge: Some({merge:?})");
         }
         land
     }
@@ -4136,12 +4137,23 @@ impl Host {
             (
                 "merge.sh",
                 format!(
-                    "echo \"$1\" >> '{dir}/marker'\n\
-                     case \"$(cat '{dir}/how')\" in\n\
-                     merge)\n\
+                    "how=$(cat '{dir}/how')\n\
+                     echo \"$1 $2\" >> '{dir}/marker'\n\
+                     if [ $how = moved ]; then\n\
+                     late=$(git commit-tree \"$1^{{tree}}\" -p \"$1\" -m late) &&\n\
+                     git push --quiet --no-verify origin \"$late:refs/heads/$1\"\n\
+                     fi\n\
+                     case $(git ls-remote origin \"refs/heads/$1\") in\n\
+                     \"$2\"*) ;;\n\
+                     *) echo 'the branch moved'; exit 1 ;;\n\
+                     esac\n\
+                     case $how in\n\
+                     merge|late|lost)\n\
                      new=$(git commit-tree \"$1^{{tree}}\" -p origin/main -m squashed) &&\n\
                      git push --quiet --no-verify origin \"$new:refs/heads/main\" &&\n\
-                     echo merged > '{dir}/state' ;;\n\
+                     echo merged > '{dir}/state'\n\
+                     if [ $how = lost ]; then rm '{dir}/state'; fi\n\
+                     if [ $how != merge ]; then echo 'cut off'; exit 1; fi ;;\n\
                      arm) ;;\n\
                      *) echo 'the host says no'; exit 1 ;;\n\
                      esac\n"
@@ -4269,7 +4281,9 @@ fn a_ready_pull_request_is_merged_once_and_the_lock_let_go_of() {
             said.ends_with(&format!("merged 0001 (a) into main at {on_main}\n")),
             "{said}"
         );
-        assert_eq!(host.merges(), 1);
+        // Once, given the commit that was judged.
+        let head = git(&one, &["rev-parse", "HEAD"]);
+        assert_eq!(read(&host.0, "marker"), format!("a {head}\n"));
         assert_eq!(git(&one, &["show", "origin/main:notes/a"]), "note");
         assert_eq!(land_commit(&one), None);
         let all = events(&one);
@@ -4367,6 +4381,52 @@ fn a_merge_command_that_fails_or_merges_nothing_is_refused() {
     find(&events(&one), |e| {
         is(e, "land-released", "0001", "why", "merge refused")
     });
+}
+
+/// The branch moves between `land`'s check and the host's merge: the
+/// command was given the commit that was judged, so nothing merges.
+#[test]
+fn a_branch_that_moves_before_the_merge_is_not_merged() {
+    let (one, host) = merging("merge/moved", SIDE_BY_SIDE, true);
+    git(&one, &["fetch", "--quiet", "origin"]);
+    let on_main = git(&one, &["rev-parse", "origin/main"]);
+    host.set("how", "moved");
+    let out = crew(&one, &["land", "0001"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(stderr(&out).contains("the branch moved"), "{out:?}");
+    assert_eq!(merge_events(&one)[0].0, "merge-refused");
+    git(&one, &["fetch", "--quiet", "origin"]);
+    assert_eq!(git(&one, &["rev-parse", "origin/main"]), on_main);
+}
+
+/// A command that fails after the host merged is a merge, by the state
+/// read back; where that can't be read, it is unknown, never refused, and
+/// the next `land` that finds it merged says so and lands nothing again.
+#[test]
+fn a_merge_command_that_fails_after_it_merged_is_a_merge() {
+    let (one, host) = merging("merge/late", IN_TURN, true);
+    host.set("how", "late");
+    let out = crew(&one, &["land", "0001"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(merge_events(&one)[0].0, "merge-done");
+    assert_eq!(land_commit(&one), None);
+
+    for (name, to) in [("merge/lost", IN_TURN), ("merge/lost-beside", SIDE_BY_SIDE)] {
+        let (one, host) = merging(name, to, true);
+        host.set("how", "lost");
+        let out = crew(&one, &["land", "0001"]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let last = |dir: &Path| merge_events(dir).pop().map(|(kind, _)| kind);
+        assert_eq!(last(&one).as_deref(), Some("merge-unknown"));
+        let head = git(&one, &["rev-parse", "HEAD"]);
+        host.set("state", "merged");
+        let said = ok(&one, &["land", "0001"]);
+        assert!(said.starts_with("merged 0001 (a) into main at "), "{said}");
+        assert_eq!(last(&one).as_deref(), Some("merge-done"));
+        assert_eq!(host.merges(), 1);
+        assert_eq!(git(&one, &["rev-parse", "HEAD"]), head);
+        assert_eq!(land_commit(&one), None);
+    }
 }
 
 #[test]

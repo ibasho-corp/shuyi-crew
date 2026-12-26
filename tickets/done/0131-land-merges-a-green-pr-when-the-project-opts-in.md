@@ -284,6 +284,16 @@ Choices a reader wouldn't expect:
 - After a merge command that exits 0, `land.pr_state` is read up to 3
   times, a second apart, before "returned without merging": a host may
   show its merge late.
+- `land.merge` must also have `{head}`, the commit `land` pushed and judged,
+  so a branch that moves meanwhile merges nothing (on GitHub,
+  `--match-head-commit`). 0132 names it.
+- The pull request's state decides what a merge came to, not the command's
+  exit: a command that failed after the host merged is a `merge-done`, and
+  one whose state can't be read is a fourth event, `merge-unknown`, exit 1.
+  The next `land` reads the state first, and settles either.
+- A worker opens its pull request after its first `land`, not before it:
+  its allowlist has no `git push`, so `land` makes the first push, says no
+  pull request is open, and is run again.
 - A hold that can't be checked (`origin` or the journal can't be read) is
   a `merge-held` with exit 1.
 - The brief `step` writes (`conduct.rs`) and its line on a detached

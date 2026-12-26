@@ -10,6 +10,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -19,12 +20,13 @@ use shuyi_crew_plan::Lock;
 
 use super::{
     Held, LAND_REF, Lander, PR_STATE_TIME, STOPPED, TAIL, Took, branch_name, capture,
-    changes_config, exited, fetch_main, free_landed, pr_said, sleep,
+    changes_config, exited, fetch_main, free_landed, is_ancestor, pr_said, sleep,
 };
+use crate::config::{self, Config};
 use crate::ready::{self, Ready};
 use crate::run::ProjectCommand;
-use crate::store::{Kind, start_item};
-use crate::{config, course, git, refs, refusal};
+use crate::store::{Kind, Store, Writer, start_item};
+use crate::{course, git, refs, refusal};
 
 /// How many times the pull request is looked at after a merge command that
 /// ended well: a host may show its merge a moment later.
@@ -47,8 +49,136 @@ enum Hold {
 /// How the merge command ended.
 enum Merged {
     Done,
-    /// Why not, and the command's output, when it is of use.
-    Refused(String, Option<String>),
+    /// It isn't merged: why, and the command's output.
+    Refused(String, String),
+    /// The command ran, and whether it merged can't be read: why, and its
+    /// output.
+    Unknown(String, String),
+}
+
+/// Settles an earlier merge of `item` that `land` ran and couldn't see the
+/// end of, was cut off in, or read as refused too early: where the pull request of `branch`
+/// is merged now, with the branch at `head`, the commit last pushed for it,
+/// its `merge-done` is written and nothing is landed again. Whether it was.
+pub(super) fn settled(
+    root: &Path,
+    config: &Config,
+    store: &Store,
+    item: &str,
+    branch: &str,
+    head: &str,
+) -> Result<bool, String> {
+    let (Some(_), Some(state)) = (&config.land.merge, &config.land.pr_state) else {
+        return Ok(false);
+    };
+    let mut open = false;
+    let mut pushed = None;
+    for event in &store.events()? {
+        match &event.kind {
+            Kind::LandStep {
+                item: i,
+                step,
+                ok: true,
+                commit,
+                ..
+            } if i == item && step == "push" => {
+                // No merge event after it: `land` was cut off in its merge.
+                pushed.clone_from(commit);
+                open = true;
+            }
+            Kind::MergeRefused {
+                item: i,
+                item_branch,
+                ..
+            }
+            | Kind::MergeUnknown {
+                item: i,
+                item_branch,
+                ..
+            } if i == item && item_branch == branch => open = true,
+            Kind::MergeDone {
+                item: i,
+                item_branch,
+                ..
+            }
+            | Kind::MergeHeld {
+                item: i,
+                item_branch,
+                ..
+            } if i == item && item_branch == branch => open = false,
+            _ => {}
+        }
+    }
+    if !open || pushed.as_deref() != Some(head) || !branch_name(branch) {
+        return Ok(false);
+    }
+    let limit = Instant::now() + PR_STATE_TIME;
+    // One that can't be read settles nothing: the landing goes on, and its
+    // own look says why.
+    let merged = pr_said(root, state, branch, limit)
+        .is_ok_and(|out| out.trim().eq_ignore_ascii_case("merged"));
+    if merged {
+        done(root, config, store, item, branch, head);
+    }
+    Ok(merged)
+}
+
+/// After the merge of `item`'s pull request, `head` its commit: its event,
+/// and, where items land one after the other, the land lock let go of by
+/// the rule of any merge. The item is on `main`: nothing here fails.
+fn done(root: &Path, config: &Config, store: &Store, item: &str, branch: &str, head: &str) {
+    let main = &config.land.main;
+    let commit = fetch_main(root, main)
+        .ok()
+        .and_then(|()| commit_on(root, &format!("{}/{main}", refs::REMOTE), head));
+    let at = commit
+        .as_deref()
+        .map_or_else(String::new, |c| format!(" at {c}"));
+    println!("merged {item} ({branch}) into {main}{at}");
+    let written = store.lock().and_then(|lock| {
+        lock.append(
+            Kind::MergeDone {
+                item: item.to_owned(),
+                item_branch: branch.to_owned(),
+                commit,
+            },
+            &Writer::here(root),
+        )
+    });
+    if let Err(why) = written {
+        eprintln!("shuyi-crew: warning: {item} is merged, but the journal didn't record it: {why}");
+    }
+    match free_landed(root, config, store, &BTreeSet::from([branch.to_owned()])) {
+        Ok(Some(said)) => eprintln!("shuyi-crew: {said}"),
+        Ok(None) => {}
+        Err(why) => eprintln!(
+            "shuyi-crew: warning: {item}'s land lock wasn't let go of; the next `land` does it: {why}"
+        ),
+    }
+}
+
+/// The commit of `main` (a remote branch) that brought in `head`: the first
+/// since with its tree (a squash, a rebase or a merge), or `head` itself.
+/// `None` when git shows none.
+fn commit_on(root: &Path, main: &str, head: &str) -> Option<String> {
+    let tree = git::text(root, &["rev-parse", &format!("{head}^{{tree}}")]).ok()?;
+    let range = format!("{head}..{main}");
+    let log = git::text(
+        root,
+        &[
+            "log",
+            "--first-parent",
+            "--reverse",
+            "--format=%H %T",
+            &range,
+        ],
+    )
+    .ok()?;
+    log.lines()
+        .filter_map(|l| l.trim().split_once(' '))
+        .find(|(_, t)| *t == tree)
+        .map(|(commit, _)| commit.to_owned())
+        .or_else(|| is_ancestor(root, head, main).then(|| head.to_owned()))
 }
 
 impl Lander<'_> {
@@ -93,7 +223,9 @@ impl Lander<'_> {
         }
         match self.merge_now(&line) {
             Merged::Done => {
-                self.merge_done();
+                let at = self.at.as_deref().unwrap_or_default();
+                done(self.root, &self.config, self.store, item, &self.branch, at);
+                self.unlock("merged");
                 Ok(ExitCode::SUCCESS)
             }
             Merged::Refused(why, output) => {
@@ -103,7 +235,26 @@ impl Lander<'_> {
                     why: why.clone(),
                 }));
                 self.unlock("merge refused");
-                Err(self.refused_text(&why, output.as_deref()))
+                Err(ended_badly(
+                    &format!("{item} is pushed, but its merge failed: {why}"),
+                    &output,
+                    "its pull request is left as it is: fix what failed and land it again, or the user merges it",
+                ))
+            }
+            Merged::Unknown(why, output) => {
+                self.recorded(self.note(Kind::MergeUnknown {
+                    item: item.to_owned(),
+                    item_branch: self.branch.clone(),
+                    why: why.clone(),
+                }));
+                self.unlock("merge unknown");
+                Err(ended_badly(
+                    &format!("{item} is pushed, and whether it merged isn't known: {why}"),
+                    &output,
+                    &format!(
+                        "run `shuyi-crew land {item}` again: it reads the pull request's state first, and merges only what isn't merged"
+                    ),
+                ))
             }
         }
     }
@@ -137,27 +288,18 @@ impl Lander<'_> {
                 self.branch
             ));
         }
-        match self.pr_word_now() {
-            Ok(word) => match word.as_str() {
-                "open" => {}
-                "draft" => {
-                    return waits(
-                        "its pull request is a draft: it waits for what its `Waits on:` line names, or for the user".to_owned(),
-                    );
-                }
-                "merged" => return waits("its pull request is merged already".to_owned()),
-                "closed" => return waits("its pull request is closed".to_owned()),
-                _ => {
-                    return waits(format!(
-                        "it has no open pull request (`land.pr_state` printed `{word}`): open one, then land it again"
-                    ));
-                }
-            },
-            Err(why) => return waits(format!("its pull request's state can't be read: {why}")),
+        if let Some(why) = self.not_open() {
+            return waits(why);
         }
         if self.held.is_none() {
             match self.take(Lock::Ref, every, wait) {
-                Ok(Took::Taken) => {}
+                Ok(Took::Taken) => {
+                    // The wait may have been long: a draft since then is
+                    // never merged.
+                    if let Some(why) = self.not_open() {
+                        return waits(why);
+                    }
+                }
                 Ok(Took::Queued(text)) => return Ok(Some(Hold::Queued(text))),
                 Err(failure) => return Err(failure.why),
             }
@@ -181,6 +323,27 @@ impl Lander<'_> {
             return Err("stopped".to_owned());
         }
         Ok(None)
+    }
+
+    /// Why the pull request isn't one to merge, by its state now: `None`
+    /// for an open one that is no draft.
+    fn not_open(&self) -> Option<String> {
+        let word = match self.pr_word_now() {
+            Ok(word) => word,
+            Err(why) => return Some(format!("its pull request's state can't be read: {why}")),
+        };
+        Some(match word.as_str() {
+            "open" => return None,
+            "draft" => "its pull request is a draft: it waits for what its `Waits on:` line \
+                        names, or for the user"
+                .to_owned(),
+            "merged" => "its pull request is merged already".to_owned(),
+            "closed" => "its pull request is closed".to_owned(),
+            _ => format!(
+                "it has no open pull request (`land.pr_state` printed `{word}`): open one, then \
+                 land it again"
+            ),
+        })
     }
 
     /// Whether the journal has a start of the item on this branch: only a
@@ -209,28 +372,34 @@ impl Lander<'_> {
     }
 
     /// Runs the project's merge command, once, and says whether the pull
-    /// request is merged. One that ended well with it still open only left
-    /// a merge for later, which is no merge.
+    /// request is merged, by its state and never by the command's exit
+    /// alone: one that ended well with it still open only left a merge for
+    /// later, which is no merge, and one that failed may have merged it.
     fn merge_now(&self, line: &str) -> Merged {
+        let head = self.at.as_deref().unwrap_or_default();
         let command = ProjectCommand::new(
             "land.merge",
             line,
-            &[("{branch}", self.branch.as_str()), ("{item}", self.item)],
+            &[
+                ("{branch}", self.branch.as_str()),
+                ("{item}", self.item),
+                // What was judged: the command merges nothing else.
+                ("{head}", head),
+            ],
         );
         let log = self.logs.join("merge.log");
         if let Err(e) = fs::write(&log, "") {
-            return Merged::Refused(format!("{}: {e}", log.display()), None);
+            return Merged::Refused(format!("{}: {e}", log.display()), String::new());
         }
         eprintln!("shuyi-crew: merge: {}", command.line);
-        let ran = match capture(self.root, &command, None, Some(&log), None) {
-            Ok(ran) => ran,
-            Err(why) => return Merged::Refused(why, None),
+        let (how, output) = match capture(self.root, &command, None, Some(&log), None) {
+            Ok(ran) => {
+                let output = String::from_utf8_lossy(&ran.all).into_owned();
+                let failed = format!("{} {}", command.name(), exited(ran.status));
+                ((!ran.status.success()).then_some(failed), output)
+            }
+            Err(why) => (Some(why), String::new()),
         };
-        let output = String::from_utf8_lossy(&ran.all).into_owned();
-        if !ran.status.success() {
-            let why = format!("{} {}", command.name(), exited(ran.status));
-            return Merged::Refused(why, Some(output));
-        }
         let mut said = self.pr_word_now();
         for _ in 1..LOOKS {
             if said.as_deref() == Ok("merged") || sleep(LOOK_AGAIN).is_err() {
@@ -238,76 +407,29 @@ impl Lander<'_> {
             }
             said = self.pr_word_now();
         }
-        let why = match said.as_deref() {
-            Ok("merged") => return Merged::Done,
-            Ok(word) => {
-                format!("the merge command returned without merging: its pull request is `{word}`")
+        match (said.as_deref(), how) {
+            (Ok("merged"), None) => Merged::Done,
+            (Ok("merged"), Some(why)) => {
+                eprintln!("shuyi-crew: {why}, but the pull request is merged");
+                Merged::Done
             }
-            Err(why) => {
-                format!("the merge command ended well, but whether it merged can't be read: {why}")
-            }
-        };
-        Merged::Refused(why, Some(output))
-    }
-
-    /// After the merge: its event, and the land lock let go of by the rule
-    /// of any merge. The item is on `main`: nothing here fails the landing.
-    fn merge_done(&mut self) {
-        let main = self.config.land.main.clone();
-        let commit = match fetch_main(self.root, &main) {
-            Ok(()) => self.commit_on(&format!("{}/{main}", refs::REMOTE)),
-            Err(_) => None,
-        };
-        println!(
-            "merged {} ({}) into {main}{}",
-            self.item,
-            self.branch,
-            commit
-                .as_deref()
-                .map_or_else(String::new, |c| format!(" at {c}"))
-        );
-        self.recorded(self.note(Kind::MergeDone {
-            item: self.item.to_owned(),
-            item_branch: self.branch.clone(),
-            commit,
-        }));
-        if self.config.land.side_by_side() {
-            self.unlock("merged");
-            return;
-        }
-        let branches = BTreeSet::from([self.branch.clone()]);
-        match free_landed(self.root, &self.config, self.store, &branches) {
-            Ok(Some(said)) => eprintln!("shuyi-crew: {said}"),
-            Ok(None) => {}
-            Err(why) => eprintln!(
-                "shuyi-crew: warning: {}'s land lock wasn't let go of; the next `land` does it: {why}",
-                self.item
+            (Ok("open" | "draft" | "closed"), Some(why)) => Merged::Refused(why, output),
+            (Ok(word @ ("open" | "draft" | "closed")), None) => Merged::Refused(
+                format!("the merge command returned without merging: its pull request is `{word}`"),
+                output,
             ),
+            (said, how) => {
+                let how = how.unwrap_or_else(|| "the merge command ended well".to_owned());
+                let state = match said {
+                    Ok(word) => format!("`land.pr_state` printed `{word}`"),
+                    Err(why) => why.to_owned(),
+                };
+                Merged::Unknown(
+                    format!("{how}, and its state can't be read: {state}"),
+                    output,
+                )
+            }
         }
-    }
-
-    /// The commit of `main` (a remote branch) that brought in what this
-    /// landing pushed: the first since the commit it was brought up to with
-    /// its tree. `None` when git shows none.
-    fn commit_on(&self, main: &str) -> Option<String> {
-        let head = self.at.as_deref()?;
-        let tree = git::text(self.root, &["rev-parse", &format!("{head}^{{tree}}")]).ok()?;
-        let range = format!("{}..{main}", self.onto);
-        let log = git::text(
-            self.root,
-            &[
-                "log",
-                "--first-parent",
-                "--reverse",
-                "--format=%H %T",
-                &range,
-            ],
-        )
-        .ok()?;
-        log.lines()
-            .filter_map(|l| l.trim().split_once(' '))
-            .find(|(_, t)| *t == tree)
-            .map(|(commit, _)| commit.to_owned())
     }
 
     fn merge_held(&self, why: &str) {
@@ -342,21 +464,20 @@ impl Lander<'_> {
             self.released(self.item, &self.branch, Some(&self.attempt), why)
         });
     }
+}
 
-    /// The error of a merge that was refused: `why`, the command's last
-    /// lines, and what is left.
-    fn refused_text(&self, why: &str, output: Option<&str>) -> String {
-        let mut out = format!("{} is pushed, but its merge failed: {why}", self.item);
-        let lines: Vec<&str> = output.unwrap_or_default().lines().collect();
-        if !lines.is_empty() {
-            let last = &lines[lines.len().saturating_sub(TAIL)..];
-            out.push_str("\n--- its output, the last lines ---\n");
-            out.push_str(&last.join("\n"));
-            out.push_str("\n---");
-        }
-        out.push_str(
-            "\nits pull request is left as it is: fix what failed and land it again, or the user merges it",
-        );
-        out
+/// The error of a merge that didn't end merged: `what`, the command's last
+/// lines, and what is `left` to do.
+fn ended_badly(what: &str, output: &str, left: &str) -> String {
+    let mut out = what.to_owned();
+    let lines: Vec<&str> = output.lines().collect();
+    if !lines.is_empty() {
+        let last = &lines[lines.len().saturating_sub(TAIL)..];
+        out.push_str("\n--- its output, the last lines ---\n");
+        out.push_str(&last.join("\n"));
+        out.push_str("\n---");
     }
+    out.push('\n');
+    out.push_str(left);
+    out
 }

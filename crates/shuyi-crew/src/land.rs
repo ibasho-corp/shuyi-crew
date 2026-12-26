@@ -297,6 +297,9 @@ fn land(
     let target = TargetMain::read(root, config)?;
     shuyi_crew::deadline::set(target.config.deadlines.get());
     crate::share::set(root, &target.config);
+    if left.is_none() && merge::settled(root, &target.config, store, item, &branch, &before)? {
+        return Ok(ExitCode::SUCCESS);
+    }
     if let Some(done) = judged(root, store, item, &branch, left.is_some(), &before, &target) {
         return done;
     }

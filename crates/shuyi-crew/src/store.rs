@@ -338,7 +338,7 @@ pub enum Kind {
         /// 0031.
         attempt: Option<String>,
         /// Why: `failed at <step>`, `stopped at <step>`, `closed`,
-        /// `holder-gone` or `broken`; `merge held` or `merge refused`, the lock
+        /// `holder-gone` or `broken`; `merge held`, `merge refused` or `merge unknown`, the lock
         /// a merge took side by side (ticket 0131).
         why: String,
     },
@@ -384,6 +384,17 @@ pub enum Kind {
         item_branch: String,
         /// The commit on `main` that has it; `null` when git shows none.
         commit: Option<String>,
+    },
+    /// The project's `land.merge` ran, and whether it merged `item`'s pull
+    /// request couldn't be read (ticket 0131): the next `land` of the item
+    /// reads it again, and writes the `merge-done` of one that merged.
+    MergeUnknown {
+        /// The item.
+        item: String,
+        /// The pull request's branch.
+        item_branch: String,
+        /// How the command ended, and why its state can't be read.
+        why: String,
     },
     /// The project's `land.merge` failed, or returned with the pull request
     /// not merged (ticket 0131).
@@ -3820,7 +3831,7 @@ mod tests {
     }
 
     /// The kinds of a merge `land` makes (ticket 0131).
-    fn merge_samples() -> [Kind; 3] {
+    fn merge_samples() -> [Kind; 4] {
         let w = || "w".to_owned();
         [
             Kind::MergeHeld {
@@ -3832,6 +3843,11 @@ mod tests {
                 item: w(),
                 item_branch: w(),
                 commit: None,
+            },
+            Kind::MergeUnknown {
+                item: w(),
+                item_branch: w(),
+                why: w(),
             },
             Kind::MergeRefused {
                 item: w(),

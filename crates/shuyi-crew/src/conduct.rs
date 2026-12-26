@@ -398,8 +398,8 @@ pub const WAITS_ON_MERGE: &str = "waits on its pull request's merge";
 /// the conductor sends the `[shuyi-landed]` lines. Where its host runs the
 /// checks (`side_by_side`, ticket 0211), it lands as soon as it reported,
 /// and nothing tells it to wait for another item. Where `land` merges
-/// (`merges`, ticket 0131), the pull request is open before it runs, and
-/// the worker lands again until it is merged or left to the user.
+/// (`merges`, ticket 0131), the first `land` pushes the branch, the worker
+/// opens the pull request, and it lands again until it is merged or left to the user.
 fn land_line(
     item: &str,
     file: &str,
@@ -434,10 +434,11 @@ fn land_line(
     if pull_request && merges {
         format!(
             "- **You land your own item, and `land` merges its pull request** once it is ready, \
-             which is the user's standing yes, given in the project's `shuyi-crew.ron`. Before \
-             you land it, push your branch and open its pull request if none is open (the \
-             `work-ticket` skill, step 6), as a draft with its `Waits on:` line when it waits \
-             for another. Then {report} While the pull request's checks run, `land` exits 3 and \
+             which is the user's standing yes, given in the project's `shuyi-crew.ron`: {report} \
+             `land` pushes your branch, never you by hand, and opens no pull request: if none is \
+             open from it, the first `land` says so. Open it then (the `work-ticket` skill, step \
+             6), as a draft with its `Waits on:` line when it waits for another, and land again. \
+             While the pull request's checks run, `land` exits 3 and \
              says so: wait for them (`gh pr checks <its number> --watch`), fix a failing one on \
              your branch, and land again. Exit 0's last line says it is merged, or what it waits \
              for. A draft you make ready (`gh pr ready`) is landed again too. Never merge it by \
@@ -767,8 +768,8 @@ mod prompt_tests {
             by_pull_request.contains("nothing is merged until the user merges it"),
             "{by_pull_request}"
         );
-        // Where `land` merges, the pull request is open before it runs, and
-        // nobody merges by hand (ticket 0131).
+        // Where `land` merges, it alone pushes (the allowlist has no push),
+        // and nobody merges by hand (ticket 0131).
         let merging = worker_brief(
             Place {
                 pull_request: true,
@@ -779,7 +780,8 @@ mod prompt_tests {
             &launch,
         );
         for want in [
-            "push your branch and open its pull request if none is open",
+            "`land` pushes your branch, never you by hand, and opens no pull request",
+            "and land again. While the pull request's checks run",
             "as a draft with its `Waits on:` line",
             "Never merge it by hand: `land` is the only way an agent merges",
         ] {

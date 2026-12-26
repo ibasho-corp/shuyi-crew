@@ -503,7 +503,8 @@ After its push, `land` checks, in this order:
 5. `land.pr_ready` says `ready`, and `origin` still has the branch at the
    commit this landing pushed.
 
-Then it runs `land.merge`, once, and reads `land.pr_state` again, a few
+Side by side, it reads `land.pr_state` again once it has the lock. Then it
+runs `land.merge`, once, with the commit it judged as `{head}`, so a branch that moved merges nothing, and reads `land.pr_state` again, a few
 times over some seconds, as a host may show a merge late.
 
 | What it found | Event | Exit |
@@ -512,14 +513,22 @@ times over some seconds, as a host may show a merge late.
 | `pending`: the checks still run | `merge-held` | 3: run `land` again when they have ended |
 | any other hold above | `merge-held` | 0: it waits for a fix or for the user |
 | a hold that can't be checked (`origin` or the journal can't be read) | `merge-held` | 1 |
-| the command failed, or returned with the pull request not merged | `merge-refused` | 1: `land` never tries twice in one call |
+| not merged: the command failed, or returned without merging | `merge-refused` | 1: `land` never tries twice in one call |
+| the command ran, and the state can't be read after it | `merge-unknown` | 1: run `land` again |
+
+The state decides, never the command's exit alone: a command that failed
+after the host merged is a merge. A `land` run again after a
+`merge-unknown`, a `merge-refused` or a merge it was cut off in reads the
+state first: with the pull request merged and the branch at the commit it
+pushed, it writes the `merge-done`, lets go of the lock and lands nothing
+again.
 
 **The lock.** Where items land one after the other, the pushed lock stays
 through a hold or a refusal, and a merge lets go of it by the stale-lock
 rule, in the same call. Side by side the push takes no lock, so the merge
 takes the ref right before it asks `land.pr_ready`, and lets go of it when
 it has merged or not (`land-lock` `release` `merged`, or `land-released`
-`merge held` or `merge refused`). Another landing that is merging then
+`merge held`, `merge refused` or `merge unknown`). Another landing that is merging then
 queues this one, exit 3, or for `--wait` at most.
 
 **No other order.** `land` waits on no other pull request. An agreed order
@@ -669,7 +678,7 @@ Every step is an event ([`live-state.md`](live-state.md)):
   `null` when its record can't be read;
 - `land-released`: a lock let go of with its item not on `main`
   (`failed at <step>`, `stopped at <step>`, `closed`, `holder-gone`,
-  `broken`, and side by side `merge held` or `merge refused`): the item, its branch (`item_branch`) and attempt. A run
+  `broken`, and side by side `merge held`, `merge refused` or `merge unknown`): the item, its branch (`item_branch`) and attempt. A run
   queued behind it runs `land` again. Side by side, where there is no
   lock, a landing that failed or was stopped writes it too, so its end is
   in the journal;
@@ -679,7 +688,7 @@ Every step is an event ([`live-state.md`](live-state.md)):
   each
   with `ok`, a command's exit `code`, its `log`, and the `commit` it
   made or moved to;
-- `merge-held`, `merge-done` and `merge-refused` (ticket 0131), only where
+- `merge-held`, `merge-done`, `merge-refused` and `merge-unknown` (ticket 0131), only where
   the project names `land.merge`: the item, its pull request's branch
   (`item_branch`), and `why`, or for a merge the `commit` on `main` that
   has it, `null` when git shows none;

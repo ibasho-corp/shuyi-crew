@@ -113,8 +113,8 @@ on standard error and exits 0, doing nothing, but those that need none:
         // the watcher, `step` and `status` answer for the course's open
         // pull requests; left out, `shuyi-crew pr` never says `ready`.
         pr_ready: Option<String>,
-        // Merges the pull request of the branch `{branch}` (and `{item}`)
-        // now, or fails: named, `land` merges it once it is ready
+        // Merges the pull request of the branch `{branch}` (`{item}`'s, at
+        // the commit `{head}`) now, or fails: named, `land` merges it once it is ready
         // (*Having `land` merge*, below; ticket 0131). Left out, the
         // default, the user merges. Only by pull request, and with
         // `pr_state` and `pr_ready`.
@@ -203,7 +203,7 @@ What the program checks when it reads the file:
   `{item}`, and `context.item`, when given, `{id}`, `context.amend`
   `{event}`.
 - `land.pr_wait` goes with `to: PullRequest` and `land.pr_state`;
-  `land.merge` with those two and `land.pr_ready`.
+  `land.merge` with those two and `land.pr_ready`, and it has `{head}` too.
 - `items_none`, when given, isn't blank.
 - `ids`, when given, has at least one kind; each kind's `name` is
   letters, digits, `_` and `-`, and given once; `digits` is 1 to 9; `from`
@@ -332,12 +332,17 @@ the user's standing yes to one action, `land` merging the pull request of
 an item it pushed. For a project on GitHub:
 
 ```ron
-merge: Some("gh pr merge {branch} --squash"),
+merge: Some("gh pr merge {branch} --squash --match-head-commit {head}"),
 ```
+
+`{head}`, which the command must have, is the commit `land` pushed and
+judged. The command must merge that commit or fail, even when somebody
+pushes to the branch at that moment: on GitHub, `--match-head-commit`.
 
 The command merges now, or fails. It must not arm a merge for later, such
 as GitHub's `--auto`: `land` decides when, and reads `land.pr_state` again
-after it. A command that exits 0 with the pull request still open failed.
+after it, whatever its exit. A command that exits 0 with the pull request
+still open failed; one that fails with it merged merged it.
 It runs under `command_secs`.
 
 `land` merges on two answers, both the project's: `land.pr_state` says

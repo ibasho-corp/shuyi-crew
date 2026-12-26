@@ -817,6 +817,9 @@ impl<'a> On<'a> {
             Kind::MergeRefused { item, why, .. } if mine(item) => {
                 Some(format!("{id}  merge refused ({why})"))
             }
+            Kind::MergeUnknown { item, why, .. } if mine(item) => {
+                Some(format!("{id}  merge not known ({why})"))
+            }
             Kind::Claim { resources } if resources.iter().any(|r| self.resource(r)) => {
                 Some(format!("{id}  claim by {branch}: {}", resources.join(", ")))
             }
