@@ -326,8 +326,11 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
      (`shuyi-crew journal start <item>`, then `charter` for a fresh read
      id); the owner says again (a new thread), and each non-owner agrees
      again on that new ref from its `Coordinated:` line.
-4. **Verify** before each push: the checks in `AGENTS.md` rule 9. They
-   are the gates whatever an older ticket's last criterion lists (many
+4. **Verify** before each push: the checks in `AGENTS.md` rule 9. Start
+   every build, lint and test, here and while you work, as `shuyi-crew run
+   -- <command>`, one at a time (ticket 0229): it takes your share of the
+   machine, below the priority of Nick's own programs.
+   Rule 9's checks are the gates whatever an older ticket's last criterion lists (many
    predate nextest and `ticket-lint`). `cargo xtask test-touched` runs
    the tests your change touches, and CI the whole suite: run it all
    yourself only for a change whose reach you can't tell. Walk the

@@ -26,6 +26,9 @@ sysinfo = { version = "0.40.5", default-features = false, features = ["system", 
 # workspace has no `unsafe` to ask Windows itself.
 [target.'cfg(windows)'.dependencies]
 winsafe = { version = "0.0.29", default-features = false, features = ["psapi"] }
+# A job object, so a build ends with the `shuyi-crew run` that started it
+# (ticket 0229): a safe wrapper, as above.
+win32job = "2.1.0"
 
 [dev-dependencies]
 # Only to check `plan --json` against its schema in the tests; without its

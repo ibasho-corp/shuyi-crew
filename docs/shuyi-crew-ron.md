@@ -37,7 +37,8 @@ on standard error and exits 0, doing nothing, but those that need none:
         // standard input, one a line.
         resources: Option<String>,
         // The checks a branch passes before it lands; exit 0 is a pass.
-        // `{jobs}`, if present, is the cores this session's build may use.
+        // `{jobs}`, if present, is the cores this session's build may use
+        // (*A build's share of the machine*, below).
         checks: [String],
         // The standing rules, as text: `shuyi-crew charter` prints them
         // verbatim with a read id (docs/charter.md). Left out, the
@@ -70,6 +71,11 @@ on standard error and exits 0, doing nothing, but those that need none:
         // Committed memory, weighed against Windows' commit limit (ticket
         // 0220); left out, or on another system, that limit isn't weighed.
         commit_mib: Option<u64>,
+        // The environment variables a command that builds hears its share
+        // of the cores in, default none (ticket 0229).
+        jobs_env: [String, ...],
+        // Its priority, default `BelowNormal`.
+        priority: Normal | BelowNormal,
     )>,
     // How `shuyi-crew land` lands an item (docs/land.md); left out, or
     // any field left out, is its default. `land` reads `to` and `main`
@@ -260,7 +266,8 @@ line (ticket 0018).
 | `shuyi-crew announce <item> --me <session> --sessions <file>\|- [--json]` | `footprint`, `{id}` the item; then `sessions` once for each repository with sessions in its worktrees, the sessions on its standard input as JSON, `sessions` v1 | `footprint`: JSON; `sessions`: JSON, `session-items` v1 ([`announce.md`](announce.md)) | the `[shuyi-intent]` message, the sessions to tell, each left out with why, and the `Coordinated:` lines; `--json`, [`schemas/announce.v1.json`](schemas/announce.v1.json) |
 | `shuyi-crew announce --step` | nothing | | the step a project's `work-ticket` follows to announce; needs no `shuyi-crew.ron` |
 | `shuyi-crew pr <item>` | `land.pr_ready`, `{branch}` the run's branch; nothing while its worker is at work | *The verdict of a pull request*, below | one line, at most 300 bytes: the item, its pull request, and `ready` (with the command's note), `waiting: <on what>` or `needs a fix: <what>` |
-| `shuyi-crew checks` | each of `checks`, `{jobs}` the machine's cores (one session builds), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
+| `shuyi-crew checks` | each of `checks`, on this session's share of the machine (*A build's share of the machine*, below), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
+| `shuyi-crew run -- <command> [<argument>...]` | nothing | | runs the command on this session's share of the machine (*A build's share of the machine*, below), in the folder it is called in; its streams and its exit code are the command's own; needs no `shuyi-crew.ron` |
 | `shuyi-crew init game` | nothing | | writes a game's `shuyi-crew.ron` naming Shuyi Crew's own game commands, and its `work/` and `decisions/` folders; needs no `shuyi-crew.ron`, and refuses (exit 1, writing nothing) when one is there ([`game-items.md`](game-items.md), ticket 0111) |
 
 Output that isn't JSON where JSON is read is an error naming the
@@ -695,12 +702,42 @@ window that counts on a `usage:` line, and the bound in plain words on
 its `cap:` line: `slowing down: 80% of this week's usage used, resets in
 2 days`, or at 0, `paused: this week's usage is used up, resets in
 4h10m`. `plan` says it on its standard error. With no reading, all three
-print what they did before. With more than
-one session building, each gets the machine's cores divided among them,
-as `{jobs}` in its `checks` commands: a Rust project writes `cargo build
---jobs {jobs}` so ten builds don't each claim every core. Until a run
-exists, `shuyi-crew checks` is one session's: `{jobs}` is all the
-cores. A command without `{jobs}` runs as written.
+print what they did before.
+
+### A build's share of the machine
+
+A command that builds (each of `checks`, `land`'s `renumber`,
+`regenerate`, `bless` and `checks`, and whatever `shuyi-crew run --`
+starts) takes this session's share of the machine (ticket 0229), so ten
+builds don't each claim every core:
+
+- **The cores** divided by the runs at work in the journal, this
+  worktree's own included, rounded down, never less than 2 (or the cores,
+  where there are fewer). A run at work is one that takes a slot of the
+  cap: not one whose session ended, or that waits for a merge or a
+  sign-off. With no other run at work, without a journal or outside a
+  project, all of them. The share is read when the command starts and
+  isn't changed after.
+- **How a tool hears it** is the project's to say: `{jobs}` in the
+  command (`cargo build --jobs {jobs}`), and each environment variable
+  `session.jobs_env` names. A variable already set where `shuyi-crew` is
+  called stays as it is. A command with neither runs as written.
+- **The priority** is `session.priority`: `BelowNormal` (the default) is
+  Windows' below-normal class, and `nice -n 5` elsewhere, and every
+  process the command starts inherits it; `Normal` leaves it at that of
+  the `shuyi-crew` that starts it. A project whose tests fail for their
+  time windows on a busy machine may need `Normal`.
+
+`shuyi-crew run -- <command>` takes a program and its arguments, not a
+shell line: for one, `shuyi-crew run -- sh -c '<line>'`. It has no
+deadline: whoever calls it stops it, and on Windows all it started ends
+with it, however it is stopped (elsewhere `run` becomes the command). The
+command may rebuild the `shuyi-crew` it runs from: on
+Windows `run` first makes the hard link `land` makes
+([`land.md`](land.md), *The program it runs from*). The project is the one of the folder it is called in, or of a
+folder above; a `shuyi-crew.ron` that doesn't read is an error, and the
+command doesn't run. Commands that answer a question (`items`,
+`land.pr_state`) take no share: someone waits on them.
 
 ## Deadlines
 

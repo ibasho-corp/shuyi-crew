@@ -54,6 +54,7 @@ mod removal;
 mod report;
 mod run;
 mod scope;
+mod share;
 mod status;
 mod stderr;
 mod step;
@@ -65,7 +66,7 @@ mod waiting;
 mod watch;
 mod work;
 
-use shuyi_crew::cap::{SessionNeed, jobs_per_session, with_jobs};
+use shuyi_crew::cap::SessionNeed;
 use shuyi_crew::cap_report;
 use shuyi_crew::machine::ThisMachine;
 use shuyi_crew::{git, process, refs};
@@ -102,9 +103,9 @@ usage:
                                   why; up to the run's cap (as `cap`). The
                                   live runs and claims taken in: use it to
                                   choose what to start
-  shuyi-crew checks               run the checks, `{jobs}` all the cores;
-                                  exit 1 when one fails
-  shuyi-crew pinned-by [--repo <owner/repo>]
+  shuyi-crew checks               run the checks, each on this session's
+                                  share as `run`; exit 1 when one fails
+{RUN}  shuyi-crew pinned-by [--repo <owner/repo>]
                                   per project that pins Shuyi Crew, the
                                   newest release its commit status is
                                   `success` on, and how many releases behind
@@ -139,6 +140,7 @@ const SUBCOMMANDS: &[&str] = &[
     "conflicts",
     "plan",
     "checks",
+    "run",
     "pinned-by",
     "status",
     "context",
@@ -231,6 +233,7 @@ fn listed(words: &[&str]) -> bool {
 /// The help, its live-state lines in.
 fn help() -> String {
     HELP_TEMPLATE
+        .replace("{RUN}", share::HELP)
         .replace("{STATUS}", status::HELP)
         .replace("{GAME}", game_cmd::HELP)
         .replace("{CONTEXT}", context::HELP)
@@ -344,6 +347,7 @@ fn main() -> ExitCode {
         Err(e) => return error(&e),
     };
     shuyi_crew::deadline::set(config.deadlines.get());
+    share::set(root, &config);
     // A credential in free text is refused before anything is written,
     // the read id's use included (ticket 0028). The work report is
     // checked as `report` reads it, before it writes anything.
@@ -452,6 +456,8 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         }
         ["pinned-by", flags @ ..] => return Err(pinned_by(flags)),
         ["init", rest @ ..] => return Err(init(rest)),
+        // Any command on the session's share: it needs no project (ticket 0229).
+        ["run", rest @ ..] => return Err(share::main(rest)),
         // The old name of the conductor's `Stop` hook (ticket 3732), kept until
         // the mod's hooks file names `hook` (ticket 0044).
         ["stop-hook"] => return Err(hook::legacy_stop()),
@@ -646,17 +652,12 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
     Ok(ExitCode::SUCCESS)
 }
 
-/// Runs every check, then says which passed: exit 1 when one failed.
-///
-/// Until a run exists, the checks are one building session's: `{jobs}` is
-/// all the machine's cores.
+/// Runs every check, then says which passed: exit 1 when one failed. Each
+/// runs on this session's share of the machine ([`share`]).
 fn checks(root: &Path, checks: &[String]) -> Result<ExitCode, String> {
-    let cores = std::thread::available_parallelism()
-        .map_or(1, |n| u32::try_from(n.get()).unwrap_or(u32::MAX));
-    let jobs = jobs_per_session(cores, 1);
     let mut results = Vec::new();
     for (i, check) in checks.iter().enumerate() {
-        let command = check_command(i, check, jobs);
+        let command = ProjectCommand::new(&format!("commands.checks[{i}]"), check, &[]);
         let result = command.status(root)?;
         results.push((command, result));
     }
@@ -680,15 +681,6 @@ fn checks(root: &Path, checks: &[String]) -> Result<ExitCode, String> {
     } else {
         ExitCode::FAILURE
     })
-}
-
-/// The `i`th check, `template`, its `{jobs}` replaced by `jobs`.
-fn check_command(i: usize, template: &str, jobs: u32) -> ProjectCommand {
-    ProjectCommand::new(
-        &format!("commands.checks[{i}]"),
-        &with_jobs(template, jobs),
-        &[],
-    )
 }
 
 fn print_json(value: &serde_json::Value) -> Result<(), String> {
@@ -841,6 +833,7 @@ mod tests {
             }
         }
         for block in [
+            share::HELP,
             status::HELP,
             game_cmd::HELP,
             context::HELP,
@@ -1062,17 +1055,5 @@ mod tests {
             help.contains(&format!("{} refused", refusal::CODE)),
             "{help}"
         );
-    }
-
-    #[test]
-    fn a_check_gets_jobs_and_one_without_it_runs_as_written() {
-        let c = check_command(1, "cargo build --jobs {jobs}", 3);
-        assert_eq!(c.field, "commands.checks[1]");
-        assert_eq!(c.line, "cargo build --jobs 3");
-        assert_eq!(
-            check_command(0, "make -j{jobs} {jobs}", 1).line,
-            "make -j1 1"
-        );
-        assert_eq!(check_command(0, "make", 8).line, "make");
     }
 }

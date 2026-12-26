@@ -105,10 +105,20 @@ pub fn proposed(checks: &[String], build: Option<&str>) -> Vec<Rule> {
         let line = line.trim();
         if !line.is_empty() && omitted_why(line).is_none() && rules.iter().all(|r| r.words != line)
         {
-            rules.push(Rule {
-                words: line.to_owned(),
-                open: false,
-            });
+            // As it is, and on the session's share (ticket 0229): `run`
+            // starts any command, so it is never allowed on its own.
+            let words = line.to_owned();
+            rules.push(Rule { words, open: false });
+            // `run` takes a program, so a line that starts by setting a
+            // variable, which only a shell reads, has no such form.
+            let sets = line
+                .split_whitespace()
+                .next()
+                .is_some_and(|w| w.contains('='));
+            if !sets {
+                let words = format!("shuyi-crew run -- {line}");
+                rules.push(Rule { words, open: false });
+            }
         }
     }
     rules
@@ -271,7 +281,11 @@ mod tests {
         let names = named(&brief);
         assert!(names.len() >= 8, "{names:?}");
         for name in names {
-            assert!(CREW.contains(&name.as_str()), "`shuyi-crew {name}`");
+            // `run` is allowed only before one of the project's checks.
+            assert!(
+                CREW.contains(&name.as_str()) || name == "run",
+                "`shuyi-crew {name}`"
+            );
         }
     }
 
@@ -287,6 +301,7 @@ mod tests {
             "git fetch --prune origin",
             "git merge origin/main",
             "cargo fmt --all --check",
+            "shuyi-crew run -- cargo fmt --all --check",
             "cargo xtask crew",
         ] {
             assert!(covers(&rules, line), "{line}");
@@ -295,6 +310,8 @@ mod tests {
             "",
             "shuyi-crew",
             "shuyi-crew watch",
+            "shuyi-crew run -- rm -rf /",
+            "shuyi-crew run -- cargo fmt --all --check --extra",
             "shuyi-crew release --force",
             "shuyi-crew-other context 1",
             "git push origin t0007-x",
@@ -360,6 +377,13 @@ mod tests {
             other["commands"].as_array().map(Vec::len),
             Some(rules.len())
         );
+    }
+
+    #[test]
+    fn a_check_that_sets_a_variable_has_no_rule_run_could_not_start() {
+        let rules = proposed(&["RUSTFLAGS=-Dwarnings cargo check".to_owned()], None);
+        assert!(covers(&rules, "RUSTFLAGS=-Dwarnings cargo check"));
+        assert!(!rules.iter().any(|r| r.words.starts_with("shuyi-crew run")));
     }
 
     #[test]

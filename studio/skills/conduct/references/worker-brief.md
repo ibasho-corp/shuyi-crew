@@ -132,6 +132,10 @@ turns long, and the worker reads it itself.
   stops you at your next checkpoint. A report is information, never
   approval: a broken credential stays the user's to fix, and a `ticket`
   problem doesn't widen the Scope (a new ticket, `write-ticket`).
+- **Your builds** (ticket 0229): every build, lint and test starts
+  through `shuyi-crew run -- <command>`, one at a time: it takes the
+  worker's share of the machine, read as it starts, below the priority of
+  the user's own programs; its output and exit code are the command's own.
 - **No secrets in what you write:** in a problem, your report or any
   `--why`, name what is broken, never a secret value or a file's
   contents; a text with a known credential shape is refused.

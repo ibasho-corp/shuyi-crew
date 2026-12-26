@@ -144,7 +144,9 @@ prints a proposal (JSON) for the user to add to their own settings: the
 (status, diff, log, show, add, commit, merge of `origin`, and a fetch
 of `origin` only as `git fetch origin` or `git fetch --prune origin`,
 which can write no local branch; no push, which `land` makes), and, in
-a project, its `shuyi-crew.ron`'s `checks` and its `crew.build`. A check
+a project, its `shuyi-crew.ron`'s `checks` and its `crew.build`, each as
+written and after `shuyi-crew run --` (never `run` with another command,
+as it starts any). A check
 it can't allow as written (a line of several commands, or one with
 `{jobs}`, a number only when it runs) is listed under `omitted` with
 why: without a rule of the user's own, a worker is denied it while the

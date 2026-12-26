@@ -33,7 +33,7 @@ use crate::config::Config;
 use crate::fix_cmd::plain_branch;
 use crate::landing::number;
 use crate::ready::asked;
-use crate::run::{ProjectCommand, shell};
+use crate::run::ProjectCommand;
 use crate::store::{
     Event, Kind, Store, Waits, Writer, landed_branches, open_starts, start_item, waits,
 };
@@ -163,7 +163,8 @@ impl Listener {
             return;
         }
         let command = ProjectCommand::new("land.pr_wait", line, &[("{branch}", branch)]);
-        let spawned = shell(&command.line)
+        let spawned = command
+            .shell()
             .current_dir(root)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
