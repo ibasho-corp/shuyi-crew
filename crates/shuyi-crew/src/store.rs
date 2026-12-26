@@ -93,6 +93,25 @@ pub struct Event {
 
 pub use shuyi_crew::conduct::ScoredAgainst;
 
+/// A run a `landed` event reaches (ticket 3752).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reached {
+    /// The run: its branch.
+    pub run: String,
+    /// `fixes` or `builds-on`, a wait's reason, or `shares`: it waits for
+    /// nothing, but works on what the item changed.
+    pub reason: String,
+    /// What makes it so, in words.
+    pub why: String,
+}
+
+/// The reason of a wait that gives none.
+pub const BUILDS_ON: &str = "builds-on";
+
+fn builds_on() -> String {
+    BUILDS_ON.to_owned()
+}
+
 /// What an event says happened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -710,6 +729,50 @@ pub enum Kind {
         /// A synthesized overlap's other run's item, when one is known.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         with_item: Option<String>,
+    },
+    /// `run` waits for the item `on` to land (ticket 3752): `wait-for`, or
+    /// `reply --kind waits`. Closed by `on`'s `landed`, or with the run.
+    Waits {
+        /// The run waiting: its branch.
+        run: String,
+        /// The item it waits for.
+        on: String,
+        /// Why, at most [`WHY_BYTES`] bytes.
+        why: String,
+        /// `fixes` (`on` fixes a failure of the run's) or `builds-on` (the
+        /// run reads or reuses its code), which one written without it is.
+        #[serde(default = "builds_on")]
+        reason: String,
+        /// The event it answers, `E<n>`, when it was a reply.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+    },
+    /// `item` is on `main` (ticket 3752), however it landed: written once,
+    /// by the first call that sees it. Its readers are decided then.
+    Landed {
+        /// The item.
+        item: String,
+        /// Its pull request, `#<n>`, when known.
+        pr: Option<String>,
+        /// The commit of `main` that brought it in, when known.
+        commit: Option<String>,
+        /// `main` just before it, when known.
+        base: Option<String>,
+        /// Its title, when known.
+        title: Option<String>,
+        /// The runs it reaches, and why each.
+        to: Vec<Reached>,
+    },
+    /// The push that wakes the run `to` for the `landed` event `line`
+    /// (ticket 3752): `sending` before it is sent, which counts for 60
+    /// seconds, then `sent` or `failed`.
+    Woke {
+        /// The `landed` event, `E<n>`.
+        line: String,
+        /// The run woken: its branch.
+        to: String,
+        /// `sending`, `sent` or `failed`.
+        state: String,
     },
     /// A run's decision on `resources` (ticket 3730), sent to those who
     /// asked `tell_me` on `thread`; or, with `owner`, the hand-over of an
@@ -3887,7 +3950,47 @@ mod tests {
         .chain(samples_3732())
         .chain(overlap_samples())
         .chain(samples_3730())
+        .chain(samples_3752())
         .collect()
+    }
+
+    /// The kinds ticket 3752 added.
+    fn samples_3752() -> Vec<Kind> {
+        let w = || "w".to_owned();
+        vec![
+            Kind::Waits {
+                run: w(),
+                on: w(),
+                why: w(),
+                reason: w(),
+                to: None,
+            },
+            Kind::Landed {
+                item: w(),
+                pr: None,
+                commit: None,
+                base: None,
+                title: None,
+                to: vec![Reached {
+                    run: w(),
+                    reason: w(),
+                    why: w(),
+                }],
+            },
+            Kind::Woke {
+                line: w(),
+                to: w(),
+                state: w(),
+            },
+        ]
+    }
+
+    /// A `waits` written before `reason` was reads as `builds-on`.
+    #[test]
+    fn a_wait_with_no_reason_builds_on() {
+        let line = r#"{"kind":"waits","run":"b","on":"1","why":"x"}"#;
+        let kind: Kind = serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}"));
+        assert!(matches!(kind, Kind::Waits { reason, .. } if reason == BUILDS_ON));
     }
 
     /// The kinds ticket 3730 added, each with only its required fields.

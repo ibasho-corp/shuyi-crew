@@ -63,6 +63,9 @@
     { "$ref": "#/$defs/done-refused" },
     { "$ref": "#/$defs/intent" },
     { "$ref": "#/$defs/reply" },
+    { "$ref": "#/$defs/waits" },
+    { "$ref": "#/$defs/landed" },
+    { "$ref": "#/$defs/woke" },
     { "$ref": "#/$defs/choice" },
     { "$ref": "#/$defs/agree" },
     { "$ref": "#/$defs/note" },
@@ -92,6 +95,52 @@
         "why": { "type": "string", "maxLength": 2048 },
         "with": { "type": "string" },
         "with_item": { "type": "string" }
+      }
+    },
+    "waits": {
+      "description": "The run `run` waits for the item `on` to land (ticket 3752): `wait-for`, or `reply --kind waits`, whose answered event is `to`. `reason` is `fixes` (`on` fixes a failure of the run's) or `builds-on` (the run reads or reuses its code); one written without it is `builds-on`. Closed by the `landed` event of `on`, or when the run ends.",
+      "required": ["kind", "run", "on", "why", "reason"],
+      "properties": {
+        "kind": { "const": "waits" },
+        "run": { "type": "string" },
+        "on": { "type": "string" },
+        "why": { "type": "string", "maxLength": 2048 },
+        "reason": { "enum": ["fixes", "builds-on"] },
+        "to": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
+      }
+    },
+    "landed": {
+      "description": "`item` is on `main` (ticket 3752), however it landed: written once, by the first call of the clone that sees it. `commit` is the commit of `main` that brought it in and `base` is `main` just before it; each of `pr`, `commit`, `base` and `title` is `null` when it can't be told. `to` is every run it reaches, decided when it is written: `reason` is a wait's (`fixes`, `builds-on`), or `shares` for a run that waits for nothing but works on what the item changed.",
+      "required": ["kind", "item", "pr", "commit", "base", "title", "to"],
+      "properties": {
+        "kind": { "const": "landed" },
+        "item": { "type": "string" },
+        "pr": { "type": ["string", "null"], "pattern": "^#[1-9][0-9]*$" },
+        "commit": { "type": ["string", "null"] },
+        "base": { "type": ["string", "null"] },
+        "title": { "type": ["string", "null"] },
+        "to": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["run", "reason", "why"],
+            "properties": {
+              "run": { "type": "string" },
+              "reason": { "enum": ["fixes", "builds-on", "shares"] },
+              "why": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "woke": {
+      "description": "The push that wakes the run `to` for the `landed` event `line` (ticket 3752). `sending` is written before the push, under the store's lock, so one sender sends it; it counts for 60 seconds, then `sent` (the harness took it) or `failed` settles it.",
+      "required": ["kind", "line", "to", "state"],
+      "properties": {
+        "kind": { "const": "woke" },
+        "line": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "to": { "type": "string" },
+        "state": { "enum": ["sending", "sent", "failed"] }
       }
     },
     "choice": {
