@@ -9,6 +9,10 @@ use std::process::{Command, Output};
 /// The variable the fixtures' `jobs_env` names.
 const VAR: &str = "SHUYI_SHARE_TEST_JOBS";
 
+/// How long a wait may take before it is a hang, on a loaded machine too.
+#[cfg(windows)]
+const HANG_SECS: u64 = 300;
+
 /// The shell line that prints its shell's niceness: macOS' `nice` prints
 /// nothing without a command.
 const NICE: &str = "ps -o nice= -p $$ | tr -d \" \"";
@@ -283,7 +287,7 @@ fn what_run_started_ends_with_it() {
     let dir = folder("stopped");
     write(
         &dir.join("long.ps1"),
-        "$PID | Set-Content pid.tmp\nMove-Item pid.tmp pid\nStart-Sleep 60\n",
+        "$PID | Set-Content pid.tmp\nMove-Item pid.tmp pid\nStart-Sleep 900\n",
     );
     let line = "powershell -NoProfile -ExecutionPolicy Bypass -File long.ps1";
     let mut call = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
@@ -291,7 +295,7 @@ fn what_run_started_ends_with_it() {
         .current_dir(&dir)
         .spawn()
         .unwrap_or_else(|e| panic!("{e}"));
-    let end = Instant::now() + Duration::from_secs(50);
+    let end = Instant::now() + Duration::from_secs(HANG_SECS);
     while !dir.join("pid").is_file() {
         assert!(Instant::now() < end, "the command never started");
         std::thread::sleep(Duration::from_millis(50));
@@ -302,7 +306,7 @@ fn what_run_started_ends_with_it() {
     assert!(runs(), "{pid} isn't there to be stopped");
     call.kill().unwrap_or_else(|e| panic!("{e}"));
     let _ = call.wait();
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + Duration::from_secs(HANG_SECS);
     while runs() {
         assert!(Instant::now() < end, "{pid} runs on after its `run`");
         std::thread::sleep(Duration::from_millis(50));

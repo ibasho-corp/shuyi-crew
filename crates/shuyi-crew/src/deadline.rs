@@ -975,7 +975,7 @@ mod tests {
                 let spawn = line.contains(".spawn()") && !spawns_then_bounded.contains(&name);
                 if name == "detach.rs" && detached.contains(&line.trim()) {
                     detached_seen.push(line.trim().to_owned());
-                } else if name == "share.rs" && line.trim() == "command.status()" {
+                } else if name == "share.rs" && line.trim() == "let ran = command.status();" {
                     of_run += 1;
                 } else if unbounded || spawn {
                     found.push(format!("{name}:{}: {}", n + 1, line.trim()));
