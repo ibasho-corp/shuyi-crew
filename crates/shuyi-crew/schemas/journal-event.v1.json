@@ -30,6 +30,9 @@
     { "$ref": "#/$defs/land-queued" },
     { "$ref": "#/$defs/land-released" },
     { "$ref": "#/$defs/land-step" },
+    { "$ref": "#/$defs/merge-held" },
+    { "$ref": "#/$defs/merge-done" },
+    { "$ref": "#/$defs/merge-refused" },
     { "$ref": "#/$defs/floor" },
     { "$ref": "#/$defs/push-main" },
     { "$ref": "#/$defs/charter-read" },
@@ -330,6 +333,36 @@
         "commit": { "type": ["string", "null"] },
         "paths": { "type": "array", "items": { "type": "string" } },
         "ms": { "type": "integer", "minimum": 0, "description": "The step's wall-clock milliseconds; none in an event written before ticket 3708." }
+      }
+    },
+    "merge-held": {
+      "description": "In a project whose `land.merge` has `land` merge (ticket 0131): `land` pushed `item`, on `item_branch`, and did not merge its pull request, which waits for what `why` says. The event's own `branch` is the writer's.",
+      "required": ["kind", "item", "item_branch", "why"],
+      "properties": {
+        "kind": { "const": "merge-held" },
+        "item": { "type": "string" },
+        "item_branch": { "type": "string" },
+        "why": { "type": "string" }
+      }
+    },
+    "merge-done": {
+      "description": "`land` merged `item`'s pull request, of `item_branch`, with the project's `land.merge`, and `land.pr_state` says merged (ticket 0131). `commit` is the commit on main that has it, null when git shows none.",
+      "required": ["kind", "item", "item_branch", "commit"],
+      "properties": {
+        "kind": { "const": "merge-done" },
+        "item": { "type": "string" },
+        "item_branch": { "type": "string" },
+        "commit": { "type": ["string", "null"] }
+      }
+    },
+    "merge-refused": {
+      "description": "The project's `land.merge` for `item`'s pull request, of `item_branch`, failed, or returned with the pull request not merged (ticket 0131): `why` says which. The user can merge it by hand.",
+      "required": ["kind", "item", "item_branch", "why"],
+      "properties": {
+        "kind": { "const": "merge-refused" },
+        "item": { "type": "string" },
+        "item_branch": { "type": "string" },
+        "why": { "type": "string" }
       }
     },
     "floor": {
