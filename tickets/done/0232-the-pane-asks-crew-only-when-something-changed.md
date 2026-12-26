@@ -6,10 +6,10 @@ change: fix
 milestone: "0.4.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-26
 ---
 
 # 0232 — The pane asks Crew only when something changed
@@ -80,13 +80,13 @@ None.
 
 ## Acceptance criteria
 
-- [ ] Over ten minutes with nothing changed, a chat starts `shuyi-crew
+- [x] Over ten minutes with nothing changed, a chat starts `shuyi-crew
       status` at most 11 times (120 today).
-- [ ] A new journal event, a new plan and a branch switch each show
+- [x] A new journal event, a new plan and a branch switch each show
       within two ticks, as today.
-- [ ] A look that fails is followed by a read in the same tick.
-- [ ] No "old reading" line appears while nothing changes.
-- [ ] The checks in `AGENTS.md` rule 9 pass, and the plugin's tests.
+- [x] A look that fails is followed by a read in the same tick.
+- [x] No "old reading" line appears while nothing changes.
+- [x] The checks in `AGENTS.md` rule 9 pass, and the plugin's tests.
 
 ## Tests required
 
@@ -95,4 +95,35 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+Each refresh first looks at the time and size of the journal, the last plan
+and the checkout's `HEAD` (`lookAtFiles`), and `asksCrew` in `model.ts`
+decides. Idle, a chat now starts `status` once a minute, not twelve times.
+
+Choices a reader wouldn't expect:
+
+- A journal or a plan that isn't there yet (`ENOENT`) is an answer, "none",
+  not a failed look: else a project nobody has planned in would be asked
+  every 5 s for good. Any other error, and a missing `HEAD`, is a failed
+  look. The engine's words for a missing file were read in Claude Code
+  2.1.353 with a small probe mod.
+- After a read that failed, each tick asks until one goes well, though no
+  file changed.
+- The end of a turn looks first too, as a tick does. The usage window goes
+  to the cap with a read, so up to a minute later than today.
+- What the board draws from no file of the three waits for that minute as
+  well: the cap, and a thread's unread count once a message is only read.
+- The start's one git call now also gives the checkout's own git folder,
+  where a worktree's `HEAD` is. While a look fails, git is asked anew at
+  most once a minute, for a checkout made again elsewhere.
+
+0097 landed first. Its check of a peer's message asked Crew at every one
+that came to a chat that isn't waiting for the person; it now looks at the
+files first too.
+
+Tested with the plugin test kit, not watched in the app, and the CPU it
+saves was not measured again.
+
+Guard: the tests of `studio/tests/pane.test.tsx` marked (0232), first the
+count over ten minutes, with the files there and with none written yet.
+
+Follow-ups: none
