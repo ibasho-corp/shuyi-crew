@@ -435,7 +435,9 @@ fn short_processes_are_counted() {
         measured.abs_diff(own) * 4 <= own,
         "measured {measured}, they used {own}"
     );
-    assert_eq!(row["command"], words.join(" "));
+    let command = row["command"].as_str().unwrap_or_default();
+    assert!(command.contains(" burner --exact"), "{text}");
+    assert!(!text.contains(&format!("{BURN}=30")), "a value: {text}");
 
     let out = crew(&tree, &["run", "--report"], None);
     assert!(out.status.success(), "{out:?}");
@@ -466,7 +468,7 @@ fn a_row_that_cant_be_read_or_written_changes_nothing() {
     write(&file, "{");
     same();
     let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}"));
-    assert!(text.contains("exit 7"), "{text}");
+    assert!(text.contains("\"cpu_ms\""), "{text}");
 }
 
 /// Stopping `run` stops the command, and `run` ends as the command did.

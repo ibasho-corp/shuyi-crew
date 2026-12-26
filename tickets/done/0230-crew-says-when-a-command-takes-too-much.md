@@ -107,8 +107,9 @@ What a reader wouldn't expect:
 - "More than half of the machine" is the mean over the command's whole
   time, not its busiest minute.
 - The rows are in the store's `effort.json`, only where the clone has a
-  store. Beside the 20 rows of a line, only the 200 lines run last stay, and
-  a line that holds a credential gets no row.
+  store. Beside the 20 rows of a line, only the 200 lines run last stay. A row
+  holds no argument's value, as one may be a password: the program, at most
+  two plain words, the flags' names, and a hash that is the line's key.
 - `--report` prints the 40 biggest rows and names the file for the rest. It
   is also what says how many rows have no CPU count.
 

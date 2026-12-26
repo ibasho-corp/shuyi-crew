@@ -233,12 +233,11 @@ pub fn main(rest: &[&str]) -> ExitCode {
     match ran {
         Ok(ran) => {
             if let Some(root) = root {
-                let command = rest[1..].join(" ");
                 let row = effort::Row {
                     jobs: share.jobs,
                     cores: share.cores,
                     others: share.others,
-                    ..effort::Row::new(command, ran.cpu, started.elapsed())
+                    ..effort::Row::new(&rest[1..], ran.cpu, started.elapsed())
                 };
                 effort::record(&root, row);
             }
@@ -320,11 +319,25 @@ impl Leash {
 
 /// Runs `command` to its end, this process's streams its own, passing on
 /// the signals that ask this process to stop.
+///
+/// The handler for a termination is there before the command starts, so
+/// that one always reaches it. Those for a hangup, an interrupt and a quit
+/// come right after: a command inherits a signal that is ignored (`nohup`'s,
+/// or a shell's for what it runs in the background), but not one that has a
+/// handler. Where there can be no handler, this process becomes the command,
+/// whose CPU then isn't measured, so none is ever left behind.
 #[cfg(not(windows))]
 fn run(mut command: Command) -> std::io::Result<Ran> {
+    use signal_hook::consts::{SIGCHLD, SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+    let Ok(signals) = signal_hook::iterator::Signals::new([SIGCHLD, SIGTERM]) else {
+        return Err(std::os::unix::process::CommandExt::exec(&mut command));
+    };
     let before = children_cpu();
     let mut child = command.spawn()?;
-    let status = wait(&mut child)?;
+    for signal in [SIGHUP, SIGINT, SIGQUIT] {
+        let _ = signals.add_signal(signal);
+    }
+    let status = wait(&mut child, signals)?;
     Ok(Ran {
         status,
         cpu: used(before, children_cpu()),
@@ -342,30 +355,24 @@ fn children_cpu() -> Option<Duration> {
     u64::try_from(micros).ok().map(Duration::from_micros)
 }
 
-/// Waits for `child`. The handlers come after its start, so a signal the
-/// caller ignores (`nohup`'s) stays ignored in it; and one thread both
-/// passes a signal on and takes the child's end, so none reaches a process
-/// that got its id later.
+/// Waits for `child`, passing `signals` on. One thread does both, so none
+/// reaches a process that got the child's id later.
 #[cfg(not(windows))]
-fn wait(child: &mut std::process::Child) -> std::io::Result<ExitStatus> {
+fn wait(
+    child: &mut std::process::Child,
+    mut signals: signal_hook::iterator::Signals,
+) -> std::io::Result<ExitStatus> {
     use nix::sys::signal::{Signal, kill};
-    use signal_hook::consts::{SIGCHLD, SIGHUP, SIGINT, SIGQUIT, SIGTERM};
-    let handled = [SIGCHLD, SIGHUP, SIGINT, SIGQUIT, SIGTERM];
-    if let Ok(mut signals) = signal_hook::iterator::Signals::new(handled) {
-        // It may have ended before the handlers were there.
-        if let Some(status) = child.try_wait()? {
-            return Ok(status);
-        }
-        for signal in signals.forever() {
-            if signal == SIGCHLD {
-                if let Some(status) = child.try_wait()? {
-                    return Ok(status);
-                }
-            } else if !(matches!(signal, SIGINT | SIGQUIT) && in_foreground())
-                && let (Ok(signal), Ok(pid)) = (Signal::try_from(signal), i32::try_from(child.id()))
-            {
-                let _ = kill(nix::unistd::Pid::from_raw(pid), signal);
+    use signal_hook::consts::{SIGCHLD, SIGINT, SIGQUIT};
+    for signal in signals.forever() {
+        if signal == SIGCHLD {
+            if let Some(status) = child.try_wait()? {
+                return Ok(status);
             }
+        } else if !(matches!(signal, SIGINT | SIGQUIT) && in_foreground())
+            && let (Ok(signal), Ok(pid)) = (Signal::try_from(signal), i32::try_from(child.id()))
+        {
+            let _ = kill(nix::unistd::Pid::from_raw(pid), signal);
         }
     }
     child.wait()
@@ -387,7 +394,11 @@ fn in_foreground() -> bool {
 pub fn exit_as(status: ExitStatus) -> ExitCode {
     #[cfg(not(windows))]
     if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
-        let _ = signal_hook::low_level::emulate_default_handler(signal);
+        use signal_hook::low_level::{emulate_default_handler, raise};
+        // One it doesn't know (a real-time one) has no handler here.
+        if emulate_default_handler(signal).is_err() {
+            let _ = raise(signal);
+        }
     }
     match status.code() {
         Some(code) => u8::try_from(code).map_or_else(|_| std::process::exit(code), ExitCode::from),

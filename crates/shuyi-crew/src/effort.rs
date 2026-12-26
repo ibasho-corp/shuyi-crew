@@ -8,11 +8,12 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
+use std::io::Write as _;
 use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use shuyi_crew::secret;
+use sha2::{Digest as _, Sha256};
 
 use crate::store::Store;
 use crate::usage_cmd::now;
@@ -44,7 +45,9 @@ const LOCK_SECS: u64 = 1;
 /// One command that ran.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Row {
-    /// The program and its arguments, as they were given.
+    /// What tells its command line from the others ([`key`]).
+    pub key: String,
+    /// That line without its values ([`outline`]).
     pub command: String,
     /// The CPU it and all it started used; none where it wasn't measured.
     pub cpu_ms: Option<u64>,
@@ -62,9 +65,10 @@ pub struct Row {
 
 impl Row {
     /// The row of a command that ends now.
-    pub fn new(command: String, cpu: Option<Duration>, wall: Duration) -> Self {
+    pub fn new(args: &[&str], cpu: Option<Duration>, wall: Duration) -> Self {
         Self {
-            command,
+            key: key(args),
+            command: outline(args),
             cpu_ms: cpu.map(millis),
             wall_ms: millis(wall),
             jobs: 0,
@@ -90,21 +94,77 @@ fn millis(time: Duration) -> u64 {
 /// error when it looks odd beside the rows before it. Nothing in a clone
 /// with no store, and nothing when the file can't be read or written.
 pub fn record(root: &Path, row: Row) {
-    let Some(store) = store(root) else { return };
-    // The file outlives the command, so it never holds a credential.
-    if secret::find(&row.command).is_some() {
-        return;
+    if let Some(line) = store(root).and_then(|store| add(&store, row)) {
+        // Not `eprintln!`, which panics when nobody reads standard error:
+        // the command's exit code stays its own.
+        let _ = writeln!(std::io::stderr(), "shuyi-crew: {line}");
     }
-    let Ok(_lock) = store.lock_within(LOCK_SECS) else {
-        return;
-    };
-    let mut rows = read(&store);
-    if let Some(line) = odd(&row, &rows) {
-        eprintln!("shuyi-crew: {line}");
-    }
+}
+
+/// Adds `row` to the rows of `store`: what is odd about it, once it is
+/// written. The caller says it, so a standard error nobody drains never
+/// holds the store's lock.
+fn add(store: &Store, row: Row) -> Option<String> {
+    let _lock = store.lock_within(LOCK_SECS).ok()?;
+    let mut rows = read(store);
+    let line = odd(&row, &rows);
     rows.push(row);
     keep(&mut rows);
-    write(&store, &rows);
+    write(store, &rows).ok()?;
+    line
+}
+
+/// What a row keeps of a command line: the program's name, at most two
+/// plain words right after it (`xtask test-touched`), and the names of its
+/// flags. Any other argument is `…`: the file outlives the command, and a
+/// password has no shape to know it by.
+fn outline(args: &[&str]) -> String {
+    let Some((program, args)) = args.split_first() else {
+        return String::new();
+    };
+    let name = program.rsplit(['/', '\\']).next().unwrap_or_default();
+    let mut words = vec![name.to_owned()];
+    let mut plain = 2;
+    for arg in args {
+        let is_word =
+            !arg.starts_with('-') && arg.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+        let word = if plain > 0 && is_word && !arg.is_empty() {
+            plain -= 1;
+            (*arg).to_owned()
+        } else {
+            plain = 0;
+            match arg.strip_prefix("--") {
+                Some(long) => match long.split_once('=') {
+                    Some((flag, _)) => format!("--{flag}=…"),
+                    None => (*arg).to_owned(),
+                },
+                // A short flag may have its value on it: `-psecret`.
+                None if arg.starts_with('-') => arg.chars().take(2).collect(),
+                None => "…".to_owned(),
+            }
+        };
+        if word != "…" || words.last().is_none_or(|last| last != "…") {
+            words.push(word);
+        }
+    }
+    words.join(" ")
+}
+
+/// What tells the command line `args` from every other, where each argument
+/// ends too: the start of its SHA-256.
+fn key(args: &[&str]) -> String {
+    let mut hash = Sha256::new();
+    for arg in args {
+        hash.update(arg.as_bytes());
+        hash.update([0]);
+    }
+    hash.finalize()
+        .iter()
+        .take(6)
+        .fold(String::new(), |mut text, byte| {
+            let _ = write!(text, "{byte:02x}");
+            text
+        })
 }
 
 /// The store of the clone `root` is in, when there is one: a command alone
@@ -131,7 +191,7 @@ fn read(store: &Store) -> Vec<Row> {
 
 /// Writes them beside, then renames over, so a reader sees the old or the
 /// new.
-fn write(store: &Store, rows: &[Row]) {
+fn write(store: &Store, rows: &[Row]) -> std::io::Result<()> {
     let file = store.dir().join(ROWS);
     let new = file.with_extension(format!("{}.new", std::process::id()));
     let written = serde_json::to_string(rows)
@@ -141,6 +201,7 @@ fn write(store: &Store, rows: &[Row]) {
     if written.is_err() {
         let _ = fs::remove_file(&new);
     }
+    written
 }
 
 /// Drops all but the last [`KEPT`] rows of each command line, and all but
@@ -150,10 +211,10 @@ fn keep(rows: &mut Vec<Row>) {
     let mut kept: Vec<Row> = Vec::with_capacity(rows.len());
     for row in rows.drain(..).rev() {
         let known = seen.len();
-        match seen.get_mut(&row.command) {
+        match seen.get_mut(&row.key) {
             Some(n) if *n < KEPT => *n += 1,
             None if known < LINES => {
-                seen.insert(row.command.clone(), 1);
+                seen.insert(row.key.clone(), 1);
             }
             _ => continue,
         }
@@ -172,7 +233,7 @@ fn odd(row: &Row, earlier: &[Row]) -> Option<String> {
     let mut said = Vec::new();
     let mut before: Vec<u64> = earlier
         .iter()
-        .filter(|r| r.command == row.command)
+        .filter(|r| r.key == row.key)
         .filter_map(|r| r.cpu_ms)
         .collect();
     if cpu > MINUTE_MS && before.len() >= EARLIER {
@@ -256,16 +317,17 @@ fn table(rows: Vec<Row>, file: &Path) -> String {
         text.push_str("no command has run under `shuyi-crew run` yet\n");
     }
     if !rows.is_empty() {
-        text.push_str("       CPU       wall  machine  share  command\n");
+        text.push_str("       CPU       wall  machine  share  key           command\n");
     }
     for (cpu, row) in rows.iter().take(SHOWN) {
         let used = row.percent().map_or_else(String::new, |p| format!("{p}%"));
         let share = format!("{}/{}", row.jobs, row.cores);
         let _ = writeln!(
             text,
-            "{:>10} {:>10} {used:>8} {share:>6}  {}",
+            "{:>10} {:>10} {used:>8} {share:>6}  {:<12}  {}",
             seconds(*cpu),
             seconds(row.wall_ms),
+            row.key,
             line(&row.command)
         );
     }
@@ -286,6 +348,7 @@ mod tests {
 
     fn row(command: &str, cpu_secs: u64) -> Row {
         Row {
+            key: command.chars().take(5).collect(),
             command: command.to_owned(),
             cpu_ms: Some(cpu_secs * 1000),
             wall_ms: 30_000,
@@ -359,6 +422,59 @@ mod tests {
     }
 
     #[test]
+    fn an_odd_command_is_said_only_once_its_row_is_written() {
+        let dir = std::env::temp_dir().join(format!("shuyi-crew-effort-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::at(dir.clone()).unwrap_or_else(|e| panic!("{e}"));
+        let big = Row {
+            wall_ms: 100_000,
+            others: 3,
+            ..row("t", 1200)
+        };
+        assert!(add(&store, big.clone()).is_some());
+        assert_eq!(read(&store), std::slice::from_ref(&big));
+        // A folder in its place can be neither read nor replaced.
+        fs::remove_file(dir.join(ROWS)).unwrap_or_else(|e| panic!("{e}"));
+        fs::create_dir_all(dir.join(ROWS).join("x")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(add(&store, big), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_row_keeps_no_value_of_a_command_line() {
+        for (args, kept) in [
+            (
+                &["cargo", "xtask", "test-touched"][..],
+                "cargo xtask test-touched",
+            ),
+            (
+                &["C:\\bin\\cargo.exe", "test", "-p", "a"],
+                "cargo.exe test -p …",
+            ),
+            (
+                &["curl", "--user", "me:hunter", "http://x"],
+                "curl --user …",
+            ),
+            (
+                &["mysql", "-phunter", "--password=hunter"],
+                "mysql -p --password=…",
+            ),
+            (&["sh", "-c", "login hunter"], "sh -c …"),
+            (&["env", "TOKEN=hunter", "tool", "hunter"], "env …"),
+        ] {
+            assert_eq!(outline(args), kept);
+        }
+    }
+
+    #[test]
+    fn each_command_line_has_a_key_of_its_own() {
+        assert_eq!(key(&["t", "a b"]).len(), 12);
+        assert_eq!(key(&["t", "a b"]), key(&["t", "a b"]));
+        assert_ne!(key(&["t", "a b"]), key(&["t", "a", "b"]));
+        assert_ne!(key(&["t", "-p", "a"]), key(&["t", "-p", "b"]));
+    }
+
+    #[test]
     fn the_last_twenty_of_each_line_are_kept_in_order() {
         let mut all = rows("b", &[7]);
         all.extend((0..25).map(|i| row("a", i)));
@@ -376,16 +492,16 @@ mod tests {
     #[test]
     fn the_report_is_biggest_first_and_says_what_it_leaves_out() {
         let mut all = rows("small", &[1]);
-        all.extend(rows("big\nof two lines", &[240]));
+        all.extend(rows("big of two\nlines", &[240]));
         all.push(Row {
             cpu_ms: None,
             ..row("unmeasured", 0)
         });
         assert_eq!(
             table(all, Path::new("f")),
-            "       CPU       wall  machine  share  command\n   \
-             240.0 s     30.0 s      50%   4/16  big of two lines\n     \
-             1.0 s     30.0 s       0%   4/16  small\n\
+            "       CPU       wall  machine  share  key           command\n   \
+             240.0 s     30.0 s      50%   4/16  big o         big of two lines\n     \
+             1.0 s     30.0 s       0%   4/16  small         small\n\
              1 left out: their CPU wasn't measured\n"
         );
         let shown = table(rows("t", &[1; SHOWN + 2]), Path::new("f"));

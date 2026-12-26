@@ -735,7 +735,9 @@ deadline: whoever calls it stops it, and on Windows all it started ends
 with it, however it is stopped. Elsewhere `run` passes a hangup, an
 interrupt, a quit and a termination on to the command, and ends by the
 signal that ended it; a `run` that is killed outright (`kill -9`) leaves
-the command running. The
+the command running. An interrupt or a quit sent to `run` alone while it
+is in its terminal's foreground isn't passed on: there a Ctrl-C reaches
+the command by itself, and a second one would cut its clean-up short. The
 command may rebuild the `shuyi-crew` it runs from: on
 Windows `run` first makes the hard link `land` makes
 ([`land.md`](land.md), *The program it runs from*). The project is the one of the folder it is called in, or of a
@@ -746,11 +748,13 @@ command doesn't run. Commands that answer a question (`items`,
 ### What a command took
 
 After each command under `shuyi-crew run`, one row goes to the store's
-`effort.json` (ticket 0230): the command line, the CPU it and all it
+`effort.json` (ticket 0230): the command, the CPU it and all it
 started used, its wall time, its share and the other runs at work. Only
 in a project whose clone has a journal; the last 20 rows of each command
-line stay, for the 200 command lines run last. A command line that holds
-a credential gets no row.
+line stay, for the 200 command lines run last. Of the command line a row
+keeps the program's name, at most two plain words after it, the names of
+its flags, and a short hash that tells it from the others: never an
+argument's value, which may be a password (`curl --user …`).
 
 One line on standard error says so when a command looks odd, and nothing
 otherwise:
