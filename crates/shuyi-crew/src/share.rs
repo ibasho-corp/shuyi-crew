@@ -21,8 +21,7 @@ use crate::store::{self, Event, Store};
 use crate::{handoff, plan};
 
 /// The help's line.
-pub const HELP: &str = "\
-  shuyi-crew run -- <command> [<argument>...]
+pub const HELP: &str = "  shuyi-crew run -- <command> [<argument>...]
                                   run a build, a lint or a test on this
                                   session's share of the machine: the cores
                                   divided by the runs at work, in `{jobs}`
