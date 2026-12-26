@@ -499,8 +499,11 @@ the band in the worker's chat keeps the words with *Send this answer*
 (`$.prompt.submit` with `consent`, a press in that chat); the pane keeps
 them until the worker goes on. Peers' `landed` and unrelated `intent`
 messages wait for the next prompt. `status` lists no landed worktree the
-app owns. Guards: `studio/tests/pane.test.tsx` (each refusal, a late
+app owns. Guards: `studio/tests/pane.test.tsx` (a refusal, a late
 success, unanswered but landed, the held messages), `tests/wake.rs`.
+The kit strips a stub's `refusal`, so the three causes are tested only on
+`fillRefusal`, which reads them. The desktop app starts Claude Code with no
+debug log, so the band names the cause too.
 *A press in the pane as the answer, journaled:* looked at again and not
 built; `docs/studio-plugins.md` says why (the worker couldn't tell it from
 an agent's write). *Not run live:* all of this.

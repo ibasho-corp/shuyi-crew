@@ -256,6 +256,16 @@ export function holdsWords(now: string, words: string, was: string | null): bool
   return text === words || text.endsWith(`\n${words}`) || (was !== null && now !== was && !was.includes(words) && now.includes(words))
 }
 
+/**
+ * Why a fill of the message box put nothing there (0097), as the app names
+ * it, and whether the words may be there all the same: only `no_composer`
+ * and `dialog` say they aren't. A refusal with no cause is another plugin's.
+ */
+export function fillRefusal(filled: { refusal?: string }): { why: string; mayHaveLanded: boolean } {
+  const why = filled.refusal ?? 'no cause named'
+  return { why, mayHaveLanded: why !== 'no_composer' && why !== 'dialog' }
+}
+
 /** What a peer's message says, for a chat that waits for its person (0097): `files` it starts on, none for one that landed, null where it names none that can be compared. */
 export type PeerNote = { files: string[] | null }
 

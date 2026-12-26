@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, columnsFor, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
-import { BAND_MIN, LEVELS, WAITING_LINE, answerIn, answerMessage, bandColumns, bandRow, canMeet, holdsWords, nextAsking, ownFiles, peerNote, questionOf, rowColumns, textColumns } from '../hooks/model'
+import { BAND_MIN, LEVELS, WAITING_LINE, answerIn, answerMessage, bandColumns, bandRow, canMeet, fillRefusal, holdsWords, nextAsking, ownFiles, peerNote, questionOf, rowColumns, textColumns } from '../hooks/model'
 import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 import { register } from '../hooks/register'
@@ -2855,29 +2855,43 @@ async function waitingChat($: any, on: any, fills: NonNullable<Machine['fills']>
   return { m, box }
 }
 
-for (const refusal of ['no_composer', 'dialog', 'unanswered', undefined]) {
-  test(`a message box that never takes the answer (${refusal ?? 'no cause'}): the band keeps it, and its button sends it as the person's (0097)`, async ($, on) => {
-    const { m, box } = await waitingChat($, on, Array.from({ length: 20 }, () => ({ isFilled: false, ...(refusal === undefined ? {} : { refusal }) })))
-    await $.session.receive(peerMessage(answerMessage('Captain first')) as any)
-    const { text } = await untilBand($, /Captain first/)
-    expect(text).toContain("Your answer couldn't be put in the message box: Captain first")
-    // The cause is on screen, as the desktop app keeps no debug log.
-    expect(text).toContain(`The app's reason: ${refusal ?? 'unknown'}`)
-    expect(m.filled!.length).toBeGreaterThan(4)
-    expect(box.text).toBe('')
-    // Nothing went to the model before the press.
-    expect(m.said).toEqual([])
-    await pressBand($, 'send-unplaced')
-    await until(() => m.said.length === 1, 'the answer sent')
-    expect(m.said).toEqual([{ text: 'Captain first', asUser: true }])
-    await moment()
-    expect((await bandOf($)).text).not.toMatch(/Captain first/)
+// The kit strips the cause a stub gives, as the engine strips a hook's own:
+// so the causes are tested on the function that reads them.
+test('fillRefusal: each cause by its name; only an unanswered or unnamed one may have landed (0097)', () => {
+  expect(fillRefusal({ refusal: 'no_composer' })).toEqual({ why: 'no_composer', mayHaveLanded: false })
+  expect(fillRefusal({ refusal: 'dialog' })).toEqual({ why: 'dialog', mayHaveLanded: false })
+  expect(fillRefusal({ refusal: 'unanswered' })).toEqual({ why: 'unanswered', mayHaveLanded: true })
+  expect(fillRefusal({})).toEqual({ why: 'no cause named', mayHaveLanded: true })
+})
+
+test("a message box that never takes the answer: the band keeps it, and its button sends it as the person's (0097)", async ($, on) => {
+  const logs: string[] = []
+  on('ui.log', (_: unknown, e: { text: string }) => {
+    logs.push(e.text)
+    return { value: undefined }
   })
-}
+  const { m, box } = await waitingChat($, on, Array.from({ length: 20 }, () => ({ isFilled: false })))
+  await $.session.receive(peerMessage(answerMessage('Captain first')) as any)
+  const { text } = await untilBand($, /Captain first/)
+  expect(text).toContain("Your answer couldn't be put in the message box: Captain first")
+  // The cause is on screen, as the desktop app keeps no debug log.
+  expect(text).toContain("The app's reason: no cause named")
+  expect(logs.length).toBeGreaterThan(4)
+  expect(logs.filter(line => /Captain/.test(line))).toEqual([])
+  expect(m.filled!.length).toBeGreaterThan(4)
+  expect(box.text).toBe('')
+  // Nothing went to the model before the press.
+  expect(m.said).toEqual([])
+  await pressBand($, 'send-unplaced')
+  await until(() => m.said.length === 1, 'the answer sent')
+  expect(m.said).toEqual([{ text: 'Captain first', asUser: true }])
+  await moment()
+  expect((await bandOf($)).text).not.toMatch(/Captain first/)
+})
 
 test('a message box that is late takes the answer once, and the band says nothing (0097)', async ($, on) => {
-  const no = { isFilled: false, refusal: 'no_composer' }
-  const { m, box } = await waitingChat($, on, [no, no, { isFilled: false, refusal: 'dialog' }])
+  const no = { isFilled: false }
+  const { m, box } = await waitingChat($, on, [no, no, no])
   await $.session.receive(peerMessage(answerMessage('Soft')) as any)
   await until(() => m.toasts!.length === 1, 'the toast')
   expect(box.text).toBe('Soft')
@@ -2886,8 +2900,8 @@ test('a message box that is late takes the answer once, and the band says nothin
   expect((await bandOf($)).text).not.toMatch(/couldn't be put/)
 })
 
-test('an unanswered try that landed is seen in the box, and never lands twice (0097)', async ($, on) => {
-  const { m, box } = await waitingChat($, on, [{ isFilled: false, refusal: 'unanswered', lands: true }])
+test('a refused try that landed is seen in the box, and never lands twice (0097)', async ($, on) => {
+  const { m, box } = await waitingChat($, on, [{ isFilled: false, lands: true }])
   box.text = 'I think'
   await $.session.receive(peerMessage(answerMessage('Soft')) as any)
   await until(() => m.toasts!.length === 1, 'the toast')

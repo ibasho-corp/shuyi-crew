@@ -106,6 +106,7 @@ import {
   emptyDeskDraft,
   errorWords,
   failedLooksText,
+  fillRefusal,
   groupCounts,
   groupName,
   hasChanged,
@@ -1123,8 +1124,9 @@ async function place($: any, words: string): Promise<void> {
       if (holdsWords(text, words, was)) return placed($)
       const filled = await $.prompt.fill(text.trim() === '' ? { text: words } : { text: `\n${words}`, mode: 'append' })
       if (filled.isFilled) return isOver() ? undefined : placed($)
-      refusal = filled.refusal ?? 'unknown'
-      was = refusal === 'unanswered' ? text : null
+      const said = fillRefusal(filled)
+      refusal = said.why
+      was = said.mayHaveLanded ? text : null
     } catch (err) {
       refusal = errorWords(err)
     }
