@@ -6,10 +6,10 @@ milestone: "Engine: studio"
 tier: 2
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: ["3730", "engine#3758"]
 nick_input: none
-completed:
+completed: 2026-12-26
 ---
 
 # 3752 — A landing reaches the runs that wait on it
@@ -372,43 +372,48 @@ skills 150).
 
 ## Acceptance criteria
 
-- [ ] Run B says `wait-for` A's PR. A's PR is merged on the remote, a
+- [x] Run B says `wait-for` A's PR. A's PR is merged on the remote, a
       `git fetch` runs in a third worktree of the clone, and the next
       `shuyi work` call there writes one `landed` event, which B's inbox
       holds; a second call writes nothing.
-- [ ] A run whose item's `blocked_by` names A gets the `landed` line
+- [x] A run whose item's `blocked_by` names A gets the `landed` line
       without saying `waits`; a run with neither a wait nor a shared
       resource gets nothing.
-- [ ] An open PR whose body has `Waits on: #N` makes its run wait on
+- [x] An open PR whose body has `Waits on: #N` makes its run wait on
       #N's item with no `wait-for`.
-- [ ] Two writers at once (`shuyi work` calls in two worktrees) leave
+- [x] Two writers at once (`shuyi work` calls in two worktrees) leave
       one `landed` event for the item.
-- [ ] A merge of `main` that brings no done item writes nothing, and the
+- [x] A merge of `main` that brings no done item writes nothing, and the
       check takes under a second on it.
-- [ ] A `landed` event written by a `shuyi work` call from a plain
-      terminal, with run
-      B idle and run C active, both Claude Code local sessions (a
-      harness whose messaging wakes an idle session): C's next hook adds B's pending wake, C
-      sends it and records `woke`, and B is woken with no message from
-      the user. After the `woke`, no session's hook lists that wake
-      again; no `wake` or `sending` event exists in the journal.
-- [ ] A Codex waiter's wake is never listed to a Claude Code session,
-      and the other way round.
-- [ ] A waiter no push reaches (its run's `seen` is `unknown`, or its
+- [ ] ~~A `landed` event written by a `shuyi work` call from a plain
+      terminal, with run B idle and run C active, both Claude Code local
+      sessions (a harness whose messaging wakes an idle session): C's
+      next hook adds B's pending wake, C sends it and records `woke`,
+      and B is woken with no message from the user. After the `woke`, no
+      session's hook lists that wake again; no `wake` or `sending` event
+      exists in the journal.~~ (not done: moved to 3731)
+- [ ] ~~A Codex waiter's wake is never listed to a Claude Code session,
+      and the other way round.~~ (not done: dropped, the Claude desktop
+      app comes first (0164), and only it is served)
+- [ ] ~~A waiter no push reaches (its run's `seen` is `unknown`, or its
       harness has no wake) is listed under `unreachable` by `status`,
-      and reads its `landed` line at its own next
-      `shuyi work` call or hook.
-- [ ] A run's first `shuyi work` call writes its `seen` event, with the
-      harness read from the environment (each harness's variables
+      and reads its `landed` line at its own next `shuyi work` call or
+      hook.~~ (not done: dropped, done with the start's session handle
+      in place of `seen`: a waiter with none is listed as unreachable
+      and reads its line at its next call)
+- [ ] ~~A run's first `shuyi work` call writes its `seen` event, with
+      the harness read from the environment (each harness's variables
       faked in the test), and writes none on later calls while nothing
       changed. A later call from a plain terminal (no harness variables)
       leaves the run's `seen` as it was; a call from another harness or
       session address writes a new one. A call in run C's worktree never
       writes run B's `seen`, and `wait-for --as B` there is refused,
-      naming B's worktree.
-- [ ] A `waits` reply is closed by its `landed` event, and `inbox` no
+      naming B's worktree.~~ (not done: dropped, the journal already
+      holds each run's session handle (0087, 0124); `wait-for --as`
+      another run is refused, naming its worktree)
+- [x] A `waits` reply is closed by its `landed` event, and `inbox` no
       longer lists it open.
-- [ ] `wait-for A --reason fixes` and `wait-for A` (no reason) write
+- [x] `wait-for A --reason fixes` and `wait-for A` (no reason) write
       `waits` with `fixes` and `builds-on`; a `waits` read from a
       journal written before `reason` existed reads as `builds-on`.
       When A lands, the `fixes` waiter's line says to merge `main` and
@@ -416,50 +421,57 @@ skills 150).
       to mark its pull request ready (`land` again, with 0053 done). A
       run waiting through an open PR's `Waits on: #N` line gets the
       `builds-on` line.
-- [ ] The trial's waiting session hears the merge with no message from
-      the user; the completion notes give the journal's events.
-- [ ] N concurrent senders (N = 10, 0003's cap on Nick's machine) on one
+- [ ] ~~The trial's waiting session hears the merge with no message from
+      the user; the completion notes give the journal's events.~~ (not
+      done: moved to 3731)
+- [x] N concurrent senders (N = 10, 0003's cap on Nick's machine) on one
       pending wake: an integration test counts the pushes that reach
       the waiter, and with check-then-send under the lock it is one.
-- [ ] With check-then-send, a sender killed after its `woke` and before
-      the harness accepts, or one that runs `woke --failed`: the wake is
-      pending again (after 60 seconds, or at once), and the next
-      session's hook lists it and that session sends it.
-- [ ] With a conductor running, a worker's hooks never show another
-      run's wake. With none, a session is pointed at a given pending wake
-      once, on its first hook event of any kind (`PostToolUse`
-      included), and no later `PostToolUse` repeats it.
-- [ ] With no conductor, a session pointed at a wake that sends nothing
-      is not pointed at it again; `status` (or `wakes`) still lists the
-      wake, and a session started later is pointed at it once.
-- [ ] With no conductor and one session: pointed at a wake, it sends,
+- [ ] ~~With check-then-send, a sender killed after its `woke` and
+      before the harness accepts, or one that runs `woke --failed`: the
+      wake is pending again (after 60 seconds, or at once), and the next
+      session's hook lists it and that session sends it.~~ (not done:
+      moved to 3731)
+- [ ] ~~With a conductor running, a worker's hooks never show another
+      run's wake. With none, a session is pointed at a given pending
+      wake once, on its first hook event of any kind (`PostToolUse`
+      included), and no later `PostToolUse` repeats it.~~ (not done:
+      moved to 3731)
+- [ ] ~~With no conductor, a session pointed at a wake that sends
+      nothing is not pointed at it again; `status` (or `wakes`) still
+      lists the wake, and a session started later is pointed at it
+      once.~~ (not done: moved to 3731)
+- [ ] ~~With no conductor and one session: pointed at a wake, it sends,
       the send fails and it runs `woke --failed`; its next hook points
-      at the wake once more, and it sends it.
-- [ ] With no conductor, sessions B and C both pointed at one wake: C
+      at the wake once more, and it sends it.~~ (not done: moved to
+      3731)
+- [ ] ~~With no conductor, sessions B and C both pointed at one wake: C
       records its `woke` under check-then-send and exits before the
       harness accepts. After 60 seconds, B's next hook points at the
       wake once more (its earlier mark no longer counts), and B sends
-      it.
-- [ ] With 0031 done, a `land-released` line addressed to a run with an
-      open `land-queued` is a pending wake as a `landed` line is:
+      it.~~ (not done: moved to 3731)
+- [ ] ~~With 0031 done, a `land-released` line addressed to a run with
+      an open `land-queued` is a pending wake as a `landed` line is:
       listed, sent, and closed by `woke` or the run's read. This holds
       when the line comes from a `land` run in a terminal that released
       the lock without a merge (a failed step, or the PR closed
       unmerged), with no session behind it: the next session's hook
-      points at it and that session sends it.
-- [ ] With 3705 not done, `shuyi work wakes` lists pending and
+      points at it and that session sends it.~~ (not done: dropped, the
+      conductor's step looks at the lock and offers the queue's first
+      run again (0195, 0211), so no wake is needed)
+- [x] With 3705 not done, `shuyi work wakes` lists pending and
       `unreachable` waiters.
-- [ ] Two fixture items whose merge is clean but whose combined checks
+- [ ] ~~Two fixture items whose merge is clean but whose combined checks
       fail: the second run's checks fail at its `landed` step, before
-      its own `land`, and the journal has `rework --caused-by` the first;
-      so does it when the first landed through `land` as several
+      its own `land`, and the journal has `rework --caused-by` the
+      first; so does it when the first landed through `land` as several
       commits. A run whose check already fails before it merges `main`,
       whose merge brings in two landed items or one landed item and a
       commit on `main` with no done item, or whose check fails only
       through its own worktree's files (an uncommitted edit, or an
       ignored file under `target/` the check reads), gets no `rework
-      --caused-by`.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+      --caused-by`.~~ (not done: moved to 0242)
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
 *(On the move from the engine: its criteria for the engine's book, skill
@@ -481,4 +493,35 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+A run says what it waits for (`wait-for`, `reply --kind waits`), and one
+`landed` event an item, written by the first call that sees it on `main`,
+reaches the runs that wait, said or not, and those that work on what it
+changed. `woke` and `status` list the waiters that haven't heard, and
+`woke` gives each push to one sender.
+
+What a reader wouldn't expect:
+
+- **No `seen` event, and nothing for Codex.** Since this ticket was
+  written, a run's `start` got its session's handle (0087, 0124), which is
+  the address a push needs. Only Claude Code is served (0164).
+- **No wake for a freed land lock:** the step offers a queued run again
+  by itself (0195, 0211).
+- **The readers are in the event** (`to`, with the reason), decided when
+  it is written, so no reader runs `gh` or a project's command for it.
+- **What the clone saw last is a store file** (`landed.json`: `main`'s
+  tip, the done items, what each open item waits for), not the last
+  `landed` commit: a merge with no done item must not be read again.
+  An item is in by the project's `commands.done`, or by a run's `finish
+  landed`, which the host's answer gives before any fetch.
+- **A run that only shares something is never woken**, only told in its
+  inbox: a push would start a session that waits for nothing.
+- **A `Waits on:` line that says `(fixes: …)`** keeps its reason; the
+  Scope took it as lost.
+- `shuyi-crew woke` with no event is the list the Scope named `wakes`.
+- A wait ends with its run, not with a `release`, which may be partial.
+
+Split: the hooks that point a session at a pending wake, and the trial of
+two live sessions, are 3731's, which builds these hooks; naming the
+landing that broke a run's checks is 0242.
+
+Follow-ups: 3731 (the hooks and the trial), 0242
