@@ -94,13 +94,15 @@ pub const HELP: &str = "\
                                   (it landed), course-end (nothing is left to
                                   run) or next-message (the user's next one);
                                   <text> is one line, at most 300 bytes, never
-                                  a secret value. `status` prints the open
-                                  ones, `step` those due
+                                  a secret value or a file's contents.
+                                  `status` prints the open ones, `step` those
+                                  due
   shuyi-crew journal owe --kept E<n>
                                   what the owed line E<n> promised was done
   shuyi-crew journal owe --dropped E<n> --why <text>
                                   the user no longer wants it: <text> is what
-                                  they said, never a secret value
+                                  they said, never a secret value or a file's
+                                  contents
   shuyi-crew claim <path>...      claim the resources these paths write,
                                   before you write them: an agent's choice,
                                   so it quotes --ack; refused (exit 3),
