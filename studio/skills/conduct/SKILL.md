@@ -364,8 +364,9 @@ degrades to the CLI's own check, never to no check.
      session `ended`: resume it once, as the journal-event table says,
      and its row is the launch into its open start. A finished run whose
      turn at the land lock came (every one queued for it at once, with
-     `land.host_checks`), or whose pull request closed unmerged,
-     is one too (ticket 0195). **Record the handle after a message as
+     `land.host_checks`), whose pull request closed unmerged, or needs the
+     base taken in (`ended` is then its line, ticket 0212), is one too
+     (ticket 0195). **Record the handle after a message as
      after a launch** (ticket 0186): a message resumes the ended worker
      under its own id, and nothing journals it, so give the same
      `--handle <item>=<handle>` again in the handles' call; without it
@@ -475,6 +476,10 @@ degrades to the CLI's own check, never to no check.
    as it is reported and only the merge keeps an order; without that
    field, `land`'s own queue lands them one at a time, and you add no
    other wait.
+   **A merge sends an item round again only on its line `needs a fix: take
+   in the base`, or a conflict, never by your own reading of what merged**
+   (ticket 0212). The step offers that run under `resume`; every other
+   item keeps its checks, and nothing runs for it.
    **A landing longer than a call** (ticket 0142): where the harness
    ends a long call and doesn't say when a background one exits
    (`harnesses.ron`, the longest foreground call and the notice on a
@@ -489,7 +494,10 @@ degrades to the CLI's own check, never to no check.
    step 6, *Waited on*). By pull request its session ended before the
    merge, so you send them, once, on the run's `finish landed`, whoever
    wrote it: to each session still at work that its `Waited on by:` and
-   `Coordinated: told` lines name. A worker that handed back, its session ended,
+   `Coordinated: told` lines name. A run of this clone that said it
+   waits (`wait-for`), or waits by its ticket, is told by the journal
+   instead (ticket 3752): the watcher prints a `landed` line, and you push
+   what `shuyi-crew woke` gives you (`journal-events.md`). A worker that handed back, its session ended,
    is an item with no session at work: start a fresh worker on it
    (`retry`, `journal-events.md`), which lands it.
    On its `finish landed`, the step has removed its worktree (never

@@ -354,6 +354,21 @@ pub struct Land {
     /// `commands.checks`. Only by pull request.
     #[serde(default)]
     pub host_checks: bool,
+    /// What every check rests on, such as the toolchain or the lockfile: a
+    /// merge that changed a path one of these globs names sends each
+    /// waiting pull request round again (ticket 0212, [`crate::rerun`]).
+    /// Only with [`Self::host_checks`].
+    #[serde(default)]
+    pub rerun_on: Vec<String>,
+    /// How many landings of this clone run project commands at the same
+    /// time, with [`Self::host_checks`] (ticket 0212).
+    #[serde(default = "one")]
+    pub local_at_once: u32,
+}
+
+/// [`Land::local_at_once`] when it is left out.
+const fn one() -> u32 {
+    1
 }
 
 impl Default for Land {
@@ -372,6 +387,8 @@ impl Default for Land {
             pr_wait: None,
             landed: None,
             host_checks: false,
+            rerun_on: Vec::new(),
+            local_at_once: one(),
         }
     }
 }
@@ -712,6 +729,25 @@ fn check_land(land: &Land) -> Result<(), (String, String)> {
             "land.host_checks".to_owned(),
             "needs `to: PullRequest`: a landing on the local main has no host to run its checks"
                 .to_owned(),
+        ));
+    }
+    if !land.rerun_on.is_empty() && !land.host_checks {
+        return Err((
+            "land.rerun_on".to_owned(),
+            "needs `host_checks: true`: only then do items wait side by side for their merge"
+                .to_owned(),
+        ));
+    }
+    if land.rerun_on.iter().any(|glob| glob.trim().is_empty()) {
+        return Err((
+            "land.rerun_on".to_owned(),
+            "has an empty glob, which names no path".to_owned(),
+        ));
+    }
+    if land.local_at_once == 0 {
+        return Err((
+            "land.local_at_once".to_owned(),
+            "is 0: no landing would ever run".to_owned(),
         ));
     }
     Ok(())
@@ -1124,6 +1160,8 @@ mod tests {
         let config = parse(&with_land("(to: PullRequest, host_checks: true)"))
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(config.land.side_by_side());
+        assert_eq!(config.land.local_at_once, 1);
+        assert_eq!(config.land.rerun_on, Vec::<String>::new());
         assert!(config.land.plan().host_checks);
     }
 
@@ -1270,6 +1308,18 @@ mod tests {
             &with_land("(to: LocalMain, host_checks: true)"),
             "land.host_checks",
         );
+        assert_names(
+            &with_land("(to: PullRequest, rerun_on: [\"Cargo.lock\"])"),
+            "land.rerun_on",
+        );
+        for (field, value) in [("rerun_on", "[\" \"]"), ("local_at_once", "0")] {
+            assert_names(
+                &with_land(&format!(
+                    "(to: PullRequest, host_checks: true, {field}: {value})"
+                )),
+                &format!("land.{field}"),
+            );
+        }
         let e = error(&with_land("(bles: None)"));
         assert!(e.starts_with(&format!("{FILE}: land")), "{e}");
     }

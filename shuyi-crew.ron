@@ -53,6 +53,16 @@
         // CI runs every check on each pull request, so finished tickets
         // land side by side; `land` runs the quick ones (ticket 0211).
         host_checks: true,
+        // What every check rests on: a merge that changed one sends each
+        // waiting pull request's CI round again (ticket 0212).
+        rerun_on: [
+            "Cargo.toml",
+            "Cargo.lock",
+            "rust-toolchain.toml",
+            "deny.toml",
+            ".github/workflows/*",
+            "shuyi-crew.ron",
+        ],
         checks: Some("cargo fmt --all --check && cargo xtask ticket-lint"),
         // Whether a run's pull request can be merged now, for `shuyi-crew
         // pr`, the watcher, `step` and `status` (ticket 0185).

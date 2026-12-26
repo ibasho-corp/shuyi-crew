@@ -93,6 +93,25 @@ pub struct Event {
 
 pub use shuyi_crew::conduct::ScoredAgainst;
 
+/// A run a `landed` event reaches (ticket 3752).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reached {
+    /// The run: its branch.
+    pub run: String,
+    /// `fixes` or `builds-on`, a wait's reason, or `shares`: it waits for
+    /// nothing, but works on what the item changed.
+    pub reason: String,
+    /// What makes it so, in words.
+    pub why: String,
+}
+
+/// The reason of a wait that gives none.
+pub const BUILDS_ON: &str = "builds-on";
+
+fn builds_on() -> String {
+    BUILDS_ON.to_owned()
+}
+
 /// What an event says happened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -798,6 +817,50 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         with_item: Option<String>,
     },
+    /// `run` waits for the item `on` to land (ticket 3752): `wait-for`, or
+    /// `reply --kind waits`. Closed by `on`'s `landed`, or with the run.
+    Waits {
+        /// The run waiting: its branch.
+        run: String,
+        /// The item it waits for.
+        on: String,
+        /// Why, at most [`WHY_BYTES`] bytes.
+        why: String,
+        /// `fixes` (`on` fixes a failure of the run's) or `builds-on` (the
+        /// run reads or reuses its code), which one written without it is.
+        #[serde(default = "builds_on")]
+        reason: String,
+        /// The event it answers, `E<n>`, when it was a reply.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+    },
+    /// `item` is on `main` (ticket 3752), however it landed: written once,
+    /// by the first call that sees it. Its readers are decided then.
+    Landed {
+        /// The item.
+        item: String,
+        /// Its pull request, `#<n>`, when known.
+        pr: Option<String>,
+        /// The commit of `main` that brought it in, when known.
+        commit: Option<String>,
+        /// `main` just before it, when known.
+        base: Option<String>,
+        /// Its title, when known.
+        title: Option<String>,
+        /// The runs it reaches, and why each.
+        to: Vec<Reached>,
+    },
+    /// The push that wakes the run `to` for the `landed` event `line`
+    /// (ticket 3752): `sending` before it is sent, which counts for 60
+    /// seconds, then `sent` or `failed`.
+    Woke {
+        /// The `landed` event, `E<n>`.
+        line: String,
+        /// The run woken: its branch.
+        to: String,
+        /// `sending`, `sent` or `failed`.
+        state: String,
+    },
     /// A run's decision on `resources` (ticket 3730), sent to those who
     /// asked `tell_me` on `thread`; or, with `owner`, the hand-over of an
     /// agreement's shared piece to `owner`, its owner before `from` gone
@@ -1009,6 +1072,10 @@ pub struct PrLine {
     /// It waits only for the host to work out whether it merges.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub settling: bool,
+    /// It needs the base taken in and its checks run again: a conflict, or
+    /// a merge its checks depend on (ticket 0212). `step` offers its run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
 }
 
 /// A course's group (ticket 3732): a name the conductor wrote in the
@@ -1765,6 +1832,28 @@ impl Store {
         let dir = self.dir.join("land").join(&holder.item);
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         try_file_lock(&dir.join(LANDER_LOCK), &dir.join(LANDER_HOLDER), holder)
+    }
+
+    /// Takes one of this clone's `slots` for a landing's local work (ticket
+    /// 0212), `Err` naming who has them. The system lets go of it when its
+    /// process ends, a crash too.
+    pub fn try_slot(
+        &self,
+        slots: u32,
+        holder: &LandHolder,
+    ) -> Result<Result<LandLock, Vec<LandHolder>>, String> {
+        let mut holders = Vec::new();
+        for n in 1..=slots {
+            let record = self.dir.join(format!("land-slot-{n}.holder"));
+            let lock = self.dir.join(format!("land-slot-{n}.lock"));
+            if let Some(slot) = try_file_lock(&lock, &record, holder)? {
+                return Ok(Ok(slot));
+            }
+            holders.extend(LandHolder::read(
+                &fs::read_to_string(record).unwrap_or_default(),
+            ));
+        }
+        Ok(Err(holders))
     }
 
     /// Who runs a lander of `item` in this clone, as it wrote it; `None`
@@ -4150,6 +4239,45 @@ mod tests {
         .collect()
     }
 
+    /// The kinds ticket 3752 added.
+    fn samples_3752() -> Vec<Kind> {
+        let w = || "w".to_owned();
+        vec![
+            Kind::Waits {
+                run: w(),
+                on: w(),
+                why: w(),
+                reason: w(),
+                to: None,
+            },
+            Kind::Landed {
+                item: w(),
+                pr: None,
+                commit: None,
+                base: None,
+                title: None,
+                to: vec![Reached {
+                    run: w(),
+                    reason: w(),
+                    why: w(),
+                }],
+            },
+            Kind::Woke {
+                line: w(),
+                to: w(),
+                state: w(),
+            },
+        ]
+    }
+
+    /// A `waits` written before `reason` was reads as `builds-on`.
+    #[test]
+    fn a_wait_with_no_reason_builds_on() {
+        let line = r#"{"kind":"waits","run":"b","on":"1","why":"x"}"#;
+        let kind: Kind = serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}"));
+        assert!(matches!(kind, Kind::Waits { reason, .. } if reason == BUILDS_ON));
+    }
+
     /// The kinds ticket 3730 added, each with only its required fields.
     fn samples_3730() -> Vec<Kind> {
         let w = || "w".to_owned();
@@ -4194,10 +4322,11 @@ mod tests {
         ]
     }
 
-    /// The kinds ticket 3732 added.
+    /// The kinds ticket 3732 added, and 3752's.
     fn samples_3732() -> Vec<Kind> {
         let w = || "w".to_owned();
-        vec![
+        let mut all = samples_3752();
+        all.extend([
             Kind::Course {
                 goal: w(),
                 items: vec![w()],
@@ -4248,7 +4377,8 @@ mod tests {
                     line: None,
                 }],
             },
-        ]
+        ]);
+        all
     }
 
     /// The user's scope change and its answers (ticket 0158).
