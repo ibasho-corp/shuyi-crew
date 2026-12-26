@@ -1421,7 +1421,36 @@ fn a_worker_that_asks_or_fixes_its_landing_is_a_session_at_work() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(ask["kind"], "ask", "{ask}");
     assert_eq!(ask["start"], "E1", "{ask}");
+    // The studio pane reads the question from Crew, whole, with its
+    // choices (ticket 0097): the last ask counts, and none once answered.
+    let question = || -> Value {
+        let out = crew(&dir, &["journal", "question", "0001"]);
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}"))
+    };
+    assert_eq!(question()["question"], Value::Null);
+    let whole = "Alphabet, or captain first?\n\nThe list is on the first page.";
+    ok(
+        &t1,
+        &[
+            "journal",
+            "ask",
+            "0001",
+            "--question",
+            whole,
+            "--choice",
+            "Alphabet",
+            "--choice",
+            "Captain first",
+        ],
+    );
+    assert_eq!(
+        question(),
+        json!({"schema": "shuyi-crew/question/v1", "item": "0001", "question": whole,
+               "choices": ["Alphabet", "Captain first"]})
+    );
     ok(&t1, &["journal", "answered", "0001"]);
+    assert_eq!(question()["question"], Value::Null);
     assert_eq!(state("0001"), (json!("working"), json!("a1"), json!(true)));
 
     // Only a run's own worker asks: not from a branch with no open start
@@ -1430,6 +1459,11 @@ fn a_worker_that_asks_or_fixes_its_landing_is_a_session_at_work() {
     assert_eq!(out.status.code(), Some(3), "{out:?}");
     let out = crew(&t1, &["journal", "ask", "0001", "--why", "x"]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
+    // A wrong flag is one line, never the whole help (ticket 0097).
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(said.lines().count(), 1, "{said}");
+    assert!(said.contains("`--why`"), "{said}");
+    assert!(said.contains("`shuyi-crew --help`"), "{said}");
 
     // Its landing's checks failed, its worker fixing them: snag, at work.
     append(

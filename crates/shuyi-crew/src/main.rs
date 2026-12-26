@@ -18,6 +18,7 @@
 //! decisions, one file per entry (ticket 3709).
 
 mod address;
+mod adopt;
 mod announce_cmd;
 mod charter;
 mod claim;
@@ -149,6 +150,7 @@ const SUBCOMMANDS: &[&str] = &[
     "journal rework",
     "journal ask",
     "journal answered",
+    "journal question",
     "journal sessions",
     "journal --compacted",
     "journal --handoff",
@@ -696,7 +698,9 @@ fn print_json(value: &serde_json::Value) -> Result<(), String> {
 }
 
 fn usage(why: &str) -> ExitCode {
-    eprintln!("shuyi-crew: {why}\n\n{}", help());
+    // The whole help is over 40 KB: an agent that got one flag wrong read it
+    // all (ticket 0097).
+    eprintln!("shuyi-crew: {why} (`shuyi-crew --help` lists every call)");
     ExitCode::from(2)
 }
 
@@ -888,8 +892,8 @@ mod tests {
             .collect();
         // problem, its resolve, journal finish, release --force, report,
         // fix claim; say, reply, choice, agree and post (ticket 3730);
-        // scope amend and decline (ticket 0158).
-        assert_eq!(writers.len(), 13, "{writers:#?}");
+        // scope amend and decline (ticket 0158); journal ask (ticket 0097).
+        assert_eq!(writers.len(), 14, "{writers:#?}");
         for entry in writers {
             assert!(
                 entry.contains(shuyi_crew::secret::HELP_LINE),

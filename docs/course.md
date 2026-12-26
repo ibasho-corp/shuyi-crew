@@ -159,7 +159,7 @@ answer's `human`: `decision`, `setup` or `sign-off` (an engine ticket's
 
 Attended, a `decision`, a `setup` or a `sign-off` item isn't held: it
 runs as any other, and its worker asks the user in its own session
-(`journal ask`, then `journal answered`), which the studio map draws
+(`journal ask --question …`, then `journal answered`), which the studio map draws
 needs-you and opens with a click (ticket 0089). The conductor only
 starts tracks; it asks no item's question. A sign-off item's worker
 records the user's word there (`shuyi-crew sign-off`) before it lands,

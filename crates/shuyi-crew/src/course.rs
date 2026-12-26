@@ -42,7 +42,7 @@ use crate::store::{Event, GivenBranch, Group, Kind, Store, Writer, open_starts, 
 /// The help lines of these subcommands.
 pub const HELP: &str = "\
 \x20 shuyi-crew course <goal>... [--fill] [--title <words>]
-            [--group <name>=<id>,<id>...]... [--harness <h>] [--agents <n>] --ack R<n>
+            [--group <name>=<id>,<id>...]... [--harness <h>] [--agents <n>] [--chats] --ack R<n>
                                   set the course: <goal> is a milestone, an
                                   id, ids `a,b`, or a range `a-b` of the
                                   project's `graph` command, unfolded with
@@ -118,6 +118,8 @@ pub enum Args {
         agents: Option<u32>,
         /// The conductor's prose in place of the step's JSON (ticket 0122).
         prose: bool,
+        /// Its workers are chats of their own (ticket 0097).
+        chats: bool,
     },
     /// End it.
     End,
@@ -225,8 +227,7 @@ pub fn parse(words: &[&str]) -> Option<Result<Args, String>> {
 }
 
 fn course_flags(words: &[&str]) -> Result<Args, String> {
-    let prose = words.contains(&"--prose");
-    let kept: Vec<&str> = words.iter().copied().filter(|w| *w != "--prose").collect();
+    let (prose, chats, kept) = word_flags(words);
     let mut words = &kept[..];
     let (mut goal, mut fill, mut title, mut groups) = (Vec::new(), false, None, Vec::new());
     let (mut harness, mut agents) = (None, None);
@@ -291,9 +292,10 @@ fn course_flags(words: &[&str]) -> Result<Args, String> {
         given.pr = Some(pr);
     }
     if add || (!branches.is_empty() && goal.is_empty()) {
-        if fill || title.is_some() {
+        if fill || title.is_some() || chats {
             return Err(
-                "`--add` keeps the course's title and --fill: set a new course to change them"
+                "`--add` keeps the course's title, --fill and --chats: set a new course to \
+                 change them"
                     .to_owned(),
             );
         }
@@ -323,7 +325,32 @@ fn course_flags(words: &[&str]) -> Result<Args, String> {
         harness,
         agents,
         prose,
+        chats,
     })
+}
+
+/// Refuses a group of `groups` that names an item not among `items`.
+fn on_the_course(groups: &[Group], items: &[String]) -> Result<(), String> {
+    for g in groups {
+        if let Some(id) = g.items.iter().find(|id| !items.contains(id)) {
+            return Err(format!(
+                "group `{}` names {id}, which isn't on the course",
+                g.name
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The word flags `course` takes anywhere, and `words` without them.
+fn word_flags<'a>(words: &[&'a str]) -> (bool, bool, Vec<&'a str>) {
+    let rest = words.iter().copied();
+    let rest = rest.filter(|w| !["--prose", "--chats"].contains(w));
+    (
+        words.contains(&"--prose"),
+        words.contains(&"--chats"),
+        rest.collect(),
+    )
 }
 
 /// A course's answer `text`, as the conductor's prose when `prose`
@@ -451,6 +478,7 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
             harness,
             agents,
             prose,
+            chats,
         } => {
             let listing = listing(root, config)?.ok_or_else(|| {
                 format!(
@@ -462,14 +490,7 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
             let opens: Vec<Open> = listing.items.iter().map(open_of).collect();
             let unfolded = unfold(&opens, &ids).map_err(|e| format!("no course: {e}"))?;
             let items: Vec<String> = unfolded.items().iter().map(|i| i.0.clone()).collect();
-            for g in &groups {
-                if let Some(id) = g.items.iter().find(|id| !items.contains(id)) {
-                    return Err(format!(
-                        "group `{}` names {id}, which isn't on the course",
-                        g.name
-                    ));
-                }
-            }
+            on_the_course(&groups, &items)?;
             let worktree = git::toplevel(root).ok();
             let event = store.lock()?.append(
                 Kind::Course {
@@ -482,6 +503,7 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
                     worktree,
                     agents,
                     harness: harness.as_deref().map(canonical),
+                    chats,
                 },
                 &writer,
             )?;
@@ -1091,6 +1113,8 @@ pub struct Now {
     /// The harness its workers are launched in, the last given (ticket
     /// 0134).
     pub harness: Option<String>,
+    /// Its workers are chats of their own (ticket 0097).
+    pub chats: bool,
 }
 
 impl Now {
@@ -1227,6 +1251,7 @@ fn set(last: &Event) -> Option<Now> {
             worktree,
             agents,
             harness,
+            chats,
         } => Some(Now {
             id: last.id.clone(),
             goal: goal.clone(),
@@ -1239,6 +1264,7 @@ fn set(last: &Event) -> Option<Now> {
             branches: Vec::new(),
             agents: *agents,
             harness: harness.clone(),
+            chats: *chats,
         }),
         _ => None,
     }
@@ -1851,6 +1877,7 @@ mod tests {
                     worktree: None,
                     agents: None,
                     harness: None,
+                    chats: false,
                 },
             )
         };
@@ -2009,6 +2036,7 @@ mod tests {
                     items: vec!["0040".to_owned(), "0041".to_owned()],
                 }],
                 harness: None,
+                chats: false,
                 agents: None,
                 prose: false,
             }))

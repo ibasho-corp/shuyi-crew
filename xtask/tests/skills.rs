@@ -581,6 +581,17 @@ fn the_skills_keep_the_rules_tickets_rest_on() {
 #[test]
 fn a_course_of_chats_is_sent_to_its_own_page_first() {
     let page = "chats.md";
+    // On its own notice the app starts a chat only in a worktree it makes
+    // itself (ticket 0097): the page passes one no folder.
+    let chats = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(CHATS);
+    let chats = fs::read_to_string(&chats).unwrap_or_else(|e| panic!("{CHATS}: {e}"));
+    assert!(chats.contains("- `use_worktree` true and `branch_name`"));
+    assert_eq!(chats.matches("`cwd`").count(), 1, "{CHATS} names a `cwd`");
+    assert!(chats.contains("Pass no `cwd`"));
+    assert!(
+        chats.contains("--chats"),
+        "{CHATS}'s course has no `--chats`"
+    );
     for file in [
         CONDUCT,
         "studio/skills/conduct/references/course.md",

@@ -14,7 +14,8 @@ own message opened, and one its `<side-sessions-event>` notice opened (a
 chat you started ended a turn), when that notice came right after the
 user's turn or after another such notice. It refuses on any other: a
 finished background command, a sub-agent's end, another session's
-message, a schedule. So while the course runs, **nothing but the app's
+message, a schedule. On its own notice it also starts one only in a
+worktree it makes itself, never in a folder it hasn't opened. So while the course runs, **nothing but the app's
 notice may continue you**:
 
 - run no background command, no watcher, no Monitor, and send yourself no
@@ -28,6 +29,17 @@ notice may continue you**:
 Respect the app's rule, and never work around it: never call another kind
 of turn the user's, never have a message or a schedule stand in for their
 word, and start no spare chats ahead.
+
+## The commands, as they are
+
+A course of chats needs these and no other, no `status` and no more flags:
+- `shuyi-crew charter`: the read id `R<n>` the course's call quotes;
+- `shuyi-crew course <ids> --title "<words>" --harness claude-code --chats
+  --prose --ack R<n>`, `--agents <n>` too only when the user gave a count;
+- `shuyi-crew journal sessions --handle <item>=<handle>`, once per wave,
+  with a `--handle` for each chat;
+- `shuyi-crew watch --now --prose`: the course keeps its harness and its
+  count, so it takes neither again.
 
 ## Setting it: in the user's own turn
 
@@ -61,25 +73,28 @@ message, each with:
   worker of this course, and its brief is the file the prompt names;
 - `title` the item's words, with no id;
 - `model` and `effort` the line's;
-- `cwd` the full path of `.worktrees/<item>` in your checkout, and
-  `use_worktree` false: the step made its worktree and branch.
+- `use_worktree` true and `branch_name` the line's: the app makes the
+  worktree and adds to the name. Pass no `cwd`, on the user's own turn
+  neither, and no `source_branch`: the chat's first call brings its branch
+  to the current `main`, wherever the app cut it from.
 
-Then read `get_session` of each and compare its model, effort and folder
-with the line's. Set what differs once (`set_session_model`,
-`set_session_effort`); if it still differs, tell the user in one line what
-runs at what. A folder that isn't the item's worktree is a wrong start:
-stop that chat and say so.
+Then read `get_session` of each and compare its model and effort with the
+line's. Set what differs once (`set_session_model`, `set_session_effort`);
+if it still differs, tell the user in one line what runs at what. Its
+folder and branch are the app's choice: its worker tells Crew both with
+its first call, `shuyi-crew journal start <item>`, and Crew goes by them.
 
-A `resume` line goes to the run's own chat where it has one: send its
-prompt there with the harness's messaging, else start a chat for it as
-above; either way record the handle again.
+A `resume` line goes to the run's own chat, whose folder holds its work:
+send its prompt there with the harness's messaging, and record the handle
+again. If that chat is gone, tell the user in one line and start nothing
+for it.
 
 ## Each `<side-sessions-event>` turn
 
 1. **One call: `shuyi-crew watch --now --prose`** (`--fetch` too for a
    project that lands by pull request). It says everything since the last
    call: what ended, what merged, what needs you, and the next launches,
-   whose worktrees it already made. Crew remembers what it told you, so
+   each in a chat as above. Crew remembers what it told you, so
    you keep no event number.
 2. `Nothing new …: nothing to do`: end the turn with no message. Most such
    turns are a worker waiting for its checks, its merge or an answer.
@@ -129,6 +144,7 @@ A sub-agent would end the chain, so:
 
 ## The end
 
-When nothing is ready and nothing runs, the end report as always. A
-worktree the step names as kept because a chat still sits in it goes at a
-later step, once that chat is archived.
+When nothing is ready and nothing runs, the end report as always. Each
+chat's worktree and branch are the app's: Crew removes neither, and the app
+removes the folder when the user archives the chat. Never remove one
+yourself, nor archive a chat the user didn't ask you to.

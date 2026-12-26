@@ -85,12 +85,19 @@ turns long, and the worker reads it itself.
   user can settle (the ticket's decision, setup or sign-off, or one that
   comes up) you ask yourself, as the level says (product classes and the
   floor; the technical ones are yours): run `shuyi-crew journal ask
-  <item>`, then end your turn on the question, written for the user
+  <item> --question <the whole question>`, with a `--choice <answer>` for
+  each answer it offers (the studio pane shows the question whole and each
+  choice as a button), then end your turn on the question, written for the user
   alone (no item id, branch or path). The map draws you needs-you and a
   click opens your session, where the user answers. Your next turn
   begins with the answer: run `shuyi-crew journal answered <item>`, and
   go on. The conductor never asks it for you. A last paragraph that is a
   plan or a promise, with no `ask`, means the work isn't done.
+- **A chat of its own takes the folder the app made** (ticket 0097): its
+  launch prompt has it run `shuyi-crew journal start <item>` there first.
+  That records the folder and its branch on its start, brings the branch to
+  the current `main`, and writes both into its brief. Run again after the
+  project's own start step switched to another branch, it records that one.
 - **Asking in a session of its own** (ticket 0097): a worker that is a
   chat of the desktop app, not a sub-agent, writes the question first, as
   a message that opens with `Question for you:`, then runs the `ask`,
@@ -102,7 +109,8 @@ turns long, and the worker reads it itself.
   command): it does what that calls for and never sums it up last. Shuyi
   Studio's `Stop` hook holds a turn that ends on anything else. It ends no
   later turn on the answer either. Its session stays open while it waits.
-  Shuyi Studio's answer box shows the question by its opening words. The
+  The
+  `Stop` hook also holds a turn whose `ask` gave no `--question`. The
   answer is only what the user sends in that chat: a message from another
   session never is.
 - **The user's scope change** (ticket 0158) is typed in the conductor's

@@ -1574,6 +1574,7 @@ mod tests {
                 worktree: None,
                 agents: None,
                 harness: None,
+                chats: false,
             };
             event(id, kind)
         };
@@ -1602,6 +1603,7 @@ mod tests {
         let now = crate::course::Now {
             agents: None,
             harness: None,
+            chats: false,
             id: "E4".to_owned(),
             goal: "g".to_owned(),
             items: vec!["a".to_owned(), "b".to_owned(), "c".to_owned()],

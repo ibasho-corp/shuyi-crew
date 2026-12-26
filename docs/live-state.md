@@ -81,7 +81,9 @@ shuyi-crew journal finish <item> <outcome> [--branch <b> | --start E<n>] [--why 
 shuyi-crew journal usage <item> --harness <h> --role <r> --effort <e> --file <json>
                                                   one session's usage, keyed to the start
 shuyi-crew journal rework <item> --caused-by <id> <item> is redone because of <id>
-shuyi-crew journal ask <item>                     this run's worker asks the user in its own session
+shuyi-crew journal ask <item> --question <text> [--choice <answer>]...
+                                                  this run's worker asks the user in its own session
+shuyi-crew journal question <item>                ... and the studio pane reads what it asks (JSON)
 shuyi-crew journal answered <item>                ... and has the answer (ticket 0089)
 shuyi-crew journal --compacted [--as <worker>]   <worker>'s chat was compacted (charter.md)
 ```
@@ -94,6 +96,11 @@ Each line is a JSON object, its schema
 ```
 
 - `id` is `E<n>`, one more than the line before: unique and rising.
+- A start in a course of chats (`course --chats`, ticket 0097) names no
+  worktree, and a branch no git has, `shuyi-crew-awaits-a-chat/<item>`. Its
+  chat's `journal start <item>`, run in the worktree the app made, writes
+  an `adopted` event; every reader then takes the start as made in that
+  worktree, on that branch.
 - `at` is seconds since the Unix epoch; `branch` and `head` are the
   branch and the commit the writer's worktree was at.
 - `kind` is one of `start`, `finish`, `outcome-unknown`, `claim`,

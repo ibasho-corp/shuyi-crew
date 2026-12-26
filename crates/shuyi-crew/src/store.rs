@@ -551,6 +551,10 @@ pub enum Kind {
         /// `--harness`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         harness: Option<String>,
+        /// Its workers are chats of their own (`course --chats`, ticket
+        /// 0097).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        chats: bool,
     },
     /// Items the user added to the course in force (ticket 0120), each
     /// with every open item it waits on that the course didn't hold, and
@@ -650,6 +654,22 @@ pub enum Kind {
         item: String,
         /// The `start` event of the run.
         start: String,
+        /// The question, whole, for the studio pane to show (ticket 0097);
+        /// none where its worker gave none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        question: Option<String>,
+        /// The answers it offers, each a button there.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        choices: Vec<String>,
+    },
+    /// The chat that works the open start `start` recorded where it does
+    /// (ticket 0097): `worktree`, a folder the app made, on the event's
+    /// branch. Read in the start's place from then on.
+    Adopted {
+        /// The `start` event of the run.
+        start: String,
+        /// The worktree's root.
+        worktree: String,
     },
     /// The user answered the question the worker of `start` asked (ticket
     /// 0089): its run is at work again.
@@ -1818,7 +1838,7 @@ impl Store {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
-        whole_lines(&bytes)
+        let mut events = whole_lines(&bytes)
             .enumerate()
             .map(|(i, line)| {
                 let event: Event = serde_json::from_slice(line)
@@ -1835,7 +1855,9 @@ impl Store {
                 }
                 Ok(event)
             })
-            .collect()
+            .collect::<Result<Vec<Event>, String>>()?;
+        crate::adopt::settle(&mut events);
+        Ok(events)
     }
 
     /// Every whole line of the journal as it was written, for `journal`:
@@ -2040,7 +2062,9 @@ impl Locked<'_> {
     /// branch asks the user (`answered` false) or has the answer (true)
     /// (ticket 0089). Refused with no open start of `item` there: only a
     /// run's own worker asks in its session.
-    pub fn ask(&self, item: &str, answered: bool, writer: &Writer) -> Result<Event, String> {
+    ///
+    /// `asked` is the question, `None` for `answered`.
+    pub fn ask(&self, item: &str, asked: Option<Asked>, writer: &Writer) -> Result<Event, String> {
         let events = self.events()?;
         let branch = writer.read_branch()?;
         let start = Replay::of(&events)
@@ -2060,10 +2084,14 @@ impl Locked<'_> {
                 ))
             })?;
         let (item, start) = (item.to_owned(), start.id.clone());
-        let kind = if answered {
-            Kind::Answered { item, start }
-        } else {
-            Kind::Ask { item, start }
+        let kind = match asked {
+            None => Kind::Answered { item, start },
+            Some(Asked { question, choices }) => Kind::Ask {
+                item,
+                start,
+                question,
+                choices,
+            },
         };
         self.append(kind, writer)
     }
@@ -2713,25 +2741,47 @@ pub fn session_of(events: &[Event], start: &Event) -> Option<String> {
         })
 }
 
-/// Whether the worker of `start` waits on the user's answer (ticket
-/// 0089): an `ask` of it came after its start, and no `answered`,
-/// `session`, `own-session` (ticket 0087) or `finish` of it since.
+/// What a worker asks the user (tickets 0089 and 0097).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Asked {
+    /// The question, whole; none where its worker gave none.
+    pub question: Option<String>,
+    /// The answers it offers.
+    pub choices: Vec<String>,
+}
+
+/// Whether the worker of `start` waits on the user's answer (ticket 0089).
 pub fn asking(events: &[Event], start: &Event) -> bool {
-    let Some(from) = events.iter().position(|e| e.id == start.id) else {
-        return false;
-    };
-    let mut asking = false;
+    asked(events, start).is_some()
+}
+
+/// What the worker of `start` waits on the user's answer to (ticket 0089):
+/// its last `ask` after its start, with no `answered`, `session`,
+/// `own-session` (ticket 0087) or `finish` of it since.
+pub fn asked(events: &[Event], start: &Event) -> Option<Asked> {
+    let from = events.iter().position(|e| e.id == start.id)?;
+    let mut asking = None;
     for e in &events[from..] {
         match &e.kind {
-            Kind::Ask { start: s, .. } if *s == start.id => asking = true,
+            Kind::Ask {
+                start: s,
+                question,
+                choices,
+                ..
+            } if *s == start.id => {
+                asking = Some(Asked {
+                    question: question.clone(),
+                    choices: choices.clone(),
+                });
+            }
             Kind::Answered { start: s, .. }
             | Kind::Session { start: s, .. }
             | Kind::OwnSession { start: s, .. }
                 if *s == start.id =>
             {
-                asking = false;
+                asking = None;
             }
-            Kind::Finish { start: Some(s), .. } if *s == start.id => asking = false,
+            Kind::Finish { start: Some(s), .. } if *s == start.id => asking = None,
             _ => {}
         }
     }
@@ -3460,6 +3510,8 @@ mod tests {
                 Kind::Ask {
                     item: w(),
                     start: s(),
+                    question: None,
+                    choices: Vec::new(),
                 },
             )
         };
@@ -3933,6 +3985,7 @@ mod tests {
                 worktree: None,
                 agents: None,
                 harness: None,
+                chats: false,
             },
             Kind::CourseEnded {},
             Kind::CourseAdded {
@@ -4018,6 +4071,12 @@ mod tests {
             Kind::Ask {
                 item: w(),
                 start: w(),
+                question: None,
+                choices: Vec::new(),
+            },
+            Kind::Adopted {
+                start: w(),
+                worktree: w(),
             },
             Kind::Answered {
                 item: w(),

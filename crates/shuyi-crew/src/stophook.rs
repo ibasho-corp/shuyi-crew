@@ -137,24 +137,36 @@ pub fn answer_in(
 
 /// What a worker's chat in the worktree `root` is told when it ends a turn
 /// on `said` while its question waits (ticket 0097): to end on
-/// [`WAITING_LINE`] alone, whatever opened the turn. `None` for one that
+/// [`WAITING_LINE`] alone, whatever opened the turn, and to give Crew the
+/// question where its `ask` had none. `None` for one that
 /// did, for a run with no open question, and for one no conductor started
 /// as a chat: nobody else's chat quotes it.
 pub fn waiting_line(root: &Path, said: Option<&str>) -> Result<Option<String>, String> {
     let Some(said) = said else {
         return Ok(None);
     };
-    if said.trim() == WAITING_LINE {
-        return Ok(None);
-    }
     let events = Store::open(root)?.events()?;
     let here = root.to_string_lossy();
-    let waits = store::open_starts(&events).into_iter().any(|start| {
-        matches!(&start.kind, Kind::Start { worktree, .. } if same_path(worktree, &here))
-            && store::asking(&events, start)
-            && crate::now::in_a_chat(&events, start)
+    let asked = store::open_starts(&events).into_iter().find_map(|start| {
+        let mine = matches!(&start.kind, Kind::Start { worktree, .. } if same_path(worktree, &here))
+            && crate::now::in_a_chat(&events, start);
+        let item = store::start_item(start)?;
+        store::asked(&events, start)
+            .filter(|_| mine)
+            .map(|a| (item, a))
     });
-    Ok(waits.then(|| {
+    let Some((item, asked)) = asked else {
+        return Ok(None);
+    };
+    // Its words are only in this chat, where the pane may not find them.
+    if asked.question.is_none() {
+        return Ok(Some(format!(
+            "The user can't see your question in the studio pane. Run `shuyi-crew journal ask \
+             {item} --question <the whole question>`, with a `--choice <answer>` for each answer \
+             it offers, then end this turn on this line alone: {WAITING_LINE}"
+        )));
+    }
+    Ok((said.trim() != WAITING_LINE).then(|| {
         format!(
             "Your question to the user is still open, and the app quotes your last message in \
              your conductor's chat, which must hold no part of it. What you wrote stays here for \

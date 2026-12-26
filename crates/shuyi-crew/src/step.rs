@@ -362,6 +362,43 @@ pub struct NotStarted {
     pub why: String,
 }
 
+/// How a worker's chat is started (ticket 0097): in a worktree the app
+/// makes, as it starts none by itself in a folder it never opened. It names
+/// no folder, ever.
+#[derive(Debug, Clone, Serialize)]
+pub struct Chat {
+    pub use_worktree: bool,
+    /// The app adds its own prefix and suffix.
+    pub branch_name: String,
+}
+
+impl Chat {
+    /// `item`'s, its branch named after `branch`, the project's name for it.
+    fn of(item: &str, branch: &str) -> Self {
+        let word = |c: char| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        };
+        let name = if branch.contains(item) { branch } else { item };
+        let slug: String = name.chars().map(word).take(40).collect();
+        Self {
+            use_worktree: true,
+            branch_name: slug.trim_matches('-').to_owned(),
+        }
+    }
+
+    /// The prose's words for it.
+    fn words(&self) -> String {
+        format!(
+            " in a chat (use_worktree {}, branch_name `{}`, no cwd)",
+            self.use_worktree, self.branch_name
+        )
+    }
+}
+
 /// One worker to launch, ready to send.
 #[derive(Debug, Clone, Serialize)]
 pub struct LaunchRow {
@@ -387,6 +424,10 @@ pub struct LaunchRow {
     pub prompt: String,
     /// The file the worker's brief is in, in the store.
     pub brief: String,
+    /// In a course of chats, what the app's `start_session` takes beside
+    /// `prompt`, `model` and `effort`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<Chat>,
     /// For a run to resume, how its last session ended (`E<n> <outcome>:
     /// <why>`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -526,9 +567,10 @@ fn rows_prose(answer: &StepV1, rows: &str) -> Vec<String> {
     let mut lines = vec![format!("The step's whole answer is in `{rows}`.")];
     for r in &answer.launches {
         lines.push(format!(
-            "launch {}{} with model `{}`, effort {}, prompt: {}",
+            "launch {}{}{} with model `{}`, effort {}, prompt: {}",
             r.item,
             if r.speculative { " (speculative)" } else { "" },
+            chat_words(r),
             r.model,
             r.effort,
             r.prompt
@@ -545,16 +587,7 @@ fn rows_prose(answer: &StepV1, rows: &str) -> Vec<String> {
         ));
     }
     lines.extend(waiting_line(&answer.waiting));
-    for r in &answer.unlaunched {
-        let before = r.before.as_deref().map_or(String::new(), |b| {
-            format!(" First: {}", crate::prose::short(b, 300))
-        });
-        lines.push(format!(
-            "unlaunched {}: launch it only if you hold no handle for it, with model `{}`, \
-             effort {}, prompt: {}{before}",
-            r.item, r.model, r.effort, r.prompt
-        ));
-    }
+    lines.extend(unlaunched_lines(&answer.unlaunched));
     for a in &answer.ask {
         lines.push(format!(
             "ask about {}: {}",
@@ -578,7 +611,7 @@ fn rows_prose(answer: &StepV1, rows: &str) -> Vec<String> {
             crate::prose::short(&n.why, 200)
         ));
     }
-    lines.extend(answer.kept.iter().map(kept_line));
+    lines.extend(kept_lines(&answer.kept));
     for n in &answer.notes {
         lines.push(format!("note: {}", crate::prose::short(n, 200)));
     }
@@ -611,6 +644,60 @@ fn rows_prose(answer: &StepV1, rows: &str) -> Vec<String> {
     };
     crate::prose::bounded(lines, over)
 }
+
+/// The prose's lines on the starts whose worker was never launched, and
+/// once for them all, what to check first.
+fn unlaunched_lines(rows: &[LaunchRow]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for r in rows {
+        lines.push(format!(
+            "unlaunched {}:{} with model `{}`, effort {}, prompt: {}",
+            r.item,
+            chat_words(r),
+            r.model,
+            r.effort,
+            r.prompt
+        ));
+    }
+    // Once for them all: said on each row, two rows were past the bound
+    // (ticket 0097). The rows' file has each `before`.
+    if rows.iter().any(|r| r.before.is_some()) {
+        lines.push(
+            "Before an unlaunched one: launch it only if you hold no handle for it and no session \
+             of the harness works on it; one that does is its worker, so record that \
+             handle (`shuyi-crew journal sessions --handle <item>=<handle>`) and launch nothing."
+                .to_owned(),
+        );
+    }
+    lines
+}
+
+fn chat_words(r: &LaunchRow) -> String {
+    r.chat.as_ref().map_or_else(String::new, Chat::words)
+}
+
+/// The prose's lines on what was kept: one for all the worktrees a process
+/// runs in, which an open chat's own does until it is archived (ticket
+/// 0097), and one for each other.
+fn kept_lines(kept: &[Kept]) -> Vec<String> {
+    let (busy, other): (Vec<&Kept>, Vec<&Kept>) = kept
+        .iter()
+        .partition(|k| k.branch.is_none() && k.why.starts_with(RUNS_IN_IT));
+    if busy.len() < 2 {
+        return kept.iter().map(kept_line).collect();
+    }
+    let items: Vec<&str> = busy.iter().map(|k| k.item.as_str()).collect();
+    let mut lines = vec![format!(
+        "kept the worktrees of {}: a process runs in each (its open chat, say), and a later step \
+         removes them once it has ended",
+        crate::prose::short(&items.join(", "), 200)
+    )];
+    lines.extend(other.into_iter().map(kept_line));
+    lines
+}
+
+/// How the reason opens for a worktree kept as a process runs in it.
+const RUNS_IN_IT: &str = "the process ";
 
 /// The prose's line on a worktree or a branch kept.
 fn kept_line(k: &Kept) -> String {
@@ -1331,6 +1418,12 @@ fn remove_landed(
         else {
             continue;
         };
+        // The app made its folder and removes it, once its chat is archived
+        // (ticket 0097).
+        if crate::adopt::is_the_apps(&events, &start.id) {
+            seen.insert(worktree.clone());
+            continue;
+        }
         // One no `step` made is a session's own, never the main checkout.
         // While its session may be in it, it is told of once, then waited
         // for.
@@ -1465,7 +1558,7 @@ fn at_work(events: &[Event], worktree: &str) -> Option<String> {
         .filter(|dir| dir.is_dir())
         .find_map(|dir| match shuyi_crew::process::running_in(dir) {
             Ok(None) => None,
-            Ok(Some(pid)) => Some(format!("the process {pid} runs in it")),
+            Ok(Some(pid)) => Some(format!("{RUNS_IN_IT}{pid} runs in it")),
             Err(e) => Some(format!("{e}, so whether one runs in it isn't known")),
         })
 }
@@ -1570,24 +1663,35 @@ impl Starter<'_> {
             how.agents,
             Role::Worker,
         )?;
-        let worktree = worktree(self.root, self.config, item, &how.branch, given.is_some())?;
+        // A chat works in the folder the app makes for it (ticket 0097).
+        let chats = course::now(&events).is_some_and(|c| c.chats);
         let with = StartWith {
             launch: Some((self.harness.to_owned(), launch.effort.to_owned())),
             agents: Some(launch.slots),
             scored_against: scored.to_vec(),
             ..StartWith::default()
         };
-        let path = Path::new(&worktree);
-        let writer = Writer::here(path);
-        let (start, _) =
-            self.store
-                .lock()?
-                .start_with(item, git::toplevel(path)?, &with, &writer)?;
+        let (worktree, branch, writer) = if chats {
+            let branch = crate::adopt::awaited(item);
+            let writer = Writer {
+                branch: Some(branch.clone()),
+                ..Writer::here(self.root)
+            };
+            (String::new(), branch, writer)
+        } else {
+            let made = worktree(self.root, self.config, item, &how.branch, given.is_some())?;
+            let writer = Writer::here(Path::new(&made));
+            (git::toplevel(Path::new(&made))?, how.branch.clone(), writer)
+        };
+        let (start, _) = self
+            .store
+            .lock()?
+            .start_with(item, worktree.clone(), &with, &writer)?;
         Ok(Started::New(Box::new(row(
             self,
             &start,
             &worktree,
-            (&how.branch, how.given),
+            (&branch, &how),
             speculative,
             &launch,
             None,
@@ -1607,7 +1711,7 @@ impl Starter<'_> {
         let branch = start.branch.clone().unwrap_or_default();
         let given = course::now(&self.store.events()?)
             .and_then(|c| c.branch_of(item).cloned())
-            .filter(|g| g.branch == branch);
+            .filter(|g| g.branch == branch || crate::adopt::awaits(&branch));
         let how = self.how(item, given.as_ref())?;
         let launch = harness::launch(
             self.matrix,
@@ -1622,7 +1726,7 @@ impl Starter<'_> {
             self,
             start,
             worktree,
-            (&branch, how.given),
+            (&branch, &how),
             speculative,
             &launch,
             ended,
@@ -1756,7 +1860,7 @@ fn row(
     starter: &Starter<'_>,
     start: &Event,
     worktree: &str,
-    (branch, given): (&str, Option<conduct::Given>),
+    (branch, how): (&str, &How),
     speculative: bool,
     launch: &harness::Launch,
     ended: Option<String>,
@@ -1767,22 +1871,34 @@ fn row(
         _ => &[],
     };
     let store = starter.store;
-    let report = store.report_file(branch);
-    // Its folder, so the worker only writes the file (ticket 0137).
-    if let Some(folder) = report.parent() {
-        fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    }
+    // Not known until its chat says so (ticket 0097): its `journal start`
+    // writes them in.
+    let awaits = crate::adopt::awaits(branch);
+    let report = if awaits {
+        crate::adopt::REPORT.to_owned()
+    } else {
+        let report = store.report_file(branch);
+        // Its folder, so the worker only writes the file (ticket 0137).
+        if let Some(folder) = report.parent() {
+            fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        }
+        report.to_string_lossy().replace('\\', "/")
+    };
     let text = worker_brief(
         Place {
             item,
             start: &start.id,
-            worktree,
-            branch,
-            report: &report.to_string_lossy().replace('\\', "/"),
+            worktree: if awaits {
+                crate::adopt::FOLDER
+            } else {
+                worktree
+            },
+            branch: if awaits { crate::adopt::BRANCH } else { branch },
+            report: &report,
             scored_against,
             main: &report::target(starter.config),
             ended: ended.as_deref(),
-            given,
+            given: how.given,
             pull_request: starter.config.land.to == Target::PullRequest,
             side_by_side: starter.config.land.side_by_side(),
         },
@@ -1795,7 +1911,11 @@ fn row(
     let path = folder.join(format!("{}.md", start.id));
     fs::write(&path, text + "\n").map_err(|e| format!("{}: {e}", path.display()))?;
     let brief = path.to_string_lossy().replace('\\', "/");
-    let prompt = worker_prompt(item, &brief);
+    let prompt = if awaits {
+        conduct::chat_prompt(item, &brief)
+    } else {
+        worker_prompt(item, &brief)
+    };
     Ok(LaunchRow {
         item: item.to_owned(),
         start: start.id.clone(),
@@ -1810,6 +1930,7 @@ fn row(
         slots: launch.slots,
         prompt,
         brief,
+        chat: awaits.then(|| Chat::of(item, &how.branch)),
         ended,
         before: None,
         note: launch.note.clone(),
@@ -1871,6 +1992,59 @@ mod tests {
             "{said}"
         );
         assert!(!said.contains("nothing new"), "{said}");
+    }
+
+    /// Demo 2's step (ticket 0097), three kept and two unlaunched, was past
+    /// the bound: five rows in folders as deep as a real course's fit.
+    #[test]
+    fn five_rows_of_a_course_of_chats_fit_in_the_bound() {
+        let root = "D:/crew/.claude/worktrees/studio-as-mod-4058e4";
+        let row = |item: &str| {
+            let brief = format!("{root}/.git/shuyi-crew/briefs/E1234.md");
+            let worktree = format!("{root}/.worktrees/{item}");
+            LaunchRow {
+                item: item.to_owned(),
+                start: "E1234".to_owned(),
+                branch: format!("t{item}-x"),
+                speculative: false,
+                harness: "claude-code".to_owned(),
+                model: "claude-opus-5-6".to_owned(),
+                model_word: "opus-5.6".to_owned(),
+                effort: "low",
+                slots: 1,
+                prompt: shuyi_crew::conduct::chat_prompt(item, &brief),
+                brief,
+                chat: Some(Chat::of(
+                    item,
+                    &format!("t{item}-a-ticket-with-a-long-name"),
+                )),
+                ended: None,
+                before: Some(before_line(item, &worktree)),
+                note: None,
+                worktree,
+            }
+        };
+        let kept = |item: &str| Kept {
+            item: item.to_owned(),
+            worktree: format!("{root}/.worktrees/{item}"),
+            branch: None,
+            why: format!("{RUNS_IN_IT}84224 runs in it"),
+        };
+        let answer = StepV1 {
+            unlaunched: vec![row("0101"), row("0102")],
+            kept: vec![kept("0103"), kept("0104"), kept("0105")],
+            ..StepV1::default()
+        };
+        let said = prose(
+            &answer,
+            &format!("{root}/.git/shuyi-crew/steps/E1234-1.json"),
+        );
+        assert!(said.len() <= crate::prose::PROSE_BYTES, "{}", said.len());
+        for item in ["0101", "0102"] {
+            assert!(said.contains(&format!("unlaunched {item}: ")), "{said}");
+        }
+        assert!(said.contains("the worktrees of 0103, 0104, 0105"), "{said}");
+        assert_eq!(said.matches("no handle for it").count(), 1, "{said}");
     }
 
     fn sessions(words: &[&str]) -> Result<Sessions, String> {

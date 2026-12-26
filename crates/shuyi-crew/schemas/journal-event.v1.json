@@ -412,7 +412,18 @@
       "properties": {
         "kind": { "const": "ask" },
         "item": { "type": "string" },
-        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "question": { "type": "string", "description": "The question, whole, for the studio pane (ticket 0097)." },
+        "choices": { "type": "array", "items": { "type": "string" }, "maxItems": 6, "description": "The answers it offers, each a button there." }
+      }
+    },
+    "adopted": {
+      "description": "The chat that works the open start `start` recorded where it does (ticket 0097): `worktree`, a folder the app made, on the event's `branch`. The start is read as made there from then on. Written by `journal start`, run in that folder.",
+      "required": ["kind", "start", "worktree"],
+      "properties": {
+        "kind": { "const": "adopted" },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "worktree": { "type": "string" }
       }
     },
     "answered": {
@@ -605,7 +616,8 @@
         "outside": { "type": "array", "items": { "type": "string" }, "description": "The ids its items wait on that the project's graph doesn't list." },
         "worktree": { "type": "string", "description": "The conductor's worktree: its chat is the one the stop hook continues." },
         "agents": { "type": "integer", "minimum": 1, "description": "The most workers the user allows at once, when they gave a count (ticket 0193)." },
-        "harness": { "type": "string", "description": "The harness the course's workers are launched in, when the call named one (ticket 0134)." }
+        "harness": { "type": "string", "description": "The harness the course's workers are launched in, when the call named one (ticket 0134)." },
+        "chats": { "type": "boolean", "description": "Its workers are chats of their own, each in a folder the app makes (`course --chats`, ticket 0097); left out when they are not." }
       }
     },
     "groups": {

@@ -1263,6 +1263,7 @@ mod tests {
                     worktree: None,
                     agents: None,
                     harness: None,
+                    chats: false,
                 },
             )
         };

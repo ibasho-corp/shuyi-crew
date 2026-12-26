@@ -250,7 +250,9 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    **What needs Nick is asked in this session** (ticket 0089): the
    ticket's `nick_input` (a decision, a setup, a sign-off) or a product
    question that comes up, never a technical one. Where there is a
-   journal, run `shuyi-crew journal ask <NNNN>`, then end the turn on the
+   journal, run `shuyi-crew journal ask <NNNN> --question <the whole
+   question>`, with a `--choice <answer>` for each answer it offers (the
+   studio pane shows them), then end the turn on the
    question, in Nick's words (no id, branch or path): the studio map
    draws this run needs-you and a click opens this session, where he
    answers. The next turn starts with his answer: `shuyi-crew journal

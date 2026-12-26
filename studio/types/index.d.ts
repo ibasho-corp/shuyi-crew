@@ -90,7 +90,7 @@ export type Unopened = { item: string; line: string }
  * read; the words the field holds as it is drawn; and why the last Send
  * put nothing in the worker's chat, null before one.
  */
-export type Answering = { item: string; question: string | null; words: string; failure: string | null }
+export type Answering = { item: string; question: string | null; choices: string[]; words: string; failure: string | null }
 
 /**
  * What a look for `shuyi-crew` found (0191): it runs, the system found no

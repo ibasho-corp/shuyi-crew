@@ -160,6 +160,17 @@ pub fn worker_prompt(item: &str, brief: &str) -> String {
     )
 }
 
+/// The launch prompt of a worker in a chat of its own (ticket 0097): the
+/// app makes its folder, so it says first which one it is in, and Crew
+/// writes that into its brief.
+pub fn chat_prompt(item: &str, brief: &str) -> String {
+    format!(
+        "/work-ticket {item}: first run `shuyi-crew journal start {item}` in the folder you are \
+         in: it makes that folder and its branch this item's. Then read your brief, from your \
+         conductor, the file `{brief}`, whole before anything else, and follow it."
+    )
+}
+
 /// The worker's brief's line on its failures (ticket 0122).
 const RESOLVE_FIRST: &str = "- **Resolve first:** a failure is yours to resolve where it happens (a \
      failing check or test, a failed landing step, your pull request's CI and review comments), \
@@ -236,7 +247,9 @@ fn asking_line(item: &str) -> String {
         "- **The user answers in your session.** What only the user can settle (the \
          ticket's decision, setup or sign-off, or one that comes up) you ask yourself, as \
          the level says (product classes and the floor; the technical ones are yours): run \
-         `shuyi-crew journal ask {item}`, then end your turn on the question, written for \
+         `shuyi-crew journal ask {item} --question <the whole question>`, with a `--choice \
+         <answer>` for each answer it offers (the studio pane shows both), then end your turn \
+         on the question, written for \
          the user alone (no item id, branch or path). Your next turn begins with the \
          answer: run `shuyi-crew journal answered {item}`, and go on. A last paragraph \
          that is a plan or a promise, with no `ask`, means the work isn't done."

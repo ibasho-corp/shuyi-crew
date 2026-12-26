@@ -399,6 +399,10 @@ impl How {
 /// or an error when git or the file system can't say (ticket 0013), which
 /// counts as live.
 pub fn gone(root: &Path, branch: &str, worktree: &str) -> Result<Option<String>, String> {
+    // Its chat hasn't said yet where the app put it (ticket 0097).
+    if crate::adopt::awaits(branch) {
+        return Ok(None);
+    }
     if !git::has_branch(root, branch)? {
         return Ok(Some(format!("branch `{branch}` is gone")));
     }

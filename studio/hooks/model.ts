@@ -189,19 +189,41 @@ export const WAITING_LINE = "I'm waiting for your answer in this chat."
 const QUESTION_MAX = 4000
 
 /**
- * The question a worker's chat last asked (0097), from the transcript the
- * app prints (`list_events`: blocks that open with `[assistant] ` or
- * `[user] `, a tool call as `(called <tool>)`): its last message that
+ * What `shuyi-crew journal question` answers (0097): the question the
+ * worker gave Crew, whole, and the answers it offers; null when it gave
+ * none, or the answer is another's (a Shuyi Crew before 0.4.0).
+ */
+export function askedOf(stdout: string): { question: string; choices: string[] } | null {
+  try {
+    const v = JSON.parse(stdout) as { schema?: unknown; question?: unknown; choices?: unknown }
+    if (v.schema !== 'shuyi-crew/question/v1' || typeof v.question !== 'string') return null
+    const choices = Array.isArray(v.choices) ? v.choices.filter((c): c is string => typeof c === 'string') : []
+    return { question: withoutIds(v.question), choices: choices.map(withoutIds) }
+  } catch {
+    return null
+  }
+}
+
+/** `text` with no session's id, which is never drawn. */
+function withoutIds(text: string): string {
+  return text.replace(/\blocal_[\w-]+/g, 'its chat')
+}
+
+/**
+ * The question a worker's chat last asked (0097), for one that gave Crew
+ * none, from the transcript the app prints (`list_events`: blocks that open
+ * with who or what they are of, `[assistant] `, `[user] ` or `[result] `, a
+ * tool call as `(called <tool>)`): its last message that
  * opens with the lead, else its last one that isn't the waiting line; null
  * with none. A session's id in it is never drawn.
  */
 export function questionOf(transcript: string): string | null {
-  const blocks = transcript.split(/^(?=\[(?:assistant|user)\] )/m).filter(block => block.startsWith('[assistant] '))
+  const blocks = transcript.split(/^(?=\[[a-z][a-z_-]+\] )/m).filter(block => block.startsWith('[assistant] '))
   const said = blocks
     .map(block => block.slice('[assistant] '.length).trim())
     .filter(text => text !== '' && text !== WAITING_LINE && !/^\(called [^)]*\)$/.test(text))
   const asked = said.filter(text => text.startsWith(QUESTION_LEAD)).at(-1)
-  const text = (asked?.slice(QUESTION_LEAD.length) ?? said.at(-1) ?? '').trim().replace(/\blocal_[\w-]+/g, 'its chat')
+  const text = withoutIds((asked?.slice(QUESTION_LEAD.length) ?? said.at(-1) ?? '').trim())
   if (text === '') return null
   return text.length > QUESTION_MAX ? `${text.slice(0, QUESTION_MAX)}… (the rest is in its chat)` : text
 }

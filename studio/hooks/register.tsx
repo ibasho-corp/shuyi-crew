@@ -125,6 +125,7 @@ import {
   ownsCrew,
   parseSnapshot,
   placeArgv,
+  askedOf,
   questionOf,
   readFailureText,
   readingTime,
@@ -201,7 +202,7 @@ const unopened = atom({ plugin: 'shuyi-studio', key: 'unopened' } as const, null
 const agents = atom({ plugin: 'shuyi-studio', key: 'agents' } as const, [], { shape: 'agents-1' })
 const canSplit = atom({ plugin: 'shuyi-studio', key: 'canSplit' } as const, false)
 const canRead = atom({ plugin: 'shuyi-studio', key: 'canRead' } as const, false)
-const answering = atom({ plugin: 'shuyi-studio', key: 'answering' } as const, null, { shape: 'answering-1' })
+const answering = atom({ plugin: 'shuyi-studio', key: 'answering' } as const, null, { shape: 'answering-2' })
 const isNoticeHidden = atom({ plugin: 'shuyi-studio', key: 'isNoticeHidden' } as const, false)
 const isKnobDown = atom({ plugin: 'shuyi-studio', key: 'isKnobDown' } as const, false)
 const isConductor = atom({ plugin: 'shuyi-studio', key: 'isConductor' } as const, false)
@@ -1012,9 +1013,19 @@ async function hasBox($: any, run: Run): Promise<boolean> {
   return run.state === 'needs-you' && isDesktopSession(run) && (await read($, canSplit)) && (await read($, canRead))
 }
 
-/** Opens the answer box on `run` (0097), its question read from the worker's own chat, never from the conductor's. */
-async function openBox($: any, run: Run): Promise<void> {
-  let question: string | null = null
+/** The question `run`'s worker gave Crew, and the answers it offers (0097); null when it gave none. */
+async function askedCrew($: any, run: Run): Promise<ReturnType<typeof askedOf>> {
+  if (active === null) return null
+  try {
+    const ran = await $.process.run(['shuyi-crew', 'journal', 'question', run.item], { cwd: active.root, timeoutMs: LOOK_MS })
+    return ran.exitCode === 0 ? askedOf(ran.stdout) : null
+  } catch {
+    return null
+  }
+}
+
+/** The question read in the chat of `run`'s worker, for one that gave Crew none (0097); null when it can't be read. */
+async function askedChat($: any, run: Run): Promise<string | null> {
   try {
     const ran = await $.tool.call({
       tool: READ_SESSION,
@@ -1022,11 +1033,18 @@ async function openBox($: any, run: Run): Promise<void> {
       limit: QUESTION_ROWS,
       consent: `Pressed ${runName(run)} in Shuyi Studio`,
     })
-    if (ran?.deny === undefined && ran?.isError !== true && typeof ran?.text === 'string') question = questionOf(ran.text)
+    if (ran?.deny === undefined && ran?.isError !== true && typeof ran?.text === 'string') return questionOf(ran.text)
   } catch {
     // Not read: the box says where the question is.
   }
-  await update($, answering, () => ({ item: run.item, question, words: typed.get(run.item) ?? '', failure: null }))
+  return null
+}
+
+/** Opens the answer box on `run` (0097): its question from Crew, else from the worker's own chat, never from the conductor's. */
+async function openBox($: any, run: Run): Promise<void> {
+  const asked = await askedCrew($, run)
+  const question = asked?.question ?? (await askedChat($, run))
+  await update($, answering, () => ({ item: run.item, question, choices: asked?.choices ?? [], words: typed.get(run.item) ?? '', failure: null }))
 }
 
 /** Closes the answer box: the pane draws the map again. */
@@ -1635,13 +1653,20 @@ export const register: Register = on => {
           <Box key="answer-box" flexDirection="column" gap={1} {...edge}>
             <Text key="asks" bold color={COLOR['needs-you']} wrap="wrap">{`${runName(asked)} asks you`}</Text>
             <Text key="question" wrap="wrap">{box.question ?? "Its question couldn't be read here: open its chat to see it."}</Text>
+            {box.choices.length > 0 && (
+              <Box key="answer-choices" flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={1}>
+                {box.choices.map((choice, i) => (
+                  <Button key={`answer-choice-${i}`} label={choice} onPress={() => answer($, () => sendAnswer($, asked, choice))} />
+                ))}
+              </Box>
+            )}
             <Input
               key="answer"
               rows={4}
               autoFocus
               value={box.words}
-              placeholder="Your answer"
-              submitLabel="send"
+              placeholder={box.choices.length > 0 ? 'Another answer' : 'Your answer'}
+              submitLabel="Send"
               onInput={(value: string) => {
                 typed.set(asked.item, value)
               }}
@@ -1649,11 +1674,10 @@ export const register: Register = on => {
             />
             {box.failure !== null && <Text key="failure" color={COLOR.waiting} wrap="wrap">{box.failure}</Text>}
             <Box key="answer-buttons" flexDirection="row" columnGap={2}>
-              <Button key="answer-send" label="Send" onPress={() => answer($, () => sendAnswer($, asked, typed.get(asked.item) ?? box.words))} />
               <Button key="answer-open" plain label="Open its chat" onPress={() => answer($, () => showBeside($, asked))} />
               <Button key="answer-back" plain label="Back to the map" onPress={() => answer($, () => closeBox($))} />
             </Box>
-            <Text key="answer-how" dimColor wrap="wrap">Send opens its chat with your words in the message box. Press Enter there and they are sent as yours.</Text>
+            <Text key="answer-how" dimColor wrap="wrap">Your answer goes into the message box of its chat, which opens. Press Enter there to send it.</Text>
           </Box>
         </Box>
       )

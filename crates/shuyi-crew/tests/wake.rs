@@ -639,6 +639,147 @@ fn an_old_watcher_never_puts_back_a_limit_changed_since() {
     assert_eq!(limits(), [json!(3), json!(1)]);
 }
 
+/// A worktree as the app makes one for a chat (ticket 0097): in a folder
+/// of its own, on a branch it names, cut from the `base` it picks.
+fn apps_worktree(dir: &Path, name: &str, base: &str) -> std::path::PathBuf {
+    let path = dir.join(".claude/worktrees").join(name);
+    let branch = format!("claude/{name}");
+    git(
+        dir,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            &branch,
+            &path.to_string_lossy(),
+            base,
+        ],
+    );
+    path
+}
+
+/// A course of chats names no folder: the app makes each chat's worktree
+/// and its branch's name, and the chat's `journal start` there takes both
+/// (ticket 0097). Its branch is brought to `main`'s tip, its brief gets
+/// the folder and the branch, and the claims, the landing and the end go
+/// by that branch. Crew makes no worktree and removes none of the app's.
+#[test]
+fn a_chat_takes_the_worktree_the_app_made_for_it() {
+    let dir = folder("chats-adopt");
+    project(&dir, 2);
+    let old = git(&dir, &["rev-parse", "HEAD"]).trim().to_owned();
+    fs::write(dir.join("newer.txt"), "newer\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&dir, &["add", "newer.txt"]);
+    git(&dir, &["commit", "--quiet", "-m", "newer"]);
+    let main = git(&dir, &["rev-parse", "HEAD"]).trim().to_owned();
+    // A conductor whose own branch has a commit `main` lacks: the app may
+    // cut a chat's from it.
+    git(&dir, &["branch", "conductor"]);
+    let conductors = apps_worktree(&dir, "main-chat", "conductor");
+    fs::write(conductors.join("mine.txt"), "mine\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&conductors, &["add", "mine.txt"]);
+    git(&conductors, &["commit", "--quiet", "-m", "mine"]);
+
+    let said = acked_env(
+        &dir,
+        &[
+            "course",
+            "0001-0002",
+            "--harness",
+            "claude-code",
+            "--agents",
+            "2",
+            "--chats",
+            "--prose",
+        ],
+        &[],
+    );
+    let rows = rows_of(&said);
+    for row in rows["launches"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{rows}"))
+    {
+        assert_eq!(row["chat"]["use_worktree"], true, "{row}");
+        assert!(row["chat"]["branch_name"].is_string(), "{row}");
+        assert!(row["chat"].get("cwd").is_none(), "{row}");
+        assert_eq!(row["worktree"], "", "{row}");
+    }
+    assert_eq!(rows["launches"].as_array().map_or(0, Vec::len), 2, "{rows}");
+    for line in said.lines().filter(|l| l.starts_with("launch ")) {
+        assert!(line.contains("no cwd"), "{line}");
+        assert!(line.contains("journal start 000"), "{line}");
+        assert!(!line.contains("chats-adopt/.worktrees"), "{line}");
+    }
+    assert!(!dir.join(".worktrees").exists(), "Crew made a worktree");
+    // Before a chat takes it, the start holds its slot and is offered
+    // again, never swept as gone.
+    let again = ok(&dir, &["watch", "--now", "--prose"]);
+    assert!(again.contains("unlaunched 0001: in a chat"), "{again}");
+    // The project's own checkout is no chat's folder.
+    let out = crew_env(&dir, &["journal", "start", "0001"], &[]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+
+    // One cut behind `main`, one from the conductor's branch.
+    let one = apps_worktree(&dir, "write-one-73fb42", &old);
+    let two = apps_worktree(&dir, "write-two-b7c4ad", "claude/main-chat");
+    for (chat, item, name) in [
+        (&one, "0001", "write-one-73fb42"),
+        (&two, "0002", "write-two-b7c4ad"),
+    ] {
+        ok(chat, &["journal", "start", item]);
+        assert_eq!(git(chat, &["rev-parse", "HEAD"]).trim(), main, "{item}");
+        let count = events(&dir).len();
+        ok(chat, &["journal", "start", item]);
+        assert_eq!(events(&dir).len(), count, "taken once");
+        let row = rows["launches"].as_array().into_iter().flatten();
+        let row = row.clone().find(|r| r["item"] == item);
+        let brief = row.and_then(|r| r["brief"].as_str()).unwrap_or_default();
+        let brief = fs::read_to_string(brief).unwrap_or_else(|e| panic!("{e}: {brief}"));
+        assert!(
+            brief.contains(&format!("your branch `claude/{name}`")),
+            "{brief}"
+        );
+        assert!(!brief.contains("{{"), "{brief}");
+    }
+    // A chat takes neither a folder at work nor a start taken.
+    let out = crew_env(&two, &["journal", "start", "0001"], &[]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+
+    // A project's own start step may switch to a branch it names: told
+    // again, Crew follows.
+    git(&one, &["switch", "--quiet", "-c", "t0001-own"]);
+    ok(&one, &["journal", "start", "0001"]);
+    ok(
+        &dir,
+        &[
+            "journal",
+            "sessions",
+            "--handle",
+            "0001=local_a",
+            "--handle",
+            "0002=local_b",
+        ],
+    );
+    ok(&one, &["journal", "ask", "0001", "--question", "Red?"]);
+    ok(&one, &["journal", "answered", "0001"]);
+    ok(
+        &one,
+        &[
+            "journal",
+            "finish",
+            "0001",
+            "landed",
+            "--branch",
+            "t0001-own",
+        ],
+    );
+    let woke = ok(&dir, &["watch", "--now", "--prose"]);
+    assert!(woke.contains("0001's session ended landed."), "{woke}");
+    assert!(!woke.contains("kept"), "{woke}");
+    assert!(one.is_dir(), "the app's folder is the app's to remove");
+}
+
 /// Words that would send a conductor of chats to wait with a background
 /// command, or to a sub-agent whose end is one (ticket 0097).
 const WAITS_BEHIND: [&str; 4] = ["background", "--until-event", "watcher", "sub-agent"];
@@ -823,8 +964,19 @@ fn a_chat_waiting_on_its_question_ends_every_turn_on_the_waiting_line() {
     let (chat, other) = (dir.join(".worktrees/0001"), dir.join(".worktrees/0002"));
     let summary = "Noted. I still need to know: red or blue?";
     assert_eq!(stop(&chat, summary, false), "", "it asked nothing yet");
-    ok(&chat, &["journal", "ask", "0001"]);
     ok(&other, &["journal", "ask", "0002"]);
+    // With no question given, the pane has nothing to show: held even on
+    // the waiting line, until Crew has it.
+    ok(&chat, &["journal", "ask", "0001"]);
+    let held = stop(&chat, WAITING_LINE, false);
+    assert!(
+        held.contains("journal ask 0001 --question") && held.contains(WAITING_LINE),
+        "{held}"
+    );
+    ok(
+        &chat,
+        &["journal", "ask", "0001", "--question", "Red or blue?"],
+    );
     let held = stop(&chat, summary, false);
     let v: Value = serde_json::from_str(&held).unwrap_or_else(|e| panic!("{e}: {held}"));
     assert_eq!(v["decision"], "block", "{held}");

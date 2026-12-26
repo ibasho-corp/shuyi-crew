@@ -32,6 +32,8 @@ const BAND = {
 const SURFACES = ['terminal', 'desktop', 'vscode', 'mobile'] as const
 
 type Machine = {
+  /** What `shuyi-crew journal question` prints (0097); left out, a Shuyi Crew that knows no such call. */
+  asked?: string
   /** Whether the repository holds a shuyi-crew.ron. */
   hasRon?: boolean
   /** Whether shuyi-crew starts. */
@@ -371,6 +373,9 @@ function machine(on: any, m: Machine) {
     // A stub that throws is skipped, its words with it: a deny rejects the call with them.
     if (m.canRun === false || (m.windows !== undefined && m.crewVersion === undefined && m.windows.bin[CREW] === undefined)) return { deny: "failed to start: ENOENT: Command 'shuyi-crew' not found" }
     if (args[0] === '--version') return { value: { exitCode: 0, stdout: `shuyi-crew ${m.crewVersion ?? m.windows?.bin[CREW] ?? '0.2.0'}\n`, stderr: '' } }
+    if (args[0] === 'journal' && args[1] === 'question') {
+      return { value: m.asked === undefined ? { exitCode: 2, stdout: '', stderr: 'unknown arguments' } : { exitCode: 0, stdout: m.asked, stderr: '' } }
+    }
     if (args[0] === 'usage') await isHeld(m, 'usage record')
     if (args[0] === 'status') {
       m.readIn?.push(String(e.init?.cwd).replace(/\\/g, '/'))
@@ -2603,6 +2608,7 @@ const ASKED = [
   `Soft looks better in ${OWN}, sharp reads faster.`,
   '[assistant] (called Bash)',
   "[assistant] I'm waiting for your answer in this chat.",
+  '[result] done (success), 11 turns',
 ].join('\n')
 
 /** The sketch, its needs-you piece worked by a session of the app. */
@@ -2639,39 +2645,82 @@ async function ask($: any, ui: any) {
   await ui.press({ key: 'open-0105' })
 }
 
-for (const how of ['Enter', 'the Send button'] as const) {
-  test(`a needs-you worker's press shows its question and an answer box; ${how} shows its chat, hands it the words, and draws the map again (0097)`, async ($, on) => {
-    const { m, calls } = boxes(on)
+/** What Crew says a worker asks. */
+const GIVEN = JSON.stringify({ schema: 'shuyi-crew/question/v1', item: '0105', question: `Alphabet, or captain first?\n\nSee ${OWN}.`, choices: ['Alphabet', 'Captain first'] })
+
+test('the question Crew holds is shown whole, with a button for each of its choices, and its chat isn\'t read (0097)', async ($, on) => {
+  const { m, calls } = boxes(on, { asked: GIVEN })
+  await start($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  await ask($, ui)
+  expect(calls).toEqual([])
+  const tree = await ui.drawn()
+  expect(strings(tree)).toContain('Alphabet, or captain first?\n\nSee its chat.')
+  const buttons = elements(tree).filter(el => el.type === 'Button').map(el => el.props.label)
+  expect(buttons).toEqual(['Alphabet', 'Captain first', 'Open its chat', 'Back to the map'])
+  await ui.press({ key: 'answer-choice-1' })
+  expect(calls.map(c => c.tool)).toEqual([SPLIT, 'send'])
+  expect(answerIn(calls[1].text)).toBe('Captain first')
+  expect(await shows(ui)).toEqual({ map: true, box: false })
+  expect([...m.said, ...m.filled!, ...m.toasts!]).toEqual([])
+  await ui.unmount()
+})
+
+test('the answer box has one send: its field\'s own (0097)', async ($, on) => {
+  boxes(on)
+  await start($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  await ask($, ui)
+  const drawn = elements(await ui.drawn())
+  const sends = drawn.flatMap(el => [el.props.label, el.props.submitLabel]).filter(label => /^send$/i.test(String(label)))
+  expect(sends).toEqual(['Send'])
+  expect(drawn.find(el => el.key === 'answer')?.props.submitLabel).toBe('Send')
+  await ui.unmount()
+})
+
+for (const [kind, said, line] of [
+  ['a worker that wrote its question nowhere', `[assistant] (called Bash)\n[assistant] ${WAITING_LINE}\n[result] done (success), 11 turns`, "Its question couldn't be read here: open its chat to see it."],
+  ['one that was told of a peer since', `[assistant] Red or blue?\n[assistant] ${WAITING_LINE}\n[result] done (success), 3 turns\n[user] a note\n[assistant] ${WAITING_LINE}\n[result] done (success), 1 turns`, 'Red or blue?'],
+] as const) {
+  test(`the box never draws the waiting line or the app's own lines: ${kind} (0097)`, async ($, on) => {
+    boxes(on, {}, { read: { result: {}, text: said } })
     await start($)
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
     await ask($, ui)
-    expect(await shows(ui)).toEqual({ map: false, box: true })
-    expect(calls.map(c => c.tool)).toEqual([READS])
-    expect(calls[0].session_id).toBe(OWN)
-    const said = strings(await ui.drawn())
-    expect(said).toContain('Jump shadow asks you')
-    expect(said.some(text => text.startsWith('Should the jump shadow stay sharp, or grow soft with height?'))).toBe(true)
-    // No session's id, not even one its question named, and not the waiting line.
-    expect(said.filter(text => /local_|waiting for your answer/.test(text))).toEqual([])
-    // Blank words go nowhere.
-    await ui.input({ key: 'answer', text: '  ' })
-    expect(calls).toHaveLength(1)
-    if (how === 'Enter') await ui.input({ key: 'answer', text: ' Soft, please.\nWith height. ' })
-    else {
-      await ui.input({ key: 'answer', text: ' Soft, please.\nWith height. ', kind: 'change' })
-      await ui.press({ key: 'answer-send' })
-    }
-    // Its chat first, as one with no message box drawn takes no draft.
-    expect(calls.map(c => c.tool)).toEqual([READS, SPLIT, 'send'])
-    expect(calls[1]).toMatchObject({ session_id: OWN, target: 'split' })
-    expect(String(calls[2].to)).toContain(OWN)
-    expect(answerIn(calls[2].text)).toBe('Soft, please.\nWith height.')
-    expect(await shows(ui)).toEqual({ map: true, box: false })
-    // Nothing of it comes into this chat: no prompt, no draft, no toast.
-    expect([...m.said, ...m.filled!, ...m.toasts!]).toEqual([])
+    const texts = strings(await ui.drawn())
+    expect(texts).toContain(line)
+    expect(texts.filter(text => /\[result\]|turns|waiting for your answer/.test(text))).toEqual([])
     await ui.unmount()
   })
 }
+
+test(`a needs-you worker's press shows its question and an answer box; Enter shows its chat, hands it the words, and draws the map again (0097)`, async ($, on) => {
+  const { m, calls } = boxes(on)
+  await start($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  await ask($, ui)
+  expect(await shows(ui)).toEqual({ map: false, box: true })
+  expect(calls.map(c => c.tool)).toEqual([READS])
+  expect(calls[0].session_id).toBe(OWN)
+  const said = strings(await ui.drawn())
+  expect(said).toContain('Jump shadow asks you')
+  expect(said.some(text => text.startsWith('Should the jump shadow stay sharp, or grow soft with height?'))).toBe(true)
+  // No session's id, not even one its question named, and not the waiting line.
+  expect(said.filter(text => /local_|waiting for your answer/.test(text))).toEqual([])
+  // Blank words go nowhere.
+  await ui.input({ key: 'answer', text: '  ' })
+  expect(calls).toHaveLength(1)
+  await ui.input({ key: 'answer', text: ' Soft, please.\nWith height. ' })
+  // Its chat first, as one with no message box drawn takes no draft.
+  expect(calls.map(c => c.tool)).toEqual([READS, SPLIT, 'send'])
+  expect(calls[1]).toMatchObject({ session_id: OWN, target: 'split' })
+  expect(String(calls[2].to)).toContain(OWN)
+  expect(answerIn(calls[2].text)).toBe('Soft, please.\nWith height.')
+  expect(await shows(ui)).toEqual({ map: true, box: false })
+  // Nothing of it comes into this chat: no prompt, no draft, no toast.
+  expect([...m.said, ...m.filled!, ...m.toasts!]).toEqual([])
+  await ui.unmount()
+})
 
 test('Back draws the map and keeps the words; Open its chat shows it and leaves the box (0097)', async ($, on) => {
   const { calls } = boxes(on)
@@ -2806,7 +2855,7 @@ function buttonSites(): Record<string, number> {
 }
 
 /** The answer box open on the piece that asks, with words in it (0097). */
-const BOX = { answering: { shape: 'answering-1', value: { item: '0105', question: 'Sharp or soft?', words: 'Soft', failure: null } } }
+const BOX = { answering: { shape: 'answering-2', value: { item: '0105', question: 'Sharp or soft?', choices: ['Sharp'], words: 'Soft', failure: null } } }
 const boxed = () => clicks({ board: ASKING, tools: [SPLIT, READS] })
 
 /** Each place a Button is drawn, and how a test comes to it (0223). A new Button needs its line here. */
@@ -2841,7 +2890,7 @@ const PRESSES: { site: string; key: string; on: 'band' | 'pane'; surface?: strin
   { site: 'needs', key: 'needs', on: 'band', m: () => clicks() },
   { site: 'open-', key: 'open-0103', on: 'pane', surface: 'desktop', m: () => clicks() },
   { site: 'open-', key: 'open-0103', on: 'pane', surface: 'terminal', m: () => clicks() },
-  { site: 'answer-send', key: 'answer-send', on: 'pane', surface: 'desktop', m: () => boxed(), state: BOX },
+  { site: 'answer-choice-', key: 'answer-choice-0', on: 'pane', surface: 'desktop', m: () => boxed(), state: BOX },
   { site: 'answer-open', key: 'answer-open', on: 'pane', surface: 'desktop', m: () => boxed(), state: BOX },
   { site: 'answer-back', key: 'answer-back', on: 'pane', surface: 'desktop', m: () => boxed(), state: BOX },
   { site: 'level-', key: 'level-designer', on: 'pane', surface: 'terminal', m: () => ({ board: NO_GOAL, ran: [], said: [] }) },
