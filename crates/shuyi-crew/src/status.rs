@@ -286,7 +286,7 @@ fn pr_rows(root: &Path, config: &Config, events: &[Event]) -> Vec<PrRow> {
 /// The unread messages of this worktree's run (ticket 0167). A read that
 /// fails is a warning: the rest of the answer stands.
 fn inbox_line(root: &Path, config: &Config, events: &[Event]) -> Option<InboxLine> {
-    crate::work::mail(root, &config.commands, events).unwrap_or_else(|e| {
+    crate::work::mail(root, config, events).unwrap_or_else(|e| {
         eprintln!("shuyi-crew: warning: the run's unread messages are left out: {e}");
         None
     })

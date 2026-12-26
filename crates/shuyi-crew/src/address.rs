@@ -2,8 +2,10 @@
 //! and why. It is computed, never chosen: a run is reached by an event
 //! whose resources its claims, its predicted footprint or its intents
 //! share, by a thread it takes part in, by `--to`, or by a pair event
-//! (`conflict`, `cleared`, a synthesized `overlap`) that names it. Pure:
-//! no I/O, and every order is by event id, then resource, then run,
+//! (`conflict`, `cleared`, a synthesized `overlap`) that names it. A `fix`
+//! event reaches every live run, and one whose claim still stands the runs
+//! that start later too (ticket 0168). Pure: no I/O (the caller says which
+//! claims stand), and every order is by event id, then resource, then run,
 //! never a map's iteration (`docs/messages.md`).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,10 +50,37 @@ pub struct Reader<'a> {
     /// Its item, when it has one: `--to` may name it.
     pub item: Option<&'a str>,
     /// The number of its run's `start` event: earlier events never reach
-    /// it.
+    /// it, but for the claims in `standing`.
     pub since: u64,
     /// Its item's footprint.
     pub predicted: &'a Predicted,
+    /// Of its [`earlier_claims`], the ids of those whose claim still
+    /// stands, read by the caller as `fix who` does.
+    pub standing: &'a BTreeSet<String>,
+}
+
+/// The fix claims a run on `run`, started at the event `since`, may hear
+/// though they were written before it started (ticket 0168): each check's
+/// last `fix` event, when it is another run's claim. Whether the claim
+/// still stands is the caller's to read. None for [`MAIN`], which is no run.
+pub fn earlier_claims<'e>(events: &'e [Event], run: &str, since: u64) -> Vec<&'e Event> {
+    let mut last: BTreeMap<&str, &Event> = BTreeMap::new();
+    for e in events {
+        if let Kind::Fix { key, .. } = &e.kind {
+            last.insert(key, e);
+        }
+    }
+    let mut claims: Vec<&Event> = last
+        .into_values()
+        .filter(|e| {
+            run != MAIN
+                && (since == 0 || number(&e.id) <= since)
+                && matches!(&e.kind, Kind::Fix { owner, state, .. }
+                    if state == "claimed" && owner != run)
+        })
+        .collect();
+    claims.sort_by_key(|e| number(&e.id));
+    claims
 }
 
 /// `E<n>`'s number, 0 when it isn't one.
@@ -228,9 +257,26 @@ impl Said {
     }
 }
 
+/// Why the `fix` event `e` of `owner` reaches `reader` (ticket 0168): it
+/// was live then, or the claim still stands. A run with no start (`since`
+/// 0) wasn't seen to be live then.
+fn why_fix(e: &Event, owner: &str, reader: &Reader<'_>) -> Option<String> {
+    if owner == reader.run {
+        None
+    } else if reader.since > 0 && number(&e.id) > reader.since {
+        Some("every live run hears who fixes a check".to_owned())
+    } else {
+        let stands = reader.standing.contains(&e.id);
+        stands.then(|| "its claim still stands".to_owned())
+    }
+}
+
 /// Why `e` reaches `reader`, whose run's claims and intents before `e`
 /// are `said`; `None` when it doesn't.
 fn why(e: &Event, threads: &Threads, reader: &Reader<'_>, said: &Said) -> Option<String> {
+    if let Kind::Fix { owner, .. } = &e.kind {
+        return why_fix(e, owner, reader);
+    }
     if number(&e.id) <= reader.since {
         return None;
     }
@@ -559,7 +605,74 @@ mod tests {
             item: None,
             since: 0,
             predicted: p,
+            standing: &NONE,
         }
+    }
+
+    static NONE: BTreeSet<String> = BTreeSet::new();
+
+    fn fix(n: u64, owner: &str, key: &str, state: &str) -> Event {
+        let kind = Kind::Fix {
+            key: key.to_owned(),
+            check: key.to_owned(),
+            owner: owner.to_owned(),
+            state: state.to_owned(),
+        };
+        ev(n, owner, kind)
+    }
+
+    /// Ticket 0168.
+    #[test]
+    fn a_fix_reaches_every_live_run_and_a_later_one_only_while_its_claim_stands() {
+        let none = Predicted::default();
+        let mut events = vec![fix(2, "a", "x", "claimed"), fix(3, "a", "y", "claimed")];
+        let live = Reader {
+            since: 1,
+            ..reader("b", &none)
+        };
+        assert_eq!(ids(&addressed(&events, &live)), ["E2", "E3"]);
+        // Never its own, nor the conductor's.
+        let own = Reader {
+            since: 1,
+            ..reader("a", &none)
+        };
+        let nothing = Vec::<String>::new();
+        assert_eq!(ids(&addressed(&events, &own)), nothing);
+        assert_eq!(ids(&addressed(&events, &reader(MAIN, &none))), nothing);
+        assert_eq!(earlier_claims(&events, "a", 9).len(), 0);
+        assert_eq!(earlier_claims(&events, MAIN, 0).len(), 0);
+
+        // A run started afterwards: only the claims the caller says stand.
+        let earlier = |events: &[Event]| -> Vec<String> {
+            let found = earlier_claims(events, "c", 9);
+            found.into_iter().map(|e| e.id.clone()).collect()
+        };
+        assert_eq!(earlier(&events), ["E2", "E3"]);
+        let standing: BTreeSet<String> = ["E3".to_owned()].into();
+        let late = Reader {
+            since: 9,
+            standing: &standing,
+            ..reader("c", &none)
+        };
+        assert_eq!(ids(&addressed(&events, &late)), ["E3"]);
+
+        // Renewed, a check's last claim alone; released or given up, none.
+        events.push(fix(4, "a", "x", "claimed"));
+        assert_eq!(earlier(&events), ["E3", "E4"]);
+        events.push(fix(5, "a", "x", "released"));
+        events.push(fix(6, "a", "y", "gave-up"));
+        assert_eq!(earlier(&events), nothing);
+        // The live run hears those too.
+        assert_eq!(
+            ids(&addressed(&events, &live)),
+            ["E2", "E3", "E4", "E5", "E6"]
+        );
+        // One that started after a claim hears its release.
+        let between = Reader {
+            since: 4,
+            ..reader("c", &none)
+        };
+        assert_eq!(ids(&addressed(&events, &between)), ["E5", "E6"]);
     }
 
     fn ids(found: &[(&Event, String)]) -> Vec<String> {
