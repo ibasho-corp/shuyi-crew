@@ -53,7 +53,7 @@ pub fn in_a_chat(events: &[Event], start: &Event) -> bool {
 }
 
 /// The open starts of the items of the course in force; `None` without one.
-fn open_runs(events: &[Event]) -> Option<Vec<&Event>> {
+pub fn open_runs(events: &[Event]) -> Option<Vec<&Event>> {
     let course = course::now(events)?;
     let open = open_starts(events).into_iter();
     Some(
@@ -95,12 +95,20 @@ pub fn run(root: &Path, config: &Config, store: &Store, args: &Now) -> Result<()
     crate::ready::Watching::once().pass(root, config, store)?;
     crate::stderr::print_summary();
     let events = store.events()?;
+    let stuck = crate::next::stuck(store, &events);
+    for line in &stuck {
+        if args.prose {
+            println!("{line}");
+        } else {
+            eprintln!("shuyi-crew: {line}");
+        }
+    }
     let new = watch::after(&events, n);
     if new.is_empty() && !step_due(config, &events) {
         if args.after.is_some() && store.last_handled() != Some(n) {
             store.handled(n)?;
         }
-        if args.prose {
+        if args.prose && stuck.is_empty() {
             println!("Nothing new since E{n}: nothing to do.");
         }
         return Ok(());

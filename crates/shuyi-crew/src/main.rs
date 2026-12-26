@@ -42,6 +42,7 @@ mod landing;
 mod live;
 mod mcp;
 mod merged;
+mod next;
 mod now;
 mod others;
 mod patch;
@@ -188,6 +189,7 @@ const SUBCOMMANDS: &[&str] = &[
     "scope accept",
     "scope decline",
     "pr",
+    "next",
     "report",
     "announce",
     "announce --step",
@@ -251,7 +253,7 @@ fn help() -> String {
         .replace("{REPORT}", report::HELP)
         .replace("{ANNOUNCE}", announce_cmd::HELP)
         .replace("{FIX}", fix_cmd::HELP)
-        .replace("{PR}", ready::HELP)
+        .replace("{PR}", &[ready::HELP, next::HELP].concat())
         .replace("{USAGE}", usage_cmd::HELP)
         .replace("{COURSE}", course::HELP)
         .replace("{STEP}", step::HELP)
@@ -282,6 +284,8 @@ enum Subcommand {
     Fix(fix_cmd::Args),
     /// `pr <item>`, and whether it waits (`--wait`).
     Pr(String, bool),
+    /// `next <item>`, and whether it goes on (`--go-on`).
+    Next(String, bool),
     Usage(usage_cmd::Args),
     Course(course::Args),
     Step(step::Parsed),
@@ -391,6 +395,7 @@ fn main() -> ExitCode {
         Subcommand::Announce(args) => announce_cmd::run(root, &config, &args),
         Subcommand::Fix(args) => fix_cmd::run(root, &config, &args),
         Subcommand::Pr(item, wait) => ready::run(root, &config, &item, wait),
+        Subcommand::Next(item, go_on) => next::run(root, &item, go_on),
         Subcommand::Usage(args) => usage_cmd::run(root, &args),
         Subcommand::Course(args) => course::run(root, &config, args),
         Subcommand::Step(args) => step::run(root, &config, &args),
@@ -571,6 +576,9 @@ fn module(words: &[&str]) -> Option<Result<Subcommand, String>> {
     if let Some(parsed) = ready::parse(words) {
         return Some(parsed.map(|(item, wait)| Subcommand::Pr(item, wait)));
     }
+    if let Some(parsed) = next::parse(words) {
+        return Some(parsed.map(|(item, go_on)| Subcommand::Next(item, go_on)));
+    }
     if let Some(parsed) = problem::parse(words) {
         return Some(parsed.map(Subcommand::Problem));
     }
@@ -642,6 +650,7 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Announce(_)
         | Subcommand::Fix(_)
         | Subcommand::Pr(..)
+        | Subcommand::Next(..)
         | Subcommand::Usage(_)
         | Subcommand::Course(_)
         | Subcommand::Step(_)
@@ -973,6 +982,7 @@ mod tests {
             &["watch", "--until-event", "--after", "E1"],
             &["watch", "--now", "--prose"],
             &["pr", "0001", "--wait"],
+            &["next", "0001"],
             &["land", "0001"],
             &["land", "--break"],
             &["floor", "push-main", "yes"],
