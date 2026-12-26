@@ -86,6 +86,10 @@ shuyi-crew journal ask <item>                     this run's worker asks the use
 shuyi-crew journal answered <item>                ... and has the answer (ticket 0089)
 shuyi-crew journal pause <item> [--why <text>]   <item>'s run is paused, its start open (ticket 0130)
 shuyi-crew journal resume <item>                  ... and goes on
+shuyi-crew journal owe --what <text> --to <user or item> --due <when>
+                                                  something is owed: a promise made for later (ticket 0136)
+shuyi-crew journal owe --kept E<n>                ... and was done
+shuyi-crew journal owe --dropped E<n> --why <text> ... or the user no longer wants it
 shuyi-crew journal --compacted [--as <worker>]   <worker>'s chat was compacted (charter.md)
 ```
 
@@ -125,7 +129,8 @@ Each line is a JSON object, its schema
   0089: its run reads needs-you on the pane from an `ask` until an
   `answered`, a `session` or a `finish` of its start), and `paused` and
   `resumed`, a run the conductor paused on the user's word (ticket 0130,
-  below), and `denied`, a
+  below), and `owed`, `owed-kept` and `owed-dropped`, a promise made for
+  later and its close (ticket 0136, below), and `denied`, a
   conductor's worker's call denied while nobody answers a prompt
   ([`studio-hooks.md`](studio-hooks.md)), and `scope-amended`,
   `scope-accepted` and `scope-declined`, the user's scope change to a
@@ -316,6 +321,30 @@ the end report counts it as paused. Nothing else ends a pause, neither a
 handle recorded again nor its session's end. Resumed, the run is as it
 was: one whose session ended meanwhile is offered again by the next
 step.
+
+**What is owed** (ticket 0136). A chat that promises something for later
+writes it down in the turn that promises it: `journal owe` journals an
+`owed` event with `what` (one line, at most 300 bytes), `to` (`user`, or
+an item's id for its worker) and `due`. It is open until an `owed-kept` or
+an `owed-dropped` names it, whatever a chat, a note or a summary says.
+Whether an open line is due is computed from the journal at each reading:
+
+| `due` | It has come |
+|---|---|
+| `after-compaction` | at the first `compacted` after it of the checkout it was written in (its branch) |
+| `after:<item>` | at the item's `finish landed`; at once when it had landed already and wasn't started again |
+| `course-end` | once nothing is left to run (`step` and `status`, which plan: nothing admitted, no open run), at a `course-ended`, or when another course replaces this one, whatever its items came to |
+| `next-message` | at once |
+
+`status` prints every open line, the due ones first; `step` prints the
+due ones, and every open one once nothing is left to run; the end report
+has them under a heading of their own; and the compaction hook adds those
+of its own branch ([`studio-hooks.md`](studio-hooks.md)). `watch
+--until-event` and `watch --now` count the one `compacted` that made a
+line of the conductor's due, and no other compaction, so a reminder never
+wakes a chat with nothing to say. The hook on a turn's end never holds a
+turn for one. Any session may write and close a line; neither quotes a
+read id.
 
 **Versions.** Two builds of `shuyi-crew` may share one journal (a
 pinned one and a newer one), so it changes only in a way an older build

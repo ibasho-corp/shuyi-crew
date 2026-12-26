@@ -14,6 +14,7 @@ use crate::config::{Commands, Config};
 use crate::git;
 use crate::now::Now;
 use crate::others;
+use crate::owed::{self, Owe};
 use crate::report;
 use crate::run::{ProjectCommand, check_id};
 use crate::store::{
@@ -85,6 +86,23 @@ pub const HELP: &str = "\
   shuyi-crew journal resume <item>
                                   it goes on: at work again; quotes
                                   --ack; safe to repeat
+  shuyi-crew journal owe --what <text> --to <user or item> --due <when>
+                                  something is owed: a promise made for later,
+                                  journaled in the turn that makes it (ticket
+                                  0136). <when> is after-compaction (this
+                                  checkout's chat's next one), after:<item>
+                                  (it landed), course-end (nothing is left to
+                                  run) or next-message (the user's next one);
+                                  <text> is one line, at most 300 bytes, never
+                                  a secret value or a file's contents.
+                                  `status` prints the open ones, `step` those
+                                  due
+  shuyi-crew journal owe --kept E<n>
+                                  what the owed line E<n> promised was done
+  shuyi-crew journal owe --dropped E<n> --why <text>
+                                  the user no longer wants it: <text> is what
+                                  they said, never a secret value or a file's
+                                  contents
   shuyi-crew claim <path>...      claim the resources these paths write,
                                   before you write them: an agent's choice,
                                   so it quotes --ack; refused (exit 3),
@@ -181,6 +199,8 @@ pub enum Live {
     Journal,
     /// Journal an event of this kind.
     Note(Note),
+    /// Something is owed, or no longer (`journal owe`, ticket 0136).
+    Owe(Owe),
     /// Claim what these paths write; `None` is the staged ones.
     Claim {
         /// The paths; `None` is the staged ones.
@@ -511,6 +531,7 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
         }
         ["journal", "resume", item] => id(item).map(|i| Live::Note(Note::Resume(i))),
         ["journal", "resume", ..] => Err("`journal resume` takes an item alone".to_owned()),
+        ["journal", "owe", flags @ ..] => owed::parse(flags).map(Live::Owe),
         ["journal", "--compacted"] => Ok(Live::Compacted(None)),
         ["journal", "--compacted", "--as", worker] => {
             Ok(Live::Compacted(Some((*worker).to_owned())))
@@ -519,7 +540,7 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
         ["journal", "--handoff", "--as", worker] => Ok(Live::Handoff(Some((*worker).to_owned()))),
         ["journal", ..] => Err(
             "`journal` takes nothing, or start, finish, usage, rework, ask, answered, \
-             pause, resume, --compacted or --handoff"
+             pause, resume, owe, --compacted or --handoff"
                 .to_owned(),
         ),
         ["claim", "--staged"] => Ok(Live::Claim {
@@ -819,6 +840,7 @@ impl Live {
             | Live::Release {
                 force: Some(why), ..
             } => secret::refuse("`--why`", why),
+            Live::Owe(owe) => owe.no_credential(),
             _ => Ok(()),
         }
     }
@@ -890,6 +912,7 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
             }
             println!("{}", event.id);
         }
+        Live::Owe(owe) => println!("{}", owed::journal(root, &store, owe)?.id),
         Live::Note(note) => {
             // Read once the lock is held: the wait for it can be long.
             let lock = store.lock()?;

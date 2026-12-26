@@ -44,6 +44,7 @@ mod mcp;
 mod merged;
 mod now;
 mod others;
+mod owed;
 mod patch;
 mod plan;
 mod problem;
@@ -887,8 +888,9 @@ mod tests {
             .collect();
         // problem, its resolve, journal finish, release --force, report,
         // fix claim; say, reply, choice, agree and post (ticket 3730);
-        // scope amend and decline (ticket 0158); journal pause (0130).
-        assert_eq!(writers.len(), 14, "{writers:#?}");
+        // scope amend and decline (ticket 0158); journal pause (0130);
+        // journal owe and its --dropped (0136).
+        assert_eq!(writers.len(), 16, "{writers:#?}");
         for entry in writers {
             assert!(
                 entry.contains(shuyi_crew::secret::HELP_LINE),

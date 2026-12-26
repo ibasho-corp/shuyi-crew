@@ -136,6 +136,18 @@ runs the project's commands. Grok Build's `preCompact` writes the
 handoff and a record for the conversation; the next `postToolUse` takes
 the record and injects the same text once.
 
+**What the chat owes** (ticket 0136) follows the handoff in that answer:
+the open `owed` lines ([`live-state.md`](live-state.md)) written on the
+checkout's branch, the due ones first, each with the command that closes
+it, at most 2 KiB, the last line saying how many more `status` shows.
+With nothing owed it adds nothing. A worker sees only its own branch's
+lines, also when it is a sub-agent hooking from its conductor's checkout:
+the `agent_id` names its run, and the `compacted` event is that run's, so
+it makes nothing of the conductor's due. A sub-agent whose run can't be
+told, its handle not recorded or its run closed, gets the handoff alone:
+no `compacted` is journaled for the checkout, and it is shown none of what
+is owed there.
+
 **A worker's permission request** (ticket 0142). A conductor's worker
 runs unattended, and a call outside what the user allows would wait at
 a prompt nobody answers. `shuyi-crew harness allowlist <harness>`

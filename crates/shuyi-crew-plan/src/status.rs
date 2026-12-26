@@ -59,6 +59,8 @@ pub struct StatusInput {
     pub prs: Vec<PrRow>,
     /// The unread messages of the worktree's run (ticket 0167), if any.
     pub inbox: Option<InboxLine>,
+    /// What is owed and not closed, the due ones first (ticket 0136).
+    pub owed: Vec<OwedRow>,
 }
 
 /// The unread messages of the run `status` runs in (ticket 0167), as
@@ -86,6 +88,22 @@ pub struct ThreadRow {
     pub item: Option<String>,
     /// The unread messages of that run in it.
     pub unread: u32,
+}
+
+/// Something owed and not closed (ticket 0136).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct OwedRow {
+    /// Its `owed` event, `E<n>`: what `journal owe --kept` takes.
+    pub id: String,
+    /// What is owed.
+    pub what: String,
+    /// `user`, or an item's id for its worker.
+    pub to: String,
+    /// When: `after-compaction`, `after:<item>`, `course-end` or
+    /// `next-message`.
+    pub due: String,
+    /// Whether that moment has come.
+    pub is_due: bool,
 }
 
 /// Whether an open pull request can be merged (ticket 0185), as
@@ -236,6 +254,10 @@ pub struct Status {
     /// when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inbox: Option<InboxLine>,
+    /// What is owed and not closed, the due ones first (ticket 0136); left
+    /// out when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub owed: Vec<OwedRow>,
     /// The runs in flight.
     pub running: Vec<RunningRow>,
     /// The next wave.
@@ -449,6 +471,7 @@ pub fn status(input: &StatusInput, budget: usize) -> Status {
         cap: input.cap.clone(),
         prs: input.prs.clone(),
         inbox: input.inbox.clone(),
+        owed: input.owed.clone(),
         running,
         next_wave,
         blocked,
@@ -583,10 +606,11 @@ enum Part {
     Checks,
     Claims,
     Brief,
+    Owed,
     Prs,
 }
 
-const ORDER: [Part; 10] = [
+const ORDER: [Part; 11] = [
     Part::Rules,
     Part::Unworded,
     Part::Threads,
@@ -596,6 +620,7 @@ const ORDER: [Part; 10] = [
     Part::Checks,
     Part::Claims,
     Part::Brief,
+    Part::Owed,
     Part::Prs,
 ];
 
@@ -605,7 +630,7 @@ const BRIEF_CUT: usize = 160;
 /// `status` kept to `budget` bytes as `measure` counts them: the charter's
 /// rule ids are cut first, then the unworded items, the inbox's threads,
 /// the blocked rows, the held rows, the
-/// failing checks, the running rows' claims, the brief, and last the pull requests, each
+/// failing checks, the running rows' claims, the brief, what is owed, and last the pull requests, each
 /// from its end, one at a time, until the answer fits. `limits.cut` says
 /// what was cut and where the whole is. When nothing more can be cut, the
 /// answer says by how much it is over.
@@ -621,10 +646,11 @@ pub fn fit(mut status: Status, budget: usize, measure: impl Fn(&Status) -> usize
         status.unworded.len(),
         status.prs.len(),
         status.inbox.as_ref().map_or(0, |i| i.threads.len()),
+        status.owed.len(),
     );
-    let mut notes: [Option<String>; 10] = Default::default();
+    let mut notes: [Option<String>; 11] = Default::default();
     let mut claims_cut = 0_usize;
-    let note_all = |status: &mut Status, notes: &[Option<String>; 10]| {
+    let note_all = |status: &mut Status, notes: &[Option<String>; 11]| {
         status.limits.cut = notes.iter().flatten().cloned().collect();
     };
     for (slot, part) in ORDER.iter().enumerate() {
@@ -677,6 +703,10 @@ pub fn fit(mut status: Status, budget: usize, measure: impl Fn(&Status) -> usize
                         )
                     }),
                 Part::Brief => cut_brief(&mut status.brief),
+                Part::Owed => status.owed.pop().map(|_| {
+                    let (k, n) = (totals.8 - status.owed.len(), totals.8);
+                    format!("owed: {k} of {n} cut; `shuyi-crew journal` has each `owed` line")
+                }),
                 Part::Prs => status.prs.pop().map(|_| {
                     let (k, n) = (totals.6 - status.prs.len(), totals.6);
                     format!("prs: {k} of {n} cut; `shuyi-crew pr <item>` says each")
@@ -787,11 +817,20 @@ fn course_text(status: &Status, out: &mut String) {
     }
 }
 
-/// The pull requests' lines and the unread messages' (ticket 0167), onto
+/// The pull requests' lines, what is owed (ticket 0136) and the unread
+/// messages' (ticket 0167), onto
 /// `out`.
 fn mail_text(status: &Status, out: &mut String) {
     for pr in &status.prs {
         let _ = writeln!(out, "pr           {}", pr.line);
+    }
+    for o in &status.owed {
+        let due = if o.is_due { "due now, " } else { "" };
+        let _ = writeln!(
+            out,
+            "owed         {} to {}, {due}{}: {}",
+            o.id, o.to, o.due, o.what
+        );
     }
     let Some(inbox) = &status.inbox else { return };
     let _ = writeln!(
@@ -971,6 +1010,7 @@ mod tests {
             lines: vec![],
             prs: vec![],
             inbox: None,
+            owed: vec![],
         }
     }
 

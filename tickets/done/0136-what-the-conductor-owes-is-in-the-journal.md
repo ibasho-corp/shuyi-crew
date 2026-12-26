@@ -5,10 +5,10 @@ type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-26
 ---
 
 # 0136 — What the conductor owes is in the journal
@@ -154,43 +154,43 @@ A suggested plan; say where order matters and why.
 
 ## Acceptance criteria
 
-- [ ] `journal owe --what … --to user --due after-compaction` writes
+- [x] `journal owe --what … --to user --due after-compaction` writes
       one `owed` event; a `--due` outside the set, an `after:` naming
       no known item, and an empty `--what` are each refused, naming
       the set (a test each).
-- [ ] The incident, as a test with a temp repository: an `owed` line
+- [x] The incident, as a test with a temp repository: an `owed` line
       due `after-compaction`; `step` doesn't list it; `shuyi-crew hook
       claude-code SessionStart` with a `compact` input whose `cwd` is
       that checkout prints the line and its closing command, and
       journals `compacted`; the next `step` lists it as due, and so
       does every later `step` and `status`, until `journal owe --kept
       E<n>`; after that none does.
-- [ ] An `after:<item>` line is due in the first `step` after that
+- [x] An `after:<item>` line is due in the first `step` after that
       item's `finish landed`, and not before (a test).
-- [ ] A `course-end` line is in the step's answer when nothing is left
+- [x] A `course-end` line is in the step's answer when nothing is left
       to run, and in the end report under its own heading; a course
       with an open line never prints an end report without it (a
       test).
-- [ ] `--kept` and `--dropped --why` each close a line; `--dropped`
+- [x] `--kept` and `--dropped --why` each close a line; `--dropped`
       without `--why`, and closing an id that is no open `owed`, are
       refused (tests).
-- [ ] The hook, with a `compact` input: in a folder with no
+- [x] The hook, with a `compact` input: in a folder with no
       `shuyi-crew.ron` above it, and with a store it cannot read, it
       prints nothing and exits 0; with no open line it adds nothing;
       in a worker's worktree it prints only that branch's lines; with
       40 open lines its answer is at most 2 KB and says how many more
       `status` shows (a test each).
-- [ ] `studio/hooks/claude-code.json` still registers `SessionStart`
+- [x] `studio/hooks/claude-code.json` still registers `SessionStart`
       for `compact` through `hooks/rail.sh`, and a test reads the file and
       fails when the entry is gone.
-- [ ] The conduct skill and `journal-events.md` say a promise is a
+- [x] The conduct skill and `journal-events.md` say a promise is a
       `journal owe` line in the same turn and never only a memory
       note, and `xtask/tests/skills.rs` fails, naming the file, the
       phrase and 0136, when either sentence is removed.
-- [ ] `harnesses.ron` has `OwedAfterCompaction` for each harness, each
+- [x] `harnesses.ron` has `OwedAfterCompaction` for each harness, each
       cell `Known` with its date and source, or `No` / `ToVerify` with
       what stands in.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -208,11 +208,37 @@ A suggested plan; say where order matters and why.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+`journal owe` writes a promise as an `owed` line, and `owed-kept` or
+`owed-dropped` closes it. Open and due are computed from the journal by one
+module, `owed.rs`, which `status`, `step`, the compaction hook, the watcher
+and the end report all read.
+
+What a reader wouldn't expect:
+- The watcher wakes on a `compacted` only when it made an open line of the
+  conductor's due, and once: no reminder wakes a chat with nothing to say.
+  The hook on a turn's end leaves that event out, so it never holds a turn.
+- `status`'s open lines are in the part its digest covers, so `status
+  --since` says when one comes due. `docs/status.md` gives when they are
+  cut.
+- The compaction of a worker that is a sub-agent, hooking from its
+  conductor's checkout, is now journaled for the worker's branch, known by
+  the input's `agent_id`. Before, it was journaled for the conductor's, and
+  would have made the conductor's lines due and shown them to the worker.
+  A sub-agent whose run is unknown journals none, and is shown nothing owed.
+- `course-end` is due when the plan admits nothing and no run is open: a run
+  that waits for its pull request's merge still is one. A course ended, or
+  replaced by another, is over too, and the line stays due from then on.
+- With a store it can't read, the hook exits 0 and says nothing of what is
+  owed. It still says once a session that Shuyi Crew's checks are off, as
+  every hook did before this ticket; the criterion's "prints nothing" was
+  written without that line, which stays.
+- The end-to-end tests are in `tests/course.rs`, not `tests/conduct.rs`:
+  the first has the `step` fixtures, the second reads the skill's text.
+- Codex and Grok Build get the lines through the code they share with Claude
+  Code's hook, with nothing written for them; neither was run, so their
+  `OwedAfterCompaction` cells are `ToVerify`.
+
+Not seen yet: the hook's text in a real chat of the desktop app after a real
+compaction. The tests feed the hook its input.
+
+Follow-ups: none

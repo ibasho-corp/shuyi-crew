@@ -470,8 +470,24 @@ fn harness_stop_hook(dir: &Path, harness: &str, active: bool) -> String {
         "cwd": dir.to_string_lossy(),
         "stop_hook_active": active,
     });
+    hook_with(dir, harness, "Stop", &input)
+}
+
+/// Claude Code's `event` hook in `dir`, its input's `source` `source`.
+fn lifecycle_hook(dir: &Path, event: &str, source: &str) -> String {
+    let input = json!({
+        "session_id": "conductor",
+        "hook_event_name": event,
+        "cwd": dir.to_string_lossy(),
+        "source": source,
+    });
+    hook_with(dir, "claude-code", event, &input)
+}
+
+/// Runs `harness`'s `event` hook in `dir` with `input`; what it printed.
+fn hook_with(dir: &Path, harness: &str, event: &str, input: &Value) -> String {
     let mut child = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
-        .args(["hook", harness, "Stop"])
+        .args(["hook", harness, event])
         .current_dir(dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -2665,4 +2681,145 @@ fn a_run_with_work_left_is_offered_again() {
     let resume = items_of(&answer["resume"]);
     assert_eq!(resume, ["0001", "0002", "0003"], "{answer}");
     assert_eq!(items_of(&answer["waiting"]), Vec::<String>::new());
+}
+
+/// Journals that something is owed to the user, due at `due`; its event.
+fn owe(dir: &Path, what: &str, due: &str) -> String {
+    let args = [
+        "journal", "owe", "--what", what, "--to", "user", "--due", due,
+    ];
+    ok(dir, &args).trim().to_owned()
+}
+
+/// The events of the lines `answer`, a step's or a status's, says are owed.
+fn owed_in(answer: &Value) -> Vec<(String, bool)> {
+    answer["owed"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|o| {
+            let id = o["id"].as_str().unwrap_or_default().to_owned();
+            (id, o["is_due"] == true)
+        })
+        .collect()
+}
+
+fn status(dir: &Path) -> Value {
+    let out = ok(dir, &["status", "--json"]);
+    serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"))
+}
+
+/// Ticket 0136, the incident of 2026-12-20: a conductor promised a report
+/// for after its chat's compaction, and nothing told it when that came. Now
+/// the hook, each later step and status, and the watcher do, until a
+/// journal line closes it.
+#[test]
+fn a_promise_for_after_a_compaction_is_said_from_then_until_it_is_kept() {
+    let dir = folder("owed-compaction");
+    project(&dir, &launchable(), &["0001"]);
+    let what = "report how conducting changed";
+    let id = owe(&dir, what, "after-compaction");
+    let none: [(String, bool); 0] = [];
+    let first = step(&dir, &["--agents", "1"]);
+    assert_eq!(items_of(&first["launches"]), ["0001"]);
+    assert_eq!(owed_in(&first), none, "not due yet: {first}");
+    assert_eq!(owed_in(&status(&dir)), [(id.clone(), false)]);
+
+    let said = lifecycle_hook(&dir, "SessionStart", "compact");
+    assert!(said.contains(what), "{said}");
+    assert!(said.contains(&format!("journal owe --kept {id}")), "{said}");
+    assert!(events(&dir).iter().any(|e| e["kind"] == "compacted"));
+    // The stop hook holds no turn for it, on a harness it holds one on.
+    let stop = harness_stop_hook(&dir, "codex", false);
+    assert!(!stop.contains("compacted"), "{stop}");
+
+    let watched = ok(
+        &dir,
+        &[
+            "watch",
+            "--until-event",
+            "--after",
+            &id,
+            "--every",
+            "1",
+            "--harness",
+            "claude-code",
+            "--prose",
+        ],
+    );
+    assert!(
+        watched.contains("what it owes after that is due"),
+        "{watched}"
+    );
+    assert!(
+        watched.contains(&format!("owed to the user, due now: {what}")),
+        "{watched}"
+    );
+    for _ in 0..2 {
+        assert_eq!(owed_in(&step(&dir, &[])), [(id.clone(), true)]);
+        assert_eq!(owed_in(&status(&dir)), [(id.clone(), true)]);
+    }
+    let text = ok(&dir, &["status"]);
+    assert!(
+        text.contains(&format!(
+            "owed         {id} to user, due now, after-compaction: {what}"
+        )),
+        "{text}"
+    );
+
+    ok(&dir, &["journal", "owe", "--kept", &id]);
+    assert_eq!(owed_in(&step(&dir, &[])), none);
+    assert_eq!(owed_in(&status(&dir)), none);
+}
+
+/// Ticket 0136: a line for an item's landing is due in the first step after
+/// it, one for the course's end once nothing is left to run, and the end
+/// report has every open one under a heading of its own.
+#[test]
+fn promises_for_a_landing_and_for_the_end_come_due_there() {
+    let dir = folder("owed-end");
+    project(&dir, &launchable(), &["0001"]);
+    acked(&dir, &["course", "0001,0002"]);
+    // Known by the course alone: nothing of it is journaled yet.
+    let landed = owe(&dir, "say what it changed", "after:0001");
+    let end = owe(&dir, "sum up the day", "course-end");
+    let first = step(&dir, &["--agents", "1"]);
+    let worktree = first["launches"][0]["worktree"]
+        .as_str()
+        .unwrap_or_default();
+    let none: [(String, bool); 0] = [];
+    assert_eq!(owed_in(&first), none, "{first}");
+    let compaction = owe(&dir, "report on it", "after-compaction");
+
+    ok(
+        Path::new(worktree),
+        &["journal", "finish", "0001", "landed"],
+    );
+    ready_now(&dir, &["0002"]);
+    let next = step(&dir, &["--agents", "1"]);
+    assert_eq!(items_of(&next["launches"]), ["0002"], "{next}");
+    assert_eq!(owed_in(&next), [(landed.clone(), true)], "{next}");
+
+    let worktree = next["launches"][0]["worktree"].as_str().unwrap_or_default();
+    ok(
+        Path::new(worktree),
+        &["journal", "finish", "0002", "landed"],
+    );
+    ready_now(&dir, &[]);
+    let last = step(&dir, &["--agents", "1"]);
+    assert_eq!(
+        owed_in(&last),
+        [(landed, true), (end, true), (compaction, false)],
+        "nothing is left to run, so every open one is said: {last}"
+    );
+    let report = ok(&dir, &["course", "--report"]);
+    let at = report
+        .find("What was promised and isn't done yet:")
+        .unwrap_or_else(|| panic!("{report}"));
+    for what in ["say what it changed", "sum up the day", "report on it"] {
+        assert!(
+            report[at..].contains(&format!("- {what} (promised to you")),
+            "{report}"
+        );
+    }
 }

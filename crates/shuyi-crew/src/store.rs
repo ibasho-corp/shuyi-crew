@@ -735,6 +735,30 @@ pub enum Kind {
         /// The `start` event of the run.
         start: String,
     },
+    /// Something is owed (ticket 0136): a promise the event's branch's chat
+    /// made for later. Open until an `owed-kept` or `owed-dropped` of it.
+    Owed {
+        /// What, in a sentence.
+        what: String,
+        /// To whom: `user`, or an item's id for its worker.
+        to: String,
+        /// When: `after-compaction`, `after:<item>`, `course-end` or
+        /// `next-message`.
+        due: String,
+    },
+    /// The `owed` line `owed` was done (ticket 0136).
+    OwedKept {
+        /// The `owed` event.
+        owed: String,
+    },
+    /// The user no longer wants what the `owed` line `owed` promised
+    /// (ticket 0136).
+    OwedDropped {
+        /// The `owed` event.
+        owed: String,
+        /// What the user said, at most [`WHY_BYTES`] bytes.
+        why: String,
+    },
     /// A run says it starts on `resources`, and why (ticket 3730): every
     /// other live run whose claims, predicted footprint or intents share
     /// one of them hears it (`docs/messages.md`).
@@ -2487,10 +2511,10 @@ fn claims_text(claims: &Claims) -> Result<String, String> {
 }
 
 /// A finish's `why`, if any, within [`WHY_BYTES`]: never cut.
-fn within_why(why: Option<&str>) -> Result<(), String> {
+pub fn within_why(why: Option<&str>) -> Result<(), String> {
     match why {
         Some(why) if why.len() > WHY_BYTES => Err(format!(
-            "a finish's why is at most {WHY_BYTES} bytes; this one is {}: say it shorter, \
+            "a why is at most {WHY_BYTES} bytes; this one is {}: say it shorter, \
              nothing is cut",
             why.len()
         )),
@@ -4277,11 +4301,29 @@ mod tests {
         ]
     }
 
+    /// The kinds ticket 0136 added.
+    fn samples_0136() -> [Kind; 3] {
+        let w = || "w".to_owned();
+        [
+            Kind::Owed {
+                what: w(),
+                to: w(),
+                due: w(),
+            },
+            Kind::OwedKept { owed: w() },
+            Kind::OwedDropped {
+                owed: w(),
+                why: w(),
+            },
+        ]
+    }
+
     /// The kinds ticket 3708 added, and those after it.
     fn samples_3708() -> Vec<Kind> {
         let mut kinds = samples_0158();
         kinds.push(sample_0168());
         kinds.extend(samples_0130());
+        kinds.extend(samples_0136());
         let w = || "w".to_owned();
         kinds.extend([
             Kind::Ask {

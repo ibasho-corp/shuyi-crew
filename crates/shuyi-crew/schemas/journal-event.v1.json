@@ -44,6 +44,9 @@
     { "$ref": "#/$defs/answered" },
     { "$ref": "#/$defs/paused" },
     { "$ref": "#/$defs/resumed" },
+    { "$ref": "#/$defs/owed" },
+    { "$ref": "#/$defs/owed-kept" },
+    { "$ref": "#/$defs/owed-dropped" },
     { "$ref": "#/$defs/own-session" },
     { "$ref": "#/$defs/denied" },
     { "$ref": "#/$defs/scope-amended" },
@@ -497,6 +500,33 @@
         "kind": { "const": "resumed" },
         "item": { "type": "string" },
         "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
+      }
+    },
+    "owed": {
+      "description": "Something is owed (ticket 0136, `docs/live-state.md`): a promise made for later by the chat on the event's branch, `what` to `to` (`user`, or an item's id for its worker), due at `due`. Open until an `owed-kept` or `owed-dropped` names it, whatever a chat or a note says. Written by `journal owe`.",
+      "required": ["kind", "what", "to", "due"],
+      "properties": {
+        "kind": { "const": "owed" },
+        "what": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "to": { "type": "string", "minLength": 1 },
+        "due": { "type": "string", "pattern": "^(after-compaction|after:.+|course-end|next-message)$" }
+      }
+    },
+    "owed-kept": {
+      "description": "What the `owed` event `owed` promised was done (ticket 0136). Written by `journal owe --kept`.",
+      "required": ["kind", "owed"],
+      "properties": {
+        "kind": { "const": "owed-kept" },
+        "owed": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
+      }
+    },
+    "owed-dropped": {
+      "description": "The user no longer wants what the `owed` event `owed` promised, `why` what they said (ticket 0136). Written by `journal owe --dropped`.",
+      "required": ["kind", "owed", "why"],
+      "properties": {
+        "kind": { "const": "owed-dropped" },
+        "owed": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "why": { "type": "string", "minLength": 1 }
       }
     },
     "own-session": {

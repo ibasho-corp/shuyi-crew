@@ -183,6 +183,9 @@ pub fn decide(reasons: &[Reason], active: bool, had: Vec<String>) -> (Option<usi
 fn unhandled(events: &[Event], after: u64) -> Vec<Reason> {
     watch::after(events, after)
         .into_iter()
+        // What is owed holds no turn: the user may have just dropped it in
+        // the chat (ticket 0136).
+        .filter(|e| !matches!(e.kind, Kind::Compacted { .. }))
         .map(|e| {
             let kind = serde_json::to_value(&e.kind)
                 .ok()

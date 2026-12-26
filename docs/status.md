@@ -23,6 +23,7 @@ In this order:
 | `charter` | the charter's digest and its rules' ids ([`charter.md`](charter.md)); never a read id |
 | `cap` | the run's cap, and what bound it (ticket 0003): `shuyi-crew cap`; `bound` is `agents`, `machine` or `usage` (the usage window, ticket 0050). With a usage reading in force, `usage` (each window's percentage, reset and the reading's age) and `why`, the bound in plain words |
 | `prs` | for each open pull request of the course, whether it can be merged, as `shuyi-crew pr` says it (ticket 0185): read afresh by each call, side by side under one deadline, one not read in time `waiting`. Left out when there is none, or when the project names no `land.pr_ready`; `--pane` never has it |
+| `owed` | what is owed and not closed ([`live-state.md`](live-state.md), ticket 0136), the due ones first: each `owed` event's `id`, `what`, `to`, `due` and `is_due`. Left out when there is none; in the digest, so `--since` says when a line comes due |
 | `inbox` | the unread messages of the run of the worktree it runs in, as `shuyi-crew inbox` counts them ([`messages.md`](messages.md), ticket 0167): `unread`, the `oldest` ref, and each thread they are in: its `ref`, the other `run` (its branch, or `main`) with its `item`, and its `unread`. Left out when nothing is unread; `status` marks nothing read |
 | `running` | each live run: its item, its branch, the resources it holds |
 | `next_wave` | as `shuyi-crew plan`: the items to run, the speculative ones, and each held item with its why |
@@ -61,7 +62,8 @@ their end, one row at a time, in this order:
 7. the failing checks (`shuyi-crew journal` has each landing step);
 8. the running rows' claims;
 9. the brief, to its first line, then to 160 bytes;
-10. the pull requests' lines (`shuyi-crew pr <item>` says each).
+10. what is owed (`shuyi-crew journal` has each `owed` line);
+11. the pull requests' lines (`shuyi-crew pr <item>` says each).
 
 `limits.cut` says, a line each, what was cut and where the whole is. The
 items to run and the running items are never cut: an answer that still
