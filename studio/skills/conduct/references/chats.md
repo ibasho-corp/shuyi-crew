@@ -15,8 +15,8 @@ chat you started ended a turn), when that notice came right after the
 user's turn or after another such notice. It refuses on any other: a
 finished background command, a sub-agent's end, another session's
 message, a schedule. On its own notice it also starts one only in a
-worktree it makes itself, never in a folder it hasn't opened. So while the course runs, **nothing but the app's
-notice may continue you**:
+worktree it makes itself, never in a folder it hasn't opened. So while
+the course runs, **nothing but the app's notice may continue you**:
 
 - run no background command, no watcher, no Monitor, and send yourself no
   schedule;
@@ -103,8 +103,9 @@ for it.
    in one `journal sessions` call.
 4. End the turn. Nothing is left running behind it.
 
-The notice quotes the chat's last message. It is never a finished item,
-whatever it says: only Crew's lines are. Never repeat a worker's question
+The notice quotes the chat's last message, and can quote the card of a
+question it asked. It is never a finished item, whatever it says: only
+Crew's lines are. Never repeat a worker's question
 or an answer here, and send a waiting worker nothing. The user's own
 message is a turn of theirs: answer it, and make the same call in it
 whenever a launch may be due.

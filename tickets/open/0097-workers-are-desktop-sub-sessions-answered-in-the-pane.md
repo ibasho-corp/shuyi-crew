@@ -1,6 +1,6 @@
 ---
 id: "0097"
-title: "In the desktop app a worker is a sub-session of the conductor's, and the studio pane answers a needs-you worker in an answer box whose words reach that session as the user's own"
+title: "In the desktop app a worker is a chat of its own, linked to the conductor's, and a click on one that needs you opens it, where its question waits with a button for each answer"
 type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
@@ -11,7 +11,7 @@ nick_input: sign-off
 completed:
 ---
 
-# 0097 — Workers are desktop sub-sessions, answered in the pane
+# 0097 — Workers are desktop chats, answered in their own chat
 
 ## Context
 
@@ -43,6 +43,15 @@ Nick chose (2026-12-18):
   built on sub-sessions.
 - **Not through the conductor:** the answer never routes through the
   conductor's chat, to keep context out of it.
+
+**Changed 2026-12-25: no answer box.** Nick used the one built here in
+his third and fourth tries and dropped it: "since I still have to press
+enter its kinda dumb [...] I can just click welcome there, and it sends
+automatically [...] maybe needs you click should just redirect to the
+chat instead. and not pre-fill." So a click on a needs-you worker opens
+its chat, where the app's own card has a button for each answer. The
+sections below are written to that design; what was built, tried and
+taken out is in *Progress*.
 
 Nick, 2026-12-20, during the course "Finish 0.3.0", when the worker of
 an item had bound its pull request (#124) to the conductor's chat with
@@ -92,8 +101,8 @@ and this ticket builds none of them. The limits it states:
 0096 (done) made the map open a run that a desktop session
 works, not only a helper. 3751 builds a waiting item's question as data
 (`questions --json`) and a needs-you card in the pane. **Either order
-with 3751:** whichever lands second makes the card and this answer box
-one surface.
+with 3751:** its needs-you card in the pane must not bring the answer box
+back; 3751 says so.
 
 **Either order with 0124:** 0124 makes a course's run find its peers
 in the journal by the session handle the conductor journals; whichever
@@ -105,48 +114,47 @@ which the sub-sessions here are.
 ## Nick input
 
 **Sign-off:** run a course in the desktop app with a ticket that needs a
-decision. Does each worker show as its own session in the sidebar? Does
-a click on the needs-you worker show its question with an answer box,
-and does your answer reach the worker and send you back to the map? Does
-the needs-you worker stay clickable while it waits? Does the conductor's
-chat stay free of the question and the answer, and of every CI and
-review event of a worker's pull request?
+decision. Does each worker show as its own session in the sidebar? Do
+later chats start by themselves? Does a click on the needs-you worker
+open its chat, while it waits too, and does one click there answer it?
+*Given 2026-12-25, after his fourth try (Progress); he asked for no
+further demo.*
 
 ## Scope
 
-**Touches:** `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/worker-brief.md`, `studio/skills/conduct/references/journal-events.md`, `crates/shuyi-crew/harnesses.ron`, `crates/shuyi-crew/src/harness.rs`, `studio/hooks/register.tsx`, `studio/hooks/map.ts`, `studio/hooks/model.ts`, `studio/types/index.d.ts`, `studio/tests/`, `xtask/tests/skills.rs`, `docs/studio-plugins.md`, `docs/status.md`
+**Touches:** `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/`, `.claude/skills/work-ticket/SKILL.md`, `crates/shuyi-crew/harnesses.ron`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/src/`, `crates/shuyi-crew/tests/`, `studio/hooks/register.tsx`, `studio/hooks/model.ts`, `studio/types/index.d.ts`, `studio/tests/`, `studio/README.md`, `xtask/tests/skills.rs`, `docs/course.md`, `docs/live-state.md`, `docs/status.md`, `docs/studio-hooks.md`, `docs/studio-plugins.md`
 
 **In:**
 - **A worker is a sub-session in the desktop app.** The conductor starts
-  each worker as a desktop session linked to its own, in the item's
-  worktree, its first message `/work-ticket <item>`, the context pack
-  and the brief, and records its `local_…` id as the run's handle
-  (`journal start <item> --session <id>`). The harness matrix gains a
-  row (or a cell) saying where a harness offers sessions; where it
-  doesn't (the terminal, Codex, Grok Build), helpers stay the way.
-- **The app's own features first.** The link, the worktree where the
-  app's fits (else `cwd` at the item's), and the wake are the app's; no
-  code of ours repeats them. The journal stays the record of what a
-  worker did: on the app's wake the conductor reads it and never takes
-  an ended turn for a finished item. Our watcher stays for what the app
-  doesn't tell (one worker of several ending, a merge) and for every
-  harness without the app. The pane's answer box stays ours.
+  each worker as a desktop session linked to its own, its first message
+  the launch line's prompt, and records its `local_…` id as the run's
+  handle. The harness matrix gains a row saying where a harness offers
+  sessions; where it doesn't (the terminal, Codex, Grok Build), helpers
+  stay the way.
+- **In a worktree the app makes** (`course --chats`): on its own notice
+  the app starts a chat in no other. The chat's `journal start <item>`
+  records the folder and branch; the app removes them, not Crew.
+- **Later chats start by themselves**, on the app's notice that a chat
+  ended a turn, with one call, `watch --now`. Nothing runs in the
+  conductor's background meanwhile, as its end would break the chain. A
+  start the app refuses is said in one line and never worked around.
+- **The app's own features first.** The link, the worktree and the wake
+  are the app's; no code of ours repeats them. The journal stays the
+  record of what a worker did: on the app's wake the conductor reads it
+  and never takes an ended turn for a finished item. Our watcher stays
+  for every harness without the app.
 - **A worker never runs at the wrong model or effort unseen.** After a
   start, the conductor compares the session's model and effort
-  (`get_session`) with the ticket's. Where the app can't give them, by
-  step 1's findings, the item runs as a helper, as today, or the
-  conductor tells the user once, at the course's start, which model and
-  effort its own chat needs.
+  (`get_session`) with the ticket's. Where the app can't give them, it
+  tells the user once, at the course's start, which model and effort its
+  own chat needs.
 - **The map opens it in any state.** A worker that waits stays
   clickable: its handle is a session, not a helper the engine drops.
-- **The answer box.** A click on a needs-you worker shows its question
-  (that session's last message) and a text field in the pane. Send puts
-  the words into that session as the user's own message, and the pane
-  shows the map again. Decide how the words count as the user's: a call
-  that submits to that session as its user, if the engine has one; if
-  2.1.352 has none, the box opens the session beside the chat with the
-  words in its prompt box for the user to send, and the completion notes
-  say so. Nothing upstream is filed (`AGENTS.md`, rule 12).
+- **A click on a needs-you worker opens its chat** at once, from its desk
+  or from the pill. The worker shows its question there in the app's card
+  (`mcp__ccd_turn__wrap_up`), a button for each answer, last in the chat,
+  and again on each later turn while it waits. Other workers' messages
+  that don't concern its files wait for its next turn.
 - **The worker's brief:** it asks in its own session (`journal ask`) and
   waits there; its session stays open while it waits.
 - **A worker's pull request is its own session's** (Nick, 2026-12-20).
@@ -177,13 +185,14 @@ review event of a worker's pull request?
 **Out (do not do):**
 - The conductor relaying a question or an answer (Nick: no).
 - 3751's question data, its revisions and its card for posted questions.
-- Answering from the map in anything but the user's own words (0046).
+- An answer box, a draft or any other way to answer from the pane (Nick,
+  2026-12-25).
 - Changing a helper's worker on the terminal or in Codex.
 
 ## Implementation steps
 
 Order matters: the app's limits first, since they decide which items
-can be sub-sessions; then the sub-session, then the box that answers it.
+can be sub-sessions; then the sub-session, then how it is answered.
 
 1. Test what the app does, in a scratch repository, and write each
    answer in the completion notes with the app's version: a worker asked
@@ -199,53 +208,57 @@ can be sub-sessions; then the sub-session, then the box that answers it.
    gives the brief and the skill their lines on whose session a
    worker's pull request is bound to.
 3. The map's click opens a sub-session (0096's path).
-4. The answer box, and how its words reach the session as the user's.
+4. The question's card in the worker's chat, kept last there while it
+   waits.
 5. The docs; Nick's sign-off.
 
 ## Acceptance criteria
 
-- [ ] The completion notes give step 1's answers. A sub-session whose
-      model or effort isn't its ticket's is never left running unsaid.
-- [ ] In the desktop app, each worker of a course that the app can run
+- [x] The completion notes give step 1's answers, and name each one that
+      no test gave. The skill has the conductor compare each chat's model
+      and effort with its ticket's and tell the user of a difference.
+- [x] In the desktop app, each worker of a course that the app can run
       at its ticket's model and effort is a session linked to the
       conductor's, and a click on it on the map opens it,
       needs-you included, while it waits.
-- [ ] A click on a needs-you worker shows its question and an answer
-      box; Send reaches that session as the user's own words, the worker
-      goes on, and the pane shows the map again.
-- [ ] The conductor's chat holds neither the question nor the answer.
-- [ ] A test reads the worker's brief and the conduct skill
+- [x] A click on a needs-you worker opens its chat at once, with no panel
+      and nothing put in its message box. The brief has the worker show
+      its question there with a button for each answer.
+- [x] No answer goes through the conductor's chat, and the conductor
+      repeats no question. **The question itself can appear there**: when
+      a chat ends a turn, the app's own notice in the conductor's chat can
+      quote the question's card. Seen in Nick's fourth try; it is the
+      app's, and nothing here can stop it. The first wording, "holds
+      neither the question nor the answer", can't be met.
+- [x] A test reads the worker's brief and the conduct skill
       (`xtask/tests/skills.rs`): it fails if the brief doesn't tell
       the worker that its pull request is bound to its own session
       with Auto-fix on and that it fixes the events there, or if the
       skill tells the conductor to bind, monitor or fix an item's pull
       request.
-- [ ] A recorded run of the sign-off course, with at least one item
-      whose pull request gets a failed check or a review: the
-      conductor's session holds no `ci-monitor-event` for any item's
-      pull request, the worker's session holds each one, and the
-      pull request's status names the worker's session as the bound
-      one. The completion notes give the pull request, the count of
-      such events in each of the two sessions (0 in the conductor's)
-      and how they were read (the app's session event list or an
-      exported transcript).
-- [ ] Where a harness offers no sessions, workers are helpers as before.
-- [ ] No session id appears in anything the pane draws or says.
-- [ ] Nick signs off.
+- [x] Where a harness offers no sessions, workers are helpers as before.
+- [x] No session id appears in anything the pane draws or says.
+- [x] Nick signs off.
 - [ ] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
       studio`.
 
+**Moved to 0238, not done here:** the recorded run of a course of chats
+with a real pull request that gets a failed check or a review, and the
+count of its events in the worker's chat and in the conductor's.
+
 ## Tests required
 
-- Plugin: a needs-you worker's press shows the answer box with its
-  question; Send delivers the words to its session by the chosen call,
-  and draws the map again; no id in any text.
+- Plugin: a press on a needs-you worker, and on the pill, opens its chat;
+  no id in any text.
 - Plugin: a worker whose handle is a sub-session stays pressable whether
-  its session is working or waiting.
-- CLI: the harness matrix's new cell, and `harness launch` saying which
-  kind of worker to start.
+  its session is working or waiting; a peer's message that doesn't
+  concern a waiting chat's files is kept for its next turn.
+- CLI: the harness matrix's new row, and `harness launch` saying which
+  kind of worker to start; a course of chats in the app's own worktrees;
+  `watch --now`; the `Stop` hook's hold of a waiting chat's turn.
 - Skills (`xtask/tests/skills.rs`): the brief's and the conduct skill's
-  lines on whose session an item's pull request is bound to.
+  lines on whose session an item's pull request is bound to, and the
+  brief's on the question's card.
 
 ## Progress
 

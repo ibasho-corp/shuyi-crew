@@ -45,6 +45,12 @@ What is known:
   it is the plugin, never the user. The app's rules on starts and
   messages are respected, and a refusal is reported, never worked around.
 
+**Moved here from 0097** (2026-12-25): its recorded run with a real pull
+request. 0097's scratch courses had no remote, so nobody has yet seen a
+worker's chat get its pull request's events in a live course, nor
+counted that the conductor's chat gets none. This ticket needs a live
+course of chats anyway.
+
 Effort `high`: two items in one chat touch the journal's starts, the
 worktrees, the claims and the brief at once.
 
@@ -80,6 +86,11 @@ None.
 - **The user's opening words** for a course of chats say that a chat may
   go on to another ticket, so nobody is surprised by it. The map shows
   the chat on the item it works now, and opens it from there.
+- **The recorded run of 0097**: a live course of chats on a project that
+  lands by pull request, where at least one item's pull request gets a
+  failed check or a review. It checks 0097's rule that a worker's pull
+  request is bound to the worker's own chat, with Auto-fix on there; what
+  it shows to be wrong is fixed here.
 - **A question** the user is asked in a chat holds that chat: it takes no
   next item while it waits.
 
@@ -102,6 +113,7 @@ A suggested plan. Step 1 comes first, since the rest depends on it.
 3. The brief's end, `chats.md` and the opening words.
 4. The hooks: compact at Crew's word, then go on.
 5. Measure a course with uneven items both ways.
+6. 0097's recorded run; it can be one of step 5's courses.
 
 ## Acceptance criteria
 
@@ -117,6 +129,14 @@ A suggested plan. Step 1 comes first, since the rest depends on it.
 - [ ] The chat is compacted between two items with the pane closed, at
       Crew's word, and what makes it go on names the plugin.
 - [ ] When the app allows a start, a fresh chat is used.
+- [ ] From 0097: in a recorded course with at least one item whose pull
+      request gets a failed check or a review, the conductor's session
+      holds no `ci-monitor-event` for any item's pull request, the
+      worker's session holds each one, and the pull request's status
+      names the worker's session as the bound one. The completion notes
+      give the pull request, the count of such events in each of the two
+      sessions (0 in the conductor's) and how they were read (the app's
+      session event list or an exported transcript).
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
@@ -127,6 +147,7 @@ A suggested plan. Step 1 comes first, since the rest depends on it.
 - The plugin's tests: the compaction is asked for only at Crew's word,
   with its instructions, and never for a chat that isn't a worker's.
 - A recorded run of the uneven course and of the chat with three items.
+- 0097's recorded run with a real pull request, as its criterion says.
 
 ## Completion notes
 
