@@ -28,7 +28,7 @@ use crate::config::Config;
 use crate::fix_cmd::plain_branch;
 use crate::others::{self, Ended, Host};
 use crate::prose::short;
-use crate::run::{ProjectCommand, check_id, shell};
+use crate::run::{ProjectCommand, check_id};
 use crate::store::{
     Event, Kind, PrLine, Store, Waits, Writer, idle, open_starts, start_item, waits,
 };
@@ -238,7 +238,7 @@ pub(crate) fn asked(
         return Err(format!("no time was left to run `{field}`"));
     }
     let command = ProjectCommand::new(field, template, &[("{branch}", branch)]);
-    let mut started = shell(&command.line);
+    let mut started = command.shell();
     started.current_dir(root).stdin(Stdio::null());
     let name = format!("`{field}`");
     let out = deadline::output(&mut started, left(end), &name)?;

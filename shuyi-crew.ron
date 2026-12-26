@@ -36,6 +36,9 @@
     session: Some((
         memory_mib: 5888,
         commit_mib: Some(12288),
+        // How cargo and the test runners hear a session's share of the
+        // cores (ticket 0229).
+        jobs_env: ["CARGO_BUILD_JOBS", "NEXTEST_TEST_THREADS", "RUST_TEST_THREADS"],
     )),
     // The ticket's text and acceptance in its worker's pack (ticket 0150,
     // docs/context.md).
