@@ -9,6 +9,10 @@ use std::process::{Command, Output};
 /// The variable the fixtures' `jobs_env` names.
 const VAR: &str = "SHUYI_SHARE_TEST_JOBS";
 
+/// The shell line that prints its shell's niceness: macOS' `nice` prints
+/// nothing without a command.
+const NICE: &str = "ps -o nice= -p $$ | tr -d \" \"";
+
 fn cores() -> usize {
     std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
 }
@@ -73,7 +77,7 @@ fn probe(dir: &Path) -> Vec<&'static str> {
     } else {
         write(
             &dir.join("probe.sh"),
-            &format!("sh -c 'echo \"jobs=${VAR}\"; echo \"priority=$(nice)\"'\n:\n"),
+            &format!("sh -c 'echo \"jobs=${VAR}\"; echo \"priority=$({NICE})\"'\n:\n"),
         );
         vec!["sh", "probe.sh"]
     }
@@ -93,9 +97,10 @@ fn lowered() -> String {
     if cfg!(windows) {
         return "BelowNormal".to_owned();
     }
-    let out = Command::new("nice")
+    let out = Command::new("sh")
+        .args(["-c", NICE])
         .output()
-        .unwrap_or_else(|e| panic!("nice: {e}"));
+        .unwrap_or_else(|e| panic!("ps: {e}"));
     let own: i32 = stdout(&out)
         .trim()
         .parse()
