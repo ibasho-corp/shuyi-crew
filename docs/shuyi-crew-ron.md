@@ -268,6 +268,7 @@ line (ticket 0018).
 | `shuyi-crew pr <item>` | `land.pr_ready`, `{branch}` the run's branch; nothing while its worker is at work | *The verdict of a pull request*, below | one line, at most 300 bytes: the item, its pull request, and `ready` (with the command's note), `waiting: <on what>` or `needs a fix: <what>` |
 | `shuyi-crew checks` | each of `checks`, on this session's share of the machine (*A build's share of the machine*, below), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
 | `shuyi-crew run -- <command> [<argument>...]` | nothing | | runs the command on this session's share of the machine (*A build's share of the machine*, below), in the folder it is called in; its streams and its exit code are the command's own; needs no `shuyi-crew.ron` |
+| `shuyi-crew run --report` | nothing | | the commands `run` kept, by the CPU they took, biggest first (*What a command took*, below) |
 | `shuyi-crew init game` | nothing | | writes a game's `shuyi-crew.ron` naming Shuyi Crew's own game commands, and its `work/` and `decisions/` folders; needs no `shuyi-crew.ron`, and refuses (exit 1, writing nothing) when one is there ([`game-items.md`](game-items.md), ticket 0111) |
 
 Output that isn't JSON where JSON is read is an error naming the
@@ -731,13 +732,50 @@ builds don't each claim every core:
 `shuyi-crew run -- <command>` takes a program and its arguments, not a
 shell line: for one, `shuyi-crew run -- sh -c '<line>'`. It has no
 deadline: whoever calls it stops it, and on Windows all it started ends
-with it, however it is stopped (elsewhere `run` becomes the command). The
+with it, however it is stopped. Elsewhere `run` passes a hangup, an
+interrupt, a quit and a termination on to the command, and ends by the
+signal that ended it; a `run` that is killed outright (`kill -9`) leaves
+the command running. An interrupt or a quit sent to `run` alone while it
+is in its terminal's foreground isn't passed on: there a Ctrl-C reaches
+the command by itself, and a second one would cut its clean-up short. A
+termination reaches the command also where `run`'s caller ignores it. A
+command ended by a signal that `run`'s caller blocks gives exit code 1. The
 command may rebuild the `shuyi-crew` it runs from: on
 Windows `run` first makes the hard link `land` makes
 ([`land.md`](land.md), *The program it runs from*). The project is the one of the folder it is called in, or of a
 folder above; a `shuyi-crew.ron` that doesn't read is an error, and the
 command doesn't run. Commands that answer a question (`items`,
 `land.pr_state`) take no share: someone waits on them.
+
+### What a command took
+
+After each command under `shuyi-crew run`, one row goes to the store's
+`effort.json` (ticket 0230): the command, the CPU it and all it
+started used, its wall time, its share and the other runs at work. Only
+in a project whose clone has a journal; the last 20 rows of each command
+line stay, for the 200 command lines run last. Of the command line a row
+keeps the program's name, the names of its flags, a short hash that tells
+it from the others, and after a few build tools (`cargo`, `npm`, `make` and
+their like) the subcommand. Every other argument is a `…`, as it may be a
+password: `cargo test -p …`, `curl --user …`.
+
+One line on standard error says so when a command looks odd, and nothing
+otherwise:
+
+- it took more than twice the median of its earlier rows, from the fifth
+  row on, and more than 60 s of CPU; or
+- over its whole time it used more than half of the machine, for more
+  than a minute, while other runs were at work.
+
+It never stops a command or changes its exit code, and a row that can't
+be written or read is passed over in silence. `shuyi-crew run --report`
+prints the 40 biggest rows, and where the rest are.
+
+The CPU is the system's own count, processes that ended included: a job
+object's on Windows, the children's usage (`getrusage`) elsewhere. There a
+process that leaves its parent, or whose parent doesn't wait for it, isn't
+counted. Where the system gives no count, the row has none, and the report
+says how many it left out.
 
 ## Deadlines
 

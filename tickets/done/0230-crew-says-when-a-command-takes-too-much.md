@@ -5,10 +5,10 @@ type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: ["0229"]
 nick_input: none
-completed:
+completed: 2026-12-26
 ---
 
 # 0230 — Crew says when a command takes too much
@@ -39,7 +39,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/share.rs`, `crates/shuyi-crew/src/effort.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/tests/share.rs`, `crates/shuyi-crew/Cargo.toml`, `docs/shuyi-crew-ron.md`, `changelog/0230.md`
+**Touches:** `crates/shuyi-crew/src/share.rs`, `crates/shuyi-crew/src/effort.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/deadline.rs`, `crates/shuyi-crew/tests/share.rs`, `crates/shuyi-crew/Cargo.toml`, `docs/shuyi-crew-ron.md`, `docs/live-state.md`, `Cargo.lock`, `changelog/0230.md`
 
 **In:**
 - **After each command under `run`, one row** in a file of the store's
@@ -73,14 +73,14 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A command that starts many short processes is counted within a
+- [x] A command that starts many short processes is counted within a
       quarter of the CPU they used, on each system where step 1 found a
       way.
-- [ ] A command that takes three times its median, past 60 s of CPU,
+- [x] A command that takes three times its median, past 60 s of CPU,
       prints the line; one at its median prints nothing.
-- [ ] A row that can't be written or read changes neither the exit code
+- [x] A row that can't be written or read changes neither the exit code
       nor the command's output.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -90,4 +90,27 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+Every system has a safe way to the total, so none falls back to the
+machine's busy share: `win32job`'s accounting query on Windows (the job
+0229 already holds the command in), `nix`'s `getrusage` of the children on
+Linux and macOS. `nix` was in the lock file; `signal-hook` (MIT OR
+Apache-2.0) is new.
+
+What a reader wouldn't expect:
+
+- On Linux and macOS `run` no longer becomes the command: only a parent can
+  read the children's usage. It passes a hangup, an interrupt, a quit and a
+  termination on, and ends by the command's own signal. A `run` killed with
+  `kill -9` leaves the command running, which it didn't before.
+- "From the fifth on" is read as: the fifth row of a command line is the
+  first compared, with the four before it.
+- "More than half of the machine" is the mean over the command's whole
+  time, not its busiest minute.
+- The rows are in the store's `effort.json`, only where the clone has a
+  store. Beside the 20 rows of a line, only the 200 lines run last stay. A row
+  holds no argument's value, as one may be a password: the program, a few
+  build tools' subcommand, the flags' names, and a hash that is the line's key.
+- `--report` prints the 40 biggest rows and names the file for the rest. It
+  is also what says how many rows have no CPU count.
+
+Follow-ups: none

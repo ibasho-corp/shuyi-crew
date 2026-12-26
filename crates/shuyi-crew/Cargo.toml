@@ -30,6 +30,12 @@ winsafe = { version = "0.0.29", default-features = false, features = ["psapi"] }
 # (ticket 0229): a safe wrapper, as above.
 win32job = "2.1.0"
 
+# The CPU of a command and of all it started, and the signals `shuyi-crew
+# run` passes on to it while it waits to read that (ticket 0230).
+[target.'cfg(not(windows))'.dependencies]
+nix = { version = "0.32.0", default-features = false, features = ["process", "resource", "signal", "term"] }
+signal-hook = "0.4.6"
+
 [dev-dependencies]
 # Only to check `plan --json` against its schema in the tests; without its
 # default features it fetches nothing over the network.
