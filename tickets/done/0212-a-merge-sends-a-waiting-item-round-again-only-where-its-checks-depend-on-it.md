@@ -5,10 +5,10 @@ type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: ["0185", "0211"]
 nick_input: none
-completed:
+completed: 2026-12-26
 ---
 
 # 0212 — A merge sends a waiting item round again only where its checks depend on it
