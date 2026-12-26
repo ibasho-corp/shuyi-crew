@@ -602,4 +602,5 @@ count of its `ci-monitor-event`s in the worker's and the conductor's
 chats.
 
 Follow-ups: 0226 (hands-off with workers as chats), 0238 (a worker's chat
-takes its next ticket itself, and the recorded run moved from here)
+takes its next ticket itself, and the recorded run moved from here), 0239
+(`ticket done` runs the whole ticket lint)
