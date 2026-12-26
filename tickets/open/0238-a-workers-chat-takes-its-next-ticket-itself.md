@@ -1,0 +1,133 @@
+---
+id: "0238"
+title: "A worker's chat that has handed in takes the course's next ticket itself, compacted between the two, so a course of chats is no slower than one of sub-agents"
+type: feature
+milestone: "0.4.0"
+model: opus-5.6 / gpt-6.1-sol
+effort: high
+status: todo
+blocked_by: ["0097"]
+nick_input: none
+completed:
+---
+
+# 0238 — A worker's chat takes its next ticket itself
+
+## Context
+
+Since 0097 each worker of a course in the Claude desktop app is a chat of
+its own, and the conductor starts the next ones on the app's
+`<side-sessions-event>` turns only. That event comes when no chat it
+started is working. So a course runs in waves: a worker that finishes
+early leaves its place empty until the slowest of its wave has stopped,
+where a course of sub-agents refills each place at once (the rolling
+refill). Nick won't call workers as chats finished while they make a
+course slower.
+
+The way out needs no start and no message from the conductor: the chat
+that has just handed in asks Crew for its next item and works it. It is
+part of the group "Workers as chats" (0097, 0226).
+
+**Ready on landing:** 0097's pull request writes this ticket and
+finishes its only blocker.
+
+What is known:
+- A worker's chat waits for its own pull request's checks and merge
+  (0097). A next item begins once the last one's work is handed in and
+  nothing of it is left for this chat but that wait, or after the merge:
+  the implementer decides which, by what keeps a red check fixed in the
+  chat that caused it.
+- `$.session.compact({ instructions })` compacts a chat from a plugin's
+  hook, between turns; Studio's hooks call it for the conductor (0122,
+  `studio/hooks/compact.ts`).
+- *Not known, to be proved first:* how the chat goes on after that
+  compaction, with nobody typing in it. Whatever does it says openly that
+  it is the plugin, never the user. The app's rules on starts and
+  messages are respected, and a refusal is reported, never worked around.
+
+Effort `high`: two items in one chat touch the journal's starts, the
+worktrees, the claims and the brief at once.
+
+## Nick input
+
+None.
+
+## Scope
+
+**Touches:** `crates/shuyi-crew/src/next.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/conduct.rs`, `crates/shuyi-crew/src/now.rs`, `crates/shuyi-crew/tests/next.rs`, `studio/hooks/compact.ts`, `studio/hooks/register.tsx`, `studio/tests/compact.test.tsx`, `studio/skills/conduct/references/chats.md`, `studio/skills/conduct/references/worker-brief.md`, `docs/course.md`
+
+**In:**
+- **One call for the next item.** A worker's chat that has handed in asks
+  Crew for its next one. Crew answers from the same plan, cap, order and
+  holds as `step`, journals the start with this chat's handle, makes the
+  worktree and branch, and names the new brief; or says there is none,
+  and the chat ends as today. Two chats that ask at once, or a chat and
+  the conductor's `watch --now`, never get one item twice.
+- **Fresh chats are preferred when the app allows a start.** On a
+  `<side-sessions-event>` turn the conductor still starts new chats for
+  what is ready. A chat takes an item itself only for a place that would
+  otherwise stay empty.
+- **An item this chat can't run stays for a fresh one**: one whose model
+  or effort differs from the chat's.
+- **Compacted between two items.** Crew decides when, and what the
+  summary keeps (the course, the new brief's file, what is still open of
+  the last item) and drops (the last item's work). The plugin's hooks,
+  not the pane, only pass that on, so it works with the pane closed.
+- **The switch.** The chat works the next item in that item's own
+  worktree, on its branch. Its reads, claims, commits and read id are the
+  new item's; nothing of it lands in the last worktree, which a later
+  step can remove.
+- **The user's opening words** for a course of chats say that a chat may
+  go on to another ticket, so nobody is surprised by it. The map shows
+  the chat on the item it works now, and opens it from there.
+- **A question** the user is asked in a chat holds that chat: it takes no
+  next item while it waits.
+
+**Out (do not do):**
+- Starting a chat from a worker, or any way around the app's rule on
+  starts.
+- A message that stands in for the user's word.
+- Courses of sub-agents, which keep the watcher and the rolling refill;
+  Codex and Grok Build.
+
+## Implementation steps
+
+A suggested plan. Step 1 comes first, since the rest depends on it.
+
+1. Prove, in a scratch project, that a chat goes on by itself after a
+   compaction its plugin asked for, and in another worktree. If the app
+   or auto mode refuses, stop, write its exact words here, and say what
+   is left.
+2. The call and its guard against handing an item out twice.
+3. The brief's end, `chats.md` and the opening words.
+4. The hooks: compact at Crew's word, then go on.
+5. Measure a course with uneven items both ways.
+
+## Acceptance criteria
+
+- [ ] A chat that hands in gets the course's next item in the same chat,
+      with no start and no message from the conductor.
+- [ ] No item is handed out twice, whoever asks at the same moment.
+- [ ] A course whose items differ much in length isn't measurably slower
+      than the same course with sub-agents and the rolling refill; both
+      times are in the completion notes.
+- [ ] A chat that did three items one after another still works to its
+      brief on the third: its worktree, its branch, its claims, its
+      report, its question to the user and its landing.
+- [ ] The chat is compacted between two items with the pane closed, at
+      Crew's word, and what makes it go on names the plugin.
+- [ ] When the app allows a start, a fresh chat is used.
+- [ ] The checks in `AGENTS.md` rule 9 pass.
+
+## Tests required
+
+- `crates/shuyi-crew/tests/next.rs`: the next item, none left, an item of
+  another model or effort left alone, a waiting question, two askers at
+  once, an asker beside `watch --now`.
+- The plugin's tests: the compaction is asked for only at Crew's word,
+  with its instructions, and never for a chat that isn't a worker's.
+- A recorded run of the uneven course and of the chat with three items.
+
+## Completion notes
+
+*(Filled in by the session that completes the ticket.)*

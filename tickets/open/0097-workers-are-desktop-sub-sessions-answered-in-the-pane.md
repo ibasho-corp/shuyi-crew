@@ -422,10 +422,7 @@ here, whatever timeout it was given, and its exit would then break the
 chain of starts; `chats.md` says to wait it out in the same turn.
 
 **Next, in order:**
-1. The follow-up ticket "a worker's chat takes its next ticket itself"
-   (feature, 0.4.0, group "Workers as chats", blocked by this one, in this
-   pull request; the conductor has its text, in `0097-settled.md`), its id
-   from `cargo xtask next-id`, and this ticket's `Follow-ups:`.
+1. Done: the follow-up ticket is 0238.
 2. Done (2026-12-25): the second scratch project has this branch's build
    and plugin, the rules of `chats.md` and six tickets in three waves (D02
    asks Nick, D03's first landing fails its check). In a clone, with the
@@ -453,3 +450,6 @@ session handle and was unreachable. No shared piece, so no landing order.
 ## Completion notes
 
 *(Filled in by the session that completes the ticket.)*
+
+Follow-ups: 0226 (hands-off with workers as chats), 0238 (a worker's chat
+takes its next ticket itself)
