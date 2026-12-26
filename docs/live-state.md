@@ -333,7 +333,7 @@ Whether an open line is due is computed from the journal at each reading:
 |---|---|
 | `after-compaction` | at the first `compacted` after it of the checkout it was written in (its branch) |
 | `after:<item>` | at the item's `finish landed`; at once when it had landed already and wasn't started again |
-| `course-end` | once nothing is left to run (`step` and `status`, which plan: nothing admitted, no open run), at a `course-ended`, or at another course set once every item of this one has landed |
+| `course-end` | once nothing is left to run (`step` and `status`, which plan: nothing admitted, no open run), at a `course-ended`, or when another course replaces this one, whatever its items came to |
 | `next-message` | at once |
 
 `status` prints every open line, the due ones first; `step` prints the

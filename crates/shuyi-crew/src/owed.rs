@@ -242,14 +242,12 @@ fn is_due(events: &[Event], at: usize, due: &str, over: bool) -> bool {
     }
 }
 
-/// Whether the event at `at` shows that a course came to its end: the user
-/// ended it, or set another once each of its items had landed. A course set
-/// again while one of them hasn't is the same work with another goal.
+/// Whether the event at `at` ended a course: the user's `course --end`, or
+/// another course set in its place, whatever its items had come to.
 fn ends_a_course(events: &[Event], at: usize) -> bool {
     match events[at].kind {
         Kind::CourseEnded {} => true,
-        Kind::Course { .. } => crate::course::now(&events[..at])
-            .is_some_and(|c| c.items.iter().all(|i| has_landed(&events[..at], i))),
+        Kind::Course { .. } => crate::course::now(&events[..at]).is_some(),
         _ => false,
     }
 }
@@ -472,10 +470,11 @@ mod tests {
         }
     }
 
-    /// Once a course's items have landed its end has come, and a new course
-    /// doesn't take that back; the same course set again isn't its end.
+    /// A course another replaces is over, whatever its items came to (one
+    /// may be parked, never landed), and a new course doesn't take that
+    /// back. The first course set after a promise replaces none.
     #[test]
-    fn a_new_course_after_the_end_keeps_the_line_due() {
+    fn a_course_replaced_is_over_and_its_line_stays_due() {
         let course = |item: &str| -> Kind {
             serde_json::from_value(serde_json::json!({
                 "kind": "course", "goal": item, "items": [item], "fill": false,
@@ -483,14 +482,19 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"))
         };
         let end = || owed("course-end");
+        assert_eq!(due(vec![course("0001"), end()], false), [false]);
+        assert_eq!(
+            due(vec![course("0001"), end(), course("0002")], false),
+            [true],
+            "0001 never landed"
+        );
         let landed = finish("0001", "landed");
         assert_eq!(
-            due(vec![course("0001"), end(), landed, course("0002")], false),
+            due(
+                vec![course("0001"), end(), landed, course("0002"), start("0002")],
+                false
+            ),
             [true]
-        );
-        assert_eq!(
-            due(vec![course("0001"), end(), course("0001")], false),
-            [false]
         );
         assert_eq!(due(vec![end(), course("0001")], false), [false]);
     }
