@@ -139,7 +139,8 @@
           "pr": { "type": "string", "description": "`#<n>`, when the host listed it." },
           "verdict": { "enum": ["ready", "waiting", "needs a fix"] },
           "line": { "type": "string", "maxLength": 300 },
-          "settling": { "type": "boolean", "description": "It waits only for the host to work out whether it merges." }
+          "settling": { "type": "boolean", "description": "It waits only for the host to work out whether it merges." },
+          "again": { "type": "boolean", "description": "It needs the base taken in and its checks run again (ticket 0212): its run is offered under `resume`." }
         }
       }
     },

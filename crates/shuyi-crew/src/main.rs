@@ -54,6 +54,7 @@ mod refusal;
 mod rehydrate;
 mod removal;
 mod report;
+mod rerun;
 mod run;
 mod scope;
 mod share;
