@@ -603,4 +603,5 @@ chats.
 
 Follow-ups: 0226 (hands-off with workers as chats), 0238 (a worker's chat
 takes its next ticket itself, and the recorded run moved from here), 0239
-(`ticket done` runs the whole ticket lint)
+(`ticket done` runs the whole ticket lint), 0240 (two writers of one state
+file don't collide, seen once in this pull request's CI)
