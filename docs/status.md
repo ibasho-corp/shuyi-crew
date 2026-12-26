@@ -213,7 +213,7 @@ The answer, its schema
 | `threads` | each pair of live runs with unread messages between them (ticket 0167): `runs`, their two items in order, and `unread`, how many messages of one the other hasn't read, both ways; by the pairs' items, `[]` when nothing is unread. A run's footprint is the one a command last read ([`messages.md`](messages.md#the-piggyback)) |
 | `questions` | the questions waiting for the user (3751's posted waiting items, 0039's blocking questions): 0 until they land |
 | `reviews` | `{waiting, batch}`: the pull requests held for the user's sign-off and the landed changes in the course's end review (0054): `{0, 0}` until 0054, and each run's `review` `null` |
-| `groups` | one per group the conductor named, in its order, `{name, ready, running, waiting, landed, line}`: the course's items in it queued in the last plan, with a worker at work, held in the last plan or their open run with no worker at work, and landed since the course's event; the items in no group count under `name: null`. `[]` without a course |
+| `groups` | one per group the conductor named, in its order, `{name, ready, running, waiting, landed, line}`: the course's items in it queued in the last plan, with a worker at work, held in the last plan or their open run paused or with no worker at work, and landed since the course's event; the items in no group count under `name: null`. `[]` without a course |
 | `plan_age` | the journal events since the last plan was written; `null` when none was |
 | `me` | the `item` of the open run on the branch of the worktree the command runs in; `null` on `main`, on a detached `HEAD` or on a branch with no open run (ticket 0080). A key, never drawn |
 
@@ -262,8 +262,10 @@ resumed is at work again once its handle is recorded again
 ([`live-state.md`](live-state.md)). It is the one fact the counts and
 the drawing read: `state` is `working` only where it is true (a worker
 that asks, waits or is in a snag sits at its desk in that state), and a
-group's `running` counts the runs where it is, so the number `working` is
-the number of people drawn at work. The map draws a piece with none as an empty desk with
+group's `running` counts the runs where it is, less the paused ones. A
+paused run (ticket 0130) whose worker's session hasn't ended keeps its
+`at_work` and its `session`, so it sits at its desk in the waiting pose
+and a press opens it. The map draws a piece with none as an empty desk with
 its state's mark, never a person, where it needs the user, and at no
 desk where it only waits (0173). It isn't `session === null`: a run
 whose start recorded no handle (a session the user started that passed
@@ -277,7 +279,9 @@ event, so that run's `state` stays `working`; the mod keeps the refusal's
 time itself and draws the `me` run's worker amber, in the waiting pose,
 while it is recent.
 
-**A run's state** is the first that holds of needs-you (its worker asks
+**A run's state** is `waiting` while its open run is paused (`journal
+pause` with no `resume` since, ticket 0130), whatever else it waits for;
+else it is the first that holds of needs-you (its worker asks
 the user in its own session, `journal ask` with no `answered`, `session`
 or `finish` of its start since, ticket 0089; a hold for the user,
 `question`, or `human` in a plan written before 0089; or a posted
@@ -289,11 +293,12 @@ none of these waits. With a worker at work, a hold of the last plan
 isn't read, as the plan was written before the run was live again: that
 run's question, failed check, blocking problem and refused claim come
 from the journal (0186). An item landed since the course's event
-with no run open is landed. Its `reason` is the conductor's line for the item,
+with no run open is landed. Its `reason` is `paused`, or `paused: <why>`
+where the why is plain, for a paused run; else the conductor's line for the item,
 else its group's, else `null`.
 
 **Plain words only.** The CLI counts and copies; it adds no word of its
-own, and a hold code reaches no user string: a user reads the
+own but `paused`, and a hold code reaches no user string: a user reads the
 conductor's line, an item's title, or nothing. Every user string
 (`goal`, a run's `title`, `group` and `reason`, a group's `name` and
 `line`) passes `plain::check`, which refuses an item id (one the store

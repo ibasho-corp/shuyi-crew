@@ -38,6 +38,8 @@ A course of chats needs these and no other, no `status` and no more flags:
   --prose --ack R<n>`, `--agents <n>` too only when the user gave a count;
 - `shuyi-crew journal sessions --handle <item>=<handle>`, once per wave,
   with a `--handle` for each chat;
+- `shuyi-crew journal pause <item>` and `journal resume <item>`, on the
+  user's word, in their own turn ([`pause.md`](pause.md));
 - `shuyi-crew watch --now --prose`: the course keeps its harness and its
   count, so it takes neither again.
 

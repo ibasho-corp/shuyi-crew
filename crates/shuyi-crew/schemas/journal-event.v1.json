@@ -38,6 +38,8 @@
     { "$ref": "#/$defs/session" },
     { "$ref": "#/$defs/ask" },
     { "$ref": "#/$defs/answered" },
+    { "$ref": "#/$defs/paused" },
+    { "$ref": "#/$defs/resumed" },
     { "$ref": "#/$defs/own-session" },
     { "$ref": "#/$defs/denied" },
     { "$ref": "#/$defs/scope-amended" },
@@ -430,6 +432,25 @@
       "required": ["kind", "item", "start"],
       "properties": {
         "kind": { "const": "answered" },
+        "item": { "type": "string" },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
+      }
+    },
+    "paused": {
+      "description": "The user paused the open start `start` (ticket 0130): its worker stops at its next checkpoint, and its run reads waiting, its start open and its slot kept, until a `resumed` of it. Written by `journal pause`, the conductor's.",
+      "required": ["kind", "item", "start"],
+      "properties": {
+        "kind": { "const": "paused" },
+        "item": { "type": "string" },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "why": { "type": "string" }
+      }
+    },
+    "resumed": {
+      "description": "The user resumed the paused start `start` (ticket 0130): its run is as it was before the pause. Written by `journal resume`, the conductor's.",
+      "required": ["kind", "item", "start"],
+      "properties": {
+        "kind": { "const": "resumed" },
         "item": { "type": "string" },
         "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
       }

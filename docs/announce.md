@@ -167,7 +167,8 @@ a session works is the project's.
   it, its whole context read again, to say nothing. It is left out
   whatever source named it, and when its project answers `open` for that
   item too; a `done` still wins. Its row's `waiting` holds its `branch`,
-  what it `waits_for` (`merge` or `lock`) and `shared`, the announced
+  what it `waits_for` (`merge`, `lock`, or `paused` for a run paused with
+  `journal pause`, ticket 0130, which a message would set going) and `shared`, the announced
   files that branch changes since it left `main` (no `shared` when git
   can't say, with a warning, or for another repository's run). The
   session announcing reads that branch for a shared file, writes against

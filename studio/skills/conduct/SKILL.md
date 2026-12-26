@@ -421,6 +421,10 @@ degrades to the CLI's own check, never to no check.
    the harness doesn't notify, run `shuyi-crew watch --once` at each
    step you take anyway, add no polling of your own, and know a conflict
    is seen a step late.
+   **The user pauses a worker or the course, or goes on with one**
+   (ticket 0130): [`references/pause.md`](references/pause.md). A pause is
+   `shuyi-crew journal pause <item>`, its end `journal resume <item>`,
+   never a `finish`.
 5. **Act on each event and each return** by
    [`references/journal-events.md`](references/journal-events.md), read
    at the step. A worker's session returning is never the item being

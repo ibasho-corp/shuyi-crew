@@ -20,7 +20,7 @@ use crate::config::Config;
 use crate::course::{self, Now};
 use crate::plan;
 use crate::problem;
-use crate::store::{Event, Kind, open_starts, start_item};
+use crate::store::{Event, Kind, open_starts, paused, start_item};
 
 /// What the report is written from.
 pub struct Input<'a> {
@@ -185,7 +185,7 @@ fn failed_text(input: &Input<'_>, id: &str, name: &str, freeing: &str) -> String
 }
 
 /// The items a run works now: an open start the plan neither offers again
-/// nor holds, that doesn't only wait, and not landed.
+/// nor holds, that doesn't only wait, isn't paused, and not landed.
 fn at_work(input: &Input<'_>, landed: &BTreeSet<String>) -> usize {
     let planned: BTreeSet<&str> = ready(input)
         .chain(input.plan.held.iter().map(|h| h.item.as_str()))
@@ -193,11 +193,23 @@ fn at_work(input: &Input<'_>, landed: &BTreeSet<String>) -> usize {
         .collect();
     let working: BTreeSet<&str> = open_starts(input.events)
         .into_iter()
+        .filter(|s| paused(input.events, s).is_none())
         .filter_map(start_item)
         .map(String::as_str)
         .filter(|id| counted(input, id) && !planned.contains(id) && !landed.contains(*id))
         .collect();
     working.len()
+}
+
+/// The items whose open run is paused (ticket 0130), not landed.
+fn paused_items(input: &Input<'_>, landed: &BTreeSet<String>) -> usize {
+    let items: BTreeSet<&String> = open_starts(input.events)
+        .into_iter()
+        .filter(|s| paused(input.events, s).is_some())
+        .filter_map(start_item)
+        .filter(|id| counted(input, id) && !landed.contains(*id))
+        .collect();
+    items.len()
 }
 
 /// The items the plan would start now, of those the report counts.
@@ -233,6 +245,10 @@ fn outcome(input: &Input<'_>, held: &Held) -> String {
     }
     if at_work > 0 {
         open.push(format!("{at_work} are being worked on"));
+    }
+    let paused = paused_items(input, &landed);
+    if paused > 0 {
+        open.push(format!("{paused} are paused"));
     }
     let to_land: BTreeSet<&String> = input
         .waiting
