@@ -761,7 +761,7 @@ fn a_chat_takes_the_worktree_the_app_made_for_it() {
             "0002=local_b",
         ],
     );
-    ok(&one, &["journal", "ask", "0001", "--question", "Red?"]);
+    ok(&one, &["journal", "ask", "0001"]);
     ok(&one, &["journal", "answered", "0001"]);
     ok(
         &one,
@@ -942,7 +942,7 @@ fn stop(dir: &Path, said: &str, active: bool) -> String {
 /// a worker that asked nothing, was answered, or is no chat.
 #[test]
 fn a_chat_waiting_on_its_question_ends_every_turn_on_the_waiting_line() {
-    use shuyi_crew::conduct::WAITING_LINE;
+    use shuyi_crew::conduct::{QUESTION_CARD, WAITING_LINE};
     let dir = folder("waiting-line");
     project(&dir, 2);
     acked_env(
@@ -973,24 +973,17 @@ fn a_chat_waiting_on_its_question_ends_every_turn_on_the_waiting_line() {
     let summary = "Noted. I still need to know: red or blue?";
     assert_eq!(stop(&chat, summary, false), "", "it asked nothing yet");
     ok(&other, &["journal", "ask", "0002"]);
-    // With no question given, the pane has nothing to show: held even on
-    // the waiting line, until Crew has it.
     ok(&chat, &["journal", "ask", "0001"]);
-    let held = stop(&chat, WAITING_LINE, false);
-    assert!(
-        held.contains("journal ask 0001 --question") && held.contains(WAITING_LINE),
-        "{held}"
-    );
-    ok(
-        &chat,
-        &["journal", "ask", "0001", "--question", "Red or blue?"],
-    );
     let held = stop(&chat, summary, false);
     let v: Value = serde_json::from_str(&held).unwrap_or_else(|e| panic!("{e}: {held}"));
     assert_eq!(v["decision"], "block", "{held}");
     let reason = v["reason"].as_str().unwrap_or_default();
     assert!(reason.ends_with(WAITING_LINE), "{reason}");
     assert!(!held.contains("red or blue"), "{held}");
+    assert!(
+        reason.contains(QUESTION_CARD),
+        "its card comes last: {reason}"
+    );
     let line_and_more = format!("{WAITING_LINE} Red or blue?");
     assert_ne!(stop(&chat, &line_and_more, false), "");
     assert_eq!(stop(&chat, WAITING_LINE, false), "");

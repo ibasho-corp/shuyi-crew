@@ -33,7 +33,7 @@
 //! One turn it does continue there (ticket 0097): a worker in a chat of its
 //! own, waiting on the user's answer, that ends a turn on anything but its
 //! waiting line ([`waiting_line`]). The app quotes a chat's last message in
-//! the conductor's, which holds no part of a question.
+//! the conductor's, which holds no more of a question than its card.
 //!
 //! It acts only on the chat of the conductor that set the course (its
 //! worktree), and only while a course is set. It fails open (`AGENTS.md`
@@ -44,7 +44,7 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use shuyi_crew::conduct::WAITING_LINE;
+use shuyi_crew::conduct::{QUESTION_CARD, WAITING_LINE};
 use shuyi_crew::harness::{self, Row};
 
 use crate::config;
@@ -137,8 +137,7 @@ pub fn answer_in(
 
 /// What a worker's chat in the worktree `root` is told when it ends a turn
 /// on `said` while its question waits (ticket 0097): to end on
-/// [`WAITING_LINE`] alone, whatever opened the turn, and to give Crew the
-/// question where its `ask` had none. `None` for one that
+/// [`WAITING_LINE`] alone, whatever opened the turn. `None` for one that
 /// did, for a run with no open question, and for one no conductor started
 /// as a chat: nobody else's chat quotes it.
 pub fn waiting_line(root: &Path, said: Option<&str>) -> Result<Option<String>, String> {
@@ -147,30 +146,20 @@ pub fn waiting_line(root: &Path, said: Option<&str>) -> Result<Option<String>, S
     };
     let events = Store::open(root)?.events()?;
     let here = root.to_string_lossy();
-    let asked = store::open_starts(&events).into_iter().find_map(|start| {
-        let mine = matches!(&start.kind, Kind::Start { worktree, .. } if same_path(worktree, &here))
-            && crate::now::in_a_chat(&events, start);
-        let item = store::start_item(start)?;
-        store::asked(&events, start)
-            .filter(|_| mine)
-            .map(|a| (item, a))
+    let waits = store::open_starts(&events).into_iter().any(|start| {
+        matches!(&start.kind, Kind::Start { worktree, .. } if same_path(worktree, &here))
+            && crate::now::in_a_chat(&events, start)
+            && store::asking(&events, start)
     });
-    let Some((item, asked)) = asked else {
+    if !waits {
         return Ok(None);
-    };
-    // Its words are only in this chat, where the pane may not find them.
-    if asked.question.is_none() {
-        return Ok(Some(format!(
-            "The user can't see your question in the studio pane. Run `shuyi-crew journal ask \
-             {item} --question <the whole question>`, with a `--choice <answer>` for each answer \
-             it offers, then end this turn on this line alone: {WAITING_LINE}"
-        )));
     }
     Ok((said.trim() != WAITING_LINE).then(|| {
         format!(
             "Your question to the user is still open, and the app quotes your last message in \
-             your conductor's chat, which must hold no part of it. What you wrote stays here for \
-             the user. End this turn now on this line alone, with nothing before or after it: \
+             your conductor's chat, which must hold no more of it than its card. What you wrote stays \
+             here for the user. Show the question's card (`{QUESTION_CARD}`) again if this turn \
+             didn't, so it is the last thing they see, then end this turn now on this line alone, with nothing before or after it: \
              {WAITING_LINE}"
         )
     }))

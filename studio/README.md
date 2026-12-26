@@ -128,11 +128,9 @@ has run them yet, as installing it needs a sign-in (ticket 0162).
   (`/studio`, or on its own in a wide window), the band, a toast when a
   question arrives, and a refused edit's row in the CLI's plain words. A
   press that would change the studio's state (the level) puts your words
-  in the chat and does nothing else. In the desktop app, a worker that
-  needs you and has a chat of its own is answered in the pane: *Send*
-  opens that chat with your words in its message box, and your Enter
-  there sends them (ticket 0097); if the box doesn't take them, the band
-  there shows them with a button that does. While that chat waits for you,
+  in the chat and does nothing else. In the desktop app, a press on a
+  worker opens its own chat; one that needs you asks there, with a button
+  for each answer (ticket 0097). While that chat waits for you,
   other workers' messages that don't concern its files are kept for its
   next turn. In a session that ran the `conduct`
   skill, it asks Claude Code to compact the chat at 400K tokens, at the

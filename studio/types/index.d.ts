@@ -85,16 +85,6 @@ export type Refusal = { since: number; ticks: number }
 export type Unopened = { item: string; line: string }
 
 /**
- * The answer box (0097), drawn in the map's place: the `item` it answers, a
- * key never drawn; the worker's question, null where its chat couldn't be
- * read; the words the field holds as it is drawn; why the last Send
- * put nothing in the worker's chat, null before one; and the words handed
- * to that chat, null before any: they stay here until it is answered, as
- * its message box may not have taken them.
- */
-export type Answering = { item: string; question: string | null; choices: string[]; words: string; failure: string | null; sent: string | null }
-
-/**
  * What a look for `shuyi-crew` found (0191): it runs, the system found no
  * such program, or it didn't answer (a timeout, a nonzero exit, any other
  * error). Only `missing` is called not installed.
@@ -170,12 +160,6 @@ declare module 'claude-code' {
       agents: Shaped<string[]>
       /** Whether the app lists `mcp__ccd_window__open_session_in`: the map then opens a worker of any handle (0096). */
       canSplit: boolean
-      /** Whether the app also lists the tool that reads a session (0097): a needs-you worker of its own chat then has an answer box. */
-      canRead: boolean
-      /** The answer box, while it is open in the map's place (0097). */
-      answering: Shaped<Answering | null>
-      /** In a worker's own chat: the person's answer its message box didn't take, and the app's reason, until it is sent (0097). */
-      unplaced: Shaped<{ words: string; why: string } | null>
       /** In a worker's own chat: the peers' messages kept while it waits for the person, for its next turn (0097). */
       heldPeers: Shaped<string[]>
       /** Whether the person hid the band's notice. */

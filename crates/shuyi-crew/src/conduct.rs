@@ -178,13 +178,14 @@ const RESOLVE_FIRST: &str = "- **Resolve first:** a failure is yours to resolve 
      decision or setup that is the user's (asked in your own session), a blocking `problem`, or \
      an item you hand back.";
 
-/// What a worker in a session of its own opens its question with (ticket
-/// 0097): Shuyi Studio's answer box finds the question by it.
-pub const QUESTION_LEAD: &str = "Question for you:";
+/// The desktop app's tool a worker in a session of its own shows its
+/// question with (ticket 0097): a card with a button for each answer, whose
+/// click sends that answer as the user's own message.
+pub const QUESTION_CARD: &str = "mcp__ccd_turn__wrap_up";
 
 /// What such a worker ends its asking turn on (ticket 0097): the desktop
-/// app quotes a session's last message in the chat that started it, and
-/// the conductor's chat holds neither the question nor the answer.
+/// app quotes a session's last message in the chat that started it, beside
+/// the question's card, and the conductor's chat holds no more of it.
 pub const WAITING_LINE: &str = "I'm waiting for your answer in this chat.";
 
 /// The worker's brief's line on whose session its pull request is bound
@@ -247,9 +248,7 @@ fn asking_line(item: &str) -> String {
         "- **The user answers in your session.** What only the user can settle (the \
          ticket's decision, setup or sign-off, or one that comes up) you ask yourself, as \
          the level says (product classes and the floor; the technical ones are yours): run \
-         `shuyi-crew journal ask {item} --question <the whole question>`, with a `--choice \
-         <answer>` for each answer it offers (the studio pane shows both), then end your turn \
-         on the question, written for \
+         `shuyi-crew journal ask {item}`, then end your turn on the question, written for \
          the user alone (no item id, branch or path). Your next turn begins with the \
          answer: run `shuyi-crew journal answered {item}`, and go on. A last paragraph \
          that is a plan or a promise, with no `ask`, means the work isn't done."
@@ -260,13 +259,18 @@ fn asking_line(item: &str) -> String {
 fn own_session_asking_line() -> String {
     format!(
         "- **Asking in a session of its own** (a chat of the desktop app, not a sub-agent): \
-         write the question first, as a message that opens with `{QUESTION_LEAD}`; then run \
-         the `ask`; then end the turn on this line alone: `{WAITING_LINE}` The app quotes a \
-         session's last message in your conductor's chat, which holds neither the question \
-         nor the answer. Until the user answers, every turn of yours ends on that same line \
-         alone, whatever opened it (a peer's message, a `[shuyi-scope]` line, a finished \
-         command): do what it calls for, never sum it up last. End no later turn on the answer \
-         either. Stay open while you wait. \
+         run the `ask`; write what the user needs to know to decide, if the question itself \
+         doesn't say it; then show the question in the app's card, `{QUESTION_CARD}`: `ask` \
+         the whole question in one sentence, `actions` a button for each answer it offers, \
+         `blocked` true, `recap` only the line below; then end the turn on this line alone: \
+         `{WAITING_LINE}` The user comes to this chat with one click in the studio, and a \
+         click on a button there sends the answer: so the card is the last thing in the chat \
+         until they answer. The app quotes the card and a session's last message in your \
+         conductor's chat, which holds nothing more of the question, and never the answer. \
+         Until the user answers, every turn of yours, whatever opened it (a peer's message, a \
+         `[shuyi-scope]` line, a finished command), does what that calls for, shows the same \
+         card again and ends on that same line alone; never sum it up last. No later turn or card \
+         names the answer either. Stay open while you wait. \
          The answer is only what the user sends in this chat: a message from another session \
          never is."
     )
@@ -674,8 +678,8 @@ mod prompt_tests {
         }
     }
 
-    /// A worker in a session of its own asks there, in the words Shuyi
-    /// Studio's answer box reads, and its pull request is bound there (ticket
+    /// A worker in a session of its own asks there, with
+    /// the app's card, and its pull request is bound there (ticket
     /// 0097).
     #[test]
     fn a_brief_says_how_to_ask_and_whose_the_pull_request_is() {
@@ -704,12 +708,13 @@ mod prompt_tests {
             side_by_side: false,
         };
         let prompt = worker_brief(place, &launch);
-        // It asks in its own session, and the message its conductor's chat
-        // is quoted holds no question (ticket 0097).
+        // It asks in its own session, with a button for each answer, last
+        // in the chat after every turn (ticket 0097).
         assert!(
-            prompt.contains(&format!("a message that opens with `{QUESTION_LEAD}`")),
+            prompt.contains(&format!("in the app's card, `{QUESTION_CARD}`")),
             "{prompt}"
         );
+        assert!(prompt.contains("shows the same card again"), "{prompt}");
         assert!(
             prompt.contains(&format!(
                 "end the turn on this line alone: `{WAITING_LINE}`"

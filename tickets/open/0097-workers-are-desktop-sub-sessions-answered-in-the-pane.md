@@ -508,20 +508,55 @@ debug log, so the band names the cause too.
 built; `docs/studio-plugins.md` says why (the worker couldn't tell it from
 an agent's write). *Not run live:* all of this.
 
-**Next, in order:**
-1. Nick's next try in the scratch project, with a new build and plugin copy.
-2. Merge `main` if it moved; the gates of `AGENTS.md` rule 9 once; one push
-   to the draft pull request, #200, and its description brought up to date.
-   It stays a draft until Nick has signed off.
-3. Hand back with the shortest steps for Nick and what the panel looks like.
-4. 0229: neither waits for the other; the second to land merges `main`.
-   0232 waits for this one.
+**Nick's fourth try** (2026-12-25, 2.1.358, tickets D07 and D08): waves
+start by themselves again. His answer landed in the message box, and the
+kept messages worked: D07's chat took them with his answer and repeated no
+waiting line while it waited. He dropped the panel all the same: "since I
+still have to press enter its kinda dumb [...] I can just click welcome
+there, and it sends automatically [...] maybe needs you click should just
+redirect to the chat instead. and not pre-fill." That settles his sign-off;
+no further demo. *Also seen:* the app's notice in the conductor's chat
+quoted the question's card ("Should the door sign say 'Welcome', or 'Come
+in'?") as well as the waiting line. The answer wasn't in the notices read.
 
-**Left after that:** Nick's sign-off there, with step 1's unknowns read from it; the
-recorded run of an item with a pull request whose check fails or that
-gets a review, with the event counts of both chats (the scratch project
-has no pull requests, so it needs a real item); then the criteria, the
-completion notes, `cargo xtask ticket done` and `gh pr ready`.
+**The design now** (through the conductor, 2026-12-25): a press on a
+needs-you piece or on the pill opens the worker's chat at once, no panel.
+The worker shows its question there with the app's `mcp__ccd_turn__wrap_up`,
+a button for each answer, last in the chat, again on every later turn while
+it waits.
+
+**Built for it** (committed, not pushed): the answer box, the draft and its
+retries, *Send this answer*, `journal question` and `journal ask`'s
+`--question` and `--choice` are out, with their tests and docs. Kept: the
+held peers' messages, app-made worktrees, `watch --now`, the waiting line,
+`status`. The `Stop` hook also asks for the card again. The brief, its page
+and the `work-ticket` skill ask for the card; `xtask/tests/skills.rs` guards
+it in the first two.
+*Checked on it:* clippy, the plugin tests, and the crates' tests nearest to
+it (`wake`, `status`, `live`, `skills`). *Not run:* the rest of rule 9. *Not
+seen live:* a worker showing its card again on a later turn.
+
+**Next, in order:**
+1. This ticket's text: the title, Nick input, Scope, steps, criteria and
+   tests still promise the answer box. Amend them to the design now, with
+   his words above as the reason. The criterion that the conductor's chat
+   holds no question can't hold as written: the app quotes the card. Say so.
+2. The recorded run with a real pull request can't come before the merge:
+   move it, by name, to 0238 (its step 1 needs a live course of chats, and
+   its *Tests required* names recorded runs): the pull request, the count of
+   `ci-monitor-event`s in both chats, and how they were read. Don't tick it
+   here; say in the completion notes that it moved.
+3. Read once more `changelog/0097.md` (one line there needs a rewrap),
+   `chats.md` and `journal-events.md` for words of the old panel.
+4. Merge `main` if it moved (0230, #210, may land first and shares
+   `main.rs`), `cargo xtask crew`, every gate of `AGENTS.md` rule 9, with
+   `hosted`, `hook`, `live`, `unattended` and `claude plugin test studio`.
+5. Completion notes, `cargo xtask ticket done 0097`, one push, #200's title
+   and description without answering in the pane, `gh pr ready`, green on
+   all three systems, then `@coderabbitai review` once. No merge.
+6. 0232 (#207) waits for this one and edits `register.tsx` and
+   `pane.test.tsx` too.
+
 Hands-off keeps sub-agents until 0226 (written here).
 
 Coordinated: told 0151, 0167 and 0220 before the first edit; 3752 had no

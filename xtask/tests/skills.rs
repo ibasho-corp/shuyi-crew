@@ -40,8 +40,7 @@
 //! - a worker's pull request is its own session's (ticket 0097): the
 //!   worker's brief binds it there with Auto-fix on and fixes its events
 //!   there, and no text has the conductor bind, monitor or fix one; the
-//!   question's opening words and the waiting line are the ones Shuyi
-//!   Studio's answer box reads;
+//!   question's card and the waiting line are one in both briefs;
 //! - finished items run their CI side by side (ticket 0211), in `AGENTS.md`
 //!   and the conduct skill, and this repository's `shuyi-crew.ron` and the
 //!   engine's profile say their host runs the checks;
@@ -451,7 +450,7 @@ const PHRASES: &[(&str, &str, &str)] = &[
     ),
     (
         WORKER_BRIEF,
-        "every turn of it ends on that same line alone",
+        "every turn of it shows the same card again and ends on that same line alone",
         "the waiting line, ticket 0097,",
     ),
     (
@@ -609,23 +608,19 @@ fn a_course_of_chats_is_sent_to_its_own_page_first() {
     }
 }
 
-/// The words a worker's question opens with, and the line it ends on, are
-/// one in the brief Shuyi Crew writes, in the page that says what it holds
-/// and in the mod that reads them (ticket 0097).
+/// The card a worker shows its question with, and the line it ends on, are
+/// one in the brief Shuyi Crew writes and in the page that says what it
+/// holds (ticket 0097).
 #[test]
-fn the_question_and_the_waiting_line_are_the_ones_the_answer_box_reads() {
+fn the_questions_card_and_the_waiting_line_are_one_in_both_briefs() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    for file in [
-        "crates/shuyi-crew/src/conduct.rs",
-        WORKER_BRIEF,
-        "studio/hooks/model.ts",
-    ] {
+    for file in ["crates/shuyi-crew/src/conduct.rs", WORKER_BRIEF] {
         let text = squash(
             &fs::read_to_string(root.join(file))
                 .unwrap_or_else(|e| panic!("{file} can't be read: {e}")),
         );
         for words in [
-            "Question for you:",
+            "mcp__ccd_turn__wrap_up",
             "I'm waiting for your answer in this chat.",
         ] {
             assert!(text.contains(words), "{file} no longer says \"{words}\"");

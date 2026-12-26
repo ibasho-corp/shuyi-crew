@@ -239,51 +239,24 @@ a hold code: a test checks every string the pane draws.
   come back, as the viewed worker takes the prompt's next Enter; VS
   Code draws the map as before, with no click. The landed crates and
   the queued pieces take no click.
-- **A needs-you worker is answered in the pane** (Nick's choice,
-  2026-12-18; built by 0097), where it is a session of the desktop app
-  (its handle starts with `local_`) and the app lists the tools that show
-  and read one. A press on its desk, or on the "needs you" pill, draws an
-  answer box in the map's place: the question, a field, *Send*, *Open its
-  chat* and *Back to the map*.
-  - **The question** is read from the worker's own chat (`list_events`),
-    by the words its brief has it open with. The conductor's chat gets
-    neither it nor the answer.
-  - **The words are the person's because the person sends them.** Claude
-    Code (2.1.355) has no call that submits to another session as its
-    user: `$.session.send` arrives framed as a peer's, and who a message
-    says it is from is no ground to trust it (its `session.receive`
-    types). So *Send* shows the worker's chat beside this one and hands
-    the words to this mod there, which takes the message before the model
-    reads it and puts them in that chat's message box, as a draft after
-    whatever is there. The person's Enter there sends them. The mod does
-    this only while that chat's own run waits for an answer; a message of
-    that shape at any other time goes on as a peer's.
-  - **A message box that doesn't take them.** The mod there tries for about
-    25 s, reading the box before each try, so the words never land twice,
-    and logs each refusal's cause (`no_composer`, `dialog`, `unanswered`)
-    in the debug log, never the words. Then the band there shows the words
-    and that cause (the desktop app keeps no debug log) with *Send this
-    answer*: a press in the chat itself, with `consent`,
-    starts a turn that counts as the person's. The pane keeps the words too,
-    until the worker goes on.
-  - **Why a press in the pane isn't the answer by itself.** It would have to
-    reach the worker through the journal or a message. The mod writes the
-    journal by running `shuyi-crew`, as any agent can, and nothing of the
-    harness vouches for a press in another chat: `consent` counts only in
-    the session where the press is, and leaves its mark only on a prompt
-    there. A scope change (`scope.md`) can be checked because the harness's
-    transcript says a human typed it; a press leaves no such row. So the
-    worker couldn't tell it from an agent's write.
-  - **Peers' messages wait too.** While a chat waits for its person, the mod
-    keeps an `[shuyi-landed]`, and an `[shuyi-intent]` whose files can't
-    meet its run's (`announce <item> --json` names them), for the next
-    prompt, which carries them as context. Any other message, one with a
-    line more than those shapes, or files it can't compare, goes on and
-    wakes the chat.
-  - A *Send* that fails says why, and the words stay in the field; *Back*
-    keeps them too. The box goes when the piece no longer needs the
-    person.
-  - A helper's worker, and every worker on the terminal, opens as before.
+- **A needs-you worker is answered in its own chat** (Nick, 2026-12-25;
+  0097). A press on its desk, or on the "needs you" pill, opens that chat
+  at once, as for any worker. In the desktop app the worker shows its
+  question there in the app's card, with a button for each answer: a click
+  on one sends it as the person's own message.
+  - **No answer box in the pane.** 0097 built one and Nick dropped it: no
+    call submits to another session as its user (Claude Code 2.1.358), so
+    the pane could only draft the words in that chat's message box, and the
+    person had to go there and press Enter, where the card takes one click.
+    A press here can't be the answer through the journal either: the mod
+    writes it by running `shuyi-crew`, as any agent can, so the worker
+    couldn't tell it from an agent's write.
+  - **The question stays the last thing in the chat.** While it waits for
+    its person, the mod keeps an `[shuyi-landed]`, and an `[shuyi-intent]`
+    whose files can't meet its run's (`announce <item> --json` names them),
+    for the next prompt, which carries them as context. Any other message,
+    one with a line more than those shapes, or files it can't compare, goes
+    on and wakes the chat, which then shows its card again.
 - **A desk only where a press does something** (Nick, 2026-12-22; built
   by 0173). A piece has a desk when a live worker is on it, in any state,
   or when it needs the user with none on it (`needs-you` or `snag`, an

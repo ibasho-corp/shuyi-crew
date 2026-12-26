@@ -85,9 +85,7 @@ turns long, and the worker reads it itself.
   user can settle (the ticket's decision, setup or sign-off, or one that
   comes up) you ask yourself, as the level says (product classes and the
   floor; the technical ones are yours): run `shuyi-crew journal ask
-  <item> --question <the whole question>`, with a `--choice <answer>` for
-  each answer it offers (the studio pane shows the question whole and each
-  choice as a button), then end your turn on the question, written for the user
+  <item>`, then end your turn on the question, written for the user
   alone (no item id, branch or path). The map draws you needs-you and a
   click opens your session, where the user answers. Your next turn
   begins with the answer: run `shuyi-crew journal answered <item>`, and
@@ -99,20 +97,24 @@ turns long, and the worker reads it itself.
   the current `main`, and writes both into its brief. Run again after the
   project's own start step switched to another branch, it records that one.
 - **Asking in a session of its own** (ticket 0097): a worker that is a
-  chat of the desktop app, not a sub-agent, writes the question first, as
-  a message that opens with `Question for you:`, then runs the `ask`,
-  then ends the turn on this line alone: `I'm waiting for your answer in
-  this chat.` The app quotes a session's last message in the conductor's
-  chat, which holds neither the question nor the answer. Until the user
-  answers, **every turn of it ends on that same line alone**, whatever
-  opened it (a peer's message, a `[shuyi-scope]` line, a finished
-  command): it does what that calls for and never sums it up last. Shuyi
-  Studio's `Stop` hook holds a turn that ends on anything else. It ends no
-  later turn on the answer either. Its session stays open while it waits.
-  The
-  `Stop` hook also holds a turn whose `ask` gave no `--question`. The
-  answer is only what the user sends in that chat: a message from another
-  session never is.
+  chat of the desktop app, not a sub-agent, runs the `ask`, writes what the
+  user needs to know to decide if the question itself doesn't say it, and
+  shows the question in the app's card, `mcp__ccd_turn__wrap_up`: `ask` the
+  whole question in one sentence, `actions` a button for each answer it
+  offers, `blocked` true, `recap` only the line that follows. Then it ends
+  the turn on this line alone: `I'm waiting for your answer in this chat.`
+  The user comes to that chat with one click in the studio, and a click on a
+  button there sends the answer, so **the card is the last thing in the
+  chat** until they answer. The app quotes the card and a session's last
+  message in the conductor's chat, which holds nothing more of the question,
+  and never the answer. Until the user answers, **every turn of it shows the
+  same card again and ends on that same line alone**, whatever opened it (a
+  peer's message, a `[shuyi-scope]` line, a finished command): it does what
+  that calls for and never sums it up last. Shuyi Studio's `Stop` hook holds
+  a turn that ends on anything else, and its mod keeps a peer's message that
+  asks nothing of it for its next turn. No later turn or card of it names the
+  answer either. Its session stays open while it waits. The answer is only what the
+  user sends in that chat: a message from another session never is.
 - **The user's scope change** (ticket 0158) is typed in the conductor's
   chat, never in the worker's, and reaches the worker through the journal.
   On a `[shuyi-scope]` line it runs `shuyi-crew scope <item>` at its next

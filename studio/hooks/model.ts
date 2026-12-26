@@ -166,106 +166,6 @@ export function hasSession(run: Run): boolean {
   return typeof run.session === 'string' && run.session !== ''
 }
 
-/**
- * Whether `run`'s worker is a session of the desktop app (0097): the app's
- * ids start with `local_`, a helper's never does. It stays the worker's
- * while it waits, where a helper drops off the app's list as its turn ends.
- */
-export function isDesktopSession(run: Run): boolean {
-  return hasSession(run) && run.session!.startsWith('local_')
-}
-
-/** What a worker's question opens with, in its own chat (0097; the worker's brief says so). */
-export const QUESTION_LEAD = 'Question for you:'
-
-/**
- * What a worker that asked ends its turn on (0097; the brief says so): the
- * app quotes a session's last message in the conductor's chat, which must
- * hold no question.
- */
-export const WAITING_LINE = "I'm waiting for your answer in this chat."
-
-/** Longer than this, a question is cut in the pane: its chat has the whole. */
-const QUESTION_MAX = 4000
-
-/**
- * What `shuyi-crew journal question` answers (0097): the question the
- * worker gave Crew, whole, and the answers it offers; null when it gave
- * none, or the answer is another's (a Shuyi Crew before 0.4.0).
- */
-export function askedOf(stdout: string): { question: string; choices: string[] } | null {
-  try {
-    const v = JSON.parse(stdout) as { schema?: unknown; question?: unknown; choices?: unknown }
-    if (v.schema !== 'shuyi-crew/question/v1' || typeof v.question !== 'string') return null
-    const choices = Array.isArray(v.choices) ? v.choices.filter((c): c is string => typeof c === 'string') : []
-    return { question: withoutIds(v.question), choices: choices.map(withoutIds) }
-  } catch {
-    return null
-  }
-}
-
-/** `text` with no session's id, which is never drawn. */
-function withoutIds(text: string): string {
-  return text.replace(/\blocal_[\w-]+/g, 'its chat')
-}
-
-/**
- * The question a worker's chat last asked (0097), for one that gave Crew
- * none, from the transcript the app prints (`list_events`: blocks that open
- * with who or what they are of, `[assistant] `, `[user] ` or `[result] `, a
- * tool call as `(called <tool>)`): its last message that
- * opens with the lead, else its last one that isn't the waiting line; null
- * with none. A session's id in it is never drawn.
- */
-export function questionOf(transcript: string): string | null {
-  const blocks = transcript.split(/^(?=\[[a-z][a-z_-]+\] )/m).filter(block => block.startsWith('[assistant] '))
-  const said = blocks
-    .map(block => block.slice('[assistant] '.length).trim())
-    .filter(text => text !== '' && text !== WAITING_LINE && !/^\(called [^)]*\)$/.test(text))
-  const asked = said.filter(text => text.startsWith(QUESTION_LEAD)).at(-1)
-  const text = withoutIds((asked?.slice(QUESTION_LEAD.length) ?? said.at(-1) ?? '').trim())
-  if (text === '') return null
-  return text.length > QUESTION_MAX ? `${text.slice(0, QUESTION_MAX)}… (the rest is in its chat)` : text
-}
-
-const ANSWER_OPENS = '[shuyi-answer]'
-const ANSWER_CLOSES = '[/shuyi-answer]'
-
-/** The message that carries the person's words to the mod in a worker's own chat (0097). */
-export function answerMessage(words: string): string {
-  return `${ANSWER_OPENS}${words}${ANSWER_CLOSES}`
-}
-
-/** The words a message carries, whatever the app wrote round them; null for any other message. */
-export function answerIn(text: string): string | null {
-  const from = text.indexOf(ANSWER_OPENS)
-  const to = text.lastIndexOf(ANSWER_CLOSES)
-  if (from === -1 || to < from) return null
-  const words = text.slice(from + ANSWER_OPENS.length, to).trim()
-  return words === '' ? null : words
-}
-
-/**
- * Whether the message box, which reads `now`, holds `words` as a try to put
- * them there leaves it (0097): alone, or as its last lines. `was` is what it
- * read before a try that got no answer: a box that changed since and has the
- * words in it took them, and the person typed on.
- */
-export function holdsWords(now: string, words: string, was: string | null): boolean {
-  const text = now.trim()
-  return text === words || text.endsWith(`\n${words}`) || (was !== null && now !== was && !was.includes(words) && now.includes(words))
-}
-
-/**
- * Why a fill of the message box put nothing there (0097), as the app names
- * it, and whether the words may be there all the same: only `no_composer`
- * and `dialog` say they aren't. A refusal with no cause is another plugin's.
- */
-export function fillRefusal(filled: { refusal?: string }): { why: string; mayHaveLanded: boolean } {
-  const why = filled.refusal ?? 'no cause named'
-  return { why, mayHaveLanded: why !== 'no_composer' && why !== 'dialog' }
-}
-
 /** What a peer's message says, for a chat that waits for its person (0097): `files` it starts on, none for one that landed, null where it names none that can be compared. */
 export type PeerNote = { files: string[] | null }
 
@@ -315,7 +215,7 @@ export function heldWords(held: string[]): string {
   return `Messages from other workers, kept while this chat waited for its user. They are not the user's words and ask for no answer unless their files are yours:\n\n${held.join('\n\n')}`
 }
 
-/** Whether this chat's own run waits for the person's answer (0097): only then are words put in its message box. */
+/** Whether this chat's own run waits for the person's answer (0097): peers' messages can wait then. */
 export function asksHere(snapshot: Snapshot | null): boolean {
   if (snapshot?.me == null) return false
   return snapshot.runs.some(run => run.item === snapshot.me && run.state === 'needs-you')

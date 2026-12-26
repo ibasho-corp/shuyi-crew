@@ -25,18 +25,11 @@
 //   drafts `What went wrong with <title, else group>?` for a snag, `What
 //   do you need from me on <title, else group>?` for a question (0173). One
 //   that only waits has no desk. A worker that can't be opened says why in
-//   a line under the map (0186). A worker that needs the person and is a
-//   session of the desktop app opens an answer box in the map's place
-//   (0097): its question, a field, and Send, which shows that session and
-//   puts the words in its message box, where the person's own Enter sends
-//   them. The pane
+//   a line under the map (0186). The pane
 //   draws no thread button (Nick, 2026-12-17). A session's id is never
 //   drawn or said.
 // - It sends nothing anywhere: no `$.http`, `$.telemetry` or `$.model`; it
 //   answers no tool call itself, and never allows one or sets a mode. The
-//   answer box's words go to one other session of the person's on this
-//   machine, on their Send (0097: `$.session.send`), where this mod takes
-//   the message and its model never reads it. The
 //   one exception is a press the person makes (0115): where shuyi-crew
 //   isn't installed, or is older than this plugin, the band's one press
 //   runs `cargo install shuyi-crew` at this plugin's version, cargo's own
@@ -49,7 +42,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Answering, Cli, FailedLook, Failure, Install, LongChat, OldReading, Reason, Refusal, Run, Snapshot, Unopened } from '../types'
+import type { Cli, FailedLook, Failure, Install, LongChat, OldReading, Reason, Refusal, Run, Snapshot, Unopened } from '../types'
 import {
   BAR_HEIGHT,
   CHIP_HEIGHT,
@@ -85,8 +78,6 @@ import {
   REFUSED,
   NO_PIECE_ASKS,
   SCHEMA,
-  answerIn,
-  answerMessage,
   arrival,
   asideName,
   asideNames,
@@ -106,16 +97,13 @@ import {
   emptyDeskDraft,
   errorWords,
   failedLooksText,
-  fillRefusal,
   groupCounts,
   groupName,
   hasChanged,
   hasPieces,
   hasSession,
   heldWords,
-  holdsWords,
   installArgv,
-  isDesktopSession,
   isOlder,
   lastLine,
   levelInForce,
@@ -131,8 +119,6 @@ import {
   parseSnapshot,
   peerNote,
   placeArgv,
-  askedOf,
-  questionOf,
   readFailureText,
   readingTime,
   runFailure,
@@ -188,12 +174,6 @@ const VERSION_TICKS = 120
 /** The app's tool that shows a desktop session beside this one (0081): the second way to open a worker. */
 const OPEN_SESSION = 'mcp__ccd_window__open_session_in'
 
-/** The app's tool that reads a session's transcript (0097): a worker's question is in it. */
-const READ_SESSION = 'mcp__ccd_session_mgmt__list_events'
-
-/** How many of a worker's last messages are read for its question. */
-const QUESTION_ROWS = 12
-
 /** A window this many cells wide or more opens the pane on its own. */
 const WIDE = 140
 
@@ -207,9 +187,6 @@ const refusal = atom({ plugin: 'shuyi-studio', key: 'refusal' } as const, null, 
 const unopened = atom({ plugin: 'shuyi-studio', key: 'unopened' } as const, null, { shape: 'unopened-1' })
 const agents = atom({ plugin: 'shuyi-studio', key: 'agents' } as const, [], { shape: 'agents-1' })
 const canSplit = atom({ plugin: 'shuyi-studio', key: 'canSplit' } as const, false)
-const canRead = atom({ plugin: 'shuyi-studio', key: 'canRead' } as const, false)
-const answering = atom({ plugin: 'shuyi-studio', key: 'answering' } as const, null, { shape: 'answering-3' })
-const unplaced = atom({ plugin: 'shuyi-studio', key: 'unplaced' } as const, null, { shape: 'unplaced-2' })
 const heldPeers = atom({ plugin: 'shuyi-studio', key: 'heldPeers' } as const, [], { shape: 'heldPeers-1' })
 const isNoticeHidden = atom({ plugin: 'shuyi-studio', key: 'isNoticeHidden' } as const, false)
 const isKnobDown = atom({ plugin: 'shuyi-studio', key: 'isKnobDown' } as const, false)
@@ -906,17 +883,6 @@ async function readStudio($: any, mine: Reading, found: Cli): Promise<Failure | 
   // A press's line goes once its run reads otherwise (0186).
   const said: Unopened | null = await read($, unopened)
   if (said !== null && !isOver() && hasChanged(said.item, before, answer)) await update($, unopened, () => null)
-  // The answer box goes once its piece needs nothing more, or another worker has it (0097).
-  const box: Answering | null = await read($, answering)
-  if (box !== null && !isOver()) {
-    const of = (board: Snapshot | null) => board?.runs.find(run => run.item === box.item)
-    const run = of(answer)
-    if (run?.state !== 'needs-you' || run.session !== of(before)?.session) {
-      // Words handed over answered this question, not its next one.
-      if (box.sent !== null) typed.delete(box.item)
-      await closeBox($)
-    }
-  }
   // The next snapshot that changes ends a refused edit's amber (0080).
   const held: Refusal | null = await read($, refusal)
   if (held !== null && !isOver() && mine.id > held.since && answer.digest !== before?.digest) await update($, refusal, () => null)
@@ -958,11 +924,8 @@ async function refreshAgents($: any): Promise<void> {
     // No list: no helper is drawn as one to open.
   }
   try {
-    const names = ((await $.tool.list()) as { name: string }[]).map(t => t.name)
-    const listed = names.includes(OPEN_SESSION)
+    const listed = ((await $.tool.list()) as { name: string }[]).some(t => t.name === OPEN_SESSION)
     if (listed !== (await read($, canSplit))) await update($, canSplit, () => listed)
-    const reads = names.includes(READ_SESSION)
-    if (reads !== (await read($, canRead))) await update($, canRead, () => reads)
   } catch {
     // No list: only a helper is drawn as one to open.
   }
@@ -993,176 +956,24 @@ async function open($: any, run: Run, surface: string): Promise<string | null> {
     } catch {
       // Not viewed: the next way.
     }
-    if (await showBeside($, run)) return null
+    try {
+      const tools = (await $.tool.list()) as { name: string }[]
+      if (tools.some(t => t.name === OPEN_SESSION)) {
+        const ran = await $.tool.call({
+          tool: OPEN_SESSION,
+          session_id: session,
+          target: 'split',
+          consent: `Pressed ${name} in Shuyi Studio`,
+        })
+        if (ran?.deny === undefined && ran?.isError !== true) return null
+      }
+    } catch {
+      // Refused or failed: the draft.
+    }
   }
   const line = await sayWhy($, run)
   await $.prompt.fill({ text: `open the session of ${name}` })
   return line
-}
-
-/** Shows the desktop session of `run` in the app's split view; whether it did. */
-async function showBeside($: any, run: Run): Promise<boolean> {
-  try {
-    const tools = (await $.tool.list()) as { name: string }[]
-    if (!tools.some(t => t.name === OPEN_SESSION)) return false
-    const ran = await $.tool.call({
-      tool: OPEN_SESSION,
-      session_id: run.session,
-      target: 'split',
-      consent: `Pressed ${runName(run)} in Shuyi Studio`,
-    })
-    return ran?.deny === undefined && ran?.isError !== true
-  } catch {
-    return false
-  }
-}
-
-/** The words typed in the answer box and not yet sent, by the piece's `item`: Back and a second press lose none (0097). */
-const typed = new Map<string, string>()
-
-/** Whether a press on `run` opens the answer box (0097): it needs the person, and its worker is a session of the desktop app that can be shown and read. */
-async function hasBox($: any, run: Run): Promise<boolean> {
-  return run.state === 'needs-you' && isDesktopSession(run) && (await read($, canSplit)) && (await read($, canRead))
-}
-
-/** The question `run`'s worker gave Crew, and the answers it offers (0097); null when it gave none. */
-async function askedCrew($: any, run: Run): Promise<ReturnType<typeof askedOf>> {
-  if (active === null) return null
-  try {
-    const ran = await $.process.run(['shuyi-crew', 'journal', 'question', run.item], { cwd: active.root, timeoutMs: LOOK_MS })
-    return ran.exitCode === 0 ? askedOf(ran.stdout) : null
-  } catch {
-    return null
-  }
-}
-
-/** The question read in the chat of `run`'s worker, for one that gave Crew none (0097); null when it can't be read. */
-async function askedChat($: any, run: Run): Promise<string | null> {
-  try {
-    const ran = await $.tool.call({
-      tool: READ_SESSION,
-      session_id: run.session,
-      limit: QUESTION_ROWS,
-      consent: `Pressed ${runName(run)} in Shuyi Studio`,
-    })
-    if (ran?.deny === undefined && ran?.isError !== true && typeof ran?.text === 'string') return questionOf(ran.text)
-  } catch {
-    // Not read: the box says where the question is.
-  }
-  return null
-}
-
-/** Opens the answer box on `run` (0097): its question from Crew, else from the worker's own chat, never from the conductor's. */
-async function openBox($: any, run: Run): Promise<void> {
-  const asked = await askedCrew($, run)
-  const question = asked?.question ?? (await askedChat($, run))
-  await update($, answering, () => ({ item: run.item, question, choices: asked?.choices ?? [], words: typed.get(run.item) ?? '', failure: null, sent: null }))
-}
-
-/** Closes the answer box: the pane draws the map again. */
-async function closeBox($: any): Promise<void> {
-  if ((await read($, answering)) !== null) await update($, answering, () => null)
-}
-
-/**
- * Send, in the answer box (0097). No call of the engine submits to another
- * session as its user (Claude Code 2.1.355: `$.session.send` is framed as
- * a peer's, and `$.prompt.submit` is this session's own), and a receiver
- * may key no guard on who a message says it is from. So the words only
- * ever become a draft: the worker's chat is shown beside this one, this
- * mod there puts them in its message box (`session.receive`, below), and
- * the person's own Enter sends them. Shown first, as a session with no box
- * drawn takes no draft. Delivered isn't yet in the box, and this chat can't
- * see that one's: so the words stay here either way, until its worker goes on.
- */
-async function sendAnswer($: any, run: Run, value: string): Promise<void> {
-  const words = value.trim()
-  if (words === '') return
-  typed.set(run.item, words)
-  let failure: string | null = "Its chat couldn't be shown, so your words are still here."
-  if (await showBeside($, run)) {
-    failure = "Its chat is open, but your words couldn't be put there: copy them over."
-    try {
-      const sent = await $.session.send({ to: run.session, text: answerMessage(words) })
-      if (sent?.isDelivered === true) failure = null
-    } catch {
-      // Not sent: the box says so.
-    }
-  }
-  const why = failure
-  await update($, answering, (box: Answering | null) => (box === null ? null : { ...box, words, failure: why, sent: why === null ? words : null }))
-}
-
-/**
- * The gaps between the tries to put an answer in this chat's message box
- * (0097), in milliseconds, about 25 s in all: a chat shown a moment ago may
- * draw its box late.
- */
-const FILL_GAPS_MS = [250, 500, 1000, 2000, 4000, 7000, 10000]
-
-/** Which answer is on its way into the message box: a newer one, or a prompt sent, ends the older one's tries. */
-let placing = 0
-
-/**
- * Puts the person's answer in this chat's message box as a draft, trying
- * again while the box can't take it (0097), and never twice: it reads the
- * box before each try, as one that got no answer may have landed. Words it
- * can't place are kept in the band, with a button that sends them.
- */
-async function place($: any, words: string): Promise<void> {
-  const mine = ++placing
-  const isOver = () => mine !== placing
-  let was: string | null = null
-  let refusal = 'unknown'
-  await update($, unplaced, () => null)
-  for (const gap of [0, ...FILL_GAPS_MS]) {
-    if (gap > 0) await $.clock.sleep(gap)
-    if (isOver()) return
-    try {
-      const { text } = await $.prompt.read()
-      if (isOver()) return
-      if (holdsWords(text, words, was)) return placed($)
-      const filled = await $.prompt.fill(text.trim() === '' ? { text: words } : { text: `\n${words}`, mode: 'append' })
-      if (filled.isFilled) return isOver() ? undefined : placed($)
-      const said = fillRefusal(filled)
-      refusal = said.why
-      was = said.mayHaveLanded ? text : null
-    } catch (err) {
-      refusal = errorWords(err)
-    }
-    // The cause, never the person's words.
-    $.ui.log(`Shuyi Studio: the answer isn't in the message box yet: ${refusal}`, { to: 'debug' })
-  }
-  if (isOver()) return
-  if (was !== null) {
-    const { text } = await $.prompt.read()
-    if (isOver()) return
-    if (holdsWords(text, words, was)) return placed($)
-  }
-  $.ui.log(`Shuyi Studio: the answer couldn't be put in the message box: ${refusal}`, { to: 'debug' })
-  const why = refusal
-  await update($, unplaced, () => ({ words, why }))
-}
-
-/** Says that the answer waits in the message box. */
-function placed($: any): void {
-  $.ui.toast('Your answer is in the message box: press Enter to send it.', { timeoutMs: TOAST_MS })
-}
-
-/**
- * Sends the answer the message box didn't take, on the person's press on the
- * button beside it in this very chat (0097): the engine counts a turn that
- * such a press starts as theirs, and the button's row shows the whole words.
- */
-async function sendUnplaced($: any, words: string): Promise<void> {
-  const sent = await $.prompt.submit({ text: words, asUser: true, consent: 'Pressed Send beside the answer in Shuyi Studio' })
-  if (sent?.drop === undefined) await update($, unplaced, () => null)
-  else $.ui.toast("Your answer wasn't sent: try again, or type it.", { timeoutMs: TOAST_MS })
-}
-
-/** Whether a prompt from `origin` is the person's: typed here or in a client of theirs, through the app, or by a press of theirs on a plugin's button. */
-function isThePersons(origin: { kind: string; asUser?: boolean } | undefined): boolean {
-  return origin === undefined || ['composer', 'bridge', 'sdk'].includes(origin.kind) || (origin.kind === 'plugin' && origin.asUser === true)
 }
 
 /** This run's own files, once Crew said them, by its `item`: read once, as they are its footprint. */
@@ -1231,10 +1042,6 @@ async function openable($: any): Promise<(run: Run) => boolean> {
  */
 async function press($: any, run: Run, surface: string, canOpen: (run: Run) => boolean): Promise<string | null> {
   await clearWhy($)
-  if (await hasBox($, run)) {
-    await openBox($, run)
-    return null
-  }
   if (canOpen(run)) return open($, run, surface)
   const line = await sayWhy($, run)
   if (!atWork(run)) await $.prompt.fill({ text: emptyDeskDraft(run) })
@@ -1260,8 +1067,6 @@ async function pressNeeds($: any, board: Snapshot, surface: string, canOpen: (ru
     lastAsked = run.item
     line = await press($, run, surface, canOpen)
   }
-  // The answer box is in the pane, which may be closed (0097).
-  if (line === null && (await read($, answering)) !== null) await $.ui.open({ id: PANE, title: 'Shuyi Studio' })
   if (line === null) return
   $.ui.toast(line, { timeoutMs: TOAST_MS })
   await $.ui.open({ id: PANE, title: 'Shuyi Studio' })
@@ -1654,18 +1459,7 @@ export const register: Register = on => {
         </Text>
       </Box>
     ) : null
-    // In a worker's own chat, the answer its message box didn't take (0097).
-    const kept: { words: string; why: string } | null = asksHere(now) ? await read($, unplaced) : null
-    const keptRow =
-      kept === null ? null : (
-        <Box key="unplaced" flexDirection="column">
-          <Text color={COLOR['needs-you']} wrap="wrap">{`Your answer couldn't be put in the message box: ${kept.words}`}</Text>
-          {/* The debug log, which names it too, is off in the desktop app. */}
-          <Text dimColor wrap="wrap">{`The app's reason: ${kept.why}`}</Text>
-          <Button key="send-unplaced" label="Send this answer" onPress={() => answer($, () => sendUnplaced($, kept.words))} />
-        </Box>
-      )
-    const notes = [keptRow, longRow, crewRow, staleRow, askRow].filter((row): row is NonNullable<typeof row> => row != null)
+    const notes = [longRow, crewRow, staleRow, askRow].filter((row): row is NonNullable<typeof row> => row != null)
     // No course, no piece (0110): the band counts nothing, so draws only
     // its notes.
     if (now === null || !hasPieces(now)) {
@@ -1694,39 +1488,23 @@ export const register: Register = on => {
     return notes.length === 0 ? dots : <Box flexDirection="column">{[dots, ...notes]}</Box>
   })
 
-  // The answer box's words, on their way in from the conductor's chat
-  // (0097). Who sent a message is only what it says, so this gives them no
-  // weight: they become a draft in this chat's message box, after what is
-  // there, only while this chat's own run waits for an answer, and the
-  // person sends them or not. Any other message goes on untouched.
+  // A peer's message to a worker's chat that waits for the person (0097):
+  // one that asks nothing of it is kept for its next turn, so it takes no
+  // turn and the question stays the last thing in the chat.
   on('session.receive', async ($, e, next) => {
-    if (active?.crew !== 'runs' || e.agentId !== undefined) return next(e)
-    const words = answerIn(e.text)
-    if (words === null) {
-      if (e.origin?.kind !== 'peer' || !(await canHold($, e.text))) return next(e)
-      await update($, heldPeers, (held: string[]) => [...held, e.text])
-      return { consumed: 'kept for the next turn, as this chat waits for its user' }
-    }
-    if (!asksHere(await read($, snapshot))) await refresh($, true)
-    if (!asksHere(await read($, snapshot))) return next(e)
-    // Its tries outlast a hook's time, so they go on after it.
-    void place($, words).catch(err => update($, unplaced, () => ({ words, why: errorWords(err) })))
-    return { consumed: 'goes into the message box as a draft' }
+    if (active?.crew !== 'runs' || e.agentId !== undefined || e.origin?.kind !== 'peer') return next(e)
+    if (!(await canHold($, e.text))) return next(e)
+    await update($, heldPeers, (held: string[]) => [...held, e.text])
+    return { consumed: 'kept for the next turn, as this chat waits for its user' }
   }).catch(($, e, next) => next(e))
 
-  // A prompt entered (0097): the peers' messages kept while the chat waited
-  // go beside it, and after the person's own no answer is on its way.
+  // A prompt entered (0097): the messages kept go beside it.
   on('prompt.submit', async ($, e, next) => {
-    // A command may never reach the model, nor answer anything.
-    if (e.command !== undefined) return next(e)
-    const held: string[] = active === null ? [] : await read($, heldPeers)
-    const done = await next(held.length === 0 ? e : { ...e, context: [...(e.context ?? []), heldWords(held)] })
-    if (active === null || done.drop !== undefined) return done
-    if (held.length > 0) await update($, heldPeers, (all: string[]) => all.slice(held.length))
-    // Only the person's own prompt answers: a peer's ends no try.
-    if (!isThePersons(e.origin)) return done
-    placing++
-    if ((await read($, unplaced)) !== null) await update($, unplaced, () => null)
+    // A command may never reach the model.
+    const held: string[] = active === null || e.command !== undefined ? [] : await read($, heldPeers)
+    if (held.length === 0) return next(e)
+    const done = await next({ ...e, context: [...(e.context ?? []), heldWords(held)] })
+    if (done.drop === undefined) await update($, heldPeers, (all: string[]) => all.slice(held.length))
     return done
   }).catch(($, e, next) => next(e))
 
@@ -1788,53 +1566,6 @@ export const register: Register = on => {
         {old !== null && <Text key="old" color={COLOR.waiting} wrap="wrap">{oldLine(old, true)}</Text>}
       </Box>
     )
-    // The answer box takes the map's place until Send or Back (0097).
-    const box: Answering | null = await read($, answering)
-    const asked = box === null ? undefined : now.runs.find(run => run.item === box.item)
-    if (box !== null && asked !== undefined) {
-      const { Input } = $.ui.resolve(e)
-      return (
-        <Box flexDirection="column" gap={1}>
-          {head}
-          <Box key="answer-box" flexDirection="column" gap={1} {...edge}>
-            <Text key="asks" bold color={COLOR['needs-you']} wrap="wrap">{`${runName(asked)} asks you`}</Text>
-            <Text key="question" wrap="wrap">{box.question ?? "Its question couldn't be read here: open its chat to see it."}</Text>
-            {box.choices.length > 0 && (
-              <Box key="answer-choices" flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={1}>
-                {box.choices.map((choice, i) => (
-                  <Button key={`answer-choice-${i}`} label={choice} onPress={() => answer($, () => sendAnswer($, asked, choice))} />
-                ))}
-              </Box>
-            )}
-            <Input
-              key="answer"
-              rows={4}
-              autoFocus
-              value={box.words}
-              placeholder={box.choices.length > 0 ? 'Another answer' : 'Your answer'}
-              submitLabel="Send"
-              onInput={(value: string) => {
-                typed.set(asked.item, value)
-              }}
-              onSubmit={(value: string) => answer($, () => sendAnswer($, asked, value))}
-            />
-            {box.sent !== null && (
-              <Text key="sent" color={COLOR['needs-you']} wrap="wrap">{`Now press Enter in its chat to send: ${box.sent}`}</Text>
-            )}
-            {box.failure !== null && <Text key="failure" color={COLOR.waiting} wrap="wrap">{box.failure}</Text>}
-            <Box key="answer-buttons" flexDirection="row" columnGap={2}>
-              <Button key="answer-open" plain label="Open its chat" onPress={() => answer($, () => showBeside($, asked))} />
-              <Button key="answer-back" plain label="Back to the map" onPress={() => answer($, () => closeBox($))} />
-            </Box>
-            <Text key="answer-how" dimColor wrap="wrap">
-              {box.sent === null
-                ? 'Your answer goes into the message box of its chat, which opens. Press Enter there to send it.'
-                : "If the message box there stays empty, press Send this answer above it, or copy your answer from here. This closes by itself once its worker goes on."}
-            </Text>
-          </Box>
-        </Box>
-      )
-    }
     const asks = needsYou(now)
     const canOpen = await openable($)
     // Why the last press on a desk opened nothing (0186), its desk marked (0208).

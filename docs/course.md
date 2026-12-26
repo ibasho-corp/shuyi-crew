@@ -159,7 +159,7 @@ answer's `human`: `decision`, `setup` or `sign-off` (an engine ticket's
 
 Attended, a `decision`, a `setup` or a `sign-off` item isn't held: it
 runs as any other, and its worker asks the user in its own session
-(`journal ask --question …`, then `journal answered`), which the studio map draws
+(`journal ask`, then `journal answered`), which the studio map draws
 needs-you and opens with a click (ticket 0089). The conductor only
 starts tracks; it asks no item's question. A sign-off item's worker
 records the user's word there (`shuyi-crew sign-off`) before it lands,
@@ -471,7 +471,7 @@ in a row is a backstop, not the guard.
 One turn it does continue in Claude Code (0097): a worker's own chat that
 ends a turn on anything but its waiting line while its question to the
 user is open. The app quotes a chat's last message in the conductor's,
-which holds no part of a question. It is held once a turn, and only where
+which holds no more of a question than its card. It is held once a turn, and only where
 the conductor started that chat.
 
 For the conductor it acts only while a course is set, and only on the chat of the

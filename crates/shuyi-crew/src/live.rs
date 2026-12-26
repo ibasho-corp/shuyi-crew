@@ -17,8 +17,8 @@ use crate::others;
 use crate::report;
 use crate::run::{ProjectCommand, check_id};
 use crate::store::{
-    self, Asked, Event, FinishBy, Kind, Locked, Outcome, StartWith, Store, WAITS_UNFINISHED,
-    WHY_BYTES, Waits, Writer, session_of,
+    Event, FinishBy, Kind, Locked, Outcome, StartWith, Store, WAITS_UNFINISHED, WHY_BYTES, Waits,
+    Writer, session_of,
 };
 use crate::watch;
 
@@ -70,19 +70,9 @@ pub const HELP: &str = "\
                                   harnesses.ron row doesn't report is refused
   shuyi-crew journal rework <item> --caused-by <id>
                                   <item> is redone because of <id>
-  shuyi-crew journal ask <item> --question <text> [--choice <answer>]...
-                                  this run's worker put a question to the
+  shuyi-crew journal ask <item>   this run's worker put a question to the
                                   user in its own session and waits: the
-                                  run reads needs-you (ticket 0089), and
-                                  the studio pane shows the question whole,
-                                  a button for each --choice (6 at most, 80
-                                  characters each; never a secret value or
-                                  a file's contents). Asked again, the last
-                                  one counts
-  shuyi-crew journal question <item>
-                                  the question <item>'s worker waits on, as
-                                  JSON, for the studio pane; a conductor
-                                  never reads it
+                                  run reads needs-you (ticket 0089)
   shuyi-crew journal answered <item>
                                   the user answered it: at work again
   shuyi-crew claim <path>...      claim the resources these paths write,
@@ -179,8 +169,6 @@ pub const HELP: &str = "\
 pub enum Live {
     /// Print the journal.
     Journal,
-    /// Print what the item's worker asks the user (ticket 0097).
-    Question(String),
     /// Journal an event of this kind.
     Note(Note),
     /// Claim what these paths write; `None` is the staged ones.
@@ -242,61 +230,15 @@ pub enum Live {
     },
 }
 
-/// The most choices a question offers, and the longest, in characters: each
-/// is a button of the studio pane, on one line.
-const CHOICES: usize = 6;
-const CHOICE_CHARS: usize = 80;
-/// The longest question kept, in bytes.
-const QUESTION_BYTES: usize = 4096;
-
-/// `journal ask`'s flags (ticket 0097): the question and its choices.
-fn ask_flags(mut flags: &[&str]) -> Result<Asked, String> {
-    let mut asked = Asked::default();
-    loop {
-        flags = match flags {
-            [] => return Ok(asked),
-            ["--question", text, rest @ ..] if !text.trim().is_empty() => {
-                if text.len() > QUESTION_BYTES {
-                    return Err(format!(
-                        "`--question` is {} bytes, and {QUESTION_BYTES} at most",
-                        text.len()
-                    ));
-                }
-                secret::refuse("`--question`", text)?;
-                asked.question = Some(text.trim().to_owned());
-                rest
-            }
-            ["--choice", text, rest @ ..] if !text.trim().is_empty() => {
-                let text = text.trim();
-                if asked.choices.len() == CHOICES || text.chars().count() > CHOICE_CHARS {
-                    return Err(format!(
-                        "`--choice` is given {CHOICES} times at most, {CHOICE_CHARS} characters \
-                         each: a longer answer goes in the question"
-                    ));
-                }
-                secret::refuse("`--choice`", text)?;
-                asked.choices.push(text.to_owned());
-                rest
-            }
-            [other, ..] => {
-                return Err(format!(
-                    "`journal ask` takes the item, then `--question <text>` and `--choice \
-                     <answer>`, not `{other}` here"
-                ));
-            }
-        };
-    }
-}
-
 /// An event a worker journals.
 pub enum Note {
     Usage(Box<UsageArgs>),
     Start(String, StartWith),
     Finish(String, Outcome, FinishBy, Option<String>, Option<Waits>),
     Rework(String, String),
-    /// `journal ask <item>`, with what it asks, or `journal answered
-    /// <item>` (`None`), ticket 0089.
-    Ask(String, Option<Asked>),
+    /// `journal ask <item>` (false) or `journal answered <item>` (true),
+    /// ticket 0089.
+    Ask(String, bool),
 }
 
 /// `journal usage`'s arguments.
@@ -539,16 +481,13 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
         ["journal", "rework", item, "--caused-by", by] => {
             id(item).and_then(|i| Ok(Live::Note(Note::Rework(i, id(by)?))))
         }
-        ["journal", "ask", item, flags @ ..] => {
-            id(item).and_then(|i| Ok(Live::Note(Note::Ask(i, Some(ask_flags(flags)?)))))
-        }
-        ["journal", "answered", item] => id(item).map(|i| Live::Note(Note::Ask(i, None))),
-        ["journal", "question", item] => id(item).map(Live::Question),
-        ["journal", "ask" | "answered" | "question", ..] => Err(
-            "`journal answered` and `journal question` take the item alone, `journal ask` the \
-             item, then `--question <text>` and `--choice <answer>`"
-                .to_owned(),
-        ),
+        ["journal", "ask", item] => id(item).map(|i| Live::Note(Note::Ask(i, false))),
+        ["journal", "answered", item] => id(item).map(|i| Live::Note(Note::Ask(i, true))),
+        ["journal", verb @ ("ask" | "answered"), rest @ ..] => Err(match rest {
+            [] => format!("`journal {verb}` takes an item"),
+            [_, more, ..] => format!("`journal {verb}` takes the item alone, not `{more}`"),
+            [_] => format!("`journal {verb}` takes the item's id"),
+        }),
         ["journal", "--compacted"] => Ok(Live::Compacted(None)),
         ["journal", "--compacted", "--as", worker] => {
             Ok(Live::Compacted(Some((*worker).to_owned())))
@@ -950,35 +889,9 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
                 Note::Rework(item, caused_by) => {
                     lock.append(Kind::Rework { item, caused_by }, &writer)?
                 }
-                Note::Ask(item, asked) => {
-                    if asked.as_ref().is_some_and(|a| a.question.is_none()) {
-                        eprintln!(
-                            "shuyi-crew: no question given, so the studio pane can't show it: \
-                             run it again with `--question <text>`, and a `--choice <answer>` \
-                             for each answer it offers"
-                        );
-                    }
-                    lock.ask(&item, asked, &writer)?
-                }
+                Note::Ask(item, answered) => lock.ask(&item, answered, &writer)?,
             };
             println!("{}", event.id);
-        }
-        Live::Question(item) => {
-            let events = store.events()?;
-            let asked = store::open_starts(&events)
-                .into_iter()
-                .filter(|s| store::start_item(s).is_some_and(|i| *i == item))
-                .find_map(|s| store::asked(&events, s))
-                .unwrap_or_default();
-            println!(
-                "{}",
-                serde_json::json!({
-                    "schema": "shuyi-crew/question/v1",
-                    "item": item,
-                    "question": asked.question,
-                    "choices": asked.choices,
-                })
-            );
         }
         Live::Compacted(worker) => return charter::compacted(root, worker.as_deref()),
         Live::Handoff(worker) => {
