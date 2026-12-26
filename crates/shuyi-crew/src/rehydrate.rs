@@ -298,10 +298,20 @@ pub fn compacted(root: &Path, worker: &str) -> Result<Event, String> {
 ///
 /// A conductor's worker that is a sub-agent hooks from its conductor's
 /// checkout: the compaction is its run's, known by `agent`, so it makes
-/// nothing of the conductor's due, and shows it none of it.
+/// nothing of the conductor's due, and shows it none of it. A sub-agent
+/// whose run can't be told (no handle recorded, or its run closed) gets the
+/// handoff alone: its compaction isn't the checkout's, so none is journaled.
 pub fn reinject(root: &Path, worker: &str, agent: Option<&str>) -> Result<String, String> {
     let store = Store::open(root)?;
-    let run = worker_start(&store.events()?, None, agent).and_then(|s| s.branch.clone());
+    let events = store.events()?;
+    let run = worker_start(&events, Some(worker), agent).and_then(|s| s.branch.clone());
+    if run.is_none() && agent.is_some_and(|a| !a.is_empty()) {
+        let text = block(&store, worker, agent)?;
+        return Ok(format!(
+            "This sub-agent's chat was compacted, so Shuyi Crew gives it the state of its \
+             checkout. It is not a question for the user, and adds no rule.\n{text}"
+        ));
+    }
     let worker = run.as_deref().unwrap_or(worker);
     let event = compacted(root, worker)?;
     let text = block(&store, worker, agent)?;

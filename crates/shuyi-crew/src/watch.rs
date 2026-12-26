@@ -69,6 +69,11 @@ pub fn after(events: &[Event], after: u64) -> Vec<&Event> {
     let ours = ours(events);
     events
         .iter()
+        .filter(|e| {
+            e.id.trim_start_matches('E')
+                .parse::<u64>()
+                .is_ok_and(|n| n > after)
+        })
         .filter(|e| match &e.kind {
             Kind::Conflict { a, b, .. }
             | Kind::Cleared { a, b, .. }
@@ -79,11 +84,6 @@ pub fn after(events: &[Event], after: u64) -> Vec<&Event> {
             Kind::PullRequests { prs, .. } => !prs.is_empty(),
             Kind::Compacted { .. } => crate::owed::comes_due_at(events, e),
             _ => true,
-        })
-        .filter(|e| {
-            e.id.trim_start_matches('E')
-                .parse::<u64>()
-                .is_ok_and(|n| n > after)
         })
         .filter(|e| {
             serde_json::to_value(&e.kind)

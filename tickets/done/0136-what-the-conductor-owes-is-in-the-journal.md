@@ -224,6 +224,7 @@ What a reader wouldn't expect:
   conductor's checkout, is now journaled for the worker's branch, known by
   the input's `agent_id`. Before, it was journaled for the conductor's, and
   would have made the conductor's lines due and shown them to the worker.
+  A sub-agent whose run is unknown journals none, and is shown nothing owed.
 - `course-end` is due when the plan admits nothing and no run is open: a run
   that waits for its pull request's merge still is one.
 - With a store it can't read, the hook exits 0 and says nothing of what is

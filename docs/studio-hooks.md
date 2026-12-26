@@ -143,7 +143,10 @@ it, at most 2 KiB, the last line saying how many more `status` shows.
 With nothing owed it adds nothing. A worker sees only its own branch's
 lines, also when it is a sub-agent hooking from its conductor's checkout:
 the `agent_id` names its run, and the `compacted` event is that run's, so
-it makes nothing of the conductor's due.
+it makes nothing of the conductor's due. A sub-agent whose run can't be
+told, its handle not recorded or its run closed, gets the handoff alone:
+no `compacted` is journaled for the checkout, and it is shown none of what
+is owed there.
 
 **A worker's permission request** (ticket 0142). A conductor's worker
 runs unattended, and a call outside what the user allows would wait at

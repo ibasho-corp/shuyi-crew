@@ -2238,6 +2238,13 @@ fn a_compactions_answer_says_what_its_own_chat_owes_and_no_other() {
         "{status}"
     );
 
+    // Nor is it for a sub-agent whose handle nobody recorded: its compaction
+    // isn't the conductor's, and it is told nothing of what that owes.
+    let marks = events_of(&main, "compacted").len();
+    let stranger = compact(&main, Some("agent-z"));
+    assert!(!stranger.contains("the conductor's report"), "{stranger}");
+    assert_eq!(events_of(&main, "compacted").len(), marks);
+
     for n in 0..40 {
         owe(&main, &format!("promise {n}: {}", "x".repeat(100)));
     }
