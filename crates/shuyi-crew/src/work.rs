@@ -468,7 +468,15 @@ struct Here<'a> {
     writer: Writer,
     footprints: std::cell::RefCell<BTreeMap<String, Predicted>>,
     graph: std::cell::OnceCell<Option<GraphV1>>,
+    /// The configuration, for a call that reads an inbox: a fix claim's
+    /// standing is read with it ([`Here::standing`]).
+    config: Option<&'a Config>,
+    /// Each earlier fix claim's standing, by its event, read once.
+    stands: std::cell::RefCell<BTreeMap<String, bool>>,
 }
+
+/// No earlier fix claim's standing read.
+static NONE_STAND: BTreeSet<String> = BTreeSet::new();
 
 /// A run: its branch (or [`MAIN`]), its item and its start's number.
 #[derive(Debug, Clone)]
@@ -488,7 +496,52 @@ impl<'a> Here<'a> {
             writer: Writer::here(root),
             footprints: std::cell::RefCell::default(),
             graph: std::cell::OnceCell::new(),
+            config: None,
+            stands: std::cell::RefCell::default(),
         })
+    }
+
+    /// [`Here::open`] for a call that reads an inbox.
+    fn reading(root: &'a Path, config: &'a Config) -> Result<Self, String> {
+        Ok(Self {
+            config: Some(config),
+            ..Self::open(root, &config.commands)?
+        })
+    }
+
+    /// The fix claims made before `run` started that still stand (ticket
+    /// 0168), by event, those in `read` left out. Reading where one stands
+    /// asks the remote and the pull request's host, so it is done once a
+    /// call, and only when there is such a claim. One that can't be read
+    /// is left out with a warning: it stays unread for the next call.
+    fn standing(&self, events: &[Event], run: &Peer, read: &BTreeSet<u64>) -> BTreeSet<String> {
+        let claims: Vec<&Event> = address::earlier_claims(events, &run.run, run.since)
+            .into_iter()
+            .filter(|e| !read.contains(&number(&e.id)))
+            .collect();
+        let mut stands = self.stands.borrow_mut();
+        let new: Vec<&Event> = claims
+            .iter()
+            .copied()
+            .filter(|e| !stands.contains_key(&e.id))
+            .collect();
+        if let (false, Some(config)) = (new.is_empty(), self.config) {
+            let stand = crate::fix_cmd::standing(self.root, config, &new).unwrap_or_else(|e| {
+                eprintln!(
+                    "shuyi-crew: warning: whether an earlier fix claim still stands can't be \
+                     read, so the inbox leaves it out: {e}"
+                );
+                BTreeSet::new()
+            });
+            for e in new {
+                stands.insert(e.id.clone(), stand.contains(&e.id));
+            }
+        }
+        claims
+            .into_iter()
+            .filter(|e| stands.get(&e.id) == Some(&true))
+            .map(|e| e.id.clone())
+            .collect()
     }
 
     /// `item`'s predicted footprint, read once; an unreadable one is
@@ -597,7 +650,9 @@ impl<'a> Here<'a> {
     /// it that its read marks don't hold.
     fn unread<'e>(&self, events: &'e [Event], run: &Peer) -> Vec<(&'e Event, String)> {
         let predicted = self.predicted(run.item.as_deref());
-        unread_of(&self.store, events, run, &predicted)
+        let read = read_marks(&self.store, &run.run);
+        let standing = self.standing(events, run, &read);
+        unread_of(&read, events, &reader_of(run, &predicted, &standing))
     }
 
     /// The piggyback (ticket 3730): `run`'s unread count and oldest ref.
@@ -754,17 +809,15 @@ fn read_marks(store: &Store, run: &str) -> BTreeSet<u64> {
         .unwrap_or_default()
 }
 
-/// `run`'s unread events, oldest first, each with why: those reaching it,
-/// with the footprint `predicted`, that its read marks don't hold. What
-/// `inbox`, `status` and the pane all count (ticket 0167).
+/// `reader`'s unread events, oldest first, each with why: those reaching it
+/// that its marks `read` don't hold. What `inbox`, `status` and the pane all
+/// count (ticket 0167).
 fn unread_of<'e>(
-    store: &Store,
+    read: &BTreeSet<u64>,
     events: &'e [Event],
-    run: &Peer,
-    predicted: &Predicted,
+    reader: &Reader<'_>,
 ) -> Vec<(&'e Event, String)> {
-    let read = read_marks(store, &run.run);
-    address::addressed(events, &reader_of(run, predicted))
+    address::addressed(events, reader)
         .into_iter()
         .filter(|(e, _)| !read.contains(&number(&e.id)))
         .collect()
@@ -829,12 +882,8 @@ fn kept_footprint(store: &Store, item: &str) -> Option<Predicted> {
 
 /// The unread messages of the run of the worktree `root` (ticket 0167),
 /// as `inbox` counts them, for `status`; `None` when there is none.
-pub fn mail(
-    root: &Path,
-    commands: &Commands,
-    events: &[Event],
-) -> Result<Option<InboxLine>, String> {
-    let here = Here::open(root, commands)?;
+pub fn mail(root: &Path, config: &Config, events: &[Event]) -> Result<Option<InboxLine>, String> {
+    let here = Here::reading(root, config)?;
     let me = here.here(events, &here.runs(events)?)?;
     let unread = here.unread(events, &me);
     let Some((oldest, _)) = unread.first() else {
@@ -866,14 +915,17 @@ pub fn mail(
 /// Each pair of live runs with unread messages between them, by their
 /// items, for the pane (ticket 0167): from the store alone, each run's
 /// footprint as a command last read it: `plan` and `announce` before it
-/// starts, and each message's writer, to say whom it reaches.
+/// starts, and each message's writer, to say whom it reaches. A fix claimed
+/// before a run started isn't counted here: whether it still stands is on
+/// the remote, which the pane never asks (ticket 0168).
 pub fn talks(store: &Store, events: &[Event]) -> Vec<Thread> {
     let runs = started(events);
     let mut pairs: BTreeMap<[String; 2], u32> = BTreeMap::new();
     for run in runs.values() {
         let Some(mine) = &run.item else { continue };
         let predicted = kept_footprint(store, mine).unwrap_or_default();
-        for (e, _) in unread_of(store, events, run, &predicted) {
+        let read = read_marks(store, &run.run);
+        for (e, _) in unread_of(&read, events, &reader_of(run, &predicted, &NONE_STAND)) {
             let other = runs.get(address::other(e, &run.run));
             let Some(theirs) = other.and_then(|o| o.item.as_ref()).filter(|i| *i != mine) else {
                 continue;
@@ -905,13 +957,18 @@ fn item_of<'e>(events: &'e [Event], branch: &str) -> Option<&'e String> {
     })
 }
 
-/// `run`'s reader, its footprint read.
-fn reader_of<'r>(run: &'r Peer, predicted: &'r Predicted) -> Reader<'r> {
+/// `run`'s reader, its footprint and the earlier fix claims that stand read.
+fn reader_of<'r>(
+    run: &'r Peer,
+    predicted: &'r Predicted,
+    standing: &'r BTreeSet<String>,
+) -> Reader<'r> {
     Reader {
         run: &run.run,
         item: run.item.as_deref(),
         since: run.since,
         predicted,
+        standing,
     }
 }
 
@@ -943,7 +1000,7 @@ fn find_run(runs: &[Peer], given: &str) -> Result<Peer, String> {
 
 /// Runs `work` in the worktree `root`.
 pub fn run(root: &Path, config: &Config, work: Work) -> Result<ExitCode, String> {
-    let here = Here::open(root, &config.commands)?;
+    let here = Here::reading(root, config)?;
     let events = here.store.events()?;
     let runs = here.runs(&events)?;
     if !matches!(work, Work::Journal(_)) {
@@ -1001,7 +1058,8 @@ fn journal_filtered(here: &Here<'_>, runs: &[Peer], f: &Filter) -> Result<ExitCo
         Some(given) => {
             let run = find_run(runs, given)?;
             let predicted = here.predicted(run.item.as_deref());
-            let reader = reader_of(&run, &predicted);
+            let standing = here.standing(&events, &run, &BTreeSet::new());
+            let reader = reader_of(&run, &predicted, &standing);
             // Its own events, and those that reach it.
             let mut ids: BTreeSet<String> = address::addressed(&events, &reader)
                 .into_iter()
@@ -1245,7 +1303,8 @@ fn told(
     }
     for r in &readers {
         let predicted = here.predicted(r.item.as_deref());
-        if let Some(why) = address::reaches(&before, event, &reader_of(r, &predicted)) {
+        if let Some(why) = address::reaches(&before, event, &reader_of(r, &predicted, &NONE_STAND))
+        {
             to.push((r.run.clone(), r.item.clone(), why));
         }
     }
@@ -1284,8 +1343,23 @@ fn inbox_line(inbox: &Value) -> String {
 }
 
 /// What the inbox says of a `kind` with no line of its own, by `who`: a
-/// `share` names what it shares.
-fn other_line(kind: &Kind, who: &str) -> String {
+/// `share` names what it shares, a `fix` its check, owner and state (ticket
+/// 0168).
+fn other_line(events: &[Event], kind: &Kind, who: &str) -> String {
+    if let Kind::Fix {
+        check,
+        owner,
+        state,
+        ..
+    } = kind
+    {
+        let owner = label(events, owner);
+        return match state.as_str() {
+            "claimed" => format!("fix claimed by {owner}: {check}"),
+            "released" => format!("fix released by {owner}, landed: {check}"),
+            _ => format!("fix given up by {owner}, nobody has it: {check}"),
+        };
+    }
     let on = address::resources_of(kind);
     if on.is_empty() {
         format!("{} by {who}", kind_word(kind))
@@ -1394,7 +1468,7 @@ fn line(here: &Here<'_>, events: &[Event], e: &Event, root: &str) -> String {
             by(&e.branch),
             on(resources)
         ),
-        other => format!("{head} {}", other_line(other, &by(&e.branch))),
+        other => format!("{head} {}", other_line(events, other, &by(&e.branch))),
     }
 }
 
@@ -1547,7 +1621,7 @@ pub fn concern_refusal(
     }
     let writes: Vec<String> = wanted.iter().map(|w| w.resource.clone()).collect();
     let predicted = here.predicted(me.item.as_deref());
-    let held = address::holding(&events, &reader_of(&me, &predicted), &writes);
+    let held = address::holding(&events, &reader_of(&me, &predicted, &NONE_STAND), &writes);
     let Some(first) = held.first() else {
         return Ok(None);
     };

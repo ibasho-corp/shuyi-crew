@@ -803,6 +803,22 @@ pub enum Kind {
         /// Why, at most [`WHY_BYTES`] bytes.
         why: String,
     },
+    /// `fix claim` or `fix release` changed who fixes a check that fails on
+    /// `main` (tickets 0084 and 0168), written once the claim's ref was.
+    /// Every live run hears it, and a run that starts later hears a check's
+    /// last one while its claim stands (`docs/messages.md`). The ref is the
+    /// truth; this event only tells of it.
+    Fix {
+        /// The check's key, the last part of its claim's ref.
+        key: String,
+        /// The check.
+        check: String,
+        /// The branch that claims it or let it go.
+        owner: String,
+        /// `claimed` (a renewal or a takeover too), `released` (its fix
+        /// landed) or `gave-up`.
+        state: String,
+    },
     /// A long call of `item` (`call`: `land`) was started detached (ticket
     /// 0142): the command returned once this was written, and the call
     /// runs on, its output in `log`. Open until a `detached-finish` names
@@ -3982,9 +3998,21 @@ mod tests {
         ]
     }
 
+    /// Who fixes a failing check (ticket 0168).
+    fn sample_0168() -> Kind {
+        let w = || "w".to_owned();
+        Kind::Fix {
+            key: w(),
+            check: w(),
+            owner: w(),
+            state: w(),
+        }
+    }
+
     /// The kinds ticket 3708 added, and those after it.
     fn samples_3708() -> Vec<Kind> {
         let mut kinds = samples_0158();
+        kinds.push(sample_0168());
         let w = || "w".to_owned();
         kinds.extend([
             Kind::Ask {
