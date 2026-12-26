@@ -182,15 +182,26 @@ fn pull_requests(events: &[&Event]) -> Vec<String> {
 /// record's (`E<n>` first).
 #[cfg(test)]
 pub fn wake_prose(events: &[&Event]) -> Vec<String> {
-    wake_prose_in(events, &BTreeSet::new(), crate::prose::limit())
+    let next = next_watcher(events);
+    wake_prose_in(events, &BTreeSet::new(), crate::prose::limit(), next)
+}
+
+/// The line a watcher that woke the conductor ends its events on: where
+/// the next one starts.
+pub fn next_watcher(events: &[&Event]) -> String {
+    let last = events.last().map_or("", |e| e.id.as_str());
+    format!("Handled through {last}: the next watcher is `--after {last}`.")
 }
 
 /// [`wake_prose`] within `bytes`: what the bound leaves beside the step's
-/// prose printed after it. The next `--after` line is always kept; an
-/// event whose id is in `told` the step says itself.
-pub fn wake_prose_in(events: &[&Event], told: &BTreeSet<String>, bytes: usize) -> Vec<String> {
-    let last = events.last().map_or("", |e| e.id.as_str());
-    let next = format!("Handled through {last}: the next watcher is `--after {last}`.");
+/// prose printed after it. `next`, the line on where the next look starts,
+/// is always kept; an event whose id is in `told` the step says itself.
+pub fn wake_prose_in(
+    events: &[&Event],
+    told: &BTreeSet<String>,
+    bytes: usize,
+    next: String,
+) -> Vec<String> {
     // The pull requests' lines have a bound of their own (ticket 0185).
     let prs = pull_requests(events);
     let events: Vec<&&Event> = events
@@ -205,7 +216,7 @@ pub fn wake_prose_in(events: &[&Event], told: &BTreeSet<String>, bytes: usize) -
             *counts.entry(kind_of(e)).or_default() += 1;
         }
         vec![format!(
-            "{} events woke you ({}), too many to print here: a sub-agent reads them with \
+            "{} events woke you ({}), too many to print here: each is in \
              `shuyi-crew journal`, and `shuyi-crew status --pane` says where each run is.",
             events.len(),
             crate::prose::counted(&counts)
@@ -1155,14 +1166,14 @@ mod tests {
             ),
         ];
         let woke: Vec<&Event> = events.iter().collect();
-        let whole = wake_prose_in(&woke, &BTreeSet::new(), 1536);
+        let whole = wake_prose_in(&woke, &BTreeSet::new(), 1536, next_watcher(&woke));
         assert_eq!(
             whole[0],
             "Cleared: `t0001-x` and `t0002-y`: t0002-y is no longer a live run."
         );
         assert_eq!(whole[1], "Cleared: `t0001-x` and `t0003-z` merge again.");
         let total: usize = whole.iter().map(|l| l.len() + 1).sum();
-        let tight = wake_prose_in(&woke, &BTreeSet::new(), total - 1);
+        let tight = wake_prose_in(&woke, &BTreeSet::new(), total - 1, next_watcher(&woke));
         assert!(
             tight[0].starts_with("3 events woke you (cleared 3)"),
             "{tight:?}"
@@ -1252,6 +1263,7 @@ mod tests {
                     worktree: None,
                     agents: None,
                     harness: None,
+                    chats: false,
                 },
             )
         };

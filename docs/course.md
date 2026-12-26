@@ -322,6 +322,33 @@ below continues none. Nothing is missed: a `finish` that frees a slot is
 an event `--until-event` ends on, so the item `plan` then admits starts
 at that wake.
 
+### Where workers are chats of their own (0097)
+
+In the Claude desktop app a worker is a session linked to the
+conductor's. The app lets a chat start others only on a turn the user's
+own message opened, or on one its notice that such a chat ended a turn
+opened, right after one of those; it refuses on any other (seen in the
+app 2026-12-25: three notices in a row could start chats, the turn a
+finished background command opened could not). So a conductor of chats
+runs no watcher and nothing else in its background, nor a sub-agent:
+
+- the course is set, and its first wave started, in the foreground of the
+  user's own turn;
+- the app's notice opens each later turn, and `shuyi-crew watch --now
+  --prose` is its one call ([`live-state.md`](live-state.md), *One look*):
+  every end, merge and piece of news since the last call, then the step,
+  so a wave starts there with no click;
+- each worker's chat waits for its own checks and its own merge
+  (`shuyi-crew pr <item> --wait`, in its own background), and its ending
+  turn is that notice;
+- a start the app refuses is said to the user in one line, whose one word
+  restores the chain: the next call offers it again.
+
+`watch --until-event` is refused (exit 3) while a chat the conductor
+started works an item of the course. The skill's `references/chats.md`
+is the loop; hands-off, and on every other harness, workers are
+sub-agents and the watcher stays.
+
 ### The bookkeeping runs off the turn (0102)
 
 What only the conductor's session can do is small: answer the user,
@@ -390,7 +417,8 @@ item is never started twice. `watch --until-event --harness <h>` runs
 the step before it exits and prints its answer after the events, as its
 last line, so the session wakes with the launches ready; `course
 --harness <h>`, run in the background, runs it and answers with its
-plan, so the start is that call and the launches. A step that fails
+plan, so the start is that call and the launches (in the foreground of
+the user's own turn where workers are chats, below). A step that fails
 there is a line with `error`, never a silence.
 
 `shuyi-crew journal sessions` is the one call the turn makes itself,
@@ -426,7 +454,8 @@ with the next action only when:
   lives in the workflow script, and no text promises a notification); or
 - the journal has an event the conduct skill's table acts on after the
   conductor's last handled one: the `--after E<n>` it last gave `watch
-  --until-event`, which the store keeps (`handled`).
+  --until-event`, or the last `watch --now` told it of, which the store
+  keeps (`handled`).
 
 A user's interrupt runs no `Stop` hook (Claude Code runs `Interrupt`
 instead), and `stop_hook_active` says only that a stop hook already
@@ -439,7 +468,13 @@ conductor doesn't act on then ends the turn instead of looping, and two
 such reasons can't take turns; Claude Code's cap of eight continuations
 in a row is a backstop, not the guard.
 
-It acts only while a course is set, and only on the chat of the
+One turn it does continue in Claude Code (0097): a worker's own chat that
+ends a turn on anything but its waiting line while its question to the
+user is open. The app quotes a chat's last message in the conductor's,
+which holds no more of a question than its card. It is held once a turn, and only where
+the conductor started that chat.
+
+For the conductor it acts only while a course is set, and only on the chat of the
 conductor that set it (the course event's `worktree`). It fails open
 (`AGENTS.md` rule 6): without a `shuyi-crew.ron`, or on any error, it
 prints nothing and exits 0, and the turn ends. A harness with no `Stop`

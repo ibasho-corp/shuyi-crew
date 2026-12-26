@@ -31,7 +31,7 @@ use std::time::SystemTime;
 use serde::Deserialize;
 
 use crate::config::FILE;
-use crate::hook;
+use crate::{hook, share};
 
 /// Set on the build a hand-off starts, so it never hands off again.
 pub const GUARD: &str = "SHUYI_CREW_HANDED_OFF";
@@ -78,7 +78,7 @@ fn is_hook(words: &[&str]) -> bool {
 }
 
 /// The nearest folder at or above `start` holding a `shuyi-crew.ron`.
-fn project_root(start: &Path) -> Option<PathBuf> {
+pub fn project_root(start: &Path) -> Option<PathBuf> {
     start
         .ancestors()
         .find(|dir| dir.join(FILE).is_file())
@@ -270,20 +270,21 @@ pub fn run(args: &[String]) -> Option<ExitCode> {
                     crew.build
                 );
             }
-            Some(
-                match Command::new(&build).args(args).env(GUARD, "1").status() {
-                    Ok(status) => ExitCode::from(
-                        status
-                            .code()
-                            .and_then(|c| u8::try_from(c).ok())
-                            .unwrap_or(1),
-                    ),
-                    Err(e) => {
-                        eprintln!("shuyi-crew: {} didn't run: {e}", build.display());
-                        ExitCode::from(1)
-                    }
-                },
-            )
+            // The build stops with the call that a caller stops (0229).
+            #[cfg(windows)]
+            let leash = (words.first() == Some(&"run")).then(share::Leash::new);
+            let ran = Command::new(&build).args(args).env(GUARD, "1").status();
+            #[cfg(windows)]
+            if let Some(leash) = leash {
+                leash.release();
+            }
+            Some(match ran {
+                Ok(status) => share::exit_as(status),
+                Err(e) => {
+                    eprintln!("shuyi-crew: {} didn't run: {e}", build.display());
+                    ExitCode::from(1)
+                }
+            })
         }
     }
 }

@@ -116,6 +116,10 @@ Choices a reader wouldn't expect:
   where a worktree's `HEAD` is. While a look fails, git is asked anew at
   most once a minute, for a checkout made again elsewhere.
 
+0097 landed first. Its check of a peer's message asked Crew at every one
+that came to a chat that isn't waiting for the person; it now looks at the
+files first too.
+
 Tested with the plugin test kit, not watched in the app, and the CPU it
 saves was not measured again.
 

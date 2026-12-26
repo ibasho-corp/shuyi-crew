@@ -12,6 +12,7 @@ use crate::charter;
 use crate::claim;
 use crate::config::{Commands, Config};
 use crate::git;
+use crate::now::Now;
 use crate::others;
 use crate::report;
 use crate::run::{ProjectCommand, check_id};
@@ -149,7 +150,19 @@ pub const HELP: &str = "\
                                   starts, never later (ticket 0193);
                                   --prose: the conductor's form, a line of
                                   prose an event and the step's prose,
-                                  bounded (ticket 0122)
+                                  bounded (ticket 0122). Refused (exit 3)
+                                  while a worker of the course is a chat of
+                                  its own, whose course calls --now
+  shuyi-crew watch --now [--after E<n>] [--base <ref>] [--fetch]
+            [--harness <h> [--agents <n>]] [--prose]
+                                  one look, for a course whose workers are
+                                  chats of their own (ticket 0097): what
+                                  merged, every event the conduct skill acts
+                                  on since the last one handled, which the
+                                  store keeps (E<n>: again from there), then
+                                  `step` when it may have something to do.
+                                  It waits for no event; with nothing new it
+                                  says so and starts nothing
 ";
 
 /// A live-state subcommand, its arguments checked.
@@ -193,6 +206,8 @@ pub enum Live {
     /// A worker's handoff block, from the journal and the claims (ticket
     /// 0042); `None` is this branch's worker.
     Handoff(Option<String>),
+    /// One look at everything since the last event handled (ticket 0097).
+    Now(Box<Now>),
     /// Watch for conflicts.
     Watch {
         /// Seconds between passes.
@@ -468,9 +483,11 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
         }
         ["journal", "ask", item] => id(item).map(|i| Live::Note(Note::Ask(i, false))),
         ["journal", "answered", item] => id(item).map(|i| Live::Note(Note::Ask(i, true))),
-        ["journal", "ask" | "answered", ..] => {
-            Err("`journal ask` and `journal answered` take the item alone".to_owned())
-        }
+        ["journal", verb @ ("ask" | "answered"), rest @ ..] => Err(match rest {
+            [] => format!("`journal {verb}` takes an item"),
+            [_, more, ..] => format!("`journal {verb}` takes the item alone, not `{more}`"),
+            [_] => format!("`journal {verb}` takes the item's id"),
+        }),
         ["journal", "--compacted"] => Ok(Live::Compacted(None)),
         ["journal", "--compacted", "--as", worker] => {
             Ok(Live::Compacted(Some((*worker).to_owned())))
@@ -620,7 +637,48 @@ fn release_flags(mut flags: &[&str]) -> Result<Live, String> {
     Ok(Live::Release { holder, force })
 }
 
+/// `watch --now`'s flags (ticket 0097), `words` without the `--now`.
+fn now_flags(words: &[&str]) -> Result<Live, String> {
+    if let Some(flag) = words
+        .iter()
+        .find(|w| ["--once", "--until-event", "--every", "--now"].contains(w))
+    {
+        return Err(format!(
+            "`watch --now` is one look at everything since the last event handled: it doesn't \
+             take `{flag}`"
+        ));
+    }
+    // The rest are `--until-event`'s, whose `--after` is a must.
+    let given = words.contains(&"--after");
+    let mut all = vec!["--until-event"];
+    if !given {
+        all.extend(["--after", "E0"]);
+    }
+    all.extend_from_slice(words);
+    let Live::Watch {
+        base,
+        fetch,
+        until,
+        step,
+        prose,
+        ..
+    } = watch_flags(&all)?
+    else {
+        return Err("`watch --now` takes `watch --until-event`'s flags".to_owned());
+    };
+    Ok(Live::Now(Box::new(Now {
+        after: until.filter(|_| given),
+        base,
+        fetch,
+        step,
+        prose,
+    })))
+}
+
 fn watch_flags(mut flags: &[&str]) -> Result<Live, String> {
+    if let ["--now", rest @ ..] = flags {
+        return now_flags(rest);
+    }
     let (mut every, mut once, mut base, mut fetch) = (60, false, None, false);
     let (mut until, mut after) = (false, None);
     let (mut harness, mut agents) = (None, None);
@@ -718,16 +776,16 @@ impl Live {
     /// its end, where it would put back one changed since (tickets 0193,
     /// 0134).
     fn keep_limit(&self, root: &Path, store: &Store) -> Result<(), String> {
-        match self {
-            Live::Watch {
-                step: Some((harness, agents)),
-                ..
-            } => {
-                crate::course::keep_limit(root, store, *agents)?;
-                crate::course::harness(root, store, Some(harness)).map(|_| ())
-            }
-            _ => Ok(()),
-        }
+        let step = match self {
+            Live::Watch { step, .. } => step,
+            Live::Now(now) => &now.step,
+            _ => return Ok(()),
+        };
+        let Some((harness, agents)) = step else {
+            return Ok(());
+        };
+        crate::course::keep_limit(root, store, *agents)?;
+        crate::course::harness(root, store, Some(harness)).map(|_| ())
     }
 
     /// Refuses a credential in its text (ticket 0028), before anything
@@ -799,6 +857,16 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
                 println!("{line}");
             }
         }
+        Live::Note(Note::Start(item, with))
+            if let Some(event) = crate::adopt::take(root, config, &store, &item)? =>
+        {
+            // A handle given with it is recorded as on any other start.
+            if with.session.is_some() || with.own.is_some() {
+                let lock = store.lock()?;
+                start(root, &lock, &item, &with, &Writer::here(root))?;
+            }
+            println!("{}", event.id);
+        }
         Live::Note(note) => {
             // Read once the lock is held: the wait for it can be long.
             let lock = store.lock()?;
@@ -848,6 +916,7 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
         Live::Release { holder, force } => {
             release(root, &store, &Writer::here(root), holder, force.as_deref())?;
         }
+        Live::Now(args) => crate::now::run(root, config, &store, &args)?,
         live @ Live::Watch { .. } => watch(root, config, &store, &live)?,
     }
     Ok(ExitCode::SUCCESS)
@@ -867,6 +936,9 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
         return Ok(());
     };
     let (every, once, fetch, until) = (*every, *once, *fetch, *until);
+    if until.is_some() {
+        crate::now::not_beside_chats(&store.events()?)?;
+    }
     let mut watching = crate::ready::Watching::default();
     let mut hosted = crate::hosted::Hosted::default();
     let mut timed = true;
@@ -934,22 +1006,56 @@ fn tell(root: &Path, config: &Config, store: &Store, live: &Live, n: u64) -> Res
     if new.is_empty() {
         return Ok(false);
     }
-    let listens = config.land.pr_state.is_some();
-    let course = crate::course::now(&events);
+    let stepping = Stepping {
+        given: step.as_ref(),
+        kept: config.land.pr_state.is_some(),
+        prose: *prose,
+    };
+    let next = |_| watch::next_watcher(&new);
+    say(root, config, &events, &new, stepping, n, &next)?;
+    Ok(true)
+}
+
+/// The step run before events are said, and how both are.
+#[derive(Clone, Copy)]
+pub struct Stepping<'a> {
+    /// The harness it launches in and the user's agent count, when given.
+    pub given: Option<&'a (String, Option<u32>)>,
+    /// With none given, it runs in the harness the course keeps.
+    pub kept: bool,
+    /// The conductor's prose in place of JSON lines.
+    pub prose: bool,
+}
+
+/// Says `new`, the events after `E<n>`, then the answer of the step run
+/// first, as `stepping` has it; in prose, `next`, given whether that step
+/// failed, ends the events' lines. Returns the ids of the landings the
+/// step's lines told of, and whether it failed.
+pub fn say(
+    root: &Path,
+    config: &Config,
+    events: &[Event],
+    new: &[&Event],
+    Stepping { given, kept, prose }: Stepping<'_>,
+    n: u64,
+    next: &dyn Fn(bool) -> String,
+) -> Result<(BTreeSet<String>, bool), String> {
+    let course = crate::course::now(events);
     // The course keeps both once it is in force, and may have been given
     // others since this watcher started (tickets 0193, 0134).
-    let args = match step {
+    let args = match given {
         Some((harness, agents)) => Some(crate::step::Args {
             harness: course.is_none().then(|| harness.clone()),
-            agents: crate::course::for_a_step(&events, *agents),
+            agents: crate::course::for_a_step(events, *agents),
             ..crate::step::Args::default()
         }),
-        None => (listens && course.is_some_and(|c| c.harness.is_some()))
-            .then(crate::step::Args::default),
+        None => {
+            (kept && course.is_some_and(|c| c.harness.is_some())).then(crate::step::Args::default)
+        }
     };
     let answer = args.map(|args| {
         let args = crate::step::Args {
-            prose: *prose,
+            prose,
             // Said once, by the event, not again by the step.
             answered: new
                 .iter()
@@ -964,27 +1070,32 @@ fn tell(root: &Path, config: &Config, store: &Store, live: &Live, n: u64) -> Res
         .iter()
         .flat_map(|a| a.landed.iter().map(|l| l.finish.clone()))
         .collect();
-    let stepped = answer.map(|answer| crate::step::said(root, &answer, *prose));
-    let lines = if *prose {
+    let failed = answer.as_ref().is_some_and(|a| a.error.is_some());
+    let stepped = answer.map(|answer| crate::step::said(root, &answer, prose));
+    let lines = if prose {
         // The step's prose shares the bound (ticket 0122).
         let left =
             crate::prose::limit().saturating_sub(stepped.as_ref().map_or(0, |s| s.len() + 1));
-        watch::wake_prose_in(&new, &told, left)
+        watch::wake_prose_in(new, &told, left, next(failed))
     } else {
-        let rest: Vec<&Event> = new.into_iter().filter(|e| !told.contains(&e.id)).collect();
+        let rest: Vec<&Event> = new
+            .iter()
+            .copied()
+            .filter(|e| !told.contains(&e.id))
+            .collect();
         watch::wake_lines(&rest)?
     };
     for line in lines.into_iter().chain(stepped) {
         println!("{line}");
     }
-    Ok(true)
+    Ok((told, failed))
 }
 
 /// One pass of `watch`, its time written to the store: against `base`, or
 /// the `main` an item lands on, as `land` rebases on it; with `fetch`,
 /// after fetching. Only the store's errors end the watcher (ticket 0017):
 /// a pair git can't merge is one of the pass's notes.
-fn watch_pass(
+pub fn watch_pass(
     store: &Store,
     root: &Path,
     config: &Config,

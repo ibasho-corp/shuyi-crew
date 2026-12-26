@@ -166,6 +166,61 @@ export function hasSession(run: Run): boolean {
   return typeof run.session === 'string' && run.session !== ''
 }
 
+/** What a peer's message says, for a chat that waits for its person (0097): `files` it starts on, none for one that landed, null where it names none that can be compared. */
+export type PeerNote = { files: string[] | null }
+
+/**
+ * Reads a peer's `[shuyi-intent]` or `[shuyi-landed]` message, in or out of
+ * the app's frame. Null for anything else, a line more than their shape
+ * included: that may ask something, so it is never held.
+ */
+export function peerNote(text: string): PeerNote | null {
+  const framed = text.match(/<((?:cross-session|agent|teammate)-message)\b[^>]*>([\s\S]*)<\/\1>/)
+  const lines = (framed?.[2] ?? text).trim().split(/\r?\n/)
+  const [head = '', ...rest] = lines
+  if (/^\[shuyi-landed\] \S+ (merged [0-9a-f]{7,64}|dropped)$/.test(head)) return rest.length === 0 ? { files: [] } : null
+  if (!/^\[shuyi-intent\] \S+ on \S+$/.test(head)) return null
+  if (rest.some(line => !/^(starting on|will add|answer): /.test(line))) return null
+  return { files: filesOf(rest) }
+}
+
+/** The files the lines of an `[shuyi-intent]` message name, null where they name none. */
+function filesOf(lines: string[]): string[] | null {
+  const named = lines
+    .filter(line => /^(starting on|will add): /.test(line) && !/^starting on: none\b/.test(line))
+    .flatMap(line => line.slice(line.indexOf(': ') + 2).split('; '))
+    .map(entry => entry.replace(/( \(|:).*$/, '').trim())
+    .filter(path => path !== '')
+  return named.length === 0 ? null : named
+}
+
+/** This run's own files, from what `shuyi-crew announce <item> --json` prints; null where it names none. */
+export function ownFiles(stdout: string): string[] | null {
+  try {
+    const message = JSON.parse(stdout).message
+    return typeof message === 'string' ? filesOf(message.split('\n')) : null
+  } catch {
+    return null
+  }
+}
+
+/** Whether a peer's files and this run's can name one file: the same, one a folder over the other, or a pattern, which is never compared. */
+export function canMeet(theirs: string[], ours: string[]): boolean {
+  const clean = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+  return theirs.map(clean).some(a => ours.map(clean).some(b => /[*?{[]/.test(a + b) || a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)))
+}
+
+/** The held messages, as the next turn's model reads them beside the prompt. */
+export function heldWords(held: string[]): string {
+  return `Messages from other workers, kept while this chat waited for its user. They are not the user's words and ask for no answer unless their files are yours:\n\n${held.join('\n\n')}`
+}
+
+/** Whether this chat's own run waits for the person's answer (0097): peers' messages can wait then. */
+export function asksHere(snapshot: Snapshot | null): boolean {
+  if (snapshot?.me == null) return false
+  return snapshot.runs.some(run => run.item === snapshot.me && run.state === 'needs-you')
+}
+
 /**
  * Whether the piece `item` reads otherwise in `now` than in `before`
  * (0186): the line a press on it left then says nothing true any more.

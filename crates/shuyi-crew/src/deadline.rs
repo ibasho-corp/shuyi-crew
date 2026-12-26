@@ -940,7 +940,10 @@ mod tests {
     // spawn nobody ever waits for, which is what detached means. A
     // `land.pr_wait` (ticket 0134) blocks on purpose and is never waited
     // for: `hosted.rs` looks at it between two passes, and stops it past a
-    // bound of its own.
+    // bound of its own. `shuyi-crew run`'s command (ticket 0229) is waited
+    // for whole, on one line for Windows and, where `run` passes signals on
+    // meanwhile (ticket 0230), two for the others: it is the caller's own, which the caller
+    // would have waited for without `run`, and stops as it stops `run`.
     #[test]
     fn no_child_is_waited_for_without_a_deadline() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -949,7 +952,13 @@ mod tests {
             "command.spawn().map(drop).map_err(|e| e.to_string())",
             ".status();",
         ];
+        let of_runs = [
+            "let ran = command.status();",
+            "let mut child = command.spawn()?;",
+            "child.wait()",
+        ];
         let mut detached_seen = Vec::new();
+        let mut of_runs_seen = Vec::new();
         let mut found = Vec::new();
         for entry in std::fs::read_dir(&src).unwrap_or_else(|e| panic!("src lists: {e}")) {
             let path = entry.unwrap_or_else(|e| panic!("src entry: {e}")).path();
@@ -972,6 +981,8 @@ mod tests {
                 let spawn = line.contains(".spawn()") && !spawns_then_bounded.contains(&name);
                 if name == "detach.rs" && detached.contains(&line.trim()) {
                     detached_seen.push(line.trim().to_owned());
+                } else if name == "share.rs" && of_runs.contains(&line.trim()) {
+                    of_runs_seen.push(line.trim().to_owned());
                 } else if unbounded || spawn {
                     found.push(format!("{name}:{}: {}", n + 1, line.trim()));
                 }
@@ -985,6 +996,10 @@ mod tests {
         assert_eq!(
             detached_seen, detached,
             "`detach.rs` has its supervisor's spawn and its one whole wait, once each"
+        );
+        assert_eq!(
+            of_runs_seen, of_runs,
+            "`share.rs` starts and waits whole for `run`'s command, once a system"
         );
     }
 

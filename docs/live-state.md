@@ -25,6 +25,7 @@ tracks and `cargo clean` doesn't touch:
 | `clone-id` | this clone's id, written once at its first use: a landing's attempt is `<clone>-<folder>`, so two clones' attempts never share a name (ticket 0031) |
 | `stderr/<run>/<field>.log` | what a project command wrote to standard error, each call under a `== <line>` header, `<run>` one call of `shuyi-crew` ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#standard-error)) |
 | `sizes.json` | the worktrees' sizes read in the last ten minutes, by worktree and by what asked, each with when: `status`, `plan`, `step` and `cap` walk none again before (ticket 0234) |
+| `effort.json` | what the last commands under `shuyi-crew run` took: the last 20 of each command line, of the 200 command lines run last ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#what-a-command-took), ticket 0230) |
 | `usage-window.json` | the harness's last usage-window reading, written whole by `shuyi-crew usage record`, read by the cap ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#the-usage-window)) |
 
 A file here can be lost without harm to the repository: the journal is
@@ -94,6 +95,11 @@ Each line is a JSON object, its schema
 ```
 
 - `id` is `E<n>`, one more than the line before: unique and rising.
+- A start in a course of chats (`course --chats`, ticket 0097) names no
+  worktree, and a branch no git has, `shuyi-crew-awaits-a-chat/<item>`. Its
+  chat's `journal start <item>`, run in the worktree the app made, writes
+  an `adopted` event; every reader then takes the start as made in that
+  worktree, on that branch.
 - `at` is seconds since the Unix epoch; `branch` and `head` are the
   branch and the commit the writer's worktree was at.
 - `kind` is one of `start`, `finish`, `outcome-unknown`, `claim`,
@@ -121,7 +127,9 @@ Each line is a JSON object, its schema
   `detached-finish`, a landing started with `land --detach`
   ([`land.md`](land.md); ticket 0142), and `intent`, `reply`, `choice`,
   `agree` and `note`, what runs say to each other while they work
-  ([`messages.md`](messages.md), ticket 3730), and `pull-requests`, the
+  ([`messages.md`](messages.md), ticket 3730), and `fix`, who fixes a
+  check that fails on `main` ([`fix.md`](fix.md), ticket 0168), and
+  `pull-requests`, the
   watcher's answer for the course's open pull requests (below, *The
   course's open pull requests*, ticket 0185), each with its own fields
   (the schema).
@@ -1029,6 +1037,36 @@ happened while none ran, and `--after` prints a report that was journaled
 and never read. One with no line (the first look, or a merge with no
 other pull request open) wakes nobody. `step` and `status` say every line
 again at each call, but for the step a watcher runs after such an event.
+
+### One look: `watch --now`
+
+`shuyi-crew watch --now [--after E<n>] [--fetch] [--prose]` (ticket 0097)
+is for a conductor with no watcher, whose workers are chats of the
+desktop app ([`course.md`](course.md), *Where workers are chats of their
+own*). It makes one pass (the branches, the host's `land.pr_state` for
+each run, the open pull requests' verdicts), keeps no listener, and
+prints what `--until-event` prints: every event the conduct skill acts on
+since the last one handled, then the step's answer. It keeps that last
+event itself (`handled`), up to the first one it didn't print, so a call
+needs no number; `--after E<n>` prints them again.
+
+With nothing new it is one line and starts nothing. A step still runs
+then when it may have something to do: a start with no handle (a launch
+the app refused), a run to offer again, a course nobody is at work on, or
+a project by pull request that names no `land.pr_state`.
+
+A step that fails leaves the events unhandled, so the next call says them
+again and tries it again. A pull request the host calls merged, whose merge
+can't be proven yet, is looked at four times more, 5 s apart, as nothing
+else would look again.
+
+It waits for no event, but after a merge it gives the host the same time
+to settle the other pull requests as the watcher does (90 s, at most 300).
+
+`shuyi-crew pr <item> --wait` is the worker's half: it blocks until the
+item's pull request merged or closed, by `land.pr_state` and
+`land.pr_wait`, prints which, and journals nothing. The next look does
+the landing, on proof.
 
 ### A merge heard by the watcher
 

@@ -103,7 +103,7 @@ Say no on a second item; the pane should return to main's too.
 - Loading any item that does not hold the land lock into the live pane.
 - Publishing or sharing an artifact beyond the user; opening a port
   beyond localhost.
-- Merging (0131/0132); the voice of the answer box (0097).
+- Merging (0131/0132).
 - Weakening a harness permission or editing the user's settings: the
   mod folder is written by the command through the path the mod itself
   records.

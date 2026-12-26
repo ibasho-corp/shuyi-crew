@@ -1430,6 +1430,11 @@ fn a_worker_that_asks_or_fixes_its_landing_is_a_session_at_work() {
     assert_eq!(out.status.code(), Some(3), "{out:?}");
     let out = crew(&t1, &["journal", "ask", "0001", "--why", "x"]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
+    // A wrong flag is one line, never the whole help (ticket 0097).
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(said.lines().count(), 1, "{said}");
+    assert!(said.contains("`--why`"), "{said}");
+    assert!(said.contains("`shuyi-crew --help`"), "{said}");
 
     // Its landing's checks failed, its worker fixing them: snag, at work.
     append(

@@ -107,7 +107,18 @@ answer leaves the state unknown, so the claim stays open (it goes stale
 by age only when "no pull request" is known).
 
 No network call runs under the store's lock (0059's rule): `fix` takes
-no lock, and only reads the journal.
+it only to journal, once the ref is written.
+
+### The runs hear of it
+
+Each `claim` (a renewal and a takeover too) and each `release` writes a
+`fix` event in this clone's journal (ticket 0168): the check and its key,
+the owner's branch, and the state, `claimed`, `released` (`--landed`) or
+`gave-up` (`--gave-up`). Every live run reads it in its inbox, and so does
+a run that starts later while the claim is still open
+([`messages.md`](messages.md)). The ref stays the truth: a journal that
+can't be written is a warning, and a fix claimed in another clone has no
+event here (`fix who` and `announce` show it).
 
 ## Who claims, and who waits
 

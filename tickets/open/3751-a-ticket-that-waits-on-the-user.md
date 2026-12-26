@@ -103,9 +103,9 @@ worker that asked the user in its own session (`journal ask`) has the
 answer; the pane reads an open `ask` as needs-you. This ticket's
 `answered` event extends that kind (its `revision` and `answer` fields,
 optional, so 0089's events still read) rather than adding a second kind
-of that name. 0097 puts the answer box in the pane; whichever of 0097
-and this ticket lands second makes the needs-you card and that box one
-surface.
+of that name. 0097 built an answer box in the pane and dropped it (Nick, 2026-12-25):
+a press on a needs-you worker opens its chat, whose card has a button for
+each answer. The needs-you card here must not bring that box back.
 
 **Either order with 3736:** if 3736 is done, an item held `unready` by
 an asked `Product` node is a waiting item here too, and the `answered`

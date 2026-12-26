@@ -72,7 +72,20 @@ parent's run's (its `run`), whichever branch wrote it.
 `--to <run>` adds a run by hand. A `note` with no resources reaches
 only its `--to` runs and the conductor; every note stays readable to any
 run through `journal`. A run's own events never reach it, and an event
-written before its run started never does.
+written before its run started never does, but for an open fix claim.
+
+A `fix` event (v1.3, ticket 0168), which `fix claim` and `fix release`
+write ([`fix.md`](fix.md)), reaches every live run, whatever its
+resources, and never the conductor, which is no run. A claim is a standing
+fact, so a check's last `fix` event reaches a run that starts after it too
+when it is a claim that still stands. That is read when it is delivered,
+as `fix who` reads it: one released, given up, landed or gone stale
+reaches no run that starts afterwards. The reading asks the remote and the
+pull request's host, so a command does it only for a claim from before the
+run's start that the run hasn't read; one that can't be read is left out
+with a warning, and stays unread. A run with claims and no start hears the
+claims that stand, and nothing else of `fix`. The pane asks no remote, so
+its counts leave out a claim from before a run's start.
 
 The watcher's `conflict` and `cleared` name branches, so they reach the
 live runs of their two branches. A synthesized `overlap` (below) reaches

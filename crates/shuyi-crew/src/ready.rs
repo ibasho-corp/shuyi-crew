@@ -28,7 +28,7 @@ use crate::config::Config;
 use crate::fix_cmd::plain_branch;
 use crate::others::{self, Ended, Host};
 use crate::prose::short;
-use crate::run::{ProjectCommand, check_id, shell};
+use crate::run::{ProjectCommand, check_id};
 use crate::store::{
     Event, Kind, PrLine, Store, Waits, Writer, idle, open_starts, start_item, waits,
 };
@@ -40,6 +40,11 @@ pub const HELP: &str = "\
                                   or what fix it needs, by the project's
                                   `land.pr_ready`, read afresh; a run whose
                                   worker is still at work is never `ready`
+  shuyi-crew pr <item> --wait
+                                  block until that pull request merged or
+                                  closed, by the project's `land.pr_state`,
+                                  and print which: for the background of a
+                                  worker's own chat (ticket 0097)
 ";
 
 /// The words of a verdict, in a line and in the journal.
@@ -89,17 +94,23 @@ impl Verdict {
     }
 }
 
-/// `pr <item>`'s argument, or `None` when `words` aren't its.
-pub fn parse(words: &[&str]) -> Option<Result<String, String>> {
+/// `pr <item>`'s argument and whether it waits (`--wait`, ticket 0097), or
+/// `None` when `words` aren't its.
+pub fn parse(words: &[&str]) -> Option<Result<(String, bool), String>> {
     match words {
-        ["pr", item] => Some(check_id(item).map(|()| (*item).to_owned())),
-        ["pr", ..] => Some(Err("`pr` takes one item".to_owned())),
+        ["pr", "--wait"] | ["pr", "--wait", _] => {
+            Some(Err("`pr <item> --wait`: the item first".to_owned()))
+        }
+        ["pr", item] => Some(check_id(item).map(|()| ((*item).to_owned(), false))),
+        ["pr", item, "--wait"] => Some(check_id(item).map(|()| ((*item).to_owned(), true))),
+        ["pr", ..] => Some(Err("`pr` takes one item, and `--wait`".to_owned())),
         _ => None,
     }
 }
 
-/// Runs `pr <item>` in `root`.
-pub fn run(root: &Path, config: &Config, item: &str) -> Result<ExitCode, String> {
+/// Runs `pr <item>` in `root`; with `wait`, until its pull request merged or
+/// closed ([`crate::hosted::until_ended`]).
+pub fn run(root: &Path, config: &Config, item: &str, wait: bool) -> Result<ExitCode, String> {
     let events = Store::open(root)?.events()?;
     let open = open_starts(&events);
     // The open run, else the item's last one: a run that landed may still
@@ -116,6 +127,11 @@ pub fn run(root: &Path, config: &Config, item: &str) -> Result<ExitCode, String>
                 .find(|s| own_run(s) && start_item(s).is_some_and(|i| i == item))
         })
         .ok_or_else(|| format!("no run of `{item}` is in this clone's journal"))?;
+    if wait {
+        let branch = start.branch.clone().unwrap_or_default();
+        println!("{}", crate::hosted::until_ended(root, config, &branch)?);
+        return Ok(ExitCode::SUCCESS);
+    }
     let worker = open
         .iter()
         .any(|s| s.id == start.id)
@@ -238,7 +254,7 @@ pub(crate) fn asked(
         return Err(format!("no time was left to run `{field}`"));
     }
     let command = ProjectCommand::new(field, template, &[("{branch}", branch)]);
-    let mut started = shell(&command.line);
+    let mut started = command.shell();
     started.current_dir(root).stdin(Stdio::null());
     let name = format!("`{field}`");
     let out = deadline::output(&mut started, left(end), &name)?;
@@ -560,9 +576,19 @@ fn settle(eyes: &mut dyn Eyes, known: &Known, mut look: Look) -> (Look, News) {
 pub struct Watching {
     unsettled: BTreeMap<String, Duration>,
     began: Option<Instant>,
+    /// Its only look: no later one can say that a line settled too late.
+    once: bool,
 }
 
 impl Watching {
+    /// For one look, as `watch --now` has (ticket 0097).
+    pub fn once() -> Self {
+        Self {
+            once: true,
+            ..Self::default()
+        }
+    }
+
     /// One timed read (`watch --until-event`): journals a `pull-requests`
     /// event when there is something to say, and says nothing itself. A
     /// project that names no `land.pr_ready` has none.
@@ -624,12 +650,12 @@ impl Watching {
     /// Whether `now` is news after `was`, the branch's last line: it went
     /// from ready to not ready or back (a pull request never seen wasn't
     /// ready), or it settled. One that waits only on the host is no news
-    /// until it has for [`SETTLE`].
+    /// until it has for [`SETTLE`], or at once where this look is the only one.
     fn changed(&mut self, was: Option<&PrLine>, now: &PrLine, at: Duration) -> bool {
         let was_ready = was.is_some_and(|w| w.verdict == READY);
         if now.settling {
             let since = *self.unsettled.entry(now.branch.clone()).or_insert(at);
-            return was_ready && at.saturating_sub(since) >= SETTLE;
+            return was_ready && (self.once || at.saturating_sub(since) >= SETTLE);
         }
         self.unsettled.remove(&now.branch);
         was.is_some_and(|w| w.settling) || was_ready != (now.verdict == READY)
@@ -829,7 +855,12 @@ mod tests {
         if new.is_empty() {
             return Vec::new();
         }
-        let mut said = crate::watch::wake_prose_in(&new, &std::collections::BTreeSet::new(), 1536);
+        let mut said = crate::watch::wake_prose_in(
+            &new,
+            &std::collections::BTreeSet::new(),
+            1536,
+            crate::watch::next_watcher(&new),
+        );
         said.pop();
         said
     }
@@ -1006,6 +1037,16 @@ mod tests {
         // The host at work with no merge known is no turn until it lasts.
         eyes.next(look("b1", &[OLD], &[settling("0159")]));
         assert_eq!(pass(&mut watching, &mut eyes, &store), Vec::<String>::new());
+        // The only look there is says it at once, and the next not again.
+        let one = Folder::new("one-look");
+        let (_, mut eyes_once) = begun(&one.store());
+        eyes_once.next(look("b1", &[OLD], &[says("0159", "ready")]));
+        pass(&mut Watching::once(), &mut eyes_once, &one.store());
+        for wants in [1, 0] {
+            eyes_once.next(look("b1", &[OLD], &[settling("0159")]));
+            let said = pass(&mut Watching::once(), &mut eyes_once, &one.store());
+            assert_eq!(said.len(), wants, "{said:?}");
+        }
         eyes.now += SETTLE;
         assert_eq!(pass(&mut watching, &mut eyes, &store).len(), 1);
     }

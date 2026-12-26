@@ -43,6 +43,7 @@
     { "$ref": "#/$defs/scope-amended" },
     { "$ref": "#/$defs/scope-accepted" },
     { "$ref": "#/$defs/scope-declined" },
+    { "$ref": "#/$defs/fix" },
     { "$ref": "#/$defs/detached-start" },
     { "$ref": "#/$defs/detached-finish" },
     { "$ref": "#/$defs/pull-requests" },
@@ -64,7 +65,8 @@
     { "$ref": "#/$defs/reply" },
     { "$ref": "#/$defs/choice" },
     { "$ref": "#/$defs/agree" },
-    { "$ref": "#/$defs/note" }
+    { "$ref": "#/$defs/note" },
+    { "$ref": "#/$defs/adopted" }
   ],
   "$defs": {
     "intent": {
@@ -414,6 +416,15 @@
         "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
       }
     },
+    "adopted": {
+      "description": "The chat that works the open start `start` recorded where it does (ticket 0097): `worktree`, a folder the app made, on the event's `branch`. The start is read as made there from then on. Written by `journal start`, run in that folder.",
+      "required": ["kind", "start", "worktree"],
+      "properties": {
+        "kind": { "const": "adopted" },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "worktree": { "type": "string" }
+      }
+    },
     "answered": {
       "description": "The user answered the question the worker of `start` asked (ticket 0089): its run is at work again. Written by `journal answered`.",
       "required": ["kind", "item", "start"],
@@ -472,6 +483,17 @@
         "amendment": { "type": "string", "pattern": "^E[1-9][0-9]*$", "description": "The `scope-amended` event." },
         "reason": { "enum": ["touches", "size", "green"], "description": "`touches`: it needs files another open run holds, or that make it another change; `size`: it would grow the pull request too far; `green`: the pull request is green, or its landing has begun." },
         "why": { "type": "string" }
+      }
+    },
+    "fix": {
+      "description": "`fix claim` or `fix release` changed who fixes `check`, a check that fails on `main` (v1.3, ticket 0168, docs/fix.md), written once the claim's ref was: `claimed` (a renewal or a takeover too), `released` (its fix landed) or `gave-up`. Every live run reads it in its inbox, and a run that starts later reads a check's last one while its claim still stands (docs/messages.md). Only this clone's: a fix claimed in another clone has no event here.",
+      "required": ["kind", "key", "check", "owner", "state"],
+      "properties": {
+        "kind": { "const": "fix" },
+        "key": { "type": "string", "description": "The last part of the claim's ref, refs/shuyi-crew/fixes/<key>." },
+        "check": { "type": "string" },
+        "owner": { "type": "string", "description": "The branch that claims it, or let it go." },
+        "state": { "enum": ["claimed", "released", "gave-up"] }
       }
     },
     "detached-start": {
@@ -593,7 +615,8 @@
         "outside": { "type": "array", "items": { "type": "string" }, "description": "The ids its items wait on that the project's graph doesn't list." },
         "worktree": { "type": "string", "description": "The conductor's worktree: its chat is the one the stop hook continues." },
         "agents": { "type": "integer", "minimum": 1, "description": "The most workers the user allows at once, when they gave a count (ticket 0193)." },
-        "harness": { "type": "string", "description": "The harness the course's workers are launched in, when the call named one (ticket 0134)." }
+        "harness": { "type": "string", "description": "The harness the course's workers are launched in, when the call named one (ticket 0134)." },
+        "chats": { "type": "boolean", "description": "Its workers are chats of their own, each in a folder the app makes (`course --chats`, ticket 0097); left out when they are not." }
       }
     },
     "groups": {
