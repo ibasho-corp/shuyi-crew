@@ -682,6 +682,24 @@ fn a_chat_waits_for_its_merge_and_the_conductors_next_look_lands_it() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
 }
 
+/// The host may say `merged` before its merge can be proven. Where the
+/// workers are chats nothing looks again by itself, so the one look goes on
+/// a little (ticket 0097).
+#[test]
+fn one_look_waits_a_little_for_a_merges_proof() {
+    let c = Course::new("chat-proof", 1, "1", &hears());
+    c.ok(&["journal", "sessions", "--handle", "0001=local_a"]);
+    c.work("0001");
+    c.hand_back("0001");
+    c.ok(&["watch", "--now", "--prose"]);
+    c.pr("0001", "merged");
+    let looking = c.at_work(&c.dir, &["watch", "--now", "--prose"]);
+    std::thread::sleep(Duration::from_secs(2));
+    c.merge("0001");
+    let (out, err) = looking.ended();
+    assert!(out.contains("0001 landed: pull request"), "{out}\n{err}");
+}
+
 /// Journal problem E2797: the host tells of the merge and still answers
 /// `open`. The state is read again until it says so, long before the next
 /// timed pass, and a new listener is already beside it.

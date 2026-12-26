@@ -41,8 +41,15 @@ pub fn awaits(branch: &str) -> bool {
 
 /// Reads each start as made where its chat recorded it: its worktree, its
 /// branch and head, and the branch of what was journaled for it before.
+///
+/// An older build beside this one can't read who took a start: it sees the
+/// branch no git has and sweeps the run as gone. This build never does, so
+/// a sweep that says so ends nothing.
 pub fn settle(events: &mut [Event]) {
     for i in 0..events.len() {
+        if matches!(&events[i].kind, Kind::OutcomeUnknown { why, .. } if why.contains(AWAITS)) {
+            events[i].kind = Kind::Unknown;
+        }
         let Kind::Adopted { start, worktree } = &events[i].kind else {
             continue;
         };
@@ -105,7 +112,15 @@ pub fn take(
     let folder = git::toplevel(root)?;
     let here = git::branch(root)?;
     let first = start.branch.as_deref().is_some_and(awaits);
-    if !first && (!is_at(start, &folder) || start.branch.as_deref() == Some(here.as_str())) {
+    if !first && !is_at(start, &folder) {
+        // Two chats launched for one start: the first to come has it.
+        return Err(refusal::text(&format!(
+            "another chat works `{item}` already ({}): nothing journaled.\nIf you were started \
+             for it, change nothing, say so to the user in one line, and end.",
+            start.id
+        )));
+    }
+    if !first && start.branch.as_deref() == Some(here.as_str()) {
         return Ok(None);
     }
     let course = course::now(&events);
@@ -137,6 +152,18 @@ pub fn take(
     }
     let writer = Writer::here(root);
     let id = start.id.clone();
+    let branch = writer.branch.clone().unwrap_or(here);
+    let report = store.report_file(&branch);
+    // The files first: once the event is written, the same call again finds
+    // nothing to do, so a failure after it would never be made good.
+    if let Some(folder) = report.parent() {
+        fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    }
+    let brief = store.dir().join("briefs").join(format!("{id}.md"));
+    match start.branch.as_deref() {
+        Some(was) if !first => rename(&brief, (was, &store.report_file(was)), (&branch, &report))?,
+        _ => fill(&brief, &folder, &branch, &report)?,
+    }
     let event = lock.append(
         Kind::Adopted {
             start: id.clone(),
@@ -144,15 +171,6 @@ pub fn take(
         },
         &writer,
     )?;
-    let branch = writer.branch.unwrap_or(here);
-    let report = store.report_file(&branch);
-    if let Some(folder) = report.parent() {
-        fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    }
-    let brief = store.dir().join("briefs").join(format!("{id}.md"));
-    if first {
-        fill(&brief, &folder, &branch, &report)?;
-    }
     println!(
         "`{item}` ({id}) is worked here, on branch `{branch}`. Your brief is the file `{}`: read \
          it whole before anything else, and follow it.",
@@ -236,6 +254,67 @@ fn fill(path: &Path, folder: &str, branch: &str, report: &Path) -> Result<(), St
     let text = text
         .replace(FOLDER, folder)
         .replace(BRANCH, branch)
-        .replace(REPORT, &report.to_string_lossy().replace('\\', "/"));
+        .replace(REPORT, &slashed(report));
     fs::write(path, text).map_err(at)
+}
+
+/// Puts the run's new branch and report file in the brief at `path`, in
+/// place of the ones it had.
+fn rename(path: &Path, was: (&str, &Path), now: (&str, &Path)) -> Result<(), String> {
+    let at = |e: std::io::Error| format!("{}: {e}", path.display());
+    let text = fs::read_to_string(path).map_err(at)?;
+    // The report's file first: its name holds the branch's.
+    let text = text
+        .replace(&slashed(was.1), REPORT)
+        .replace(was.0, now.0)
+        .replace(REPORT, &slashed(now.1));
+    fs::write(path, text).map_err(at)
+}
+
+fn slashed(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An older build sweeps a start that waits for its chat, and one a chat
+    /// took: neither ends the run here. A sweep of a run's real branch does.
+    #[test]
+    fn an_older_builds_sweep_of_a_chats_start_ends_nothing() {
+        let line = |id: &str, branch: &str, rest: &str| -> Event {
+            let text = format!(
+                "{{\"v\":1,\"id\":\"{id}\",\"at\":1,\"branch\":\"{branch}\",\"head\":\"h\",{rest}}}"
+            );
+            serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"))
+        };
+        let awaited = awaited("0001");
+        let swept = |id: &str, branch: &str| {
+            let rest = format!(
+                "\"kind\":\"outcome-unknown\",\"item\":\"0001\",\"start\":\"E1\",\"why\":\"branch \
+                 `{branch}` is gone\""
+            );
+            line(id, "main", &rest)
+        };
+        let mut events = vec![
+            line(
+                "E1",
+                &awaited,
+                "\"kind\":\"start\",\"item\":\"0001\",\"worktree\":\"\"",
+            ),
+            swept("E2", &awaited),
+            line(
+                "E3",
+                "claude/one",
+                "\"kind\":\"adopted\",\"start\":\"E1\",\"worktree\":\"/w/one\"",
+            ),
+            swept("E4", &awaited),
+        ];
+        settle(&mut events);
+        assert_eq!(open_starts(&events).len(), 1, "{events:?}");
+        events.push(swept("E5", "claude/one"));
+        settle(&mut events);
+        assert!(open_starts(&events).is_empty(), "{events:?}");
+    }
 }

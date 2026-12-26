@@ -174,6 +174,16 @@
         "slots": { "type": "integer", "minimum": 1, "description": "The slots the item reserves, its worker counted in them." },
         "prompt": { "type": "string", "description": "The worker's launch prompt: `/work-ticket <item>`, the data line, and the file of its brief. Short on purpose; sent as it is." },
         "brief": { "type": "string", "description": "The file in the store that holds the worker's brief, named by its start." },
+        "chat": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["use_worktree", "branch_name"],
+          "description": "In a course of chats (ticket 0097), what the app's `start_session` takes beside `prompt`, `model` and `effort`: the app makes the worktree. `branch_name` holds the start's id, and the app keeps it in the branch it makes, so a chat's branch says which start it was launched for.",
+          "properties": {
+            "use_worktree": { "const": true },
+            "branch_name": { "type": "string" }
+          }
+        },
         "ended": { "type": "string", "description": "For a run to resume: how its last session ended, `E<n> <outcome>[: <why>]`." },
         "before": { "type": "string", "description": "On an `unlaunched` row: what to do before sending `prompt` (list the harness's sessions; a live one in this worktree is this start's worker)." }
       }

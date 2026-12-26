@@ -4156,6 +4156,12 @@ mod tests {
         let w = || "w".to_owned();
         let samples = samples();
         assert_eq!(kinds.len(), samples.len(), "one $defs entry per kind");
+        let one_of = schema["oneOf"].as_array().map_or(&[][..], Vec::as_slice);
+        for name in kinds.keys() {
+            let to = format!("#/$defs/{name}");
+            let there = one_of.iter().any(|r| r["$ref"] == to.as_str());
+            assert!(there, "the root `oneOf` lacks `{name}`");
+        }
         for kind in samples {
             let value = serde_json::to_value(&kind).unwrap_or_else(|e| panic!("{e}"));
             let name = value["kind"].as_str().unwrap_or_else(|| panic!("no kind"));

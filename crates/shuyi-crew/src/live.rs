@@ -857,9 +857,14 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
                 println!("{line}");
             }
         }
-        Live::Note(Note::Start(item, _))
+        Live::Note(Note::Start(item, with))
             if let Some(event) = crate::adopt::take(root, config, &store, &item)? =>
         {
+            // A handle given with it is recorded as on any other start.
+            if with.session.is_some() || with.own.is_some() {
+                let lock = store.lock()?;
+                start(root, &lock, &item, &with, &Writer::here(root))?;
+            }
             println!("{}", event.id);
         }
         Live::Note(note) => {
@@ -1006,8 +1011,8 @@ fn tell(root: &Path, config: &Config, store: &Store, live: &Live, n: u64) -> Res
         kept: config.land.pr_state.is_some(),
         prose: *prose,
     };
-    let next = watch::next_watcher(&new);
-    say(root, config, &events, &new, stepping, n, next)?;
+    let next = |_| watch::next_watcher(&new);
+    say(root, config, &events, &new, stepping, n, &next)?;
     Ok(true)
 }
 
@@ -1023,8 +1028,9 @@ pub struct Stepping<'a> {
 }
 
 /// Says `new`, the events after `E<n>`, then the answer of the step run
-/// first, as `stepping` has it; in prose, `next` ends the events' lines.
-/// Returns the ids of the landings the step's lines told of.
+/// first, as `stepping` has it; in prose, `next`, given whether that step
+/// failed, ends the events' lines. Returns the ids of the landings the
+/// step's lines told of, and whether it failed.
 pub fn say(
     root: &Path,
     config: &Config,
@@ -1032,8 +1038,8 @@ pub fn say(
     new: &[&Event],
     Stepping { given, kept, prose }: Stepping<'_>,
     n: u64,
-    next: String,
-) -> Result<BTreeSet<String>, String> {
+    next: &dyn Fn(bool) -> String,
+) -> Result<(BTreeSet<String>, bool), String> {
     let course = crate::course::now(events);
     // The course keeps both once it is in force, and may have been given
     // others since this watcher started (tickets 0193, 0134).
@@ -1064,12 +1070,13 @@ pub fn say(
         .iter()
         .flat_map(|a| a.landed.iter().map(|l| l.finish.clone()))
         .collect();
+    let failed = answer.as_ref().is_some_and(|a| a.error.is_some());
     let stepped = answer.map(|answer| crate::step::said(root, &answer, prose));
     let lines = if prose {
         // The step's prose shares the bound (ticket 0122).
         let left =
             crate::prose::limit().saturating_sub(stepped.as_ref().map_or(0, |s| s.len() + 1));
-        watch::wake_prose_in(new, &told, left, next)
+        watch::wake_prose_in(new, &told, left, next(failed))
     } else {
         let rest: Vec<&Event> = new
             .iter()
@@ -1081,7 +1088,7 @@ pub fn say(
     for line in lines.into_iter().chain(stepped) {
         println!("{line}");
     }
-    Ok(told)
+    Ok((told, failed))
 }
 
 /// One pass of `watch`, its time written to the store: against `base`, or

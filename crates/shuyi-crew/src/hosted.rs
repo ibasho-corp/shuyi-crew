@@ -45,6 +45,9 @@ const FRESH: Duration = Duration::from_secs(90);
 /// Between two reads in that time.
 const AGAIN: Duration = Duration::from_secs(5);
 
+/// The looks more that `watch --now` gives a merge's proof.
+const PROOFS: u32 = 4;
+
 /// How often a wait looks at its listeners.
 const TICK: Duration = Duration::from_millis(200);
 
@@ -157,6 +160,7 @@ impl Listener {
     /// Starts it unless it runs, or is given up on.
     fn listen(&mut self, root: &Path, line: &str, branch: &str, timed: bool) {
         if self.child.is_some()
+            || !plain_branch(branch)
             || self.failed >= FAILURES
             || (!timed && (self.failed > 0 || self.soon >= FAILURES))
         {
@@ -240,6 +244,26 @@ impl Hosted {
     ) -> Result<(), String> {
         let runs = self.look(root, config, store)?;
         self.listen(root, config, &runs, timed);
+        Ok(())
+    }
+
+    /// [`Self::look`], again a few times while a pull request the host calls
+    /// merged isn't proven to be: where the workers are chats, nothing looks
+    /// again by itself, as the worker that heard the merge has ended.
+    pub fn look_until_proven(
+        &mut self,
+        root: &Path,
+        config: &Config,
+        store: &Store,
+    ) -> Result<(), String> {
+        self.look(root, config, store)?;
+        for _ in 0..PROOFS {
+            if self.fresh.is_empty() {
+                return Ok(());
+            }
+            std::thread::sleep(AGAIN);
+            self.look(root, config, store)?;
+        }
         Ok(())
     }
 
@@ -469,6 +493,9 @@ pub fn until_ended(root: &Path, config: &Config, branch: &str) -> Result<String,
             );
         }
     };
+    if !plain_branch(branch) {
+        return Err(format!("`{branch}` can't be given to `land.pr_state`"));
+    }
     let mut hosted = Hosted::default();
     let mut timed = true;
     loop {
@@ -576,4 +603,19 @@ pub fn settle(
         Err(e) => notes.push(format!("the land lock wasn't looked at: {e}")),
     }
     Ok(notes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A branch a shell reads as more than one word never reaches
+    /// `land.pr_wait`, whoever asks for it.
+    #[test]
+    fn a_branch_that_isnt_plain_is_given_to_no_command() {
+        let mut listener = Listener::default();
+        listener.listen(Path::new("."), "exit 0", "x;exit", true);
+        assert!(listener.child.is_none());
+        assert_eq!(listener.failed, 0);
+    }
 }

@@ -1055,6 +1055,11 @@ then when it may have something to do: a start with no handle (a launch
 the app refused), a run to offer again, a course nobody is at work on, or
 a project by pull request that names no `land.pr_state`.
 
+A step that fails leaves the events unhandled, so the next call says them
+again and tries it again. A pull request the host calls merged, whose merge
+can't be proven yet, is looked at four times more, 5 s apart, as nothing
+else would look again.
+
 It waits for no event, but after a merge it gives the host the same time
 to settle the other pull requests as the watcher does (90 s, at most 300).
 

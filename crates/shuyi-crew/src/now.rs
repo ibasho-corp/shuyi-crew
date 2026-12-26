@@ -91,8 +91,8 @@ pub fn run(root: &Path, config: &Config, store: &Store, args: &Now) -> Result<()
     for note in notes {
         eprintln!("shuyi-crew: {note}");
     }
-    crate::hosted::Hosted::default().look(root, config, store)?;
-    crate::ready::Watching::default().pass(root, config, store)?;
+    crate::hosted::Hosted::default().look_until_proven(root, config, store)?;
+    crate::ready::Watching::once().pass(root, config, store)?;
     crate::stderr::print_summary();
     let events = store.events()?;
     let new = watch::after(&events, n);
@@ -105,22 +105,30 @@ pub fn run(root: &Path, config: &Config, store: &Store, args: &Now) -> Result<()
         }
         return Ok(());
     }
-    let next = new.last().map_or_else(
-        || format!("Nothing new since E{n}."),
-        |last| {
-            format!(
-                "Handled through {}. To see these again: `shuyi-crew watch --now --after E{n} \
-                 --prose`.",
-                last.id
-            )
-        },
-    );
+    let next = |failed: bool| match new.last() {
+        None => format!("Nothing new since E{n}."),
+        Some(_) if failed => {
+            "The step failed, so the next `shuyi-crew watch --now --prose` says these again and \
+             tries it again."
+                .to_owned()
+        }
+        Some(last) => format!(
+            "Handled through {}. To see these again: `shuyi-crew watch --now --after E{n} \
+             --prose`.",
+            last.id
+        ),
+    };
     let stepping = Stepping {
         given: args.step.as_ref(),
         kept: true,
         prose: args.prose,
     };
-    let mut told = live::say(root, config, &events, &new, stepping, n, next)?;
+    let (mut told, failed) = live::say(root, config, &events, &new, stepping, n, &next)?;
+    // Handled now, they would call for no step at the next look, and what
+    // this one couldn't start would wait for some other event.
+    if failed {
+        return Ok(());
+    }
     told.extend(new.iter().map(|e| e.id.clone()));
     let handled = through(&store.events()?, n, &told);
     if store.last_handled() != Some(handled) {

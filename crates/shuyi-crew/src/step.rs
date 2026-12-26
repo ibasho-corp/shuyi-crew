@@ -373,8 +373,9 @@ pub struct Chat {
 }
 
 impl Chat {
-    /// `item`'s, its branch named after `branch`, the project's name for it.
-    fn of(item: &str, branch: &str) -> Self {
+    /// `item`'s, its branch named after `branch`, the project's name for it,
+    /// and `start`: a chat whose handle was lost is known by its branch.
+    fn of(item: &str, branch: &str, start: &str) -> Self {
         let word = |c: char| {
             if c.is_ascii_alphanumeric() {
                 c.to_ascii_lowercase()
@@ -386,7 +387,7 @@ impl Chat {
         let slug: String = name.chars().map(word).take(32).collect();
         Self {
             use_worktree: true,
-            branch_name: slug.trim_matches('-').to_owned(),
+            branch_name: format!("{}-{}", slug.trim_matches('-'), start.to_lowercase()),
         }
     }
 
@@ -669,8 +670,8 @@ fn unlaunched_lines(rows: &[LaunchRow]) -> Vec<String> {
     if rows.iter().any(|r| r.before.is_some()) {
         lines.push(
             "Before an unlaunched one: launch it only if you hold no handle for it and no session \
-             of the harness works on it; one that does is its worker, so record that \
-             handle (`shuyi-crew journal sessions --handle <item>=<handle>`) and launch nothing."
+             of the harness works on it (a chat's branch holds its branch_name); one that does \
+             is its worker, so record that handle (`shuyi-crew journal sessions --handle <item>=<handle>`) and launch nothing."
                 .to_owned(),
         );
     }
@@ -1935,7 +1936,7 @@ fn row(
         slots: launch.slots,
         prompt,
         brief,
-        chat: awaits.then(|| Chat::of(item, &how.branch)),
+        chat: awaits.then(|| Chat::of(item, &how.branch, &start.id)),
         ended,
         before: None,
         note: launch.note.clone(),
@@ -2022,6 +2023,7 @@ mod tests {
                 chat: Some(Chat::of(
                     item,
                     &format!("t{item}-a-ticket-with-a-long-name"),
+                    "E4065",
                 )),
                 ended: None,
                 before: Some(before_line(item, &worktree)),

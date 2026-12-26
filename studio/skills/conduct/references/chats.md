@@ -78,6 +78,14 @@ message, each with:
   neither, and no `source_branch`: the chat's first call brings its branch
   to the current `main`, wherever the app cut it from.
 
+**An `unlaunched` line** may have a chat already, its handle lost: the
+line's `branch_name` ends in its start's id, and the app keeps it in the
+chat's branch. Look for that branch among your linked sessions
+(`list_sessions`, `linked` true) first. One that has it is the worker:
+record its handle and launch nothing. If two have it, the worker is the one
+whose folder `shuyi-crew journal`'s `adopted` event of that start names;
+Crew refuses the other, which ends by itself.
+
 Then read `get_session` of each and compare its model and effort with the
 line's. Set what differs once (`set_session_model`, `set_session_effort`);
 if it still differs, tell the user in one line what runs at what. Its

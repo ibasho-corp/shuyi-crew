@@ -701,7 +701,10 @@ fn a_chat_takes_the_worktree_the_app_made_for_it() {
         .unwrap_or_else(|| panic!("{rows}"))
     {
         assert_eq!(row["chat"]["use_worktree"], true, "{row}");
-        assert!(row["chat"]["branch_name"].is_string(), "{row}");
+        // A chat whose handle was lost is known by the start in its branch.
+        let name = row["chat"]["branch_name"].as_str().unwrap_or_default();
+        let start = row["start"].as_str().unwrap_or_default().to_lowercase();
+        assert!(name.ends_with(&format!("-{start}")), "{row}");
         assert!(row["chat"].get("cwd").is_none(), "{row}");
         assert_eq!(row["worktree"], "", "{row}");
     }
@@ -720,38 +723,73 @@ fn a_chat_takes_the_worktree_the_app_made_for_it() {
     let out = crew_env(&dir, &["journal", "start", "0001"], &[]);
     assert_eq!(out.status.code(), Some(3), "{out:?}");
 
+    // The step's answer, a chat's launch in it, is as its schema says.
+    let answer = ok(&dir, &["step", "--harness", "claude-code"]);
+    let answer: Value = serde_json::from_str(&answer).unwrap_or_else(|e| panic!("{e}: {answer}"));
+    assert!(answer["unlaunched"][0]["chat"].is_object(), "{answer}");
+    fits("step.v1.json", &answer);
+
     // One cut behind `main`, one from the conductor's branch.
     let one = apps_worktree(&dir, "write-one-73fb42", &old);
     let two = apps_worktree(&dir, "write-two-b7c4ad", "claude/main-chat");
+    let brief_of = |item: &str| {
+        let row = rows["launches"].as_array().into_iter().flatten();
+        let row = row.clone().find(|r| r["item"] == item);
+        let brief = row.and_then(|r| r["brief"].as_str()).unwrap_or_default();
+        std::path::PathBuf::from(brief)
+    };
+    unfilled_journals_nothing(&dir, &one, &brief_of("0001"));
     for (chat, item, name) in [
         (&one, "0001", "write-one-73fb42"),
         (&two, "0002", "write-two-b7c4ad"),
     ] {
-        ok(chat, &["journal", "start", item]);
+        // A handle given with it is kept.
+        ok(chat, &["journal", "start", item, "--session", "local_x"]);
+        assert_eq!(
+            events(&dir).last().map(|e| e["session"].clone()),
+            Some(json!("local_x"))
+        );
         assert_eq!(git(chat, &["rev-parse", "HEAD"]).trim(), main, "{item}");
         let count = events(&dir).len();
         ok(chat, &["journal", "start", item]);
         assert_eq!(events(&dir).len(), count, "taken once");
-        let row = rows["launches"].as_array().into_iter().flatten();
-        let row = row.clone().find(|r| r["item"] == item);
-        let brief = row.and_then(|r| r["brief"].as_str()).unwrap_or_default();
-        let brief = fs::read_to_string(brief).unwrap_or_else(|e| panic!("{e}: {brief}"));
+        let brief = fs::read_to_string(brief_of(item)).unwrap_or_else(|e| panic!("{e}"));
         assert!(
             brief.contains(&format!("your branch `claude/{name}`")),
             "{brief}"
         );
         assert!(!brief.contains("{{"), "{brief}");
     }
+    for event in events(&dir).iter().filter(|e| e["kind"] == "adopted") {
+        fits("journal-event.v1.json", event);
+    }
+    // A second chat launched for the same start, its handle lost, gets no
+    // run of its own.
+    let twin = apps_worktree(&dir, "write-one-again", &main);
+    let count = events(&dir).len();
+    let out = crew_env(&twin, &["journal", "start", "0001"], &[]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert_eq!(events(&dir).len(), count, "{out:?}");
     // A chat takes neither a folder at work nor a start taken.
     let out = crew_env(&two, &["journal", "start", "0001"], &[]);
     assert_eq!(out.status.code(), Some(3), "{out:?}");
 
+    switched_then_landed(&dir, &one, &brief_of("0001"));
+}
+
+/// The chat of `0001` in `one`, its brief in `file`: a branch switched to
+/// is followed, then the item lands.
+fn switched_then_landed(dir: &Path, one: &Path, file: &Path) {
     // A project's own start step may switch to a branch it names: told
     // again, Crew follows.
-    git(&one, &["switch", "--quiet", "-c", "t0001-own"]);
-    ok(&one, &["journal", "start", "0001"]);
+    git(one, &["switch", "--quiet", "-c", "t0001-own"]);
+    ok(one, &["journal", "start", "0001"]);
+    let brief = fs::read_to_string(file).unwrap_or_else(|e| panic!("{e}"));
+    assert!(brief.contains("your branch `t0001-own`"), "{brief}");
+    assert!(brief.contains("t0001-own.json"), "{brief}");
+    assert!(!brief.contains("claude/write-one-73fb42"), "{brief}");
     ok(
-        &dir,
+        dir,
         &[
             "journal",
             "sessions",
@@ -761,10 +799,10 @@ fn a_chat_takes_the_worktree_the_app_made_for_it() {
             "0002=local_b",
         ],
     );
-    ok(&one, &["journal", "ask", "0001"]);
-    ok(&one, &["journal", "answered", "0001"]);
+    ok(one, &["journal", "ask", "0001"]);
+    ok(one, &["journal", "answered", "0001"]);
     ok(
-        &one,
+        one,
         &[
             "journal",
             "finish",
@@ -774,10 +812,34 @@ fn a_chat_takes_the_worktree_the_app_made_for_it() {
             "t0001-own",
         ],
     );
-    let woke = ok(&dir, &["watch", "--now", "--prose"]);
+    let woke = ok(dir, &["watch", "--now", "--prose"]);
     assert!(woke.contains("0001's session ended landed."), "{woke}");
     assert!(!woke.contains("kept"), "{woke}");
-    left_to_the_app(&dir, &one);
+    left_to_the_app(dir, one);
+}
+
+/// The chat of `0001` in `one` starts while its brief, `file`, is away.
+fn unfilled_journals_nothing(dir: &Path, one: &Path, file: &Path) {
+    // A brief that can't be filled in journals nothing, so the same call
+    // makes it good later.
+    let aside = dir.join("aside.md");
+    fs::rename(file, &aside).unwrap_or_else(|e| panic!("{e}"));
+    let count = events(dir).len();
+    let out = crew_env(one, &["journal", "start", "0001"], &[]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(events(dir).len(), count, "{out:?}");
+    fs::rename(&aside, file).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Fails unless `value` is as the schema `file` says.
+fn fits(file: &str, value: &Value) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("schemas")
+        .join(file);
+    let schema = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+    let schema: Value = serde_json::from_str(&schema).unwrap_or_else(|e| panic!("{e}"));
+    let validator = jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("{e}"));
+    assert!(validator.is_valid(value), "{file}: {value}");
 }
 
 /// The landed item's folder is the app's to remove: Crew keeps its hands
@@ -854,6 +916,13 @@ fn a_course_of_chats_goes_wave_by_wave_with_one_call_a_turn() {
         &dir,
         &["journal", "finish", "0001", "landed", "--branch", "t0001-x"],
     );
+    // A step that fails leaves it all to the next call.
+    let aside = dir.join("aside.txt");
+    fs::rename(dir.join("items.txt"), &aside).unwrap_or_else(|e| panic!("{e}"));
+    let failed = now();
+    assert!(failed.contains("The step failed"), "{failed}");
+    assert!(!failed.contains("Handled through"), "{failed}");
+    fs::rename(&aside, dir.join("items.txt")).unwrap_or_else(|e| panic!("{e}"));
     let woke = now();
     assert!(woke.contains("0001's session ended landed."), "{woke}");
     assert!(woke.contains("launch 0003 with model"), "{woke}");

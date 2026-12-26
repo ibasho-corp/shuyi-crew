@@ -65,7 +65,8 @@
     { "$ref": "#/$defs/reply" },
     { "$ref": "#/$defs/choice" },
     { "$ref": "#/$defs/agree" },
-    { "$ref": "#/$defs/note" }
+    { "$ref": "#/$defs/note" },
+    { "$ref": "#/$defs/adopted" }
   ],
   "$defs": {
     "intent": {

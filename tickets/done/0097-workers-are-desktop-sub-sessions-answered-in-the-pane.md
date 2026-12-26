@@ -570,6 +570,10 @@ What a reader wouldn't expect:
   `shuyi-crew watch --now`, on each of the app's notices, and
   `watch --until-event` is refused beside chats. Each worker's chat waits
   for its own merge with `shuyi-crew pr <item> --wait`.
+- After review: a launch's branch name ends in its start's id, so a chat
+  whose handle was lost is found by its branch, and a second chat for one
+  start is refused; a sweep an older build makes of such a start ends
+  nothing here.
 - **The question can be read in the conductor's chat.** The app's notice
   there can quote the card. The brief keeps the rest out: a waiting chat
   ends every turn on a fixed line, and the `Stop` hook holds one that
@@ -604,4 +608,5 @@ chats.
 Follow-ups: 0226 (hands-off with workers as chats), 0238 (a worker's chat
 takes its next ticket itself, and the recorded run moved from here), 0239
 (`ticket done` runs the whole ticket lint), 0240 (two writers of one state
-file don't collide, seen once in this pull request's CI)
+file don't collide, seen once in this pull request's CI), 0241 (the files a
+session announces are known to the hold of peers' messages)

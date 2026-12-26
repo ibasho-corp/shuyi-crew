@@ -576,9 +576,19 @@ fn settle(eyes: &mut dyn Eyes, known: &Known, mut look: Look) -> (Look, News) {
 pub struct Watching {
     unsettled: BTreeMap<String, Duration>,
     began: Option<Instant>,
+    /// Its only look: no later one can say that a line settled too late.
+    once: bool,
 }
 
 impl Watching {
+    /// For one look, as `watch --now` has (ticket 0097).
+    pub fn once() -> Self {
+        Self {
+            once: true,
+            ..Self::default()
+        }
+    }
+
     /// One timed read (`watch --until-event`): journals a `pull-requests`
     /// event when there is something to say, and says nothing itself. A
     /// project that names no `land.pr_ready` has none.
@@ -640,12 +650,12 @@ impl Watching {
     /// Whether `now` is news after `was`, the branch's last line: it went
     /// from ready to not ready or back (a pull request never seen wasn't
     /// ready), or it settled. One that waits only on the host is no news
-    /// until it has for [`SETTLE`].
+    /// until it has for [`SETTLE`], or at once where this look is the only one.
     fn changed(&mut self, was: Option<&PrLine>, now: &PrLine, at: Duration) -> bool {
         let was_ready = was.is_some_and(|w| w.verdict == READY);
         if now.settling {
             let since = *self.unsettled.entry(now.branch.clone()).or_insert(at);
-            return was_ready && at.saturating_sub(since) >= SETTLE;
+            return was_ready && (self.once || at.saturating_sub(since) >= SETTLE);
         }
         self.unsettled.remove(&now.branch);
         was.is_some_and(|w| w.settling) || was_ready != (now.verdict == READY)
@@ -1027,6 +1037,16 @@ mod tests {
         // The host at work with no merge known is no turn until it lasts.
         eyes.next(look("b1", &[OLD], &[settling("0159")]));
         assert_eq!(pass(&mut watching, &mut eyes, &store), Vec::<String>::new());
+        // The only look there is says it at once, and the next not again.
+        let one = Folder::new("one-look");
+        let (_, mut eyes_once) = begun(&one.store());
+        eyes_once.next(look("b1", &[OLD], &[says("0159", "ready")]));
+        pass(&mut Watching::once(), &mut eyes_once, &one.store());
+        for wants in [1, 0] {
+            eyes_once.next(look("b1", &[OLD], &[settling("0159")]));
+            let said = pass(&mut Watching::once(), &mut eyes_once, &one.store());
+            assert_eq!(said.len(), wants, "{said:?}");
+        }
         eyes.now += SETTLE;
         assert_eq!(pass(&mut watching, &mut eyes, &store).len(), 1);
     }
