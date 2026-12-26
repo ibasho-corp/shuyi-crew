@@ -148,8 +148,14 @@ fn others_at_work(root: &Path) -> Result<u32, String> {
     let store = Store::at(dir)?;
     let events = store.events()?;
     let awaiting = plan::kept_awaiting(&store, &events);
-    let here = git::toplevel(root)?;
-    Ok(others(&events, &awaiting, Path::new(&here)))
+    // The worktree's root is the folder that holds `.git`: asking git would
+    // cost a process for each command (ticket 0196).
+    let root = std::path::absolute(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let here = root
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .unwrap_or(&root);
+    Ok(others(&events, &awaiting, here))
 }
 
 /// The worktrees of `events`' runs at work, less `here`.
