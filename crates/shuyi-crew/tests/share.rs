@@ -350,3 +350,156 @@ fn outside_a_project_it_still_runs_and_without_a_command_it_is_bad_usage() {
     let out = run(&dir, &["no-such-program-of-shuyi"], None);
     assert!(!out.status.success(), "{out:?}");
 }
+
+/// Set in a process that burns CPU for the test below: how many it starts,
+/// or 0 for one that burns.
+const BURN: &str = "SHUYI_SHARE_TEST_BURN";
+
+/// The CPU this process has used so far, in microseconds, by the system's
+/// own count.
+fn own_cpu() -> u64 {
+    #[cfg(windows)]
+    {
+        let (_, _, kernel, user) = winsafe::HPROCESS::GetCurrentProcess()
+            .GetProcessTimes()
+            .unwrap_or_else(|e| panic!("{e}"));
+        (u64::from(kernel) + u64::from(user)) / 10
+    }
+    #[cfg(not(windows))]
+    {
+        use nix::sys::resource::{UsageWho, getrusage};
+        use nix::sys::time::TimeValLike as _;
+        let used = getrusage(UsageWho::RUSAGE_SELF).unwrap_or_else(|e| panic!("{e}"));
+        let micros = used.user_time().num_microseconds() + used.system_time().num_microseconds();
+        u64::try_from(micros).unwrap_or_else(|e| panic!("{e}"))
+    }
+}
+
+/// This test program, running only [`burner`], which burns as `BURN` says.
+fn burn(count: u32) -> Vec<String> {
+    let exe = std::env::current_exe().unwrap_or_else(|e| panic!("{e}"));
+    let mut words = vec![exe.to_string_lossy().into_owned()];
+    words.extend(["burner", "--exact", "--ignored", "--nocapture"].map(str::to_owned));
+    words.push(format!("--skip={BURN}={count}"));
+    words
+}
+
+/// The CPU counts in what a burner printed, summed.
+fn counted(text: &str) -> u64 {
+    text.lines()
+        .filter_map(|l| l.split("burned=").nth(1))
+        .filter_map(|n| n.trim().parse::<u64>().ok())
+        .sum()
+}
+
+#[test]
+#[ignore = "not a test: the short processes `short_processes_are_counted` starts"]
+fn burner() {
+    let count: u32 = std::env::args()
+        .find_map(|a| a.strip_prefix(&format!("--skip={BURN}="))?.parse().ok())
+        .unwrap_or(0);
+    let mut children = 0;
+    for _ in 0..count {
+        let words = burn(0);
+        let out = Command::new(&words[0])
+            .args(&words[1..])
+            .output()
+            .unwrap_or_else(|e| panic!("{e}"));
+        children += counted(&stdout(&out));
+    }
+    while count == 0 && own_cpu() < 50_000 {
+        std::hint::black_box((0..100_000u64).fold(0, |a, b| a ^ std::hint::black_box(b)));
+    }
+    println!("\nburned={}", children + own_cpu());
+}
+
+/// Each is gone long before a look at the running processes would see it.
+#[test]
+fn short_processes_are_counted() {
+    let dir = project("burn", "");
+    let tree = runs(&dir, 1).remove(0);
+    let words = burn(30);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let out = run(&tree, &words, None);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "", "nothing is odd");
+    let own = counted(&stdout(&out));
+    assert!(own >= 30 * 50_000, "{out:?}");
+
+    let file = dir.join(".git/shuyi-crew/effort.json");
+    let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    let rows: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}"));
+    let row = &rows[0];
+    let measured = row["cpu_ms"].as_u64().unwrap_or_else(|| panic!("{text}")) * 1000;
+    assert!(
+        measured.abs_diff(own) * 4 <= own,
+        "measured {measured}, they used {own}"
+    );
+    let command = row["command"].as_str().unwrap_or_default();
+    assert!(command.contains(" … --exact"), "{text}");
+    assert!(!text.contains(&format!("{BURN}=30")), "a value: {text}");
+
+    let out = crew(&tree, &["run", "--report"], None);
+    assert!(out.status.success(), "{out:?}");
+    assert!(stdout(&out).contains(" … --exact"), "{out:?}");
+}
+
+#[test]
+fn a_row_that_cant_be_read_or_written_changes_nothing() {
+    let dir = project("unwritten", "");
+    let tree = runs(&dir, 1).remove(0);
+    let file = dir.join(".git/shuyi-crew/effort.json");
+    let words = if cfg!(windows) {
+        ["cmd", "/D", "/C", "echo out& exit 7"].to_vec()
+    } else {
+        ["sh", "-c", "echo out; exit 7"].to_vec()
+    };
+    let same = || {
+        let out = run(&tree, &words, None);
+        assert_eq!(out.status.code(), Some(7), "{out:?}");
+        assert_eq!(stdout(&out).trim(), "out");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    };
+    // A folder in its place can be neither read nor replaced.
+    fs::create_dir_all(file.join("x")).unwrap_or_else(|e| panic!("{e}"));
+    same();
+    fs::remove_dir_all(&file).unwrap_or_else(|e| panic!("{e}"));
+    // A broken file starts anew.
+    write(&file, "{");
+    same();
+    let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}"));
+    assert!(text.contains("\"cpu_ms\""), "{text}");
+}
+
+/// Stopping `run` stops the command, and `run` ends as the command did.
+#[cfg(not(windows))]
+#[test]
+fn a_signal_reaches_the_command_and_its_end_is_runs_own() {
+    use std::os::unix::process::ExitStatusExt as _;
+    use std::time::{Duration, Instant};
+    let dir = folder("signal");
+    let out = run(&dir, &["sh", "-c", "kill -9 $$"], None);
+    assert_eq!(out.status.signal(), Some(9), "{out:?}");
+
+    let line = "echo $$ > pid.tmp; mv pid.tmp pid; exec sleep 900";
+    let mut call = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args(["run", "--", "sh", "-c", line])
+        .current_dir(&dir)
+        .spawn()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let end = Instant::now() + Duration::from_secs(300);
+    while !dir.join("pid").is_file() {
+        assert!(Instant::now() < end, "the command never started");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let text = fs::read_to_string(dir.join("pid")).unwrap_or_else(|e| panic!("{e}"));
+    let pid: u32 = text.trim().parse().unwrap_or_else(|e| panic!("{e}"));
+    let killed = Command::new("kill")
+        .args(["-TERM", &call.id().to_string()])
+        .status()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(killed.success(), "{killed:?}");
+    let status = call.wait().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(status.signal(), Some(15), "{status:?}");
+    assert!(shuyi_crew::process::started(pid).is_none(), "{pid} runs on");
+}

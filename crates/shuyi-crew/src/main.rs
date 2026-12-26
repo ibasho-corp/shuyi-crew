@@ -25,6 +25,7 @@ mod config;
 mod context;
 mod course;
 mod detach;
+mod effort;
 mod endreport;
 mod fix_cmd;
 mod game_cmd;
