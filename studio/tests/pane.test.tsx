@@ -1,10 +1,12 @@
 import { expect, test } from 'claude-code/testing'
 
 import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, columnsFor, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
-import { BAND_MIN, COLOR, LEVELS, bandColumns, bandRow, canMeet, nextAsking, ownFiles, peerNote, rowColumns, textColumns } from '../hooks/model'
-import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, PAUSED, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
+import { BAND_MIN, LEVELS, bandColumns, bandRow, canMeet, nextAsking, ownFiles, peerNote, rowColumns, textColumns } from '../hooks/model'
+import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 import { register } from '../hooks/register'
+import { COLOR } from '../hooks/model'
+import { PAUSED } from './fixtures'
 
 const ROOT = 'D:/game'
 

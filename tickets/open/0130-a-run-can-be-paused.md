@@ -74,15 +74,15 @@ None.
 
 ## Acceptance criteria
 
-- [ ] After `journal pause 0001`, `status --pane --json` shows the run
+- [x] After `journal pause 0001`, `status --pane --json` shows the run
       `waiting`, paused, with its start still open; after `journal
       resume 0001`, `working` (a test with a temp repository).
-- [ ] `step` starts no successor for a paused run (a test).
-- [ ] The map and the band draw a paused run as waiting, never "at
+- [x] `step` starts no successor for a paused run (a test).
+- [x] The map and the band draw a paused run as waiting, never "at
       work" (a plugin test).
-- [ ] The conduct skill says how to pause and resume a course, with no
+- [x] The conduct skill says how to pause and resume a course, with no
       `ended-unfinished` stand-in.
-- [ ] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
+- [x] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
       studio`.
 
 ## Tests required
@@ -90,3 +90,32 @@ None.
 - As in the criteria.
 
 ## Completion notes
+
+Two journal kinds, `paused` and `resumed`, and `shuyi-crew journal pause
+<item> [--why <text>]` and `journal resume <item>`, both quoting `--ack`.
+Each is called from any worktree, the conductor's included, and names the
+item's one open run (of two, the one on the caller's branch).
+
+Choices a reader wouldn't expect:
+- **A paused run keeps its worker slot**, unlike a run that only waits:
+  else pausing five workers would have the next step start five others,
+  and resuming them would pass the user's limit.
+- **Nothing but `resume` ends a pause**, not even a handle recorded again
+  or an `ended-unfinished`. Resumed, a run whose session ended meanwhile
+  is offered by the next step as before.
+- **A paused worker sits at its desk**, amber, and a click opens it, a
+  chat of its own (0097) or a sub-agent: the mod already drew a live
+  worker that waits so, so `studio/hooks/` needed no change, only tests.
+  It counts as waiting, not running. Its `reason` is `paused: <why>`,
+  the one word the CLI adds of its own.
+- **Beyond Scope's list, for a pause to hold:** `announce` leaves a paused
+  run out (a message would set it going), it takes no turn at the land
+  lock, the end report counts it as paused, and `step`'s notes name it, so
+  a conductor knows it after a compaction.
+- The `conflict` row's pause goes through the same calls.
+
+Not seen live: a conductor pausing and resuming a real worker, in a chat
+of its own or as a sub-agent; the tests cover the journal, the step and
+the drawing.
+
+Follow-ups: none

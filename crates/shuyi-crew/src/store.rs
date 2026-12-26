@@ -4198,7 +4198,7 @@ mod tests {
             Kind::Paused {
                 item: w(),
                 start: w(),
-                why: Some(w()),
+                why: None,
             },
             Kind::Resumed {
                 item: w(),
