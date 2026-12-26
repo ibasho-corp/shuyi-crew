@@ -116,6 +116,7 @@ fn answers(kind: &Kind) -> Option<&str> {
         Kind::Choice { thread, .. } => thread.as_deref(),
         Kind::Agree { thread, .. } => Some(thread),
         Kind::Note { re, .. } => re.as_deref(),
+        Kind::Waits { to, .. } => to.as_deref(),
         _ => None,
     }
 }
@@ -142,6 +143,7 @@ pub fn sender(e: &Event) -> &str {
         | Kind::Reply { run, .. }
         | Kind::Choice { run, .. }
         | Kind::Agree { run, .. }
+        | Kind::Waits { run, .. }
         | Kind::Note { run, .. } => run,
         _ => e.branch.as_deref().unwrap_or_default(),
     }
@@ -164,6 +166,8 @@ pub fn other<'e>(e: &'e Event, run: &str) -> &'e str {
             from: Some(from),
             ..
         } => of_pair(to, from),
+        // The clone's own news, whichever branch's call wrote it.
+        Kind::Landed { .. } => MAIN,
         _ => sender(e),
     };
     if other.is_empty() { MAIN } else { other }
@@ -232,6 +236,14 @@ struct Said {
 }
 
 impl Said {
+    /// Whether the run holds `resource`, said it starts on it, or is
+    /// predicted to write it.
+    fn has(&self, resource: &String, reader: &Reader<'_>) -> bool {
+        self.claims.contains(resource)
+            || self.intents.contains(resource)
+            || reader.predicted.covers(resource)
+    }
+
     /// `e` applied: a claim or a release of `run`'s, or an intent of its
     /// current run (after `since`, its start): an intent of an earlier run
     /// on the same branch is that run's, while a claim may be held across.
@@ -312,6 +324,14 @@ fn why(e: &Event, threads: &Threads, reader: &Reader<'_>, said: &Said) -> Option
                 format!("a side of the pair with `{other}`")
             });
         }
+        // Its readers were decided when it was written (ticket 3752).
+        Kind::Landed { to, .. } => {
+            return to.iter().find(|r| r.run == run).map(|r| r.why.clone());
+        }
+        Kind::Waits { on, .. } => {
+            return (!own && reader.item == Some(on.as_str()))
+                .then(|| "waits for its item to land".to_owned());
+        }
         Kind::Refused { holder_branch, .. } => {
             return (holder_branch == run)
                 .then(|| "it holds what the claim was refused".to_owned());
@@ -366,9 +386,7 @@ fn why(e: &Event, threads: &Threads, reader: &Reader<'_>, said: &Said) -> Option
         .into_iter()
         .collect::<BTreeSet<_>>()
         .into_iter()
-        .filter(|r| {
-            said.claims.contains(r) || said.intents.contains(r) || reader.predicted.covers(r)
-        })
+        .filter(|r| said.has(r, reader))
         .collect();
     (!shared.is_empty()).then(|| format!("shares {}", shared.join(", ")))
 }
@@ -387,8 +405,26 @@ pub fn addressed<'e>(events: &'e [Event], reader: &Reader<'_>) -> Vec<(&'e Event
             out.push((e, why));
         }
         said.apply(e, reader.run, reader.since);
+        // A wait on an item is over once it landed (ticket 3752).
+        if let Kind::Landed { item, .. } = &e.kind {
+            out.retain(|(w, _)| !matches!(&w.kind, Kind::Waits { on, .. } if on == item));
+        }
     }
     out
+}
+
+/// Which of `resources` `reader` holds, said it starts on or is predicted
+/// to write, after `events`.
+pub fn shares(events: &[Event], reader: &Reader<'_>, resources: &BTreeSet<String>) -> Vec<String> {
+    let mut said = Said::default();
+    for e in events {
+        said.apply(e, reader.run, reader.since);
+    }
+    resources
+        .iter()
+        .filter(|r| said.has(r, reader))
+        .cloned()
+        .collect()
 }
 
 /// Why a new event `e`, not yet journaled, would reach `reader`, given

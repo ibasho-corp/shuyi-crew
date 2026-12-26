@@ -477,7 +477,10 @@ degrades to the CLI's own check, never to no check.
    step 6, *Waited on*). By pull request its session ended before the
    merge, so you send them, once, on the run's `finish landed`, whoever
    wrote it: to each session still at work that its `Waited on by:` and
-   `Coordinated: told` lines name. A worker that handed back, its session ended,
+   `Coordinated: told` lines name. A run of this clone that said it
+   waits (`wait-for`), or waits by its ticket, is told by the journal
+   instead (ticket 3752): the watcher prints a `landed` line, and you push
+   what `shuyi-crew woke` gives you (`journal-events.md`). A worker that handed back, its session ended,
    is an item with no session at work: start a fresh worker on it
    (`retry`, `journal-events.md`), which lands it.
    On its `finish landed`, the step has removed its worktree (never

@@ -24,6 +24,7 @@ In this order:
 | `cap` | the run's cap, and what bound it (ticket 0003): `shuyi-crew cap`; `bound` is `agents`, `machine` or `usage` (the usage window, ticket 0050). With a usage reading in force, `usage` (each window's percentage, reset and the reading's age) and `why`, the bound in plain words |
 | `prs` | for each open pull request of the course, whether it can be merged, as `shuyi-crew pr` says it (ticket 0185): read afresh by each call, side by side under one deadline, one not read in time `waiting`. Left out when there is none, or when the project names no `land.pr_ready`; `--pane` never has it |
 | `inbox` | the unread messages of the run of the worktree it runs in, as `shuyi-crew inbox` counts them ([`messages.md`](messages.md), ticket 0167): `unread`, the `oldest` ref, and each thread they are in: its `ref`, the other `run` (its branch, or `main`) with its `item`, and its `unread`. Left out when nothing is unread; `status` marks nothing read |
+| `wakes` | the runs that wait on an item that landed and haven't heard ([`messages.md`](messages.md), ticket 3752): the `landed` event's `ref`, the item that `landed`, the waiter's `item` and `run`, and its session's `address`, `null` for one no push reaches. Left out when there is none |
 | `running` | each live run: its item, its branch, the resources it holds |
 | `next_wave` | as `shuyi-crew plan`: the items to run, the speculative ones, and each held item with its why |
 | `blocked` | the held items whose why is a blocker not done |

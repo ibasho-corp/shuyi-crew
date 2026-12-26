@@ -320,6 +320,22 @@
             }
           }
         },
+        "wakes": {
+          "description": "The runs that wait on an item that landed and haven't heard (ticket 3752): `address` is the session's handle to push to (`shuyi-crew woke`), `null` for a waiter no push reaches, which reads it at its own next call. Left out when there is none.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ref", "landed", "item", "run", "address"],
+            "properties": {
+              "ref": { "$ref": "#/$defs/ref" },
+              "landed": { "type": "string" },
+              "item": { "type": "string" },
+              "run": { "type": "string" },
+              "address": { "type": ["string", "null"] }
+            }
+          }
+        },
         "running": {
           "type": "array",
           "items": {

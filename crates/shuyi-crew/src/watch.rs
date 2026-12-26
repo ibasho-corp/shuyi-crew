@@ -30,7 +30,7 @@ mod overlap;
 /// (a failed one is its to fix; a session that ends on it writes the
 /// `finish` that wakes), a `land-queued`, a non-blocking `problem`
 /// ([`after`]), an `ask` or `answered`, a peer's message.
-pub const ACTS_ON: [&str; 13] = [
+pub const ACTS_ON: [&str; 14] = [
     // The course's open pull requests answered for (ticket 0185); one with
     // no line in it is the watcher's own note ([`after`]).
     "pull-requests",
@@ -42,6 +42,9 @@ pub const ACTS_ON: [&str; 13] = [
     // clearing needs nothing of the conductor, so it wakes none.
     "overlap",
     "finish",
+    // An item landed that a run waits on (ticket 3752): the waiter is
+    // woken. One nobody waits on wakes nobody ([`after`]).
+    "landed",
     "outcome-unknown",
     "problem",
     "resolved",
@@ -74,6 +77,7 @@ pub fn after(events: &[Event], after: u64) -> Vec<&Event> {
             // from the journal: it needs nothing of the conductor now.
             Kind::Problem { blocking, .. } => *blocking,
             Kind::PullRequests { prs, .. } => !prs.is_empty(),
+            Kind::Landed { to, .. } => to.iter().any(|r| r.reason != crate::landed::SHARES),
             _ => true,
         })
         .filter(|e| {
@@ -286,6 +290,11 @@ fn said(e: &Event) -> String {
              or drop the item is to be settled.",
             pr.as_ref()
                 .map_or_else(String::new, |pr| format!(" {}", short(pr, 150)))
+        ),
+        Kind::Landed { item, pr, .. } => format!(
+            "{item} landed{}, and a run waits on it: `shuyi-crew woke` says whom to wake.",
+            pr.as_ref()
+                .map_or_else(String::new, |pr| format!(" ({pr})"))
         ),
         Kind::OutcomeUnknown { item, why, .. } => {
             format!(

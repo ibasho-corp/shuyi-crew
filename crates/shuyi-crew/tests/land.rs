@@ -294,7 +294,9 @@ fn acked(dir: &Path, args: &[&str]) -> Vec<String> {
         && !args.contains(&"--break")
         && !args.contains(&"--detached"))
         || args.first() == Some(&"sign-off")
-        || args.starts_with(&["claim", "--share"]);
+        || args.starts_with(&["claim", "--share"])
+        || args.starts_with(&["journal", "pause"])
+        || args.starts_with(&["journal", "resume"]);
     if gated {
         let out = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
             .arg("charter")
@@ -980,8 +982,12 @@ fn versions_renumber_one_after_another_and_an_item_without_a_bump_keeps_it() {
         assert_eq!(journal[checks]["ok"], true, "{item}");
         let log = journal[checks]["log"].as_str().unwrap_or_default();
         assert!(Path::new(log).exists(), "{log}");
-        find(&journal, |e| is(e, "land-step", item, "step", "merge"));
+        let merge = find(&journal, |e| is(e, "land-step", item, "step", "merge"));
         find(&journal, |e| is(e, "land-lock", item, "why", "landed"));
+        // The runs that wait on it are told by one event (ticket 3752).
+        let told = find(&journal, |e| is(e, "landed", item, "item", item));
+        assert_eq!(journal[told]["commit"], journal[merge]["commit"]);
+        assert!(journal[told]["base"].is_string(), "{journal:#?}");
     }
     // 0002's renumber committed VERSION 3; 0003's had nothing to commit.
     let renumber = find(&journal, |e| is(e, "land-step", "0002", "step", "renumber"));
@@ -4187,7 +4193,14 @@ fn merging(name: &str, to: &str, merge: bool) -> (PathBuf, Host) {
     // `report` reads the item's footprint: a command that prints one.
     let print = if cfg!(windows) { "type" } else { "cat" };
     let print = format!("\"{print} footprint-{{id}}.json\",\n");
-    let ron = read(&one, "shuyi-crew.ron").replacen("\"x {id}\",\n", &print, 1);
+    let ron = read(&one, "shuyi-crew.ron")
+        .replacen("\"x {id}\",\n", &print, 1)
+        .replacen(
+            "        checks:",
+            "        done: Some(\"git show origin/main:done.txt\"),\n        checks:",
+            1,
+        );
+    fs::write(one.join("done.txt"), "").unwrap_or_else(|e| panic!("{e}"));
     for item in ["0001", "0003"] {
         fs::write(
             one.join(format!("footprint-{item}.json")),
@@ -4427,6 +4440,54 @@ fn a_merge_command_that_fails_after_it_merged_is_a_merge() {
         assert_eq!(git(&one, &["rev-parse", "HEAD"]), head);
         assert_eq!(land_commit(&one), None);
     }
+}
+
+/// A run that waits on an item hears it landed from the `land` that merges
+/// it, and from the one that finds an earlier merge done and lands nothing
+/// again (tickets 0131 and 3752): one `landed` event, never a second.
+#[test]
+fn a_run_that_waits_hears_a_merge_land_made_or_found() {
+    for (name, how) in [("merge/heard", "merge"), ("merge/heard-late", "lost")] {
+        let (one, host) = merging(name, SIDE_BY_SIDE, true);
+        commit_file(&one, "done.txt", "0001\n");
+        git(&one, &["switch", "--quiet", "-c", "w", "origin/main"]);
+        ok(&one, &["journal", "start", "0003"]);
+        ok(&one, &["wait-for", "0001", "--why", "it needs its note"]);
+        git(&one, &["switch", "--quiet", "a"]);
+        host.set("how", how);
+        let landed = || -> Vec<Value> {
+            let all = events(&one);
+            all.into_iter().filter(|e| e["kind"] == "landed").collect()
+        };
+        if how == "lost" {
+            let out = crew(&one, &["land", "0001"]);
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            assert_eq!(landed(), Vec::<Value>::new());
+            host.set("state", "merged");
+        }
+        let said = ok(&one, &["land", "0001"]);
+        assert!(said.contains("merged 0001 (a) into main at "), "{said}");
+        assert_eq!(host.merges(), 1);
+        let told = landed();
+        assert_eq!(told.len(), 1, "{told:#?}");
+        assert_eq!(told[0]["item"], "0001");
+        assert_eq!(told[0]["to"][0]["run"], "w", "{told:#?}");
+        git(&one, &["switch", "--quiet", "w"]);
+        assert!(ok(&one, &["inbox"]).contains("landed 0001"));
+        assert_eq!(landed().len(), 1);
+    }
+}
+
+/// An item the user paused (ticket 0130) is pushed and not merged, until it
+/// is resumed.
+#[test]
+fn a_paused_item_is_not_merged() {
+    let (one, host) = merging("merge/paused", SIDE_BY_SIDE, true);
+    ok(&one, &["journal", "pause", "0001"]);
+    merge_held(&one, &host, "0001", 0, "it is paused");
+    ok(&one, &["journal", "resume", "0001"]);
+    ok(&one, &["land", "0001"]);
+    assert_eq!(host.merges(), 1);
 }
 
 #[test]
