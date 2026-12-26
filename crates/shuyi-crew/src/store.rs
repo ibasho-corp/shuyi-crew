@@ -118,6 +118,11 @@ pub enum Kind {
         /// The effort its worker was launched at, when `step` started it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
+        /// The harness's model argument its worker was launched with, when
+        /// `step` or `next` started it (ticket 0238): a chat takes no item
+        /// of another.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
         /// The slots the item reserves, its worker counted in them, when
         /// `step` started it (ticket 0042): the sub-agent hook refuses a
         /// spawn past this less one.
@@ -2095,6 +2100,7 @@ impl Locked<'_> {
                 parent: with.parent.clone(),
                 harness: with.launch.as_ref().map(|(h, _)| h.clone()),
                 effort: with.launch.as_ref().map(|(_, e)| e.clone()),
+                model: with.model.clone(),
                 agents: with.agents,
                 scored_against: with.scored_against.clone(),
             },
@@ -2565,6 +2571,8 @@ pub struct StartWith {
     /// The harness and the effort `step` launches its worker in and at
     /// (ticket 0102).
     pub launch: Option<(String, String)>,
+    /// The harness's model argument it is launched with (ticket 0238).
+    pub model: Option<String>,
     /// The slots the item reserves, as `step` launches it (ticket 0042).
     pub agents: Option<u32>,
     /// What a speculative item was scored against (ticket 0125).
@@ -3359,6 +3367,7 @@ mod tests {
             parent: None,
             harness: None,
             effort: None,
+            model: None,
             agents: None,
             scored_against: Vec::new(),
         }

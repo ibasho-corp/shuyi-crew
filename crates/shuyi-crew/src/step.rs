@@ -842,13 +842,9 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
         matrix: &matrix,
         harness: &name,
         listing: listing.as_ref(),
+        chat: None,
     };
-    let admitted = planned
-        .plan
-        .run
-        .iter()
-        .map(|i| (i.0.clone(), false))
-        .chain(planned.plan.speculative.iter().map(|i| (i.0.clone(), true)));
+    let admitted = admitted(&planned);
     let mut made = BTreeSet::new();
     for (item, speculative) in admitted {
         let scored = planned.scored.get(&item).map_or(&[][..], Vec::as_slice);
@@ -922,6 +918,111 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
     let next: Vec<&str> = answer.launches.iter().map(|l| l.item.as_str()).collect();
     answer.landed = landing::rows(&landings, since, &next);
     Ok((answer, planned))
+}
+
+/// The items `planned` admits, in its order, and whether each is
+/// speculative.
+fn admitted(planned: &plan::Planned) -> Vec<(String, bool)> {
+    let run = planned.plan.run.iter().map(|i| (i.0.clone(), false));
+    let speculative = planned.plan.speculative.iter();
+    run.chain(speculative.map(|i| (i.0.clone(), true)))
+        .collect()
+}
+
+/// The chat that asks for its next item (ticket 0238).
+pub struct Asker {
+    /// Its handle.
+    pub session: String,
+    /// The model argument and the effort it runs at.
+    pub model: String,
+    pub effort: String,
+}
+
+/// What [`one`] gave.
+pub enum One {
+    /// The item it started for the chat.
+    Row(Box<LaunchRow>),
+    /// Nothing, and why.
+    None(String),
+}
+
+/// Starts the one item the chat `asker` works next (ticket 0238), as a
+/// step would and under its lock, so no item is given out twice: from the
+/// same plan, within the same cap and holds, in the same order. `held` says
+/// why the chat takes none, read once no other step runs. An item of
+/// another model or effort, and a run to resume, stay for the conductor.
+pub fn one(
+    root: &Path,
+    config: &Config,
+    asker: &Asker,
+    held: &dyn Fn(&[Event]) -> Option<String>,
+) -> Result<One, String> {
+    let matrix = harness::load()?;
+    let store = Store::open(root)?;
+    let name = course::harness(root, &store, None)?;
+    let fetched = fetch(root, config);
+    let _held = StepLock::take(&store)?;
+    let events = store.events()?;
+    if let Some(why) = held(&events) {
+        return Ok(One::None(why));
+    }
+    let since = events.last().map_or(0, landing::number);
+    let mut answer = StepV1::default();
+    let (_, over) = finish_landings(root, config, &store, since, &mut answer)?;
+    let mut planned = plan::wave(root, config, None, None, Some(&over))?;
+    plan::write_pane(root, &planned);
+    for note in fetched.iter().chain(&planned.notes) {
+        eprintln!("shuyi-crew: {note}");
+    }
+    let listing = course::listing(root, config)?;
+    let starter = Starter {
+        root,
+        config,
+        store: &store,
+        matrix: &matrix,
+        harness: &name,
+        listing: listing.as_ref(),
+        chat: Some(&asker.session),
+    };
+    let events = store.events()?;
+    let open = open_starts(&events);
+    let agents = course::now(&events).and_then(|c| c.agents);
+    let mut left: Vec<String> = Vec::new();
+    loop {
+        let before = left.len();
+        for (item, speculative) in admitted(&planned) {
+            if left.contains(&item) || open.iter().any(|s| start_item(s) == Some(&item)) {
+                continue;
+            }
+            let launch = starter.launch_of(&item, &events);
+            if !launch.is_ok_and(|l| l.model == asker.model && l.effort == asker.effort) {
+                left.push(item);
+                continue;
+            }
+            let scored = planned.scored.get(&item).map_or(&[][..], Vec::as_slice);
+            match starter.start(&item, None, speculative, scored) {
+                Ok(Started::New(row)) => return Ok(One::Row(row)),
+                Ok(Started::Resume(_)) => {}
+                Err(why) => eprintln!("shuyi-crew: {item} isn't started: {why}"),
+            }
+        }
+        // The free place went to an item of another model or effort: look
+        // past it for one this chat can run. One item starts at most, in
+        // that same place, so the user's count holds.
+        let (Some(agents), true) = (agents, left.len() > before) else {
+            break;
+        };
+        let past = agents.saturating_add(u32::try_from(left.len()).unwrap_or(u32::MAX));
+        planned = plan::wave(root, config, Some(past), None, Some(&over))?;
+    }
+    Ok(One::None(if left.is_empty() {
+        "no item is ready for it".to_owned()
+    } else {
+        format!(
+            "what is ready ({}) needs another model or effort than this chat's",
+            left.join(", ")
+        )
+    }))
 }
 
 /// What `step` does of each landing before it plans, so the plan sees
@@ -1461,6 +1562,10 @@ fn remove_landed(
             seen.insert(worktree.clone());
             continue;
         }
+        // The folder a chat of the course still sits in (ticket 0238).
+        if crate::next::sits_in(&events, start) {
+            continue;
+        }
         // One no `step` made is a session's own, never the main checkout.
         // While its session may be in it, it is told of once, then waited
         // for.
@@ -1664,6 +1769,9 @@ struct Starter<'a> {
     matrix: &'a Harnesses,
     harness: &'a str,
     listing: Option<&'a GraphV1>,
+    /// The chat that takes the item itself (ticket 0238), its handle: it
+    /// works in a folder Crew makes. `None` for the conductor's step.
+    chat: Option<&'a str>,
 }
 
 impl Starter<'_> {
@@ -1701,9 +1809,11 @@ impl Starter<'_> {
             Role::Worker,
         )?;
         // A chat works in the folder the app makes for it (ticket 0097).
-        let chats = course::now(&events).is_some_and(|c| c.chats);
+        let chats = self.chat.is_none() && course::now(&events).is_some_and(|c| c.chats);
         let with = StartWith {
+            session: self.chat.map(str::to_owned),
             launch: Some((self.harness.to_owned(), launch.effort.to_owned())),
+            model: Some(launch.model.clone()),
             agents: Some(launch.slots),
             scored_against: scored.to_vec(),
             ..StartWith::default()
@@ -1716,7 +1826,13 @@ impl Starter<'_> {
             };
             (String::new(), branch, writer)
         } else {
-            let made = worktree(self.root, self.config, item, &how.branch, given.is_some())?;
+            let path = if self.chat.is_some() {
+                chats_worktree_path(self.root, item)?
+            } else {
+                worktree_path(self.root, item)?
+            };
+            let branch = &how.branch;
+            let made = worktree_at(self.root, self.config, item, &path, branch, given.is_some())?;
             let writer = Writer::here(Path::new(&made));
             (git::toplevel(Path::new(&made))?, how.branch.clone(), writer)
         };
@@ -1733,6 +1849,21 @@ impl Starter<'_> {
             &launch,
             None,
         )?)))
+    }
+
+    /// What `item` would be launched with.
+    fn launch_of(&self, item: &str, events: &[Event]) -> Result<harness::Launch, String> {
+        let given = course::now(events).and_then(|c| c.branch_of(item).cloned());
+        let how = self.how(item, given.as_ref())?;
+        harness::launch(
+            self.matrix,
+            self.harness,
+            item,
+            &how.model,
+            &how.effort,
+            how.agents,
+            Role::Worker,
+        )
     }
 
     /// The launch of `start`'s run, in its worktree and branch.
@@ -1823,7 +1954,40 @@ pub fn worktree(
     branch: &str,
     given: bool,
 ) -> Result<String, String> {
-    let path = worktree_path(root, item)?;
+    worktree_at(
+        root,
+        config,
+        item,
+        &worktree_path(root, item)?,
+        branch,
+        given,
+    )
+}
+
+/// The folder of `item`'s worktree for a chat that takes it itself (ticket
+/// 0238): beside those the app makes, under the clone's own checkout, as
+/// the harness lets a session in a worktree switch only to one of those.
+fn chats_worktree_path(root: &Path, item: &str) -> Result<PathBuf, String> {
+    let common = git::common_dir(root)?;
+    let checkout = match common.parent() {
+        Some(parent) if common.ends_with(".git") => parent.to_path_buf(),
+        _ => PathBuf::from(git::toplevel(root)?),
+    };
+    Ok(checkout
+        .join(".claude")
+        .join("worktrees")
+        .join(format!("crew-{item}")))
+}
+
+/// [`worktree`], in the folder `path`.
+fn worktree_at(
+    root: &Path,
+    config: &Config,
+    item: &str,
+    path: &Path,
+    branch: &str,
+    given: bool,
+) -> Result<String, String> {
     let folder = path.parent().unwrap_or(root).to_path_buf();
     fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     // The folder ignores itself, so the checkout's `git status` stays
@@ -1834,8 +1998,8 @@ pub fn worktree(
     }
     let text = path.to_string_lossy().replace('\\', "/");
     if path.exists() {
-        let on = git::current_branch(&path).ok().flatten();
-        let top = git::toplevel(&path).ok().map(|t| t.replace('\\', "/"));
+        let on = git::current_branch(path).ok().flatten();
+        let top = git::toplevel(path).ok().map(|t| t.replace('\\', "/"));
         if on.as_deref() == Some(branch) && top.as_deref() == Some(text.as_str()) {
             return Ok(text);
         }
@@ -1921,7 +2085,8 @@ fn row(
         }
         report.to_string_lossy().replace('\\', "/")
     };
-    let text = worker_brief(
+    let pull_request = starter.config.land.to == Target::PullRequest;
+    let mut text = worker_brief(
         Place {
             item,
             start: &start.id,
@@ -1936,12 +2101,16 @@ fn row(
             main: &report::target(starter.config),
             ended: ended.as_deref(),
             given: how.given,
-            pull_request: starter.config.land.to == Target::PullRequest,
+            pull_request,
             side_by_side: starter.config.land.side_by_side(),
             merges: starter.config.land.merge.is_some(),
         },
         launch,
     );
+    if course::now(&store.events()?).is_some_and(|c| c.chats) {
+        text.push('\n');
+        text.push_str(&conduct::next_line(item, pull_request));
+    }
     // The brief in a file of the store, named by its start, so the launch
     // the conductor writes out is a few lines (ticket 0102).
     let folder = store.dir().join("briefs");

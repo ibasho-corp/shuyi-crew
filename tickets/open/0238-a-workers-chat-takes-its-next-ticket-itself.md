@@ -5,7 +5,7 @@ type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: todo
+status: in-progress
 blocked_by: ["0097"]
 nick_input: none
 completed:
@@ -119,7 +119,7 @@ A suggested plan. Step 1 comes first, since the rest depends on it.
 
 - [ ] A chat that hands in gets the course's next item in the same chat,
       with no start and no message from the conductor.
-- [ ] No item is handed out twice, whoever asks at the same moment.
+- [x] No item is handed out twice, whoever asks at the same moment.
 - [ ] A course whose items differ much in length isn't measurably slower
       than the same course with sub-agents and the rolling refill; both
       times are in the completion notes.
@@ -128,7 +128,7 @@ A suggested plan. Step 1 comes first, since the rest depends on it.
       report, its question to the user and its landing.
 - [ ] The chat is compacted between two items with the pane closed, at
       Crew's word, and what makes it go on names the plugin.
-- [ ] When the app allows a start, a fresh chat is used.
+- [x] When the app allows a start, a fresh chat is used.
 - [ ] From 0097: in a recorded course with at least one item whose pull
       request gets a failed check or a review, the conductor's session
       holds no `ci-monitor-event` for any item's pull request, the
@@ -148,6 +148,58 @@ A suggested plan. Step 1 comes first, since the rest depends on it.
   with its instructions, and never for a chat that isn't a worker's.
 - A recorded run of the uneven course and of the chat with three items.
 - 0097's recorded run with a real pull request, as its criterion says.
+
+## Progress
+
+Built and tested; what is left is the live part, which needs Nick's go.
+
+**Step 1, proved in `claude -p` sessions** (Claude Code 2.1.353, model
+Haiku, scratch projects, 2026-12-26; not in the desktop app itself):
+- `$.session.compact()` is refused: "not available in a headless (-p / SDK)
+  session yet: compaction here runs inside a turn (a /compact prompt); catch
+  it and carry on". `$.command.run({ command: 'compact', args })`, the
+  engine's own call for a slash command, compacts the chat with those
+  instructions: 5.1, 4.8 and 6.4 s, at 44K, 44K and 62K tokens.
+- `$.prompt.submit({ text })` then opens the next turn by itself. The model
+  reads it as the plugin's: asked who had sent it, it named the plugin.
+- `EnterWorktree` took the chat from one worktree under `.claude/worktrees/`
+  to a second and a third, a compaction before each; its commits landed on
+  each one's own branch.
+No refusal but the first call's was met, and nothing was worked around.
+
+**Measured with stand-ins, not with real workers** (2026-12-26, this
+branch's debug build, real Crew calls, real worktrees): seven items, one of
+240 s and six of 60 s, two at once, each worker a process that sleeps its
+item's length and then hands in.
+
+| The course | Time |
+| --- | --- |
+| Sub-agents, the rolling refill | 307.2 s |
+| Chats that take their next item (this ticket) | 332.3 s |
+| Chats, waves only (0097) | 426.5 s |
+
+The difference to sub-agents is five handovers of 7.2 to 7.6 s, one after
+another: about 1 s of Crew's calls, and 6.4 s put in for the compaction,
+the longest seen above. On items of a minute that is 8%; per item of half an
+hour it is 0.4%. The stand-ins leave out what no script can time: a long
+chat's compaction, and for sub-agents the conductor's own turn at each
+refill. So the criterion on speed stays open until the live run.
+
+**Not known until the live run:** whether the app takes both calls, what
+auto mode says of a turn the plugin opened, how long a chat of 200K tokens
+or more takes to compact, and 0097's pull-request events.
+
+**Draft, waits on #213 (builds-on)**; after #213 merges: merge
+`origin/main`, run the checks, then the live run, the notes, `ticket done`,
+`gh pr ready`.
+
+**The live run is prepared** in `D:/shuyi-crew-demo-0238`, a local
+repository with no remote: four tickets, two at once. N01 is long; one chat
+should do N02, N03 (its check on GitHub fails first) and N04 (it asks
+Nick). `bin/` and the plugin's copy are this branch's. It needs, from Nick:
+a private scratch repository on GitHub with that folder pushed to it, and
+one message in a chat opened there: "Work N01 to N04, each in a chat of its
+own, two at once."
 
 ## Completion notes
 

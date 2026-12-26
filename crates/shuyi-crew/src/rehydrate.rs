@@ -87,7 +87,9 @@ pub fn block(store: &Store, worker: &str, agent: Option<&str>) -> Result<String,
         "Shuyi Crew's handoff for worker {worker}, as of {last}: written from the journal and \
          the claims, not from the chat.\n"
     );
-    if let Some(start) = worker_start(&events, Some(worker), agent) {
+    if let Some(line) = crate::next::between(store, &events, worker) {
+        out.push_str(&line);
+    } else if let Some(start) = worker_start(&events, Some(worker), agent) {
         run_lines(&mut out, &events, &claims, start, worker);
     } else {
         no_run_lines(&mut out, &events);

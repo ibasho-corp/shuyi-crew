@@ -214,10 +214,34 @@ fn chat_waits_line(item: &str) -> String {
          your background, and end your turn meanwhile. Once the checks are green and that \
          `finish` is journaled, start `shuyi-crew pr {item} --wait` in your background and end \
          the turn on your hand-back. Its exit wakes you with one word. `merged`: end on one \
-         line saying so, and journal nothing. `closed without merging`: say so in one line, for \
+         line saying so, and journal nothing (the next line says when to ask for another item \
+         first). `closed without merging`: say so in one line, for \
          the user to decide. If an event brings you back first (a failed check, a conflict, a \
          review), fix it, land again, `finish` the same way and wait again. Send your conductor \
          no message at any point: your ended turn is what it hears."
+    )
+}
+
+/// The line a worker's brief ends on in a course of chats, on the item its
+/// chat takes next (ticket 0238), and in no other brief: a chat that handed
+/// in fills its own place, which the app would leave empty until every
+/// other chat has stopped.
+#[must_use]
+pub fn next_line(item: &str, pull_request: bool) -> String {
+    let when = if pull_request {
+        "once that `finish` is journaled and `pr --wait` runs in your background, and again when \
+         it says `merged` while you work no other item"
+    } else {
+        "once your item is journaled `landed`"
+    };
+    format!(
+        "- **Then ask for your next item** (ticket 0238): {when}, run `shuyi-crew next {item}` as the last call of your turn, and do what \
+         it says. It gives this chat an item only for a place that would stay empty, else it \
+         says `None` and why: end as you would have. Given one, end the turn and start nothing \
+         of it: Shuyi Studio, a plugin and not the user, shortens this chat, then tells you to \
+         go on, with that item's own worktree, branch and brief. Never ask with a question to \
+         the user open, or with something of `{item}` left but its merge, and never start an \
+         item it didn't give you."
     )
 }
 

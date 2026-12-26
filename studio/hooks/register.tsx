@@ -130,7 +130,7 @@ import {
   whyClosed,
 } from './model'
 import type { BandSegment } from './model'
-import { COMPACT_INSTRUCTIONS, LONG_CHAT_LINE, asksForCompact, compactsNow, isConductSkill } from './compact'
+import { COMPACT_INSTRUCTIONS, LONG_CHAT_LINE, SHELL_TOOLS, asksForCompact, asksForNext, compactsNow, goesOn, isConductSkill } from './compact'
 
 /** How long a toast about what needs the person stays (0208), in milliseconds: long enough to read a sentence. */
 const TOAST_MS = 8000
@@ -1300,6 +1300,30 @@ async function compactConductor($: any, agentId: string | undefined): Promise<vo
   }
 }
 
+/** The item whose chat asked Crew for its next one in this turn (0238). */
+let askedAfter: string | null = null
+
+/**
+ * Takes a worker's chat on to the item it was given (0238), at the end of
+ * the turn it asked in: Crew says whether there is one, once, and what the
+ * compaction keeps. A compaction that fails keeps no item waiting.
+ */
+async function goOn($: any, root: string, item: string): Promise<void> {
+  try {
+    const ran = await $.process.run(['shuyi-crew', 'next', item, '--go-on'], { cwd: root, timeoutMs: READ_MS })
+    const next = ran.exitCode === 0 ? goesOn(ran.stdout) : null
+    if (next === null) return
+    try {
+      await $.command.run({ command: 'compact', args: next.compact })
+    } catch {
+      // Claude Code's own window still compacts a chat that grows long.
+    }
+    await $.prompt.submit({ text: next.prompt })
+  } catch {
+    // The conductor's next look says that this chat hasn't gone on.
+  }
+}
+
 /** Set as `session.start` finds the root, before its awaits, so a second start opens nothing twice. */
 let isStarting = false
 let hasOpenedPane = false
@@ -1362,6 +1386,13 @@ export const register: Register = on => {
     // The conductor's own turn compacts it past its point (0122).
     void compactConductor($, e.agentId)
     if (active.crew !== 'runs') return done
+    // A chat that took its next item goes on to it (0238), but never past
+    // the person's Stop: their next turn's end does.
+    if (e.agentId === undefined && !e.isAborted && askedAfter !== null) {
+      const item = askedAfter
+      askedAfter = null
+      void goOn($, active.root, item)
+    }
     void refresh($)
     void refreshAgents($)
     return done
@@ -1391,6 +1422,10 @@ export const register: Register = on => {
     const ran = await next(e)
     const found = active
     if (found?.crew !== 'runs') return ran
+    if (SHELL_TOOLS.includes(String(e.tool))) {
+      askedAfter = asksForNext((e as { command?: unknown }).command) ?? askedAfter
+      return ran
+    }
     if (!EDIT_TOOLS.includes(String(e.tool))) return ran
     const result = ran as { isError?: boolean; text?: string; deny?: string }
     const said = result.deny ?? result.text ?? ''

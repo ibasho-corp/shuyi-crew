@@ -48,7 +48,8 @@ A course of chats needs these and no other, no `status` and no more flags:
 1. **The user asked for each ticket in its own chat**, and your first line
    says so: "I'll set up the course now. Each ticket gets a chat of its
    own, so does a new one you ask me for on the way, and I start the next
-   ones as they finish." If their words ask for
+   ones as they finish. A chat that is done while others still work may
+   go on to another ticket itself." If their words ask for
    the tickets to be worked but not for chats of their own, ask that once,
    in one line, and set the course on their yes. Never ask again for a
    later wave.
@@ -123,6 +124,23 @@ whenever a launch may be due.
 **A worker's chat waits for its own checks and its own merge** (its brief
 says so), and its ending turn is what brings you here. You watch nothing
 for it.
+
+## A chat takes its next item itself
+
+The notice comes only once no chat you started is at work, so a place that
+empties beside a chat still working would wait for it. The chat that
+emptied it asks Crew instead (`shuyi-crew next <item>`, its brief says
+when; ticket 0238), and works what it is given in that item's own worktree.
+You start nothing for it and send it nothing:
+- Crew gives it an item only while another chat of the course is at work.
+  Once none is, the notice is yours, and you start fresh chats as ever.
+- An item of another model or effort than the chat's stays for a fresh one.
+- The run has the chat's handle already: record none. One handle on two
+  items is right, and the map opens that chat from both.
+- **"The chat … took … and hasn't gone on"**, a line of `watch --now`:
+  Shuyi Studio may not run in that chat. Send it the line it gives with the
+  harness's messaging, once; if it still doesn't go on, tell the user in
+  one line.
 
 ## A start the app refuses
 
