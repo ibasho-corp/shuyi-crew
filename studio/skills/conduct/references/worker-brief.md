@@ -240,6 +240,17 @@ turns long, and the worker reads it itself.
     a review) it fixes, lands again, writes the same `finish` and waits
     again. It sends its conductor no message: its ended turn is what the
     conductor hears.
+    **Then it asks for its next item** (ticket 0238): with that wait
+    running, and again on `merged` while it works no other item (after
+    `finish <item> landed` on a project that lands locally), the last call
+    of its turn is `shuyi-crew next <item>`. Crew gives it one only for a
+    place that would stay empty, else says `None` and why, and it ends as
+    before. Given one, it ends the turn and starts nothing of it: Shuyi
+    Studio's hook, in the plugin's own name, compacts the chat as Crew
+    says and tells it to go on, in the new item's worktree (`EnterWorktree`),
+    on its branch, with its brief. The last item's pull request stays its
+    own: an event of it is fixed in that item's worktree. It never asks with
+    a question to the user open.
 
 ## A retry's brief (3732)
 

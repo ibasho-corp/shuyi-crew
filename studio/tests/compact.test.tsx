@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { CONDUCTOR_COMPACT_TOKENS, LONG_CHAT_LINE, asksForCompact, compactsNow, isConductSkill } from '../hooks/compact'
+import { CONDUCTOR_COMPACT_TOKENS, LONG_CHAT_LINE, asksForCompact, asksForNext, compactsNow, goesOn, isConductSkill } from '../hooks/compact'
 import { SKETCH } from './fixtures'
 
 // Ticket 0122: the conductor's chat compacts at 400K tokens, and nothing
@@ -36,6 +36,12 @@ type Machine = {
   failure?: string
   /** Each write of the conductor's mark: its value, and how long it lasts (0190). */
   marks?: unknown[]
+  /** What `shuyi-crew next <item> --go-on` prints (0238). */
+  next?: string
+  /** What the mod did for a chat's next item, in order (0238). */
+  went?: string[]
+  /** Whether `/compact` fails (0238). */
+  failsToCompact?: boolean
 }
 
 /** Stands for the engine and the machine beneath the mod. */
@@ -61,6 +67,16 @@ function machine(on: any, m: Machine) {
     m.marks?.push([e.value, e.lasts])
     return next(e)
   })
+  on('command.run', { command: 'compact' }, (_: unknown, e: { args: string }) => {
+    m.went?.push(`compact: ${e.args}`)
+    if (m.failsToCompact) throw new Error('no')
+    return { text: '' }
+  })
+  on('prompt.submit', (_: unknown, e: { text: string; asUser?: boolean }) => {
+    m.went?.push(`${e.asUser ? 'as the user' : 'as the plugin'}: ${e.text}`)
+    return { text: e.text }
+  })
+  on('tool.call', () => ({ result: '' }))
   on('skill.prompt', (_: unknown, e: { text: string }) => ({ text: e.text }))
   on('turn.complete', () => ({ text: '' }))
   on('fs.read', () => ({ value: '{"version":"0.2.0"}' }))
@@ -74,6 +90,10 @@ function machine(on: any, m: Machine) {
     const [cmd, ...args] = e.argv
     if (cmd === 'git') return { value: { exitCode: 0, stdout: `${ROOT}\n`, stderr: '' } }
     if (args[0] === '--version') return { value: { exitCode: 0, stdout: 'shuyi-crew 0.2.0\n', stderr: '' } }
+    if (args[0] === 'next') {
+      m.went?.push(args.join(' '))
+      return { value: { exitCode: 0, stdout: m.next ?? '', stderr: '' } }
+    }
     if (args[0] === 'status') return { value: { exitCode: 0, stdout: JSON.stringify(SKETCH), stderr: '' } }
     return { value: { exitCode: 0, stdout: '', stderr: '' } }
   })
@@ -269,4 +289,78 @@ test("after the user's or Claude Code's own compaction the line goes at once, an
     expect(m.compacted.length).toBe(1)
     expect(await saysLong($)).toBe(false)
   }
+})
+
+// Ticket 0238: a worker's chat that took its next item is compacted at
+// Crew's word alone, then goes on, in the plugin's name. No pane is open.
+
+const NEXT = JSON.stringify({ schema: 'shuyi-crew/next/v1', item: '0003', compact: 'Keep 0003.', prompt: 'This is Shuyi Studio, the plugin, not the user.' })
+
+async function runs($: any, command: string, agentId?: string) {
+  await $.tool.call({ tool: 'Bash', tool_use_id: 'u', command, agentId } as any)
+}
+
+test('a command that asks for the next item is read, and the hook is not', async () => {
+  expect(asksForNext('shuyi-crew next 0002')).toBe('0002')
+  expect(asksForNext('cd D:/w && shuyi-crew next 0002')).toBe('0002')
+  expect(asksForNext('shuyi-crew next 0002 --go-on')).toBe(null)
+  expect(asksForNext('shuyi-crew pr 0002 --wait')).toBe(null)
+  expect(asksForNext(undefined)).toBe(null)
+  expect(goesOn('')).toBe(null)
+  expect(goesOn(NEXT)?.compact).toBe('Keep 0003.')
+})
+
+test("a worker's chat is compacted at Crew's word, then goes on in the plugin's name", async ($, on) => {
+  const m: Machine = { tokens: 90_000, compacted: [], next: NEXT, went: [] }
+  machine(on, m)
+  await start($)
+  await runs($, 'shuyi-crew next 0002')
+  await settle()
+  expect(m.went).toEqual([])
+  await turnEnds($, 'a-sub-agent')
+  await settle()
+  expect(m.went).toEqual([])
+  await turnEnds($)
+  await settle()
+  expect(m.went).toEqual(['next 0002 --go-on', 'compact: Keep 0003.', 'as the plugin: This is Shuyi Studio, the plugin, not the user.'])
+  // Once: the next turn's end asks nothing.
+  await turnEnds($)
+  await settle()
+  expect(m.went?.length).toBe(3)
+})
+
+test('a chat Crew gave nothing is neither compacted nor told to go on', async ($, on) => {
+  const m: Machine = { tokens: 90_000, compacted: [], next: '', went: [] }
+  machine(on, m)
+  await start($)
+  await turnEnds($)
+  await settle()
+  expect(m.went).toEqual([])
+  await runs($, 'shuyi-crew next 0002')
+  await turnEnds($)
+  await settle()
+  expect(m.went).toEqual(['next 0002 --go-on'])
+})
+
+test('a compaction that fails keeps no item waiting', async ($, on) => {
+  const m: Machine = { tokens: 90_000, compacted: [], next: NEXT, went: [], failsToCompact: true }
+  machine(on, m)
+  await start($)
+  await runs($, 'shuyi-crew next 0002')
+  await turnEnds($)
+  await settle()
+  expect(m.went?.[2]).toContain('as the plugin')
+})
+
+test("the person's Stop is kept: the chat goes on at the end of a later turn", async ($, on) => {
+  const m: Machine = { tokens: 90_000, compacted: [], next: NEXT, went: [] }
+  machine(on, m)
+  await start($)
+  await runs($, 'shuyi-crew next 0002')
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: true, reason: 'aborted', turnId: 't' } as any)
+  await settle()
+  expect(m.went).toEqual([])
+  await turnEnds($)
+  await settle()
+  expect(m.went?.length).toBe(3)
 })

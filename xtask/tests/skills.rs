@@ -593,6 +593,11 @@ fn a_course_of_chats_is_sent_to_its_own_page_first() {
         chats.contains("--chats"),
         "{CHATS}'s course has no `--chats`"
     );
+    // The user is told a chat may take another ticket, before it does
+    // (ticket 0238).
+    let words = squash(&chats);
+    assert!(words.contains("may go on to another ticket itself"));
+    assert!(words.contains("`shuyi-crew next <item>`"));
     for file in [
         CONDUCT,
         "studio/skills/conduct/references/course.md",
