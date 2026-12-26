@@ -3950,7 +3950,6 @@ mod tests {
         .chain(samples_3732())
         .chain(overlap_samples())
         .chain(samples_3730())
-        .chain(samples_3752())
         .collect()
     }
 
@@ -4037,10 +4036,11 @@ mod tests {
         ]
     }
 
-    /// The kinds ticket 3732 added.
+    /// The kinds ticket 3732 added, and 3752's.
     fn samples_3732() -> Vec<Kind> {
         let w = || "w".to_owned();
-        vec![
+        let mut all = samples_3752();
+        all.extend([
             Kind::Course {
                 goal: w(),
                 items: vec![w()],
@@ -4091,7 +4091,8 @@ mod tests {
                     line: None,
                 }],
             },
-        ]
+        ]);
+        all
     }
 
     /// The user's scope change and its answers (ticket 0158).

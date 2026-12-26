@@ -2181,7 +2181,10 @@ impl Lander<'_> {
         crash_point("merge");
         self.published = true;
         self.at = Some(head.clone());
-        self.recorded(self.step_event(Journaled::Merge, true, None, None, Some(head), Vec::new()));
+        let merge = Some(head.clone());
+        self.recorded(self.step_event(Journaled::Merge, true, None, None, merge, Vec::new()));
+        // The runs that wait on it hear it now (ticket 3752).
+        crate::landed::merged_here(self.root, &self.config, self.item, &head, &self.onto);
         Ok(())
     }
 

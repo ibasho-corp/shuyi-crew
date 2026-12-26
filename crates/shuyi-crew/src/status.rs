@@ -18,7 +18,7 @@ use serde_json::Value;
 use shuyi_crew::cap::{Bound, Cap};
 use shuyi_crew_plan::{
     BUDGET, CapLine, CheckIn, CourseLine, GroupLine, InboxLine, ItemLine, PaneInput, PaneItem,
-    PrRow, ProblemIn, RunningIn, Signals, Status, StatusInput,
+    PrRow, ProblemIn, RunningIn, Signals, Status, StatusInput, WakeRow,
 };
 
 use crate::charter;
@@ -215,6 +215,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         lines: Vec::new(),
         prs: pr_rows(root, config, &events),
         inbox: inbox_line(root, config, &events),
+        wakes: wake_rows(root, &events),
     };
     let input = with_groups(input, &events);
 
@@ -290,6 +291,22 @@ fn inbox_line(root: &Path, config: &Config, events: &[Event]) -> Option<InboxLin
         eprintln!("shuyi-crew: warning: the run's unread messages are left out: {e}");
         None
     })
+}
+
+/// The waiters of a landing nobody woke yet (ticket 3752).
+fn wake_rows(root: &Path, events: &[Event]) -> Vec<WakeRow> {
+    let wakes = Store::open(root).map(|store| crate::work::wakes(&store, events));
+    wakes
+        .unwrap_or_default()
+        .into_iter()
+        .map(|w| WakeRow {
+            reference: format!("journal:{}", w.line),
+            landed: w.landed,
+            item: w.item,
+            run: w.run,
+            address: w.address,
+        })
+        .collect()
 }
 
 /// The open problems, as the planner's status takes them.

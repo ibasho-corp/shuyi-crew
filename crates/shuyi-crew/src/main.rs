@@ -38,6 +38,7 @@ mod hosted;
 mod id;
 mod kept;
 mod land;
+mod landed;
 mod landing;
 mod live;
 mod mcp;
@@ -164,6 +165,8 @@ const SUBCOMMANDS: &[&str] = &[
     "watch",
     "say",
     "reply",
+    "wait-for",
+    "woke",
     "choice",
     "agree",
     "post",
