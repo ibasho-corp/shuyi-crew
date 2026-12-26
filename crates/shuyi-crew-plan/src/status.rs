@@ -1010,6 +1010,7 @@ mod tests {
             lines: vec![],
             prs: vec![],
             inbox: None,
+            owed: vec![],
         }
     }
 

@@ -197,6 +197,8 @@ pub enum Live {
     Journal,
     /// Journal an event of this kind.
     Note(Note),
+    /// Something is owed, or no longer (`journal owe`, ticket 0136).
+    Owe(Owe),
     /// Claim what these paths write; `None` is the staged ones.
     Claim {
         /// The paths; `None` is the staged ones.
@@ -269,8 +271,6 @@ pub enum Note {
     Pause(String, Option<String>),
     /// `journal resume <item>`.
     Resume(String),
-    /// `journal owe` (ticket 0136).
-    Owe(Owe),
 }
 
 /// `journal usage`'s arguments.
@@ -529,7 +529,7 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
         }
         ["journal", "resume", item] => id(item).map(|i| Live::Note(Note::Resume(i))),
         ["journal", "resume", ..] => Err("`journal resume` takes an item alone".to_owned()),
-        ["journal", "owe", flags @ ..] => owed::parse(flags).map(|o| Live::Note(Note::Owe(o))),
+        ["journal", "owe", flags @ ..] => owed::parse(flags).map(Live::Owe),
         ["journal", "--compacted"] => Ok(Live::Compacted(None)),
         ["journal", "--compacted", "--as", worker] => {
             Ok(Live::Compacted(Some((*worker).to_owned())))
@@ -838,7 +838,7 @@ impl Live {
             | Live::Release {
                 force: Some(why), ..
             } => secret::refuse("`--why`", why),
-            Live::Note(Note::Owe(owe)) => owe.no_credential(),
+            Live::Owe(owe) => owe.no_credential(),
             _ => Ok(()),
         }
     }
@@ -910,7 +910,7 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
             }
             println!("{}", event.id);
         }
-        Live::Note(Note::Owe(owe)) => println!("{}", owed::journal(root, &store, owe)?.id),
+        Live::Owe(owe) => println!("{}", owed::journal(root, &store, owe)?.id),
         Live::Note(note) => {
             // Read once the lock is held: the wait for it can be long.
             let lock = store.lock()?;

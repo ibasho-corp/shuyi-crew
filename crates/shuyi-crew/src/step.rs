@@ -933,13 +933,24 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
     if !args.answered {
         answer.prs = crate::ready::lines(root, config, &events);
     }
-    answer.detached = detached(&events, &config.land);
-    let over = crate::owed::nothing_left(&planned.plan, &events);
-    answer.owed = crate::owed::rows(&events, over);
-    answer.owed.retain(|o| over || o.is_due);
+    still_open(&mut answer, config, &planned.plan, &events);
     let next: Vec<&str> = answer.launches.iter().map(|l| l.item.as_str()).collect();
     answer.landed = landing::rows(&landings, since, &next);
     Ok((answer, planned))
+}
+
+/// Adds what is still open to `answer`: the detached steps, and what is
+/// owed and due (ticket 0136), or all of it once nothing is left to run.
+fn still_open(
+    answer: &mut StepV1,
+    config: &Config,
+    plan: &shuyi_crew_plan::Plan,
+    events: &[Event],
+) {
+    answer.detached = detached(events, &config.land);
+    let over = crate::owed::nothing_left(plan, events);
+    answer.owed = crate::owed::rows(events, over);
+    answer.owed.retain(|o| over || o.is_due);
 }
 
 /// What `step` does of each landing before it plans, so the plan sees

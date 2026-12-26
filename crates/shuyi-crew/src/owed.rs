@@ -272,7 +272,7 @@ pub fn comes_due_at(events: &[Event], event: &Event) -> bool {
         return false;
     };
     !open_starts(events).iter().any(|s| compacts(event, s))
-        && open(&events[..]).any(|(i, owed)| {
+        && open(events).any(|(i, owed)| {
             i < at
                 && matches!(&owed.kind, Kind::Owed { due, .. } if due == "after-compaction")
                 && compacts(event, owed)
@@ -450,7 +450,10 @@ mod tests {
                 why: "not wanted".to_owned(),
             },
         ] {
-            assert!(due(vec![after(), compacted("main"), closer], true).is_empty());
+            assert_eq!(
+                due(vec![after(), compacted("main"), closer], true),
+                [false; 0]
+            );
         }
     }
 
@@ -473,8 +476,9 @@ mod tests {
                 .map(|e| e.id.clone())
                 .collect()
         };
-        assert!(wakes(vec![compacted("main")]).is_empty());
-        assert!(wakes(vec![owed("course-end"), compacted("main")]).is_empty());
+        let none: [String; 0] = [];
+        assert_eq!(wakes(vec![compacted("main")]), none);
+        assert_eq!(wakes(vec![owed("course-end"), compacted("main")]), none);
         assert_eq!(
             wakes(vec![
                 owed("after-compaction"),
@@ -486,14 +490,17 @@ mod tests {
         let kept = Kind::OwedKept {
             owed: "E1".to_owned(),
         };
-        assert!(wakes(vec![owed("after-compaction"), compacted("main"), kept]).is_empty());
-        assert!(
+        assert_eq!(
+            wakes(vec![owed("after-compaction"), compacted("main"), kept]),
+            none
+        );
+        assert_eq!(
             wakes(vec![
                 start("0001"),
                 owed("after-compaction"),
                 compacted("main")
-            ])
-            .is_empty(),
+            ]),
+            none,
             "a worker's own compaction is not the conductor's"
         );
     }
@@ -534,7 +541,8 @@ mod tests {
             let e = new(what, due).err().unwrap_or_default();
             assert!(e.contains(DUES), "{e}");
         }
-        assert!(new(&"x".repeat(WHAT_BYTES + 1), "course-end").is_err());
+        let long = "x".repeat(WHAT_BYTES + 1);
+        assert!(new(&long, "course-end").is_err());
         assert!(new("two\nlines", "course-end").is_err());
         assert!(parse(&["--what", "x", "--to", "user"]).is_err());
         assert!(parse(&["--dropped", "E1"]).is_err());
