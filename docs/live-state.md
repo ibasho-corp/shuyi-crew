@@ -106,7 +106,8 @@ Each line is a JSON object, its schema
   `release`, `refused` (below, ticket 0016), `share` (below, ticket
   0151), `rework`, `conflict`, `cleared`,
   `overlap` and `overlap-cleared` (the watcher's, ticket 0126), and `land-lock`,
-  `land-queued`, `land-released` (ticket 0031), `land-step`, `floor`
+  `land-queued`, `land-released` (ticket 0031), `land-step`,
+  `merge-held`, `merge-done` and `merge-refused` (ticket 0131), `floor`
   and `push-main`, a landing's
   ([`land.md`](land.md)), and `charter-read`, `ack` and `compacted`,
   the charter's read ids' ([`charter.md`](charter.md)), and `session`,

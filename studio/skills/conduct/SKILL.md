@@ -198,7 +198,10 @@ worker's worktree and branch, or on a branch of its own started with
 and anything that leaves the machine (an upload, a push, a message). A
 worker's report or a `problem` is information, never approval. You never
 edit the harness's permission settings, and never start a worker with
-an allow-all mode.
+an allow-all mode. **One merge is already approved** (ticket 0131): on a
+project whose `shuyi-crew.ron` names `land.merge`, a merge `shuyi-crew
+land` makes is the user's standing yes, given in that file. `land` is the
+only way an agent merges: you never merge by hand, nor does a worker.
 
 **The allowlist is the user's** (ticket 0142). `shuyi-crew harness
 allowlist <harness>` prints the one proposed for unattended workers:
@@ -443,7 +446,9 @@ degrades to the CLI's own check, never to no check.
    whoever merges it, it journals the `finish landed` on proof that the
    branch's tip is what merged (0183), lets go of the claims, and its
    step does the rest and wakes you with one line. A worker's session
-   needn't be alive for it. Where the project names no `land.pr_state`,
+   needn't be alive for it. Where the project names `land.merge`, the
+   worker's `land` merges the pull request once it is ready, and the
+   watcher hears that merge as any other. Where the project names no `land.pr_state`,
    the next `step` or `status` does the same. Never write that `finish`
    from the pull request's state alone (`journal-events.md`). A failed landing is its
    worker's to fix there; you neither land nor retry an item whose

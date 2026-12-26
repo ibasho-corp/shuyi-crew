@@ -218,6 +218,15 @@ turns long, and the worker reads it itself.
     nothing: the course's watcher hears the merge and journals it (0134; the next `step`
     or `status` does where the project names no `land.pr_state`), and the conductor
     sends those lines (`journal-events.md`).
+    **Where the project names `land.merge`** (ticket 0131), `land` merges
+    the pull request once it is ready, and the brief says so instead: the
+    worker pushes its branch and opens the pull request before `land`, as
+    a draft with its `Waits on:` line when it waits for another (0114).
+    `land` exits 3 while the checks run: land again when they have ended.
+    On a draft's `[shuyi-landed]`, after `gh pr ready`, it lands again,
+    so `land` sees it open. A draft, a sign-off item and a change to
+    `shuyi-crew.ron` stay the user's to merge. No agent merges by hand:
+    `land` is the only way. The `finish` above ends the run, merged or not.
     **A chat of its own waits for the merge too** (ticket 0097), as the
     conductor of chats runs nothing that would hear it
     ([`chats.md`](chats.md)): it waits for the checks and for the merge in

@@ -338,7 +338,8 @@ pub enum Kind {
         /// 0031.
         attempt: Option<String>,
         /// Why: `failed at <step>`, `stopped at <step>`, `closed`,
-        /// `holder-gone` or `broken`.
+        /// `holder-gone` or `broken`; `merge held` or `merge refused`, the lock
+        /// a merge took side by side (ticket 0131).
         why: String,
     },
     /// A step of `item`'s landing ran: `rebase`, a project command
@@ -3938,8 +3939,7 @@ mod tests {
         .into_iter()
         .chain(samples_3708())
         .chain(samples_3732())
-        .chain(overlap_samples())
-        .chain(merge_samples())
+        .chain(overlap_samples().into_iter().chain(merge_samples()))
         .chain(samples_3730())
         .collect()
     }

@@ -45,6 +45,8 @@ use crate::run::{ProjectCommand, check_id};
 use crate::share::Share;
 use crate::store::{Kind, LandHeld, LandHolder, LandLock, Store, Writer, open_starts, start_item};
 
+mod merge;
+
 /// The help lines of these subcommands.
 pub const HELP: &str = "\
 \x20 shuyi-crew land <item> [--every <seconds>] [--wait <seconds>] [--detach]
@@ -53,7 +55,9 @@ pub const HELP: &str = "\
                                   checks of the shuyi-crew.ron of the main
                                   it lands on (never the branch's), then
                                   push for its pull request or merge into
-                                  main. While another landing holds the
+                                  main; where the project names `land.merge`
+                                  it then merges the pull request once it is
+                                  ready, exit 3 while its checks run. While another landing holds the
                                   lock, it returns at once, exit 3, queued,
                                   saying what frees it; --wait waits at most
                                   that long, looking every <seconds> (10).
@@ -338,9 +342,9 @@ fn land(
         at: None,
         known: target.known,
     };
-    let lander = lander.run(&steps, every, wait)?;
+    let mut lander = lander.run(&steps, every, wait)?;
     println!("{}", lander.done());
-    Ok(ExitCode::SUCCESS)
+    lander.merge_pull_request(every, wait)
 }
 
 /// The item's landings cut off before their finish (ticket 0142): a
@@ -1293,7 +1297,12 @@ impl Lander<'_> {
             }
             HoldState::Landing { host } => {
                 line(
-                    "that landing fails or is stopped, which lets go of it at once; once pushed, it is held until its pull request merges or closes".to_owned(),
+                    if self.config.land.side_by_side() {
+                        "that landing has merged its pull request, or left it: it holds the lock for that alone"
+                    } else {
+                        "that landing fails or is stopped, which lets go of it at once; once pushed, it is held until its pull request merges or closes"
+                    }
+                    .to_owned(),
                 );
                 line(format!(
                     "if that lander is gone, the next `land` on its machine ({host}) lets go of it (the stale-lock rule)"
@@ -2516,14 +2525,30 @@ fn pr_state(
         ));
         return PrState::Unnamed;
     }
-    let command = ProjectCommand::new(
-        "land.pr_state",
-        line,
-        &[("{branch}", record.branch.as_str())],
-    );
     let limit = Instant::now() + PR_STATE_TIME;
     let limit = deadline.map_or(limit, |d| d.min(limit));
-    let answer = capture(root, &command, None, None, Some(limit)).and_then(|ran| {
+    let answer = pr_said(root, line, &record.branch, limit).and_then(|out| {
+        pr_word(&out).ok_or_else(|| {
+            format!(
+                "`land.pr_state` printed `{}`, not `open`, `draft`, `merged` or `closed`",
+                out.trim()
+            )
+        })
+    });
+    match answer {
+        Ok(pr) => pr,
+        Err(why) => {
+            say(format!("{why}: the land lock is kept"));
+            PrState::Unread
+        }
+    }
+}
+
+/// What `line`, the project's `land.pr_state`, prints for `branch` by
+/// `limit`: whole, or an error.
+fn pr_said(root: &Path, line: &str, branch: &str, limit: Instant) -> Result<String, String> {
+    let command = ProjectCommand::new("land.pr_state", line, &[("{branch}", branch)]);
+    capture(root, &command, None, None, Some(limit)).and_then(|ran| {
         // An answer that came after its limit (its output read in the
         // grace) is never used: the look was over.
         if Instant::now() >= limit {
@@ -2543,22 +2568,8 @@ fn pr_state(
                 command.name()
             ));
         }
-        let out = String::from_utf8_lossy(&ran.stdout).into_owned();
-        pr_word(&out).ok_or_else(|| {
-            format!(
-                "{} printed `{}`, not `open`, `merged` or `closed`",
-                command.name(),
-                out.trim()
-            )
-        })
-    });
-    match answer {
-        Ok(pr) => pr,
-        Err(why) => {
-            say(format!("{why}: the land lock is kept"));
-            PrState::Unread
-        }
-    }
+        Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
+    })
 }
 
 /// What a look at the land lock saw (ticket 0195).
@@ -2698,9 +2709,10 @@ pub fn free_landed(
 }
 
 /// The state `out`, a `land.pr_state`'s output, says: one word, any case.
+/// A draft is open: only a merge tells them apart (ticket 0131).
 fn pr_word(out: &str) -> Option<PrState> {
     match out.trim().to_ascii_lowercase().as_str() {
-        "open" => Some(PrState::Open),
+        "open" | "draft" => Some(PrState::Open),
         "merged" => Some(PrState::Merged),
         "closed" => Some(PrState::Closed),
         _ => None,
@@ -4291,11 +4303,13 @@ mod tests {
     }
 
     #[test]
-    fn a_pr_state_is_one_word_of_three_any_case() {
+    fn a_pr_state_is_one_word_of_four_any_case() {
         assert_eq!(pr_word("open\n"), Some(PrState::Open));
         assert_eq!(pr_word("  MERGED\r\n"), Some(PrState::Merged));
         assert_eq!(pr_word("Closed"), Some(PrState::Closed));
-        for bad in ["", "draft", "open merged", "\"OPEN\"", "opened"] {
+        // A draft is an open one, so its lock is held (ticket 0131).
+        assert_eq!(pr_word("DRAFT"), Some(PrState::Open));
+        for bad in ["", "drafts", "open merged", "\"OPEN\"", "opened"] {
             assert_eq!(pr_word(bad), None, "{bad}");
         }
         assert!(branch_name("t0011-land/pr_state.2"));

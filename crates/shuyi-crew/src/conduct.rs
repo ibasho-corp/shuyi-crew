@@ -57,6 +57,9 @@ pub struct Place<'a> {
     /// side and no worker waits for the land lock (ticket 0211). Only with
     /// `pull_request`.
     pub side_by_side: bool,
+    /// `land` merges the pull request once it is ready (`land.merge`,
+    /// ticket 0131). Only with `pull_request`.
+    pub merges: bool,
 }
 
 /// A branch given for an item as it joined the course (ticket 0120).
@@ -293,6 +296,7 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
         given,
         pull_request,
         side_by_side,
+        merges,
     } = place;
     let slots = launch.slots;
     let given = given.map(|g| given_line(branch, g.pr));
@@ -370,13 +374,8 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
     if pull_request {
         lines.push(YOUR_PULL_REQUEST.to_owned());
     }
-    lines.push(land_line(
-        item,
-        report,
-        branch,
-        slots,
-        (pull_request, side_by_side),
-    ));
+    let lands = (pull_request, side_by_side, merges);
+    lines.push(land_line(item, report, branch, slots, lands));
     if pull_request {
         lines.push(chat_waits_line(item));
     }
@@ -398,13 +397,15 @@ pub const WAITS_ON_MERGE: &str = "waits on its pull request's merge";
 /// next `step` or `status` after the merge writes it (0183), and
 /// the conductor sends the `[shuyi-landed]` lines. Where its host runs the
 /// checks (`side_by_side`, ticket 0211), it lands as soon as it reported,
-/// and nothing tells it to wait for another item.
+/// and nothing tells it to wait for another item. Where `land` merges
+/// (`merges`, ticket 0131), the pull request is open before it runs, and
+/// the worker lands again until it is merged or left to the user.
 fn land_line(
     item: &str,
     file: &str,
     branch: &str,
     slots: u32,
-    (pull_request, side_by_side): (bool, bool),
+    (pull_request, side_by_side, merges): (bool, bool, bool),
 ) -> String {
     let exits = if side_by_side {
         " as soon as it is reported: finished items run their CI side by side, so never wait \
@@ -430,7 +431,26 @@ fn land_line(
     } else {
         "open it"
     };
-    if pull_request {
+    if pull_request && merges {
+        format!(
+            "- **You land your own item, and `land` merges its pull request** once it is ready, \
+             which is the user's standing yes, given in the project's `shuyi-crew.ron`. Before \
+             you land it, push your branch and open its pull request if none is open (the \
+             `work-ticket` skill, step 6), as a draft with its `Waits on:` line when it waits \
+             for another. Then {report} While the pull request's checks run, `land` exits 3 and \
+             says so: wait for them (`gh pr checks <its number> --watch`), fix a failing one on \
+             your branch, and land again. Exit 0's last line says it is merged, or what it waits \
+             for. A draft you make ready (`gh pr ready`) is landed again too. Never merge it by \
+             hand: `land` is the only way an agent merges. Once it is merged, or green and left \
+             to the user, `shuyi-crew journal finish {item} ended-unfinished --branch {branch} \
+             --waits merge --why \"pushed for pull request #<its number>, checks green: \
+             {WAITS_ON_MERGE}\"`, and end. Never journal it `landed` and send no \
+             `[shuyi-landed]` line: the course's watcher, or its next `step` or `status`, \
+             journals the merge, and your conductor sends those lines. Hand it back when you \
+             can't make it green: `shuyi-crew journal finish {item} ended-unfinished --branch \
+             {branch} --why <what is left>`, and end."
+        )
+    } else if pull_request {
         format!(
             "- **You land your own item as far as its pull request**, and stay until it is \
              pushed and its checks are green, or until you hand it back (a sub-agent never \
@@ -607,6 +627,7 @@ mod prompt_tests {
             given: None,
             pull_request: false,
             side_by_side: false,
+            merges: false,
         };
         let prompt = worker_brief(place, &launch);
         assert!(!prompt.contains("Your branch was given"), "{prompt}");
@@ -706,6 +727,7 @@ mod prompt_tests {
             given: None,
             pull_request: false,
             side_by_side: false,
+            merges: false,
         };
         let prompt = worker_brief(place, &launch);
         // It asks in its own session, with a button for each answer, last
@@ -741,6 +763,29 @@ mod prompt_tests {
                 "no `{want}` in:\n{by_pull_request}"
             );
         }
+        assert!(
+            by_pull_request.contains("nothing is merged until the user merges it"),
+            "{by_pull_request}"
+        );
+        // Where `land` merges, the pull request is open before it runs, and
+        // nobody merges by hand (ticket 0131).
+        let merging = worker_brief(
+            Place {
+                pull_request: true,
+                side_by_side: true,
+                merges: true,
+                ..place
+            },
+            &launch,
+        );
+        for want in [
+            "push your branch and open its pull request if none is open",
+            "as a draft with its `Waits on:` line",
+            "Never merge it by hand: `land` is the only way an agent merges",
+        ] {
+            assert!(merging.contains(want), "no `{want}` in:\n{merging}");
+        }
+        assert!(!merging.contains("until the user merges it"), "{merging}");
     }
 
     /// A speculative item's brief names each item it was scored against
@@ -782,6 +827,7 @@ mod prompt_tests {
             given: None,
             pull_request: true,
             side_by_side: false,
+            merges: false,
         };
         let brief = worker_brief(place, &launch);
         let line = brief
