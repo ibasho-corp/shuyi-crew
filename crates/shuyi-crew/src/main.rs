@@ -888,8 +888,9 @@ mod tests {
             .collect();
         // problem, its resolve, journal finish, release --force, report,
         // fix claim; say, reply, choice, agree and post (ticket 3730);
-        // scope amend and decline (ticket 0158).
-        assert_eq!(writers.len(), 13, "{writers:#?}");
+        // scope amend and decline (ticket 0158); wait-for and a `waits`
+        // reply (ticket 3752).
+        assert_eq!(writers.len(), 15, "{writers:#?}");
         for entry in writers {
             assert!(
                 entry.contains(shuyi_crew::secret::HELP_LINE),

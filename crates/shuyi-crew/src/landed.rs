@@ -10,8 +10,8 @@
 //! An item is in when the project's `commands.done` names it and didn't at
 //! the last look, or when a run of it was journaled `landed` (which the
 //! host's answer does before any fetch, [`crate::merged`]). The last look is
-//! kept in the store ([`LOOK`]). With nothing new a look is one `git
-//! rev-parse`. It fails open: what one look misses, the next one finds.
+//! kept in the store ([`LOOK`]). With nothing new a look reads two small
+//! files. It fails open: what one look misses, the next one finds.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -28,7 +28,7 @@ use crate::run::ProjectCommand;
 use crate::store::{
     BUILDS_ON, Event, Kind, Reached, Store, Writer, is_landing, open_starts, session_of, start_item,
 };
-use crate::{git, merged, others, work};
+use crate::{git, merged, others, refs, work};
 
 /// The store's file of the last look.
 const LOOK: &str = "landed.json";
@@ -146,7 +146,7 @@ fn look(root: &Path, config: &Config) -> Result<(), String> {
     let file = store.dir().join(LOOK);
     let before = last_look(&store);
     let events = store.events()?;
-    let tip = commit_of(root, &target_main(config));
+    let tip = tip_of(root, &store, &target_main(config));
     let last = events.last().map_or(0, |e| number(&e.id));
     let old = before.clone().unwrap_or_default();
     let finished: Vec<&Event> = events
@@ -239,6 +239,22 @@ fn keep(file: &Path, look: &Look) -> Result<(), String> {
             let _ = fs::remove_file(&new);
             format!("{}: {e}", file.display())
         })
+}
+
+/// The commit `main` (`main`, `origin/main`) is at. Read from its ref's own
+/// file where git keeps one, as every call looks: git is asked only when it
+/// is packed, or kept another way.
+fn tip_of(root: &Path, store: &Store, main: &str) -> Option<String> {
+    let name = match main.strip_prefix(&format!("{}/", refs::REMOTE)) {
+        Some(_) => format!("refs/remotes/{main}"),
+        None => format!("refs/heads/{main}"),
+    };
+    let file = store.dir().parent().map(|common| common.join(&name));
+    let loose = file.and_then(|f| fs::read_to_string(f).ok());
+    match loose.as_deref().map(str::trim) {
+        Some(id) if git::is_commit_id(id) => Some(id.to_owned()),
+        _ => commit_of(root, &name),
+    }
 }
 
 fn commit_of(root: &Path, rev: &str) -> Option<String> {

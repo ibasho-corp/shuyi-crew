@@ -48,7 +48,9 @@ pub const HELP: &str = "\
   shuyi-crew reply E<n> --kind waits [--reason fixes|builds-on] --why <text>
             [--as <run>] [--json]
                                   this run waits for the item of E<n>'s run
-                                  to land, as `wait-for` says
+                                  to land, as `wait-for` says; <text> says
+                                  why, never a secret value or a file's
+                                  contents
   shuyi-crew wait-for <item|#PR> --why <text> [--reason fixes|builds-on]
             [--as <run>] [--json]
                                   this run waits for the item to land: its

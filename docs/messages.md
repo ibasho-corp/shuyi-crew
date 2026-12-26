@@ -162,8 +162,8 @@ clone.
   first. `land` on a local main writes its own. An item is in when the
   project's `commands.done` names it and didn't before, or when a run of
   it was journaled `landed`. The last look is kept in `landed.json` in the
-  store; with nothing new a look is one `git rev-parse`, and one that
-  fails is a warning, never the command's failure. Nothing polls: the
+  store; with nothing new a look reads that file and `main`'s ref, and one
+  that fails is a warning, never the command's failure. Nothing polls: the
   clone learns of a merge from a fetch, or from the host's answer.
 - **Its readers are decided when it is written** and kept in it (`to`):
   each run that waits, and each that works on something the item changed

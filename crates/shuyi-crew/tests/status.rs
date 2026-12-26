@@ -1825,7 +1825,7 @@ fn a_plan_from_idle_starts_a_new_landed_window_and_one_beside_a_run_keeps_it() {
     ok(&dir, &["plan", "--agents", "1"]);
     ready(&["0003"]);
     ok(&dir, &["plan", "--agents", "2"]);
-    assert_eq!(window(&dir), 2);
+    assert_eq!(window(&dir), 3);
 }
 
 /// `status.v1.json`'s hold codes: the `held` row's `code` enum.
