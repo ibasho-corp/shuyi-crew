@@ -446,6 +446,31 @@ export function cloneDir(stdout: string): string | null {
   return /^[A-Za-z]:/.test(dir) ? dir.toLowerCase() : dir
 }
 
+/**
+ * The clone's git folder and the checkout's own, in that order, from the
+ * answer of `git rev-parse --git-common-dir --git-dir` (0232); null for
+ * anything but two absolute paths.
+ */
+export function gitFolders(stdout: string): { common: string; own: string } | null {
+  const [common, own, ...rest] = stdout.trim().split(/\r?\n/).map(line => line.trim().replace(/\\/g, '/').replace(/\/$/, ''))
+  if (common === undefined || own === undefined || rest.length > 0) return null
+  return [common, own].every(dir => /^([A-Za-z]:)?\//.test(dir)) ? { common, own } : null
+}
+
+/** How many ticks may pass without asking Crew (0232): a minute, as the cap moves with the machine and no file says so. */
+export const ASK_TICKS = 12
+
+/**
+ * Whether a refresh asks Crew, which starts a process, or takes what the
+ * pane has as still true (0232). `look` is what the files its answer hangs
+ * on looked like just now, null where one couldn't be looked at; `good` is
+ * the last read that went well, with its look and the ticks since.
+ */
+export function asksCrew(isAsked: boolean, hasFailed: boolean, look: string | null, good: { look: string | null; ticks: number } | null): boolean {
+  if (isAsked || hasFailed || look === null || good === null) return true
+  return look !== good.look || good.ticks >= ASK_TICKS
+}
+
 /** The main checkout of the clone whose git folder is `dir`, or null where it has none beside it (a bare one). */
 export function mainCheckout(dir: string): string | null {
   return dir.endsWith('/.git') ? dir.slice(0, -'/.git'.length) : null

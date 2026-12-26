@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, columnsFor, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
-import { BAND_MIN, LEVELS, bandColumns, bandRow, nextAsking, rowColumns, textColumns } from '../hooks/model'
+import { BAND_MIN, LEVELS, bandColumns, bandRow, gitFolders, nextAsking, rowColumns, textColumns } from '../hooks/model'
 import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 import { register } from '../hooks/register'
@@ -59,6 +59,11 @@ type Machine = {
   usage?: unknown
   /** The folders that are checkouts, each with its clone's git folder; the game's alone when left out (0197). */
   checkouts?: Record<string, string>
+  /**
+   * The files the board hangs on (0232), each by its size; 'missing' where
+   * there is none, 'unreadable' where the look fails. All fail when left out.
+   */
+  files?: Record<'journal' | 'plan' | 'head', number | 'missing' | 'unreadable'>
   /** The session's folder of now; the game's when left out. */
   cwd?: string
   /** How `shuyi-crew status` answers instead (0197). */
@@ -325,6 +330,17 @@ function machine(on: any, m: Machine) {
     if (path.endsWith('/cargo/shuyi-studio.lock') && m.windows?.lock !== undefined) {
       return { value: { kind: 'file', size: 1, isLink: false, ...m.windows.lock } }
     }
+    if (m.files !== undefined) {
+      const ends = { journal: '/.git/shuyi-crew/journal.jsonl', plan: '/.git/shuyi-crew/pane/plan.json', head: '/.git/HEAD' }
+      for (const [name, end] of Object.entries(ends)) {
+        if (!path.endsWith(end)) continue
+        const file = m.files[name as keyof typeof ends]
+        // The words the engine rejects with, which end on the reason.
+        if (file === 'missing') return { deny: `shuyi-studio: $.fs.stat(${path}) failed: ENOENT` }
+        if (file === 'unreadable') return { deny: `shuyi-studio: $.fs.stat(${path}) failed: EPERM` }
+        return { value: { kind: 'file', size: file, mtimeMs: 0, isLink: false } }
+      }
+    }
     throw new Error('fs.stat failed: ENOENT')
   })
   on('prompt.submit', async (_: unknown, e: { text: string; origin?: { asUser?: boolean } }) => {
@@ -339,7 +355,9 @@ function machine(on: any, m: Machine) {
     if (cmd === 'git') {
       const at = checkoutOf(m, String(e.init?.cwd).replace(/[\\/]src$/, ''))
       if (at === undefined) return { value: { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository\n' } }
-      const answer = args.includes('--git-common-dir') ? (m.checkouts?.[at] ?? CLONE) : at
+      const common = m.checkouts?.[at] ?? CLONE
+      const own = common === `${at}/.git` ? common : `${common}/worktrees/${at.split('/').at(-1)}`
+      const answer = args.includes('--git-common-dir') ? `${common}\n${own}` : at
       return { value: { exitCode: 0, stdout: `${answer}\n`, stderr: '' } }
     }
     if (cmd === 'cargo') {
@@ -2582,6 +2600,141 @@ test('a shuyi-crew replaced by a newer one during the session: the band says Stu
   await until(() => looks(m) === 3, 'its version read again')
   await moment()
   expect((await bandOf($)).text).not.toMatch(/older/)
+})
+
+// 0232: Crew is asked only when a file its answer hangs on changed, and once a minute.
+
+/** A chat whose files are all there and still, its start's reading done. */
+async function still($: any, on: any, more: Partial<Machine> = {}): Promise<Machine> {
+  const m: Machine = { board: SKETCH, ran: [], said: [], now: NOON, files: { journal: 100, plan: 10, head: 21 }, ...more }
+  machine(on, m)
+  await start($)
+  await moment()
+  return m
+}
+
+/** One tick, and the refresh in it done. */
+async function tick(m: Machine) {
+  await beat(m)
+  await moment(20)
+}
+
+for (const files of [
+  { journal: 100, plan: 10, head: 21 },
+  // A project where nobody has planned or run anything yet.
+  { journal: 'missing', plan: 'missing', head: 21 },
+] as const) {
+  test(`over ten minutes with nothing changed (journal ${files.journal}) a chat asks Crew at most 11 times, and never says its reading is old (0232)`, async ($, on) => {
+    const m = await still($, on, { files: { ...files } })
+    const git = m.ran.filter(argv => argv[0] === 'git').length
+    for (let i = 1; i <= 120; i++) {
+      m.now = NOON + i * 5000
+      await tick(m)
+      if (i % 20 === 0) expect(await paneText($)).not.toMatch(OLD)
+    }
+    expect(statuses(m)).toBeLessThanOrEqual(11)
+    // At least once a minute all the same.
+    expect(statuses(m)).toBeGreaterThanOrEqual(10)
+    expect(m.ran.filter(argv => argv[0] === 'git').length).toBe(git)
+  })
+}
+
+for (const [name, file] of [['a new journal event', 'journal'], ['a new plan', 'plan'], ['a branch switch', 'head']] as const) {
+  test(`${name} shows within two ticks (0232)`, async ($, on) => {
+    const m = await still($, on)
+    await tick(m)
+    expect(statuses(m)).toBe(1)
+    m.board = NEXT
+    m.files![file] = 99
+    await tick(m)
+    await tick(m)
+    expect(await paneText($)).toMatch(/A quick sound check/)
+    // Asked once for the one change.
+    expect(statuses(m)).toBe(2)
+  })
+}
+
+test('a change while Crew answers is seen at the next tick (0232)', async ($, on) => {
+  const m = await still($, on)
+  m.files!.journal = 101
+  m.hold = 'status'
+  await beat(m)
+  await until(() => m.letGo !== undefined, 'the read is under way')
+  m.files!.journal = 102
+  m.board = NEXT
+  m.letGo!()
+  await moment()
+  await tick(m)
+  expect(await paneText($)).toMatch(/A quick sound check/)
+})
+
+for (const file of ['journal', 'plan', 'head'] as const) {
+  test(`a look at the ${file} that fails is followed by a read in the same tick (0232)`, async ($, on) => {
+    const m = await still($, on)
+    m.files![file] = 'unreadable'
+    for (const reads of [2, 3]) {
+      await tick(m)
+      expect(statuses(m)).toBe(reads)
+    }
+  })
+}
+
+test('a checkout without a HEAD is a look that failed (0232)', async ($, on) => {
+  const m = await still($, on)
+  m.files!.head = 'missing'
+  await tick(m)
+  await tick(m)
+  expect(statuses(m)).toBe(3)
+})
+
+test('a minute gone by asks again, and the pane then draws what no file told of (0232)', async ($, on) => {
+  const m = await still($, on)
+  m.board = NEXT
+  for (let i = 0; i < 11; i++) await tick(m)
+  expect(statuses(m)).toBe(1)
+  await tick(m)
+  expect(statuses(m)).toBe(2)
+  await untilPane($, /A quick sound check/)
+})
+
+test('after a read that failed each tick asks until one goes well, though no file changes (0232)', async ($, on) => {
+  const m = await still($, on)
+  m.files!.journal = 101
+  m.status = { deny: 'aborted: still running after 10000ms' }
+  const from = m.now!
+  m.now = from + 5000
+  for (let i = 0; i < 7; i++) await tick(m)
+  expect(statuses(m)).toBe(8)
+  expect(await untilPane($, OLD)).toContain(`This is from ${clockAt(from)}.`)
+  m.status = undefined
+  await tick(m)
+  await tick(m)
+  expect(statuses(m)).toBe(9)
+  expect(await paneText($)).not.toMatch(OLD)
+})
+
+test('the time an old reading gives is that of the last tick that found nothing changed (0232)', async ($, on) => {
+  const m = await still($, on)
+  m.now = NOON + 10 * 60_000
+  await tick(m)
+  expect(statuses(m)).toBe(1)
+  m.files!.journal = 101
+  m.status = { deny: 'aborted: still running after 10000ms' }
+  m.now = NOON + 11 * 60_000
+  await beats(m, 7)
+  expect(await untilPane($, OLD)).toContain(`This is from ${clockAt(NOON + 10 * 60_000)}.`)
+})
+
+test('/studio asks at once, though nothing changed (0232)', async ($, on) => {
+  const m = await still($, on)
+  await $.command.run({ command: 'studio', args: '' } as any)
+  await until(() => statuses(m) === 2, 'a read')
+})
+
+test('gitFolders: two absolute paths, and nothing else (0232)', () => {
+  expect(gitFolders('D:/Game/.git\r\nD:\\Game\\.git\\worktrees\\a\r\n')).toEqual({ common: 'D:/Game/.git', own: 'D:/Game/.git/worktrees/a' })
+  expect(gitFolders('/game/.git\n/game/.git\n')).toEqual({ common: '/game/.git', own: '/game/.git' })
+  for (const text of ['', '/game/.git\n', '.git\n.git\n', '--path-format=absolute\n.git\n.git\n']) expect(gitFolders(text)).toBe(null)
 })
 
 /**

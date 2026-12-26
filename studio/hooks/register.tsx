@@ -6,11 +6,12 @@
 //   repository's root, and every other hook hands its event on untouched
 //   until it has found one (0108). Elsewhere it draws nothing, denies
 //   nothing and prints nothing.
-// - It refreshes on a 5 s timer and at each turn's end, each time calling
-//   the store-only `shuyi-crew status --pane --json`, never a project
-//   command. One that never ends is given up, a folder that is gone is
-//   found again in the same clone, and a reading that gets old says so
-//   with the reason (0197).
+// - It refreshes on a 5 s timer and at each turn's end: it looks at the
+//   files the board hangs on, and only where one changed, or a minute
+//   after it last asked (0232), calls the store-only `shuyi-crew status
+//   --pane --json`, never a project command. One that never ends is given
+//   up, a folder that is gone is found again in the same clone, and a
+//   reading that gets old says so with the reason (0197).
 // - Where shuyi-crew is missing, didn't answer or is older than this
 //   plugin, it looks again every 30 s until that is over (0191).
 // - A press that would change the studio's state (the level) puts the
@@ -72,6 +73,7 @@ import {
   BUILD_DIR,
   COLOR,
   CREW_FILE,
+  ASK_TICKS,
   EDIT_TOOLS,
   LEVELS,
   LOCK_FILE,
@@ -82,6 +84,7 @@ import {
   asideName,
   asideNames,
   asksAutoUpdate,
+  asksCrew,
   asksWords,
   atWork,
   bandColumns,
@@ -95,6 +98,7 @@ import {
   emptyDeskDraft,
   errorWords,
   failedLooksText,
+  gitFolders,
   groupCounts,
   groupName,
   hasChanged,
@@ -688,6 +692,10 @@ let lastFailure: Failure | null = null
 let lastRead: number | null = null
 /** The clone's git folder, noted at the start: a folder found again must be of this clone (0197). */
 let clone: string | null = null
+/** The last good read (0232): the tick its refresh started at, and what the files looked like before it. */
+let lastGood: { tick: number; look: string | null } | null = null
+/** The git folders of `root`, asked for once and at `tick`: again only for another root, or a minute later while a look fails (0232). */
+let places: { root: string; tick: number; folders: Promise<Folders | null> } | null = null
 
 /** One tick of the timer: gives up a refresh past its bound, reads again, and says so once the reading is old (0197). */
 function beat($: any): void {
@@ -747,14 +755,59 @@ async function sayOld($: any): Promise<void> {
   await update($, oldReading, kept => (failingSince === null ? kept : said))
 }
 
-/** The clone's common git folder as seen from `dir`, slashes forward; null where git can't say. */
-async function cloneOf($: any, dir: string): Promise<string | null> {
+/** A checkout's git folders: the clone's, and its own, where its `HEAD` is. */
+type Folders = { common: string; own: string }
+
+/** The git folders as seen from `dir`; null where git can't say. */
+async function foldersOf($: any, dir: string): Promise<Folders | null> {
   try {
-    const ran = await $.process.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: dir, timeoutMs: 5000 })
-    return ran.exitCode === 0 ? cloneDir(ran.stdout) : null
+    const ran = await $.process.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir', '--git-dir'], { cwd: dir, timeoutMs: 5000 })
+    return ran.exitCode === 0 ? gitFolders(ran.stdout) : null
   } catch {
     return null
   }
+}
+
+/** The git folders of the studio's own root, kept (0232). */
+function placesOf($: any, root: string): Promise<Folders | null> {
+  if (places === null || places.root !== root) places = { root, tick: ticks, folders: foldersOf($, root) }
+  return places.folders
+}
+
+/** The clone's common git folder as seen from `dir`, slashes forward; null where git can't say. */
+async function cloneOf($: any, dir: string): Promise<string | null> {
+  const folders = await foldersOf($, dir)
+  return folders === null ? null : cloneDir(folders.common)
+}
+
+/**
+ * What the files the pane's answer hangs on look like (0232): the journal,
+ * the last plan and the checkout's `HEAD`, each by its time and size, which
+ * starts no process. Null where one can't be looked at. A journal or a plan
+ * that isn't there yet is seen as such; a checkout always has a `HEAD`.
+ */
+async function lookAtFiles($: any, root: string): Promise<string | null> {
+  const folders = await placesOf($, root)
+  const stamp = async (path: string, canBeMissing: boolean): Promise<string | null> => {
+    try {
+      const file = await $.fs.stat(path)
+      return file.kind === 'file' ? `${file.mtimeMs} ${file.size}` : null
+    } catch (err) {
+      return canBeMissing && / failed: ENOENT$/.test(String((err as Error)?.message)) ? 'none' : null
+    }
+  }
+  const stamps =
+    folders === null
+      ? [null]
+      : await Promise.all([
+          stamp(`${folders.common}/shuyi-crew/journal.jsonl`, true),
+          stamp(`${folders.common}/shuyi-crew/pane/plan.json`, true),
+          stamp(`${folders.own}/HEAD`, false),
+        ])
+  if (!stamps.includes(null)) return [root, ...stamps].join('\n')
+  // Git may have been busy, or the checkout made again elsewhere: ask it anew, but not at every tick.
+  if (places !== null && ticks - places.tick >= ASK_TICKS) places = null
+  return null
 }
 
 /** Whether `root` is still a checkout: an emptied folder a removed worktree left behind is none. */
@@ -807,8 +860,9 @@ async function handUsage($: any, root: string): Promise<void> {
 }
 
 /**
- * Reads the snapshot again: first hands the session's usage window to the
- * cap (0050), then asks for the store-only snapshot. One runs at a time;
+ * Reads the snapshot again: looks whether a file it hangs on changed
+ * (0232), and only then, or once a minute, hands the session's usage window
+ * to the cap (0050) and asks for the store-only snapshot. One runs at a time;
  * one the person asked for (`/studio`) takes the place of any under way
  * (0197). A failed one leaves what the pane drew, and keeps its reason.
  */
@@ -817,7 +871,7 @@ async function refresh($: any, isAsked = false): Promise<void> {
   const mine: Reading = { id: ++refreshes, started: ticks, since: reading?.since ?? ticks, waitsOn: '' }
   reading = mine
   try {
-    const why = await readStudio($, mine, active)
+    const why = await readStudio($, mine, active, isAsked)
     if (why !== null) fail($, mine, why)
   } catch (err) {
     fail($, mine, { kind: 'unreadable', system: err instanceof Error ? err.message : String(err) })
@@ -827,7 +881,7 @@ async function refresh($: any, isAsked = false): Promise<void> {
 }
 
 /** The work of one refresh: null when it went well or is no longer the one under way, else why it failed. */
-async function readStudio($: any, mine: Reading, found: Cli): Promise<Failure | null> {
+async function readStudio($: any, mine: Reading, found: Cli, isAsked: boolean): Promise<Failure | null> {
   const isOver = () => reading !== mine
   mine.waitsOn = "the project's folder"
   let root = found.root
@@ -839,6 +893,16 @@ async function readStudio($: any, mine: Reading, found: Cli): Promise<Failure | 
     active = { ...(active ?? found), root }
     await update($, cli, () => active)
     if (isOver()) return null
+  }
+  // Looked at before the read: what changes during it is seen at the next tick.
+  mine.waitsOn = 'a look at the files'
+  const look = await lookAtFiles($, root)
+  if (isOver()) return null
+  const good = lastGood === null ? null : { look: lastGood.look, ticks: ticks - lastGood.tick }
+  if (!asksCrew(isAsked, failingSince !== null, look, good)) {
+    const now: number = await $.clock.now()
+    if (!isOver()) lastRead = now
+    return null
   }
   mine.waitsOn = 'the usage window'
   if (handing === null) {
@@ -871,6 +935,7 @@ async function readStudio($: any, mine: Reading, found: Cli): Promise<Failure | 
   if (answer !== 'unchanged') await update($, snapshot, (kept: Snapshot | null) => (isOver() ? kept : answer))
   if (isOver()) return null
   lastRead = at
+  lastGood = { tick: mine.started, look }
   failingSince = null
   if ((await read($, oldReading)) !== null && !isOver()) await update($, oldReading, () => null)
   if (answer === 'unchanged' || isOver()) return null
@@ -1218,8 +1283,8 @@ export const register: Register = on => {
     const root = await crewRoot($, e.cwd)
     if (root === null || isStarting) return started
     isStarting = true
-    void cloneOf($, root).then(dir => {
-      clone = dir
+    void placesOf($, root).then(folders => {
+      clone = folders === null ? null : cloneDir(folders.common)
     })
     // A load starts the knob afresh: a module that failed may load now.
     await update($, isKnobDown, () => false)

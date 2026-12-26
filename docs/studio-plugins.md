@@ -178,6 +178,17 @@ a hold code: a test checks every string the pane draws.
 - **How it refreshes.** A `$.clock` timer and `turn.complete`, each
   calling one store-only `shuyi-crew` command, never the project's
   commands. `/studio` reads again at once, in place of a read under way.
+- **Crew is asked only when something changed** (0232). Each refresh first
+  looks at the time and size of the files the board hangs on, which starts
+  no process: the store's `journal.jsonl` and `pane/plan.json`, and the
+  checkout's `HEAD`. When all are as they were before the last good read,
+  that reading still holds, as of now, and nothing starts. It asks all the
+  same a minute after it last did, as the cap moves with the machine and no
+  file says so, and whenever a look or the last read failed. A journal or a
+  plan nobody has written yet is no failed look; a missing `HEAD` is one.
+  Git is asked for the folders at the start, and again only for another
+  root or, at most once a minute, while a look fails. Idle, that is one
+  `shuyi-crew status` a minute for each open chat in place of twelve.
 - **A reading never gets old unsaid** (0197). A refresh that hasn't ended
   after 25 s (five ticks, longer than its reads' timeouts together) is
   given up, and the next tick reads again; what the old one still gets is
