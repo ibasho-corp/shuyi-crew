@@ -149,6 +149,36 @@ A suggested plan. Step 1 comes first, since the rest depends on it.
 - A recorded run of the uneven course and of the chat with three items.
 - 0097's recorded run with a real pull request, as its criterion says.
 
+## Progress
+
+Built and tested; what is left is the live part, which needs Nick's go.
+
+**Step 1, proved in `claude -p` sessions** (Claude Code 2.1.353, model
+Haiku, scratch projects, 2026-12-26; not in the desktop app itself):
+- `$.session.compact()` is refused: "not available in a headless (-p / SDK)
+  session yet: compaction here runs inside a turn (a /compact prompt); catch
+  it and carry on". `$.command.run({ command: 'compact', args })`, the
+  engine's own call for a slash command, compacts the chat with those
+  instructions: 5.1, 4.8 and 6.4 s, at 44K, 44K and 62K tokens.
+- `$.prompt.submit({ text })` then opens the next turn by itself. The model
+  reads it as the plugin's: asked who had sent it, it named the plugin.
+- `EnterWorktree` took the chat from one worktree under `.claude/worktrees/`
+  to a second and a third, a compaction before each; its commits landed on
+  each one's own branch.
+No refusal but the first call's was met, and nothing was worked around.
+
+**Not known until the live run:** whether the app takes both calls, what
+auto mode says of a turn the plugin opened, how long a chat of 200K tokens
+or more takes to compact, and 0097's pull-request events.
+
+**The live run is prepared** in `D:/shuyi-crew-demo-0238`, a local
+repository with no remote: four tickets, two at once. N01 is long; one chat
+should do N02, N03 (its check on GitHub fails first) and N04 (it asks
+Nick). `bin/` and the plugin's copy are this branch's. It needs, from Nick:
+a private scratch repository on GitHub with that folder pushed to it, and
+one message in a chat opened there: "Work N01 to N04, each in a chat of its
+own, two at once."
+
 ## Completion notes
 
 *(Filled in by the session that completes the ticket.)*

@@ -548,8 +548,6 @@ fn exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill() {
          sub-agent never stays until its merge; a chat of its own does, the next line)",
         // Its conductor hears a merge only by its ended turn (ticket 0097).
         "In a chat of your own you wait for the merge too",
-        "Then ask for your next item",
-        "Never ask with a question to the user open",
         "start `shuyi-crew pr 0007 --wait` in your background and end the turn on your \
          hand-back",
         "`shuyi-crew journal finish 0007 ended-unfinished --branch t0007-x --waits merge --why \

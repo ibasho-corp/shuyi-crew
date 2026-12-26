@@ -982,7 +982,6 @@ mod tests {
             &["watch", "--until-event", "--after", "E1"],
             &["watch", "--now", "--prose"],
             &["pr", "0001", "--wait"],
-            &["next", "0001"],
             &["land", "0001"],
             &["land", "--break"],
             &["floor", "push-main", "yes"],

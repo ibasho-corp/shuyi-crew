@@ -1998,8 +1998,8 @@ fn worktree_at(
     }
     let text = path.to_string_lossy().replace('\\', "/");
     if path.exists() {
-        let on = git::current_branch(&path).ok().flatten();
-        let top = git::toplevel(&path).ok().map(|t| t.replace('\\', "/"));
+        let on = git::current_branch(path).ok().flatten();
+        let top = git::toplevel(path).ok().map(|t| t.replace('\\', "/"));
         if on.as_deref() == Some(branch) && top.as_deref() == Some(text.as_str()) {
             return Ok(text);
         }
@@ -2085,7 +2085,8 @@ fn row(
         }
         report.to_string_lossy().replace('\\', "/")
     };
-    let text = worker_brief(
+    let pull_request = starter.config.land.to == Target::PullRequest;
+    let mut text = worker_brief(
         Place {
             item,
             start: &start.id,
@@ -2100,12 +2101,16 @@ fn row(
             main: &report::target(starter.config),
             ended: ended.as_deref(),
             given: how.given,
-            pull_request: starter.config.land.to == Target::PullRequest,
+            pull_request,
             side_by_side: starter.config.land.side_by_side(),
             merges: starter.config.land.merge.is_some(),
         },
         launch,
     );
+    if course::now(&store.events()?).is_some_and(|c| c.chats) {
+        text.push('\n');
+        text.push_str(&conduct::next_line(item, pull_request));
+    }
     // The brief in a file of the store, named by its start, so the launch
     // the conductor writes out is a few lines (ticket 0102).
     let folder = store.dir().join("briefs");

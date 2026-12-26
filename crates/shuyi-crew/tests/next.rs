@@ -187,6 +187,16 @@ fn a_chat_takes_one_item_after_another_beside_a_chat_at_work() {
     ];
     let dir = course("chain", &items, 2);
     let mut at = chat(&dir, "0002");
+    // Its first item's brief says when to ask, and never beside a question.
+    let first = starts(&dir, "0002")[0]["id"].clone();
+    let first = format!("{}.md", first.as_str().unwrap_or_default());
+    let first = fs::read_to_string(dir.join(".git/shuyi-crew/briefs").join(first));
+    let first = first.unwrap_or_else(|e| panic!("{e}"));
+    assert!(first.contains("`shuyi-crew next 0002`"), "{first}");
+    assert!(
+        first.contains("Never ask with a question to the user open"),
+        "{first}"
+    );
     let not_yet = ok(&at, &["next", "0002"]);
     assert!(not_yet.contains("isn't handed in yet"), "{not_yet}");
     for (old, new) in [("0002", "0003"), ("0003", "0004")] {
@@ -278,7 +288,7 @@ fn a_place_a_fresh_chat_can_fill_is_left_to_it() {
     hand_in(&at, "0002");
     let none = ok(&at, &["next", "0002"]);
     assert!(none.contains("start fresh ones"), "{none}");
-    assert!(starts(&dir, "0003").is_empty());
+    assert_eq!(starts(&dir, "0003").len(), 0);
     let woke = ok(&dir, &["watch", "--now", "--prose"]);
     assert!(woke.contains("launch 0003"), "{woke}");
 }
@@ -311,7 +321,7 @@ fn a_chat_with_something_left_takes_nothing() {
     hand_in(&at, "0002");
     let none = ok(&at, &["next", "0002"]);
     assert!(none.contains("only a worker's own chat"), "{none}");
-    assert!(starts(&dir, "0003").is_empty());
+    assert_eq!(starts(&dir, "0003").len(), 0);
 }
 
 /// An item of another effort stays for a fresh chat; the one after it is
@@ -336,7 +346,7 @@ fn an_item_the_chat_cant_run_stays_for_a_fresh_one() {
     ready(&dir, &["0003", "0004"]);
     let given = ok(&at, &["next", "0002"]);
     assert!(given.starts_with("`0004` ("), "{given}");
-    assert!(starts(&dir, "0003").is_empty());
+    assert_eq!(starts(&dir, "0003").len(), 0);
 }
 
 /// Two chats that ask at the same moment, with the conductor's look beside

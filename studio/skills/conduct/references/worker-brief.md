@@ -241,8 +241,8 @@ turns long, and the worker reads it itself.
     again. It sends its conductor no message: its ended turn is what the
     conductor hears.
     **Then it asks for its next item** (ticket 0238): with that wait
-    running, and again on `merged` while it works no other item (after
-    `finish <item> landed` on a project that lands locally), the last call
+    running, and again on `merged` while it works no other item (on a
+    project that lands on its local main, once it has landed), the last call
     of its turn is `shuyi-crew next <item>`. Crew gives it one only for a
     place that would stay empty, else says `None` and why, and it ends as
     before. Given one, it ends the turn and starts nothing of it: Shuyi

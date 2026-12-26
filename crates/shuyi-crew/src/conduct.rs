@@ -222,10 +222,12 @@ fn chat_waits_line(item: &str) -> String {
     )
 }
 
-/// The worker's brief's line on the item its chat takes next (ticket
-/// 0238): a chat that handed in fills its own place, which the app would
-/// leave empty until every other chat has stopped.
-fn next_line(item: &str, pull_request: bool) -> String {
+/// The line a worker's brief ends on in a course of chats, on the item its
+/// chat takes next (ticket 0238), and in no other brief: a chat that handed
+/// in fills its own place, which the app would leave empty until every
+/// other chat has stopped.
+#[must_use]
+pub fn next_line(item: &str, pull_request: bool) -> String {
     let when = if pull_request {
         "once that `finish` is journaled and `pr --wait` runs in your background, and again when \
          it says `merged` while you work no other item"
@@ -233,8 +235,7 @@ fn next_line(item: &str, pull_request: bool) -> String {
         "once your item is journaled `landed`"
     };
     format!(
-        "- **Then ask for your next item** (a chat of the desktop app, not a sub-agent; ticket \
-         0238): {when}, run `shuyi-crew next {item}` as the last call of your turn, and do what \
+        "- **Then ask for your next item** (ticket 0238): {when}, run `shuyi-crew next {item}` as the last call of your turn, and do what \
          it says. It gives this chat an item only for a place that would stay empty, else it \
          says `None` and why: end as you would have. Given one, end the turn and start nothing \
          of it: Shuyi Studio, a plugin and not the user, shortens this chat, then tells you to \
@@ -402,7 +403,6 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
     if pull_request {
         lines.push(chat_waits_line(item));
     }
-    lines.push(next_line(item, pull_request));
     lines.join("\n")
 }
 
