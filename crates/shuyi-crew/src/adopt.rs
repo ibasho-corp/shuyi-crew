@@ -160,10 +160,7 @@ pub fn take(
         fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     }
     let brief = store.dir().join("briefs").join(format!("{id}.md"));
-    match start.branch.as_deref() {
-        Some(was) if !first => rename(&brief, (was, &store.report_file(was)), (&branch, &report))?,
-        _ => fill(&brief, &folder, &branch, &report)?,
-    }
+    fill(&brief, &folder, &branch, &report)?;
     let event = lock.append(
         Kind::Adopted {
             start: id.clone(),
@@ -247,32 +244,33 @@ fn switch(root: &Path, branch: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Writes in the brief at `path` what its launch couldn't know.
+/// Writes in the brief at `path` what its launch couldn't know. The brief as
+/// launched is kept beside it, so a run that switched branches, or a call
+/// tried again, gets it written anew, never one patched.
 fn fill(path: &Path, folder: &str, branch: &str, report: &Path) -> Result<(), String> {
-    let at = |e: std::io::Error| format!("{}: {e}", path.display());
-    let text = fs::read_to_string(path).map_err(at)?;
+    let launched = path.with_extension("launched.md");
+    let read = |p: &Path| fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
+    let mut text = read(path)?;
+    if text.contains(BRANCH) {
+        put(&launched, &text)?;
+    } else {
+        text = read(&launched)?;
+    }
     let text = text
         .replace(FOLDER, folder)
         .replace(BRANCH, branch)
-        .replace(REPORT, &slashed(report));
-    fs::write(path, text).map_err(at)
+        .replace(REPORT, &report.to_string_lossy().replace('\\', "/"));
+    put(path, &text)
 }
 
-/// Puts the run's new branch and report file in the brief at `path`, in
-/// place of the ones it had.
-fn rename(path: &Path, was: (&str, &Path), now: (&str, &Path)) -> Result<(), String> {
-    let at = |e: std::io::Error| format!("{}: {e}", path.display());
-    let text = fs::read_to_string(path).map_err(at)?;
-    // The report's file first: its name holds the branch's.
-    let text = text
-        .replace(&slashed(was.1), REPORT)
-        .replace(was.0, now.0)
-        .replace(REPORT, &slashed(now.1));
-    fs::write(path, text).map_err(at)
-}
-
-fn slashed(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
+/// Writes `path` whole: beside it, then renamed over, never half.
+fn put(path: &Path, text: &str) -> Result<(), String> {
+    let new = path.with_extension(format!("{}.new", std::process::id()));
+    let written = fs::write(&new, text).and_then(|()| fs::rename(&new, path));
+    written.map_err(|e| {
+        let _ = fs::remove_file(&new);
+        format!("{}: {e}", path.display())
+    })
 }
 
 #[cfg(test)]

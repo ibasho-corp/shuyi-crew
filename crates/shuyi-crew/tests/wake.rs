@@ -782,11 +782,16 @@ fn a_chat_takes_the_worktree_the_app_made_for_it() {
 fn switched_then_landed(dir: &Path, one: &Path, file: &Path) {
     // A project's own start step may switch to a branch it names: told
     // again, Crew follows.
-    git(one, &["switch", "--quiet", "-c", "t0001-own"]);
-    ok(one, &["journal", "start", "0001"]);
+    // The first one's name is in the folder's path too, which stays.
+    for branch in ["worktrees", "t0001-own"] {
+        git(one, &["switch", "--quiet", "-c", branch]);
+        ok(one, &["journal", "start", "0001"]);
+    }
     let brief = fs::read_to_string(file).unwrap_or_else(|e| panic!("{e}"));
     assert!(brief.contains("your branch `t0001-own`"), "{brief}");
     assert!(brief.contains("t0001-own.json"), "{brief}");
+    let path = "/.claude/worktrees/write-one-73fb42";
+    assert!(brief.contains(path), "{brief}");
     assert!(!brief.contains("claude/write-one-73fb42"), "{brief}");
     ok(
         dir,
