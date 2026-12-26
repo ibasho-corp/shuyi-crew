@@ -124,11 +124,13 @@ fn take(root: &Path, store: &Store, events: &[Event], last: &Event) -> Result<St
             "only a worker's own chat in a course of chats takes one",
         ));
     };
-    // Asked twice: the item it has already.
-    if let Some(handed) = read(store, &last.id)
+    // Asked twice: the item it has already, for the hook to take again.
+    if let Some(mut handed) = read(store, &last.id)
         && open_starts(events).iter().any(|s| s.id == handed.start)
         && !begun(events, &handed)
     {
+        handed.given = false;
+        write(store, &last.id, &handed)?;
         return Ok(answer(&handed));
     }
     let Kind::Start {
