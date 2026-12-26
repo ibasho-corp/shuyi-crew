@@ -5,6 +5,8 @@ import { BAND_MIN, LEVELS, bandColumns, bandRow, canMeet, gitFolders, nextAsking
 import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 import { register } from '../hooks/register'
+import { COLOR } from '../hooks/model'
+import { PAUSED } from './fixtures'
 
 const ROOT = 'D:/game'
 
@@ -660,6 +662,22 @@ test('the band: a dot per piece, "N of M landed" and the needs-you pill', async 
   const phone = await $.ui.mount({ ...BAND, surface: 'mobile' } as any)
   expect(await phone.find({ type: 'Text' })).toBe(undefined)
   await phone.unmount()
+})
+
+test('the band draws a paused run as waiting, never at work (0130)', async ($, on) => {
+  const m: Machine = { board: PAUSED, ran: [], said: [] }
+  machine(on, m)
+  on('ui.render', ($: any, e: any) => {
+    const { Box } = $.ui.resolve(e)
+    return <Box key="engine" />
+  })
+  await start($)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  const dots = await ui.findAll({ type: 'Text', text: /^●$/ })
+  const colours = dots.map((dot: any) => dot.props.color)
+  expect(colours.filter((c: string) => c === COLOR.waiting)).toHaveLength(7)
+  expect(colours).not.toContain(COLOR.working)
+  await ui.unmount()
 })
 
 test('with no course in force the band draws nothing on any surface (0110)', async ($, on) => {

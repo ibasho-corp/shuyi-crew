@@ -928,6 +928,20 @@ test('a worker that waits keeps its desk, a person at it (0173)', () => {
   }
 })
 
+test('a paused run draws as a worker waiting, never at work, its hover saying it is paused (0130)', () => {
+  const run = fixtures.PAUSED.runs.find(r => r.item === '1200')!
+  const worker = placeMap(fixtures.PAUSED, USUAL).rooms.flatMap(r => r.workers).find(w => w.item === '1200')
+  expect(worker).toMatchObject({ desk: false, run: { state: 'waiting' } })
+  expect(hoverWords(run)).toContain('paused: a fix goes first')
+  const legend = legendItems(fixtures.PAUSED).map(i => i.alt)
+  expect(legend).toContain('7 waiting')
+  expect(legend.filter(alt => /[1-9]\d* at work/.test(String(alt)))).toEqual([])
+  const source = mapSvg(fixtures.PAUSED, USUAL)
+  expect(source).toContain('href="#chibi-w3-wait"')
+  expect(source).not.toMatch(/href="#chibi-w\d-type/)
+  expect(mapAlt(fixtures.PAUSED)).not.toMatch(/[1-9]\d* at work/)
+})
+
 test('a room with no desk is its name and its counts, small, and what waits is counted under the map and in Up next (0173)', () => {
   expect(legendItems(HELD).map(i => i.alt)).toContain('6 waiting')
   expect(chips(HELD).map(({ group }) => chipWords(group))).toEqual(['Landing · 2 next', 'Reports · 3 next', 'Release · 1 next'])

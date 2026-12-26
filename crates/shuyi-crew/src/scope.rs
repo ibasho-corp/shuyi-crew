@@ -33,7 +33,7 @@ use crate::config::Config;
 use crate::refusal;
 use crate::run::{ProjectCommand, check_id};
 use crate::store::{Event, Kind, Store, WHY_BYTES, Waits, Writer, idle, open_starts, start_item};
-use crate::store::{session_of, waits};
+use crate::store::{paused, session_of, waits};
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
@@ -382,7 +382,12 @@ fn amend(root: &Path, store: &Store, item: &str, words: &str) -> Result<(), Stri
         &writer,
     )?;
     println!("{}\n[shuyi-scope] {item} amended, {}", event.id, event.id);
-    if idle(&events, start) {
+    if paused(&events, start).is_some() {
+        eprintln!(
+            "shuyi-crew: `{item}` is paused: send the line to nobody until it is resumed \
+             (`shuyi-crew journal resume {item}`), then with it"
+        );
+    } else if idle(&events, start) {
         eprintln!(
             "shuyi-crew: no session is at work on `{item}`: send the line to nobody, its next \
              worker's `context` prints the amendment"

@@ -44,7 +44,9 @@
 //! - finished items run their CI side by side (ticket 0211), in `AGENTS.md`
 //!   and the conduct skill, and this repository's `shuyi-crew.ron` and the
 //!   engine's profile say their host runs the checks;
-//! - a stress run needs Nick's yes, and has a limit (ticket 0231).
+//! - a stress run needs Nick's yes, and has a limit (ticket 0231);
+//! - no agent merges a pull request by hand, and nothing arms a merge for
+//!   the host to make later: `land` is the only way (ticket 0131).
 //!
 //! A sentence in a skill is not a guard (`AGENTS.md`, rule 14), so this
 //! test is: it fails, naming the file, the phrase and the ticket, when a
@@ -784,6 +786,64 @@ fn this_repository_and_the_engines_profile_say_their_host_runs_the_checks() {
             "{file} no longer has `host_checks: true`: {SIDE_BY_SIDE} keeps it there"
         );
     }
+}
+
+/// The files under `dir` with extension `ext`, at any depth.
+fn files_under(dir: &Path, ext: &str) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+        let path = entry.unwrap_or_else(|e| panic!("{e}")).path();
+        if path.is_dir() {
+            found.extend(files_under(&path, ext));
+        } else if path.extension().is_some_and(|e| e == ext) {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// `land` is the only way an agent merges (ticket 0131): no skill or brief
+/// names the host's merge command, no profile arms a merge for later, and
+/// the engine's leaves the merge to its user.
+#[test]
+fn no_skill_or_brief_merges_by_hand_and_no_profile_arms_a_merge() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let read = |path: &Path| {
+        fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let mut agents: Vec<_> = [".claude/skills", "studio/skills"]
+        .iter()
+        .flat_map(|dir| files_under(&root.join(dir), "md"))
+        .collect();
+    assert!(agents.len() > 5, "{agents:?}");
+    // The brief `step` writes, and the announce step.
+    agents.push(root.join("crates/shuyi-crew/src/conduct.rs"));
+    agents.push(root.join(ANNOUNCE_STEP));
+    agents.push(root.join(AGENTS));
+    for path in agents {
+        let text = squash(&read(&path));
+        assert!(
+            !text.contains("gh pr merge"),
+            "{} names `gh pr merge`: `shuyi-crew land` is the only way an agent merges (0131)",
+            path.display()
+        );
+    }
+    let mut profiles = files_under(&root.join("docs/profiles"), "ron");
+    profiles.push(root.join("shuyi-crew.ron"));
+    assert!(profiles.len() > 1, "{profiles:?}");
+    for path in profiles {
+        let text = read(&path);
+        assert!(
+            !text.contains("--auto"),
+            "{} arms a merge for the host to make later (0131)",
+            path.display()
+        );
+    }
+    let engine = read(&root.join("docs/profiles/shuyi-engine.ron"));
+    assert!(
+        !engine.lines().any(|l| l.trim().starts_with("merge:")),
+        "Shuyi Engine's profile names `land.merge`: that is its owner's call (0131)"
+    );
 }
 
 /// `work-ticket` without the place of the entry is named, with 0206.

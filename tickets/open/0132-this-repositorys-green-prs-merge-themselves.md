@@ -84,7 +84,8 @@ completion notes say so with what was observed.
 
 **In:**
 - `shuyi-crew.ron`: `land.merge: Some("gh pr merge {branch}
-  --squash")`, with no `--auto`; a `land.pr_state` that prints 0131's
+  --squash --match-head-commit {head}")`, with no `--auto` (`{head}`, the
+  commit `land` judged, came with 0131); a `land.pr_state` that prints 0131's
   one word (`open`, `draft`, `merged`, `closed`) for the branch's pull
   request; and a `land.pr_ready` that prints 0131's `ready`, `pending`
   or `not-ready` with its reason. The last two go through `cargo xtask

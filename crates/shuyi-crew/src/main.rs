@@ -154,6 +154,8 @@ const SUBCOMMANDS: &[&str] = &[
     "journal rework",
     "journal ask",
     "journal answered",
+    "journal pause",
+    "journal resume",
     "journal sessions",
     "journal --compacted",
     "journal --handoff",
@@ -888,9 +890,9 @@ mod tests {
             .collect();
         // problem, its resolve, journal finish, release --force, report,
         // fix claim; say, reply, choice, agree and post (ticket 3730);
-        // scope amend and decline (ticket 0158); wait-for and a `waits`
-        // reply (ticket 3752).
-        assert_eq!(writers.len(), 15, "{writers:#?}");
+        // scope amend and decline (ticket 0158); journal pause (0130);
+        // wait-for and a `waits` reply (ticket 3752).
+        assert_eq!(writers.len(), 16, "{writers:#?}");
         for entry in writers {
             assert!(
                 entry.contains(shuyi_crew::secret::HELP_LINE),

@@ -329,6 +329,13 @@ export const HELD_STARTED: Snapshot = {
   groups: HELD.groups.map(g => (g.name === 'Reports' ? { ...g, running: 1, waiting: 2 } : g)),
 }
 
+/** HELD_STARTED once each worker at work is paused (0130): still at its desk, waiting, and counted so. */
+export const PAUSED: Snapshot = {
+  ...HELD_STARTED,
+  runs: HELD_STARTED.runs.map(r => (r.state === 'working' ? { ...r, state: 'waiting', reason: 'paused: a fix goes first' } : r)),
+  groups: HELD_STARTED.groups.map(g => ({ ...g, running: 0, waiting: g.waiting + g.running })),
+}
+
 /** The states the first six pieces of `courseOf` take. */
 const FIRST_STATES: RunState[] = ['landed', 'needs-you', 'working', 'waiting', 'queued', 'snag']
 

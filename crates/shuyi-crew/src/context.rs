@@ -808,6 +808,18 @@ impl<'a> On<'a> {
                 };
                 Some(format!("{id}  land step {step} {how}"))
             }
+            Kind::MergeHeld { item, why, .. } if mine(item) => {
+                Some(format!("{id}  pull request not merged yet ({why})"))
+            }
+            Kind::MergeDone { item, .. } if mine(item) => {
+                Some(format!("{id}  pull request merged by land"))
+            }
+            Kind::MergeRefused { item, why, .. } if mine(item) => {
+                Some(format!("{id}  merge refused ({why})"))
+            }
+            Kind::MergeUnknown { item, why, .. } if mine(item) => {
+                Some(format!("{id}  merge not known ({why})"))
+            }
             Kind::Claim { resources } if resources.iter().any(|r| self.resource(r)) => {
                 Some(format!("{id}  claim by {branch}: {}", resources.join(", ")))
             }

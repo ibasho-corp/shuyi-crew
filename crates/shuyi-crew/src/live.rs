@@ -75,6 +75,16 @@ pub const HELP: &str = "\
                                   run reads needs-you (ticket 0089)
   shuyi-crew journal answered <item>
                                   the user answered it: at work again
+  shuyi-crew journal pause <item> [--why <text>]
+                                  <item>'s open run is paused: it reads
+                                  waiting, keeps its slot, and no step starts
+                                  a worker for it; the conductor's call, so
+                                  it quotes --ack; safe to repeat; <text>
+                                  says why, on the user's map: never a
+                                  secret value or a file's contents
+  shuyi-crew journal resume <item>
+                                  it goes on: at work again; quotes
+                                  --ack; safe to repeat
   shuyi-crew claim <path>...      claim the resources these paths write,
                                   before you write them: an agent's choice,
                                   so it quotes --ack; refused (exit 3),
@@ -239,6 +249,10 @@ pub enum Note {
     /// `journal ask <item>` (false) or `journal answered <item>` (true),
     /// ticket 0089.
     Ask(String, bool),
+    /// `journal pause <item>`, with its why (ticket 0130).
+    Pause(String, Option<String>),
+    /// `journal resume <item>`.
+    Resume(String),
 }
 
 /// `journal usage`'s arguments.
@@ -488,6 +502,15 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
             [_, more, ..] => format!("`journal {verb}` takes the item alone, not `{more}`"),
             [_] => format!("`journal {verb}` takes the item's id"),
         }),
+        ["journal", "pause", item] => id(item).map(|i| Live::Note(Note::Pause(i, None))),
+        ["journal", "pause", item, "--why", why] => {
+            id(item).map(|i| Live::Note(Note::Pause(i, Some((*why).to_owned()))))
+        }
+        ["journal", "pause", ..] => {
+            Err("`journal pause` takes an item, and `--why <text>`".to_owned())
+        }
+        ["journal", "resume", item] => id(item).map(|i| Live::Note(Note::Resume(i))),
+        ["journal", "resume", ..] => Err("`journal resume` takes an item alone".to_owned()),
         ["journal", "--compacted"] => Ok(Live::Compacted(None)),
         ["journal", "--compacted", "--as", worker] => {
             Ok(Live::Compacted(Some((*worker).to_owned())))
@@ -496,7 +519,7 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
         ["journal", "--handoff", "--as", worker] => Ok(Live::Handoff(Some((*worker).to_owned()))),
         ["journal", ..] => Err(
             "`journal` takes nothing, or start, finish, usage, rework, ask, answered, \
-             --compacted or --handoff"
+             pause, resume, --compacted or --handoff"
                 .to_owned(),
         ),
         ["claim", "--staged"] => Ok(Live::Claim {
@@ -792,7 +815,7 @@ impl Live {
     /// is opened, so a refused call writes nothing.
     pub fn no_credential(&self) -> Result<(), String> {
         match self {
-            Live::Note(Note::Finish(_, _, _, Some(why), _))
+            Live::Note(Note::Finish(_, _, _, Some(why), _) | Note::Pause(_, Some(why)))
             | Live::Release {
                 force: Some(why), ..
             } => secret::refuse("`--why`", why),
@@ -895,6 +918,14 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
                     lock.append(Kind::Rework { item, caused_by }, &writer)?
                 }
                 Note::Ask(item, answered) => lock.ask(&item, answered, &writer)?,
+                Note::Pause(item, why) => lock.pause(&item, why.as_deref(), &writer)?,
+                Note::Resume(item) => {
+                    let Some(event) = lock.resume(&item, &writer)? else {
+                        eprintln!("shuyi-crew: `{item}` isn't paused: nothing journaled");
+                        return Ok(ExitCode::SUCCESS);
+                    };
+                    event
+                }
             };
             println!("{}", event.id);
         }

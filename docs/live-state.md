@@ -84,6 +84,8 @@ shuyi-crew journal usage <item> --harness <h> --role <r> --effort <e> --file <js
 shuyi-crew journal rework <item> --caused-by <id> <item> is redone because of <id>
 shuyi-crew journal ask <item>                     this run's worker asks the user in its own session
 shuyi-crew journal answered <item>                ... and has the answer (ticket 0089)
+shuyi-crew journal pause <item> [--why <text>]   <item>'s run is paused, its start open (ticket 0130)
+shuyi-crew journal resume <item>                  ... and goes on
 shuyi-crew journal --compacted [--as <worker>]   <worker>'s chat was compacted (charter.md)
 ```
 
@@ -106,7 +108,9 @@ Each line is a JSON object, its schema
   `release`, `refused` (below, ticket 0016), `share` (below, ticket
   0151), `rework`, `conflict`, `cleared`,
   `overlap` and `overlap-cleared` (the watcher's, ticket 0126), and `land-lock`,
-  `land-queued`, `land-released` (ticket 0031), `land-step`, `floor`
+  `land-queued`, `land-released` (ticket 0031), `land-step`,
+  `merge-held`, `merge-done`, `merge-refused` and `merge-unknown`
+  (ticket 0131), `floor`
   and `push-main`, a landing's
   ([`land.md`](land.md)), and `charter-read`, `ack` and `compacted`,
   the charter's read ids' ([`charter.md`](charter.md)), and `session`,
@@ -119,7 +123,9 @@ Each line is a JSON object, its schema
   conductor's groups and lines (below, ticket 0045), and `ask` and
   `answered`, a worker's question to the user in its own session (ticket
   0089: its run reads needs-you on the pane from an `ask` until an
-  `answered`, a `session` or a `finish` of its start), and `denied`, a
+  `answered`, a `session` or a `finish` of its start), and `paused` and
+  `resumed`, a run the conductor paused on the user's word (ticket 0130,
+  below), and `denied`, a
   conductor's worker's call denied while nobody answers a prompt
   ([`studio-hooks.md`](studio-hooks.md)), and `scope-amended`,
   `scope-accepted` and `scope-declined`, the user's scope change to a
@@ -298,6 +304,21 @@ Each line is a JSON object, its schema
   necessary, so a grader tells a redo another item caused from an item's
   own defect. Shuyi Engine's `engine#3716` isn't done yet: when it is,
   this event takes the shape its grader's fixture defines.
+
+**A paused run** (ticket 0130): `journal pause <item>` writes a `paused`
+event on the item's open start, `journal resume <item>` a `resumed` one.
+Both quote `--ack R<n>`, are called from any worktree of the clone (with
+two open runs of the item, from the one that is meant), and are safe to
+repeat: a pause of a paused run journals nothing unless it gives a new
+`--why`, nor does a resume of one that isn't paused. In between, the
+start stays open and the run keeps its claims and its worker slot; the
+pane reads it `waiting` ([`status.md`](status.md)); `step` launches
+nothing for it, new, resumed or never launched, and names it in its
+notes; it takes no turn at the land lock; `announce` leaves it out; and
+the end report counts it as paused. Nothing else ends a pause, neither a
+handle recorded again nor its session's end. Resumed, the run is as it
+was: one whose session ended meanwhile is offered again by the next
+step.
 
 **Versions.** Two builds of `shuyi-crew` may share one journal (a
 pinned one and a newer one), so it changes only in a way an older build

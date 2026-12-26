@@ -491,21 +491,6 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
   worktrees: a merge pushed to the remote, a fetch, a call, the events;
   two writers at once.
 
-## Progress
-
-Pull request #213 is green at `ad2b3a3d` and waits for Nick's merge. The
-commits that touch this section are local only; delete the section before
-any later push.
-
-- The one `@coderabbitai review` was posted; CodeRabbit had said its
-  review limit was reached, and no review came. Don't ask again.
-- If 0130 (#212) or 0131 (#211) merges first: merge `origin/main`,
-  resolve, run rule 9's checks, push.
-- 0131's early return in `land()` (`merge::settled`) writes no `landed`
-  itself. Read, not run: it fetches `main`, so the next call that looks
-  (`landed::sweep`) finds the item done and writes the event. Once both
-  are on one branch, check it with a test there.
-
 ## Completion notes
 
 A run says what it waits for (`wait-for`, `reply --kind waits`), and one
@@ -534,6 +519,13 @@ What a reader wouldn't expect:
   Scope took it as lost.
 - `shuyi-crew woke` with no event is the list the Scope named `wakes`.
 - A wait ends with its run, not with a `release`, which may be partial.
+
+Added when 0130 and 0131 had merged, as only the three together need it:
+
+- **`land`'s opt-in merge leaves a paused item alone:** it is pushed, and
+  `merge-held` until it is resumed and landed again.
+- **A merge `land` makes, or finds made already**, is looked at right
+  after it, so its `landed` event doesn't wait for the clone's next call.
 
 Split: the hooks that point a session at a pending wake, and the trial of
 two live sessions, are 3731's, which builds these hooks; naming the

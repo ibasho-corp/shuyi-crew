@@ -35,7 +35,7 @@ use crate::report;
 use crate::run::check_id;
 use crate::store::{
     Event, GivenBranch, Kind, Locked, Outcome, Reported, ScoredAgainst, StartWith, Store, Writer,
-    claimed_while_idle, open_starts, session_of, start_item, takes, unlaunched,
+    claimed_while_idle, open_starts, paused, session_of, start_item, takes, unlaunched,
 };
 use crate::waiting::Waiting;
 
@@ -873,7 +873,9 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
         }
     }
     let events = store.events()?;
-    for start in open_starts(&events) {
+    let (open, note) = unpaused(&events);
+    answer.notes.extend(note);
+    for start in open {
         if let Some(note) = resumed_note(&events, start) {
             answer.notes.push(note);
         }
@@ -916,7 +918,7 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
     if !args.answered {
         answer.prs = crate::ready::lines(root, config, &events);
     }
-    answer.detached = detached(&events, config.land.to == Target::PullRequest);
+    answer.detached = detached(&events, &config.land);
     let next: Vec<&str> = answer.launches.iter().map(|l| l.item.as_str()).collect();
     answer.landed = landing::rows(&landings, since, &next);
     Ok((answer, planned))
@@ -961,6 +963,27 @@ pub fn lists_sessions(matrix: &Harnesses, name: &str) -> bool {
     matrix
         .harness(harness::canonical(name))
         .is_ok_and(|h| h.has(harness::Row::ListAndStopSessions))
+}
+
+/// The open starts that aren't paused (ticket 0130), and the paused ones'
+/// items in one line, so a conductor whose chat was compacted still knows
+/// them; `None` with none.
+fn unpaused(events: &[Event]) -> (Vec<&Event>, Option<String>) {
+    let (held, open): (Vec<&Event>, Vec<&Event>) = open_starts(events)
+        .into_iter()
+        .partition(|s| paused(events, s).is_some());
+    let items: Vec<&str> = held
+        .into_iter()
+        .filter_map(|s| start_item(s).map(String::as_str))
+        .collect();
+    let note = (!items.is_empty()).then(|| {
+        format!(
+            "paused, each until `shuyi-crew journal resume <item>`, so \
+             nothing is started for it: {}",
+            items.join(", ")
+        )
+    });
+    (open, note)
 }
 
 /// The note on an idle run whose branch claimed since its last session
@@ -1012,10 +1035,13 @@ fn ask_why(item: &str, start: &str, harness: &str) -> String {
 /// The detached steps of the open runs: the last of each item's, and only
 /// one its open run started (journaled after that run's start), never an
 /// earlier run's of the same item. Each in its owner state
-/// ([`crate::detach::State`], ticket 0175). `pull_request`: the project
-/// lands by pull request, where a landing's exit 0 is a push, not a merge.
-fn detached(events: &[Event], pull_request: bool) -> Vec<Detached> {
+/// ([`crate::detach::State`], ticket 0175). On a project whose `land` pushes
+/// for a pull request, a landing's exit 0 is a push, a merge only where it
+/// merges (ticket 0131).
+fn detached(events: &[Event], land: &crate::config::Land) -> Vec<Detached> {
     use crate::detach::State;
+    let pull_request = land.to == Target::PullRequest;
+    let merges = pull_request && land.merge.is_some();
     let now = crate::detach::now();
     let items: BTreeSet<&str> = open_starts(events)
         .into_iter()
@@ -1038,6 +1064,11 @@ fn detached(events: &[Event], pull_request: bool) -> Vec<Detached> {
                                                      it. Never journal it `capped`."
                         .to_owned()
                 }
+                State::Finished(Some(0)) if merges => format!(
+                    "It pushed {item} for its pull request, and merged it if it was ready: \
+                     `shuyi-crew land --detached {item}` prints which. Never journal it \
+                     `landed`: the watcher, or the next step, does once it merged."
+                ),
                 State::Finished(Some(0)) if pull_request => format!(
                     "It pushed {item} for its pull request: nothing is merged yet, and the run \
                      waits on that merge. Never journal it `landed` before the pull request \
@@ -1907,6 +1938,7 @@ fn row(
             given: how.given,
             pull_request: starter.config.land.to == Target::PullRequest,
             side_by_side: starter.config.land.side_by_side(),
+            merges: starter.config.land.merge.is_some(),
         },
         launch,
     );

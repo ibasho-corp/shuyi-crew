@@ -275,6 +275,7 @@ mod tests {
                 given: None,
                 pull_request: false,
                 side_by_side: false,
+                merges: false,
             },
             &launch,
         );

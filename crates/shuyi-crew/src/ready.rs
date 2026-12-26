@@ -30,7 +30,7 @@ use crate::others::{self, Ended, Host};
 use crate::prose::short;
 use crate::run::{ProjectCommand, check_id};
 use crate::store::{
-    Event, Kind, PrLine, Store, Waits, Writer, idle, open_starts, start_item, waits,
+    Event, Kind, PrLine, Store, Waits, Writer, idle, open_starts, paused, start_item, waits,
 };
 
 /// The help lines of this subcommand.
@@ -174,6 +174,9 @@ struct Run {
 /// `None` once it handed back, its session ended and only the merge to
 /// come.
 fn worker(config: &Config, events: &[Event], start: &Event) -> Option<&'static str> {
+    if paused(events, start).is_some() {
+        return Some("its run is paused");
+    }
     if !idle(events, start) {
         return Some("its worker is still at work");
     }
@@ -234,6 +237,36 @@ fn verdict(root: &Path, config: &Config, run: &Run, end: Instant) -> Verdict {
     match asked(root, "land.pr_ready", template, &run.branch, end) {
         Ok(out) => answer(&out),
         Err(e) => Verdict::waiting(e),
+    }
+}
+
+/// Whether a branch's pull request can be merged now, as `land` asks it
+/// before it merges (ticket 0131).
+pub(crate) enum Ready {
+    /// It can.
+    Yes,
+    /// Its checks, or the host, have not ended: why.
+    Pending(String),
+    /// It can't, or no answer that says so could be read: why.
+    No(String),
+}
+
+/// What the project's `land.pr_ready` says of `branch` now. The run's
+/// worker, at work in the `land` that asks, keeps nothing back here.
+pub(crate) fn now(root: &Path, config: &Config, branch: &str) -> Ready {
+    let Some(template) = &config.land.pr_ready else {
+        return Ready::No("shuyi-crew.ron names no `land.pr_ready` to ask".to_owned());
+    };
+    match asked(root, "land.pr_ready", template, branch, deadline_from_now()) {
+        Ok(out) => {
+            let pending = out.split_whitespace().next() == Some("pending");
+            match answer(&out) {
+                Verdict { word: READY, .. } => Ready::Yes,
+                Verdict { why, .. } if pending => Ready::Pending(why),
+                Verdict { why, .. } => Ready::No(why),
+            }
+        }
+        Err(why) => Ready::No(why),
     }
 }
 

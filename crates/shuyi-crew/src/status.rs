@@ -27,7 +27,7 @@ use crate::plan;
 use crate::run::ProjectCommand;
 use crate::store::{
     Event, Kind, Store, asking, landed_branches, live, open_item, open_refusals, open_starts,
-    session_of,
+    paused, paused_why, session_of,
 };
 
 /// The help lines of this subcommand.
@@ -481,10 +481,16 @@ fn item_of(event: &Event) -> Option<&String> {
         | Kind::Rework { item, .. }
         | Kind::Ask { item, .. }
         | Kind::Answered { item, .. }
+        | Kind::Paused { item, .. }
+        | Kind::Resumed { item, .. }
         | Kind::LandLock { item, .. }
         | Kind::LandQueued { item, .. }
         | Kind::LandReleased { item, .. }
         | Kind::LandStep { item, .. }
+        | Kind::MergeHeld { item, .. }
+        | Kind::MergeDone { item, .. }
+        | Kind::MergeRefused { item, .. }
+        | Kind::MergeUnknown { item, .. }
         | Kind::Denied { item, .. }
         | Kind::ScopeAmended { item, .. }
         | Kind::ScopeAccepted { item, .. }
@@ -1106,6 +1112,9 @@ struct Board<'a> {
     /// The items whose open run's worker asks the user and waits (ticket
     /// 0089).
     asking: BTreeSet<&'a str>,
+    /// The items whose open run is paused, each with why, if said (ticket
+    /// 0130).
+    paused: BTreeMap<&'a str, Option<&'a str>>,
     /// The items landed in this stretch of work.
     landed: BTreeSet<&'a str>,
     /// The items whose last checks failed.
@@ -1172,6 +1181,15 @@ impl<'a> Board<'a> {
                 _ => None,
             })
             .collect();
+        let paused: BTreeMap<&str, Option<&str>> = starts
+            .iter()
+            .filter_map(|s| match &s.kind {
+                Kind::Start {
+                    item, parent: None, ..
+                } => Some((item.as_str(), paused_why(paused(events, s)?))),
+                _ => None,
+            })
+            .collect();
         let rows: BTreeMap<&str, &plan::PlanRow> = last
             .iter()
             .flat_map(|p| &p.items)
@@ -1187,6 +1205,7 @@ impl<'a> Board<'a> {
             open,
             sessions,
             asking,
+            paused,
             landed,
             failing: failing_checks(events).into_iter().map(|c| c.item).collect(),
             problems: crate::problem::open_problems(events)
@@ -1229,7 +1248,14 @@ impl<'a> Board<'a> {
                         blocking_problem: self.problems.contains(id),
                         refused_claim: self.refused.contains(id),
                         question: self.asking.contains(id.as_str()),
+                        paused: self.paused.contains_key(id.as_str()),
                     },
+                    paused_why: self
+                        .paused
+                        .get(id.as_str())
+                        .copied()
+                        .flatten()
+                        .map(str::to_owned),
                     session,
                 }
             })

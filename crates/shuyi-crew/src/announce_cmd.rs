@@ -458,10 +458,15 @@ fn started(root: &Path) -> Result<Vec<Started>, String> {
                 // a `session` event after the start (ticket 0124).
                 session: session_of(&events, start),
                 worktree: Some(worktree.clone()).filter(|w| !w.is_empty()),
-                waits: store::waits(&events, start).map(|w| match w {
-                    Waits::Merge => Wait::Merge,
-                    Waits::Lock => Wait::Lock,
-                }),
+                // A message would set a paused worker going (ticket 0130).
+                waits: if store::paused(&events, start).is_some() {
+                    Some(Wait::Paused)
+                } else {
+                    store::waits(&events, start).map(|w| match w {
+                        Waits::Merge => Wait::Merge,
+                        Waits::Lock => Wait::Lock,
+                    })
+                },
             })
         })
         .collect())

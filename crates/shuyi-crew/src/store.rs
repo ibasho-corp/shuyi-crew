@@ -357,7 +357,8 @@ pub enum Kind {
         /// 0031.
         attempt: Option<String>,
         /// Why: `failed at <step>`, `stopped at <step>`, `closed`,
-        /// `holder-gone` or `broken`.
+        /// `holder-gone` or `broken`; `merge held`, `merge refused` or `merge unknown`, the lock
+        /// a merge took side by side (ticket 0131).
         why: String,
     },
     /// A step of `item`'s landing ran: `rebase`, a project command
@@ -381,6 +382,48 @@ pub enum Kind {
         /// event written before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ms: Option<u64>,
+    },
+    /// `land` didn't merge `item`'s pushed pull request (ticket 0131), in a
+    /// project whose `land.merge` has it merge: it waits, for what `why`
+    /// says.
+    MergeHeld {
+        /// The item.
+        item: String,
+        /// The pull request's branch.
+        item_branch: String,
+        /// What it waits for.
+        why: String,
+    },
+    /// `land` merged `item`'s pull request with the project's `land.merge`,
+    /// and `land.pr_state` says so (ticket 0131).
+    MergeDone {
+        /// The item.
+        item: String,
+        /// The pull request's branch.
+        item_branch: String,
+        /// The commit on `main` that has it; `null` when git shows none.
+        commit: Option<String>,
+    },
+    /// The project's `land.merge` ran, and whether it merged `item`'s pull
+    /// request couldn't be read (ticket 0131): the next `land` of the item
+    /// reads it again, and writes the `merge-done` of one that merged.
+    MergeUnknown {
+        /// The item.
+        item: String,
+        /// The pull request's branch.
+        item_branch: String,
+        /// How the command ended, and why its state can't be read.
+        why: String,
+    },
+    /// The project's `land.merge` failed, or returned with the pull request
+    /// not merged (ticket 0131).
+    MergeRefused {
+        /// The item.
+        item: String,
+        /// The pull request's branch.
+        item_branch: String,
+        /// What the command, or the look after it, said.
+        why: String,
     },
     /// The user's answer to a floor question (`push-main`): the floor is
     /// what leaves the machine.
@@ -686,6 +729,26 @@ pub enum Kind {
     /// The user answered the question the worker of `start` asked (ticket
     /// 0089): its run is at work again.
     Answered {
+        /// The item.
+        item: String,
+        /// The `start` event of the run.
+        start: String,
+    },
+    /// The user paused the open start `start` (ticket 0130): its worker
+    /// stops at its next checkpoint and waits, its start open and its slot
+    /// kept, until a `resumed` of it.
+    Paused {
+        /// The item.
+        item: String,
+        /// The `start` event of the run.
+        start: String,
+        /// Why, if said.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    },
+    /// The user resumed the paused start `start` (ticket 0130): its run is
+    /// as it was before the pause.
+    Resumed {
         /// The item.
         item: String,
         /// The `start` event of the run.
@@ -2146,6 +2209,46 @@ impl Locked<'_> {
         self.append(kind, writer)
     }
 
+    /// Journals that `item`'s open run is paused (ticket 0130): its start
+    /// stays open. The conductor calls it from its own worktree, so the
+    /// item names the run; of two runs of it, the one on the writer's
+    /// branch. A run paused already, for the same `why` or with none
+    /// given, journals nothing: its `paused` event is returned.
+    pub fn pause(&self, item: &str, why: Option<&str>, writer: &Writer) -> Result<Event, String> {
+        within_why(why)?;
+        let events = self.events()?;
+        let start = run_to_pause(&events, item, writer)?;
+        if let Some(event) = paused(&events, start)
+            && (why.is_none() || paused_why(event) == why)
+        {
+            self.sync()?;
+            return Ok(event.clone());
+        }
+        let kind = Kind::Paused {
+            item: item.to_owned(),
+            start: start.id.clone(),
+            why: why.map(str::to_owned),
+        };
+        self.append(kind, writer)
+    }
+
+    /// Journals that `item`'s paused run is resumed (ticket 0130), found as
+    /// [`Self::pause`] finds it. `None`, nothing journaled, for a run that
+    /// isn't paused.
+    pub fn resume(&self, item: &str, writer: &Writer) -> Result<Option<Event>, String> {
+        let events = self.events()?;
+        let start = run_to_pause(&events, item, writer)?;
+        if paused(&events, start).is_none() {
+            self.sync()?;
+            return Ok(None);
+        }
+        let kind = Kind::Resumed {
+            item: item.to_owned(),
+            start: start.id.clone(),
+        };
+        self.append(kind, writer).map(Some)
+    }
+
     /// Journals that `item` ended with `outcome`, closing the open start
     /// `by` names: `writer`'s branch's by default. `FinishBy::Start` may
     /// also name a start the sweep closed as `outcome-unknown`, to record
@@ -2814,6 +2917,62 @@ pub fn asking(events: &[Event], start: &Event) -> bool {
         }
     }
     asking
+}
+
+/// The open run of `item` a pause or a resume names (ticket 0130), never a
+/// sub-agent's branch under it: its only one, or the one on `writer`'s
+/// branch.
+fn run_to_pause<'e>(events: &'e [Event], item: &str, writer: &Writer) -> Result<&'e Event, String> {
+    let mut runs = open_starts(events);
+    runs.retain(|s| matches!(&s.kind, Kind::Start { item: i, parent: None, .. } if i == item));
+    if let [run] = runs[..] {
+        return Ok(run);
+    }
+    if runs.is_empty() {
+        return Err(refused(&format!(
+            "`{item}` has no open start: there is no run to pause or resume"
+        )));
+    }
+    let branch = writer.read_branch()?;
+    let on: Vec<&str> = runs.iter().filter_map(|s| s.branch.as_deref()).collect();
+    runs.iter()
+        .find(|s| branch.is_some() && s.branch.as_deref() == branch)
+        .copied()
+        .ok_or_else(|| {
+            refused(&format!(
+                "`{item}` has open starts on `{}`: run this in the worktree of the one you mean",
+                on.join("`, `")
+            ))
+        })
+}
+
+/// The `paused` event in force on `start`'s run (ticket 0130): its last,
+/// with no `resumed` after it. Nothing else ends a pause: not a handle
+/// recorded again, nor the end of the worker's session.
+pub fn paused<'e>(events: &'e [Event], start: &Event) -> Option<&'e Event> {
+    events
+        .iter()
+        .rev()
+        .find(|e| {
+            matches!(&e.kind, Kind::Paused { start: s, .. } | Kind::Resumed { start: s, .. }
+                if *s == start.id)
+        })
+        .filter(|e| matches!(e.kind, Kind::Paused { .. }))
+}
+
+/// Why the `paused` event `event` was written, if it says.
+pub fn paused_why(event: &Event) -> Option<&str> {
+    match &event.kind {
+        Kind::Paused { why, .. } => why.as_deref(),
+        _ => None,
+    }
+}
+
+/// Whether `start`'s open run keeps its worker slot: a session is on it, or
+/// the user paused it (ticket 0130), so nothing is started in its place and
+/// it goes on when resumed. An [`idle`] one that isn't paused gave it up.
+pub fn keeps_slot(events: &[Event], start: &Event) -> bool {
+    !idle(events, start) || paused(events, start).is_some()
 }
 
 /// Whether `start`'s run records its own session's handle (ticket 0087):
@@ -3574,6 +3733,56 @@ mod tests {
         }));
     }
 
+    /// Ticket 0130: a pause holds until a `resumed` of that start; a new
+    /// handle or the end of its session leaves it, and its slot kept.
+    #[test]
+    fn a_pause_holds_until_its_own_resume_and_keeps_the_slot() {
+        let event = |n: usize, kind: Kind| Event {
+            v: VERSION,
+            id: format!("E{n}"),
+            at: 0,
+            branch: Some("a".to_owned()),
+            head: None,
+            kind,
+        };
+        let w = || "w".to_owned();
+        let resumed = |start: &str| Kind::Resumed {
+            item: w(),
+            start: start.to_owned(),
+        };
+        let mut events = vec![event(1, start("1"))];
+        assert!(paused(&events, &events[0]).is_none());
+        for kind in [
+            Kind::Paused {
+                item: w(),
+                start: "E1".to_owned(),
+                why: Some(w()),
+            },
+            Kind::Session {
+                start: "E1".to_owned(),
+                session: w(),
+            },
+            Kind::Finish {
+                item: w(),
+                outcome: "ended-unfinished".to_owned(),
+                start: Some("E1".to_owned()),
+                why: None,
+                waits: None,
+            },
+            resumed("E9"),
+        ] {
+            events.push(event(events.len() + 1, kind));
+            let pause = paused(&events, &events[0]);
+            assert_eq!(pause.map(|e| e.id.as_str()), Some("E2"));
+            assert_eq!(pause.and_then(paused_why), Some("w"));
+            assert!(keeps_slot(&events, &events[0]));
+        }
+        events.push(event(6, resumed("E1")));
+        assert!(paused(&events, &events[0]).is_none());
+        // Its session ended meanwhile: its successor is due again.
+        assert!(!keeps_slot(&events, &events[0]));
+    }
+
     /// Ticket 0195: what an idle run waits for, over journals with the
     /// `waits` field and without: the field first, then the brief's words,
     /// then the queue; and no wait for a run at work or with work left.
@@ -3850,6 +4059,33 @@ mod tests {
         ]
     }
 
+    /// The kinds of a merge `land` makes (ticket 0131).
+    fn merge_samples() -> [Kind; 4] {
+        let w = || "w".to_owned();
+        [
+            Kind::MergeHeld {
+                item: w(),
+                item_branch: w(),
+                why: w(),
+            },
+            Kind::MergeDone {
+                item: w(),
+                item_branch: w(),
+                commit: None,
+            },
+            Kind::MergeUnknown {
+                item: w(),
+                item_branch: w(),
+                why: w(),
+            },
+            Kind::MergeRefused {
+                item: w(),
+                item_branch: w(),
+                why: w(),
+            },
+        ]
+    }
+
     fn samples() -> Vec<Kind> {
         let w = || "w".to_owned();
         vec![
@@ -3948,7 +4184,7 @@ mod tests {
         .into_iter()
         .chain(samples_3708())
         .chain(samples_3732())
-        .chain(overlap_samples())
+        .chain(overlap_samples().into_iter().chain(merge_samples()))
         .chain(samples_3730())
         .collect()
     }
@@ -4129,10 +4365,27 @@ mod tests {
         }
     }
 
+    /// The kinds ticket 0130 added.
+    fn samples_0130() -> [Kind; 2] {
+        let w = || "w".to_owned();
+        [
+            Kind::Paused {
+                item: w(),
+                start: w(),
+                why: None,
+            },
+            Kind::Resumed {
+                item: w(),
+                start: w(),
+            },
+        ]
+    }
+
     /// The kinds ticket 3708 added, and those after it.
     fn samples_3708() -> Vec<Kind> {
         let mut kinds = samples_0158();
         kinds.push(sample_0168());
+        kinds.extend(samples_0130());
         let w = || "w".to_owned();
         kinds.extend([
             Kind::Ask {

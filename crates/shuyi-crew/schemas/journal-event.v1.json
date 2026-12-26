@@ -30,6 +30,10 @@
     { "$ref": "#/$defs/land-queued" },
     { "$ref": "#/$defs/land-released" },
     { "$ref": "#/$defs/land-step" },
+    { "$ref": "#/$defs/merge-held" },
+    { "$ref": "#/$defs/merge-done" },
+    { "$ref": "#/$defs/merge-refused" },
+    { "$ref": "#/$defs/merge-unknown" },
     { "$ref": "#/$defs/floor" },
     { "$ref": "#/$defs/push-main" },
     { "$ref": "#/$defs/charter-read" },
@@ -38,6 +42,8 @@
     { "$ref": "#/$defs/session" },
     { "$ref": "#/$defs/ask" },
     { "$ref": "#/$defs/answered" },
+    { "$ref": "#/$defs/paused" },
+    { "$ref": "#/$defs/resumed" },
     { "$ref": "#/$defs/own-session" },
     { "$ref": "#/$defs/denied" },
     { "$ref": "#/$defs/scope-amended" },
@@ -356,7 +362,7 @@
       }
     },
     "land-released": {
-      "description": "The land lock of `item`'s landing, on `item_branch`, attempt `attempt`, was let go of with the item not on main (ticket 0031): `why` is failed at <step>, stopped at <step>, closed (its pull request), holder-gone (its lander gone before its push) or broken (land --break). Where items land side by side (ticket 0211), which takes no lock, a landing that failed or was stopped writes it too (it ended), and `side by side` is a lock the item left before. The event's own `branch` is the writer's, which may be another landing's. A run queued behind it runs land again.",
+      "description": "The land lock of `item`'s landing, on `item_branch`, attempt `attempt`, was let go of with the item not on main (ticket 0031): `why` is failed at <step>, stopped at <step>, closed (its pull request), holder-gone (its lander gone before its push), broken (land --break), or merge held, merge refused or merge unknown (ticket 0131: the lock a merge took side by side). Where items land side by side (ticket 0211), which takes no lock, a landing that failed or was stopped writes it too (it ended), and `side by side` is a lock the item left before. The event's own `branch` is the writer's, which may be another landing's. A run queued behind it runs land again.",
       "required": ["kind", "item", "item_branch", "attempt", "why"],
       "properties": {
         "kind": { "const": "land-released" },
@@ -379,6 +385,46 @@
         "commit": { "type": ["string", "null"] },
         "paths": { "type": "array", "items": { "type": "string" } },
         "ms": { "type": "integer", "minimum": 0, "description": "The step's wall-clock milliseconds; none in an event written before ticket 3708." }
+      }
+    },
+    "merge-held": {
+      "description": "In a project whose `land.merge` has `land` merge (ticket 0131): `land` pushed `item`, on `item_branch`, and did not merge its pull request, which waits for what `why` says. The event's own `branch` is the writer's.",
+      "required": ["kind", "item", "item_branch", "why"],
+      "properties": {
+        "kind": { "const": "merge-held" },
+        "item": { "type": "string" },
+        "item_branch": { "type": "string" },
+        "why": { "type": "string" }
+      }
+    },
+    "merge-done": {
+      "description": "`land` merged `item`'s pull request, of `item_branch`, with the project's `land.merge`, and `land.pr_state` says merged (ticket 0131). `commit` is the commit on main that has it, null when git shows none.",
+      "required": ["kind", "item", "item_branch", "commit"],
+      "properties": {
+        "kind": { "const": "merge-done" },
+        "item": { "type": "string" },
+        "item_branch": { "type": "string" },
+        "commit": { "type": ["string", "null"] }
+      }
+    },
+    "merge-refused": {
+      "description": "The project's `land.merge` for `item`'s pull request, of `item_branch`, failed, or returned with the pull request not merged (ticket 0131): `why` says which. The user can merge it by hand.",
+      "required": ["kind", "item", "item_branch", "why"],
+      "properties": {
+        "kind": { "const": "merge-refused" },
+        "item": { "type": "string" },
+        "item_branch": { "type": "string" },
+        "why": { "type": "string" }
+      }
+    },
+    "merge-unknown": {
+      "description": "The project's `land.merge` ran for `item`'s pull request, of `item_branch`, and whether it merged couldn't be read (ticket 0131): `why` says how it ended and why. The next `land` of the item reads the state again, and writes the merge-done of one that merged.",
+      "required": ["kind", "item", "item_branch", "why"],
+      "properties": {
+        "kind": { "const": "merge-unknown" },
+        "item": { "type": "string" },
+        "item_branch": { "type": "string" },
+        "why": { "type": "string" }
       }
     },
     "floor": {
@@ -479,6 +525,25 @@
       "required": ["kind", "item", "start"],
       "properties": {
         "kind": { "const": "answered" },
+        "item": { "type": "string" },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
+      }
+    },
+    "paused": {
+      "description": "The user paused the open start `start` (ticket 0130): its worker stops at its next checkpoint, and its run reads waiting, its start open and its slot kept, until a `resumed` of it. Written by `journal pause`, the conductor's.",
+      "required": ["kind", "item", "start"],
+      "properties": {
+        "kind": { "const": "paused" },
+        "item": { "type": "string" },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "why": { "type": "string" }
+      }
+    },
+    "resumed": {
+      "description": "The user resumed the paused start `start` (ticket 0130): its run is as it was before the pause. Written by `journal resume`, the conductor's.",
+      "required": ["kind", "item", "start"],
+      "properties": {
+        "kind": { "const": "resumed" },
         "item": { "type": "string" },
         "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
       }

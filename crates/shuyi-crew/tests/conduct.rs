@@ -176,6 +176,34 @@ fn the_table_pauses_only_on_a_path_that_isnt_mechanical() {
     );
 }
 
+/// Ticket 0130: the skill pauses and resumes a run through the journal's
+/// own calls, never a `finish` that stands in for a pause.
+#[test]
+fn the_skill_pauses_and_resumes_with_no_stand_in() {
+    let steps = flat(&read(&skill().join("SKILL.md")));
+    assert!(
+        steps.contains("references/pause.md"),
+        "the loop names no pause"
+    );
+    let page = flat(&read(&skill().join("references/pause.md")));
+    let pausing = page
+        .split("## Pausing")
+        .nth(1)
+        .and_then(|p| p.split("## Resuming").next())
+        .unwrap_or_default();
+    assert!(pausing.contains("shuyi-crew journal pause <item>"));
+    assert!(
+        !pausing.contains("ended-unfinished"),
+        "a pause is no `finish`"
+    );
+    assert!(page.contains("`shuyi-crew journal resume <item> --ack R<n>`"));
+    let table = flat(&read(&skill().join("references/journal-events.md")));
+    assert!(
+        table.contains("| `paused`, `resumed`"),
+        "no row for a pause"
+    );
+}
+
 /// An `overlap` (ticket 0126) wakes the conductor (`tests/watch.rs`,
 /// `an_overlap_ends_watch_until_event`), and the table says what it
 /// does: tell the runs at work, never one that only waits (ticket 0205),
@@ -496,6 +524,7 @@ fn exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill() {
                 given: None,
                 pull_request,
                 side_by_side,
+                merges: false,
             },
             &launch,
         ))
@@ -649,6 +678,7 @@ fn no_worker_is_told_to_leave_an_uncommitted_file_in_its_worktree() {
                     given: None,
                     pull_request,
                     side_by_side: false,
+                    merges: false,
                 },
                 &launch,
             );

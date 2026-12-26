@@ -407,6 +407,15 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    snag and opening this session meanwhile. The conductor only starts
    tracks: it neither lands an item nor handles its failed landing.
 
+   **Where the project names `land.merge`** in its `shuyi-crew.ron`
+   (ticket 0131; this repository doesn't, so Nick merges), `shuyi-crew
+   land` merges the pull request itself once it is ready. If none is
+   open, its first run pushes the branch and says so: open it, as a draft
+   with its `Waits on:` line when one applies, and run `land` again. On its
+   `[shuyi-landed]`, after `gh pr ready`, run `land` again, so it sees the
+   pull request open. Never merge one by hand: `land` is the only way an
+   agent merges.
+
    **Waited on** (ticket 0076): the publisher's half of step 1's wait.
    - **A `waits for yours to land`** from another ticket's session: add
      its ticket and address to a line of your PR body, `Waited on by:

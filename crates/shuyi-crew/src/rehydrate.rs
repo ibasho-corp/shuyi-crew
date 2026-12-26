@@ -25,7 +25,7 @@ use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 use crate::store::{
-    Claims, Event, Kind, Store, Writer, asking, open_starts, session_of, start_item,
+    Claims, Event, Kind, Store, Writer, asking, open_starts, paused, session_of, start_item,
 };
 use shuyi_crew::harness::subagents_line;
 
@@ -119,6 +119,13 @@ fn run_lines(out: &mut String, events: &[Event], claims: &Claims, start: &Event,
             out,
             "asking   the user, in this session: their answer comes in your next turn \
              (`shuyi-crew journal answered {item}`)"
+        );
+    }
+    if paused(events, start).is_some() {
+        let _ = writeln!(
+            out,
+            "paused   commit what you have, end your turn with no `journal finish`, \
+             and go on when you are told it is resumed"
         );
     }
     let held: Vec<&str> = claims
