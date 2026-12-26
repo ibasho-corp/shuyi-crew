@@ -491,6 +491,25 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
   worktrees: a merge pushed to the remote, a fetch, a call, the events;
   two writers at once.
 
+## Progress
+
+Everything in Scope that stays here is built, archived and pushed as pull
+request #213 at `ad2b3a3d`; its report is journaled and `land` pushed it.
+The commit that adds this section is local only, so CI goes on for
+`ad2b3a3d`.
+
+Next, for the session that takes it over:
+
+1. `gh pr checks 213 --watch`. A failure on macOS of
+   `two_watchers_write_one_landing_and_release_once` alone is 0240's:
+   rerun only that job. Fix any other on the branch and land again.
+2. 0130 (#212) conflicts in `crates/shuyi-crew/src/main.rs`: whichever
+   merges second takes `origin/main`.
+3. With the checks green and no push left, one `@coderabbitai review` on
+   #213 (1,562 changed lines of source); its comments get one round.
+4. `shuyi-crew journal finish 3752 ended-unfinished --waits merge`, and
+   the hand-back. Nick merges.
+
 ## Completion notes
 
 A run says what it waits for (`wait-for`, `reply --kind waits`), and one
