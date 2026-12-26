@@ -119,7 +119,7 @@ A suggested plan. Step 1 comes first, since the rest depends on it.
 
 - [ ] A chat that hands in gets the course's next item in the same chat,
       with no start and no message from the conductor.
-- [ ] No item is handed out twice, whoever asks at the same moment.
+- [x] No item is handed out twice, whoever asks at the same moment.
 - [ ] A course whose items differ much in length isn't measurably slower
       than the same course with sub-agents and the rolling refill; both
       times are in the completion notes.
@@ -128,7 +128,7 @@ A suggested plan. Step 1 comes first, since the rest depends on it.
       report, its question to the user and its landing.
 - [ ] The chat is compacted between two items with the pane closed, at
       Crew's word, and what makes it go on names the plugin.
-- [ ] When the app allows a start, a fresh chat is used.
+- [x] When the app allows a start, a fresh chat is used.
 - [ ] From 0097: in a recorded course with at least one item whose pull
       request gets a failed check or a review, the conductor's session
       holds no `ci-monitor-event` for any item's pull request, the
@@ -167,9 +167,31 @@ Haiku, scratch projects, 2026-12-26; not in the desktop app itself):
   each one's own branch.
 No refusal but the first call's was met, and nothing was worked around.
 
+**Measured with stand-ins, not with real workers** (2026-12-26, this
+branch's debug build, real Crew calls, real worktrees): seven items, one of
+240 s and six of 60 s, two at once, each worker a process that sleeps its
+item's length and then hands in.
+
+| The course | Time |
+| --- | --- |
+| Sub-agents, the rolling refill | 307.2 s |
+| Chats that take their next item (this ticket) | 332.3 s |
+| Chats, waves only (0097) | 426.5 s |
+
+The difference to sub-agents is five handovers of 7.2 to 7.6 s, one after
+another: about 1 s of Crew's calls, and 6.4 s put in for the compaction,
+the longest seen above. On items of a minute that is 8%; per item of half an
+hour it is 0.4%. The stand-ins leave out what no script can time: a long
+chat's compaction, and for sub-agents the conductor's own turn at each
+refill. So the criterion on speed stays open until the live run.
+
 **Not known until the live run:** whether the app takes both calls, what
 auto mode says of a turn the plugin opened, how long a chat of 200K tokens
 or more takes to compact, and 0097's pull-request events.
+
+**Draft, waits on #213 (builds-on)**; after #213 merges: merge
+`origin/main`, run the checks, then the live run, the notes, `ticket done`,
+`gh pr ready`.
 
 **The live run is prepared** in `D:/shuyi-crew-demo-0238`, a local
 repository with no remote: four tickets, two at once. N01 is long; one chat
