@@ -306,8 +306,9 @@ below (`land --break` is for a person):
   journal, but one another clone's `land` makes (it saw the pull request
   closed) is not; another clone's holder: none of its releases reaches
   this clone;
-- no notification reaches the queued run (ticket 3752 isn't done): run
-  `land` again once the holder's landing ends, or its pull request
+- no notification reaches the queued run itself: the conductor's step
+  offers it again when it is its turn (ticket 0195), or run `land` again
+  once the holder's landing ends, or its pull request
   merges or closes.
 
 A `land` of an item whose lander still runs in this clone is queued
@@ -630,10 +631,11 @@ Every step is an event ([`live-state.md`](live-state.md)):
 - `detached-start` and `detached-finish` (ticket 0142): a landing
   started with `--detach`, and its own end with its exit `code`.
 
-When ticket 3752 is done, `land` writes its `landed` event when the
-item is on `main`, an open `land-queued` is one of its waits on the item
-it names as `behind`, and its wake carries `land-released` to the runs
-of this clone queued behind that item. Events stay per clone: a
+On a local main, `land` writes the item's `landed` event once it merged
+it, which tells the runs that wait on it ([`messages.md`](messages.md),
+ticket 3752). A run queued for the lock isn't told by it: the conductor's
+step looks at the lock and offers the first of the queue again (ticket
+0195). Events stay per clone: a
 release written in one clone never reaches a run queued in another,
 which runs `land` again, as its message says.
 

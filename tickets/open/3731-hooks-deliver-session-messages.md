@@ -127,10 +127,11 @@ pins a Shuyi Crew with `announce`).
 skill's own pointer that wakes a waiting session into this push; if
 not, nothing to do (3751 wakes it through this push).
 
-**Either order with 3752:** if 3752 is done, the hooks here also add
-its pending wakes (a `landed` line no session has pushed yet) to the
-session's context, and the trial includes one; if not, nothing to do
-(3752 adds the pending wakes to these hooks).
+**From 3752 (done):** its `landed` event, its pending wakes
+(`shuyi-crew woke`, `landed::pending`) and the push a sender takes with
+`woke E<n> --to <run>` are there. It wrote no hook, as these are this
+ticket's: here the hooks also point a session at the pending wakes, by
+the rules 3752 set (below, *The pending wakes*).
 
 **Either order with 0133:** if 0133 is done and built its journal
 fallback, its one-line pointer in `shuyi-crew hook <harness>
@@ -207,6 +208,14 @@ None.
   message to a session another server holds (the desktop app's) can
   stay unread, so for it, as for a harness with no messaging, the
   hooks and 3730's guard are the delivery.
+- **The pending wakes** (3752): with a conductor's course in force, a
+  worker's hooks never show another run's wake. With none, a session is
+  pointed at a given pending wake at most once, on its first hook event
+  of any kind, recorded in that session's marks; the line names
+  `shuyi-crew woke E<n> --to <run>`. A push withdrawn after the mark
+  (`--failed`, or neither `--sent` nor `--failed` in 60 seconds) re-arms
+  it for every session. One that is pointed at and sends nothing isn't
+  pointed at again: the wake stays listed by `status` and `woke`.
 - `--auto` and `--hook` in `crates/shuyi-crew`: `--auto` says nothing
   when the journal already holds this run's `claim` or `intent` on the
   resource (one dedup rule, read from the journal, no state of its
@@ -281,6 +290,13 @@ None.
       exits 0.
 - [ ] With `disableAllHooks`, the commit is still refused by 3730's
       guard, in a temporary repository whose pre-commit hook runs it.
+- [ ] With no course, a session's next hook points once at the pending
+      wake of a `landed` event a call in a plain terminal wrote; after
+      `woke … --sent` no hook lists it. A session that sends nothing isn't
+      pointed again; one started later is, once.
+- [ ] A push withdrawn by `--failed`, or left 60 seconds by a sender that
+      ended, is pointed at once more in each session. With a course in
+      force a worker's hooks show no other run's wake.
 - [ ] The trial's two sessions agree an owner before either commits the
       shared file; the completion notes give the journal's thread.
 - [ ] The single dedup rule is validated by a before/after round of

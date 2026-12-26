@@ -10,7 +10,8 @@ the resources the claims use, and they never leave the clone.
 
 ## The messages
 
-Five journal kinds (the schema's v1.2), each written by one command:
+Five journal kinds (the schema's v1.2), each written by one command
+(three more tell of a landing, *A landing reaches the runs that wait*):
 
 | Kind | Command | What it says |
 |---|---|---|
@@ -138,6 +139,52 @@ keeps a copy in `inbox/footprints/`, and the pane reads that. Where a
 footprint can't be read or its copy can't be written, the command warns,
 and the pane goes by the older copy, or by none: it may then miss what
 only the footprint addresses, which `inbox` and `status` still count.
+
+## A landing reaches the runs that wait
+
+Ticket 3752. A run that needs another's item says so, and hears when it
+is on `main`, however it got there: `land`, a merge on the host, another
+clone.
+
+- **`wait-for <item|#PR> --why <text> [--reason fixes|builds-on]`**
+  writes `waits`. A reply says the same of the answered run's item:
+  `reply E<n> --kind waits --why <text>`. `fixes`: the item fixes a
+  failure of this run's. `builds-on`, the default: this run needs its
+  code. The item's own run hears it. A wait ends when the item lands, or
+  with the run; one on an item already on `main` is refused.
+- **Some waits need no word:** the run's item waits for the landed one in
+  the project's `graph`, or a claim of the run's was refused for what the
+  item held (`fixes`); the run agreed that the item's run builds a shared
+  piece, or its open pull request says `Waits on: #<n>` (`builds-on`,
+  unless the line says `(fixes: <check>)`).
+- **`landed`** is written once an item, by the first call that sees it:
+  every command here, and `plan`, `step`, `status` and the watcher, look
+  first. `land` on a local main writes its own. An item is in when the
+  project's `commands.done` names it and didn't before, or when a run of
+  it was journaled `landed`. The last look is kept in `landed.json` in the
+  store; with nothing new a look is one `git rev-parse`, and one that
+  fails is a warning, never the command's failure. Nothing polls: the
+  clone learns of a merge from a fetch, or from the host's answer.
+- **Its readers are decided when it is written** and kept in it (`to`):
+  each run that waits, and each that works on something the item changed
+  (`shares`). The inbox line says what landed, why the run hears it, and
+  what to do: merge `main` and run the project's checks now; after a
+  `builds-on` wait, then mark the draft ready.
+- **A waiter whose session is idle is woken.** `shuyi-crew woke`, and
+  `status`, list the waiters that haven't read the line, each with its
+  session's handle from its `start`; the watcher wakes the conductor for
+  one. Before a push, `woke E<n> --to <run>` takes it, under the store's
+  lock, and prints the address and the message: of senders at once, one
+  gets it, the others exit 3. After it, `--sent`, or `--failed`, which
+  leaves the wake to the next sender, as 60 seconds with neither do. The
+  waiter's own `inbox` ends it too. A waiter with no handle in the journal
+  is listed as unreachable: it reads the line at its next call. A run that
+  only shares something is never woken.
+
+Its limits: a wait is on an item, so one landed twice (started again
+after it landed) is told of twice; `commit` and `base` are `null` where
+several commits came in and none names the item; and events stay in
+their clone.
 
 ## The commit guard: a concern holds a commit
 

@@ -129,6 +129,9 @@ Each line is a JSON object, its schema
   `agree` and `note`, what runs say to each other while they work
   ([`messages.md`](messages.md), ticket 3730), and `fix`, who fixes a
   check that fails on `main` ([`fix.md`](fix.md), ticket 0168), and
+  `waits`, `landed` and `woke`, a run's wait on an item, its landing and
+  the push that wakes the waiter ([`messages.md`](messages.md), ticket
+  3752), and
   `pull-requests`, the
   watcher's answer for the course's open pull requests (below, *The
   course's open pull requests*, ticket 0185), each with its own fields

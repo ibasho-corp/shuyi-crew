@@ -80,8 +80,15 @@ pub fn sweep(root: &Path, config: &Config) {
 }
 
 /// `item` landed as `commit` on a `main` that was at `base`: `land` merged
-/// it itself.
-pub fn merged_here(root: &Path, config: &Config, item: &str, commit: &str, base: &str) {
+/// it itself, as `writer`.
+pub fn merged_here(
+    root: &Path,
+    config: &Config,
+    writer: &Writer,
+    item: &str,
+    commit: &str,
+    base: &str,
+) {
     let came = Came {
         commit: Some(commit.to_owned()),
         base: Some(base.to_owned()),
@@ -94,7 +101,16 @@ pub fn merged_here(root: &Path, config: &Config, item: &str, commit: &str, base:
         let mut waits_for = last_look(&store).unwrap_or_default().waits_for;
         waits_of(graph.as_ref(), &mut waits_for);
         let landed = vec![(item.to_owned(), came)];
-        journal(root, &store, &events, landed, graph.as_ref(), &waits_for)
+        let writer = Some(writer);
+        journal(
+            root,
+            &store,
+            &events,
+            landed,
+            graph.as_ref(),
+            &waits_for,
+            writer,
+        )
     };
     if let Err(e) = write() {
         eprintln!("shuyi-crew: warning: the runs that wait on {item} aren't told it landed: {e}");
@@ -199,7 +215,15 @@ fn look(root: &Path, config: &Config) -> Result<(), String> {
                 (item.clone(), came)
             })
             .collect();
-        journal(root, &store, &events, landed, graph.as_ref(), &waits_for)?;
+        journal(
+            root,
+            &store,
+            &events,
+            landed,
+            graph.as_ref(),
+            &waits_for,
+            None,
+        )?;
     } else {
         now.waits_for = waits_for;
     }
@@ -354,6 +378,7 @@ fn journal(
     landed: Vec<(String, Came)>,
     graph: Option<&GraphV1>,
     waits_for: &BTreeMap<String, BTreeSet<String>>,
+    writer: Option<&Writer>,
 ) -> Result<(), String> {
     let landed: Vec<(String, Came)> = landed
         .into_iter()
@@ -374,16 +399,19 @@ fn journal(
     };
     let changed: Vec<BTreeSet<String>> = landed
         .iter()
-        .map(|(_, came)| match (&came.base, &came.commit) {
-            (Some(base), Some(commit)) => git::text(root, &["diff", "--name-only", base, commit])
-                .unwrap_or_default()
-                .lines()
-                .map(|p| format!("path:{p}"))
-                .collect(),
+        .map(|(item, came)| match (&came.base, &came.commit) {
+            // Only another run at work can share something with it.
+            (Some(base), Some(commit)) if others_run(events, item) => {
+                git::text(root, &["diff", "--name-only", base, commit])
+                    .unwrap_or_default()
+                    .lines()
+                    .map(|p| format!("path:{p}"))
+                    .collect()
+            }
             _ => BTreeSet::new(),
         })
         .collect();
-    let writer = Writer::here(root);
+    let writer = writer.map_or_else(|| Writer::here(root), Writer::clone);
     let lock = store.lock()?;
     for ((item, came), changed) in landed.into_iter().zip(changed) {
         let events = lock.events()?;
@@ -415,6 +443,14 @@ fn journal(
         )?;
     }
     Ok(())
+}
+
+/// Whether a run of another item than `item` is open.
+fn others_run(events: &[Event], item: &str) -> bool {
+    open_starts(events)
+        .into_iter()
+        .filter_map(start_item)
+        .any(|i| i != item)
 }
 
 /// The reason of the wait on `pr` (`#7`) that the pull request body `body`

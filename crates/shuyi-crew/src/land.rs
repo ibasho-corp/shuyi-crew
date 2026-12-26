@@ -2184,7 +2184,13 @@ impl Lander<'_> {
         let merge = Some(head.clone());
         self.recorded(self.step_event(Journaled::Merge, true, None, None, merge, Vec::new()));
         // The runs that wait on it hear it now (ticket 3752).
-        crate::landed::merged_here(self.root, &self.config, self.item, &head, &self.onto);
+        let writer = Writer {
+            branch: Some(self.branch.clone()),
+            head: Some(head.clone()),
+            unreadable: None,
+        };
+        let (root, config) = (self.root, &self.config);
+        crate::landed::merged_here(root, config, &writer, self.item, &head, &self.onto);
         Ok(())
     }
 

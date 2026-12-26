@@ -980,8 +980,12 @@ fn versions_renumber_one_after_another_and_an_item_without_a_bump_keeps_it() {
         assert_eq!(journal[checks]["ok"], true, "{item}");
         let log = journal[checks]["log"].as_str().unwrap_or_default();
         assert!(Path::new(log).exists(), "{log}");
-        find(&journal, |e| is(e, "land-step", item, "step", "merge"));
+        let merge = find(&journal, |e| is(e, "land-step", item, "step", "merge"));
         find(&journal, |e| is(e, "land-lock", item, "why", "landed"));
+        // The runs that wait on it are told by one event (ticket 3752).
+        let told = find(&journal, |e| is(e, "landed", item, "item", item));
+        assert_eq!(journal[told]["commit"], journal[merge]["commit"]);
+        assert!(journal[told]["base"].is_string(), "{journal:#?}");
     }
     // 0002's renumber committed VERSION 3; 0003's had nothing to commit.
     let renumber = find(&journal, |e| is(e, "land-step", "0002", "step", "renumber"));
