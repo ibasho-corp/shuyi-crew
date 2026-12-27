@@ -175,5 +175,8 @@ A sub-agent would end the chain, so:
 
 When nothing is ready and nothing runs, the end report as always. Each
 chat's worktree and branch are the app's: Crew removes neither, and the app
-removes the folder when the user archives the chat. Never remove one
-yourself, nor archive a chat the user didn't ask you to.
+removes the folder when the user archives the chat. A `crew-<item>` folder
+beside them is Crew's, made for a next item: Crew removes it once the chat
+has taken another, and a chat's last one at its first look after another
+course is set or this one is ended. Say so if you name it. Never remove
+one yourself, nor archive a chat the user didn't ask you to.

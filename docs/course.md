@@ -374,7 +374,8 @@ then, where a course of sub-agents refills it at once. So its last call is
 - It makes the worktree beside the app's, `.claude/worktrees/crew-<item>` of
   the clone's checkout, since Claude Code lets a session in a worktree
   switch only to one of those. Crew removes it after the landing, once the
-  chat has taken another item or the course is over.
+  chat has taken another item or the course is over: another is set, or this
+  one is ended (0246 is to let a chat's last folder go sooner).
 
 **Between the two items the chat is compacted.** It ends its turn on the
 answer. Shuyi Studio's hook, with the pane open or closed, then asks Crew

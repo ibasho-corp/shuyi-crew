@@ -39,6 +39,15 @@ fn ok(dir: &Path, args: &[&str]) -> String {
     said(args, &crew(dir, args))
 }
 
+/// A fresh read id of `dir`'s branch.
+fn read_id(dir: &Path) -> String {
+    let charter = ok(dir, &["charter"]);
+    let read = charter.lines().find_map(|l| l.strip_prefix("read     "));
+    let read = read.and_then(|l| l.split_whitespace().next());
+    read.unwrap_or_else(|| panic!("no read id in:\n{charter}"))
+        .to_owned()
+}
+
 fn print_file(path: &str) -> String {
     if cfg!(windows) {
         format!("type {}", path.replace('/', "\\"))
@@ -111,17 +120,12 @@ fn course(name: &str, items: &[(&str, &str)], agents: usize) -> PathBuf {
     }
     git(&dir, &["add", "."]);
     git(&dir, &["commit", "--quiet", "-m", "start"]);
-    let charter = ok(&dir, &["charter"]);
-    let read = charter
-        .lines()
-        .find_map(|l| l.strip_prefix("read     "))
-        .and_then(|l| l.split_whitespace().next())
-        .unwrap_or_else(|| panic!("no read id in:\n{charter}"));
+    let read = read_id(&dir);
     let mut args = vec!["course"];
     args.extend(&ids);
     let count = agents.to_string();
     args.extend(["--harness", "claude-code", "--agents", &count, "--chats"]);
-    args.extend(["--ack", read]);
+    args.extend(["--ack", &read]);
     ok(&dir, &args);
     for id in &ids[..agents] {
         let chat = dir.join(".claude/worktrees").join(id);
@@ -270,10 +274,73 @@ fn a_chat_takes_one_item_after_another_beside_a_chat_at_work() {
         ready(&dir, &left);
         at = folder;
     }
-    hand_in(&at, "0004");
-    let none = ok(&at, &["next", "0004"]);
+    the_third_item_asks_reports_and_lands(&dir, &at);
+    folders_go_once_no_chat_sits_in_them(&dir);
+}
+
+/// The rest of the brief on a chat's third item, `0004` in `at`: its question
+/// to the user is that item's and holds the chat, and its report and its
+/// landing are from that item's own worktree and branch.
+fn the_third_item_asks_reports_and_lands(dir: &Path, at: &Path) {
+    let start = starts(dir, "0004")[0]["id"].clone();
+    ok(at, &["journal", "ask", "0004"]);
+    let ask = events(dir).pop().unwrap_or_default();
+    assert_eq!(ask["kind"], "ask", "{ask}");
+    assert_eq!(ask["start"], start, "{ask}");
+    let none = ok(at, &["next", "0004"]);
+    assert!(
+        none.contains("`0004` waits for the user's answer in this chat"),
+        "{none}"
+    );
+    ok(at, &["journal", "answered", "0004"]);
+
+    fs::create_dir_all(at.join("src")).unwrap_or_else(|e| panic!("{e}"));
+    write(at, "src/0004.rs", "// the third\n");
+    git(at, &["add", "src/0004.rs"]);
+    git(at, &["commit", "--quiet", "-m", "the third"]);
+    let report = json!({
+        "schema": "shuyi-crew/work-report/v1", "item": "0004", "failed": [], "skipped": [],
+        "unverified": [], "outside_scope": [], "changed": ["src/0004.rs"], "acceptance": [],
+        "questions": [], "proposed": [], "subagents": {"total": 0, "most_at_once": 0},
+        "problems": [],
+    });
+    let file = dir.join(".git/shuyi-crew/reports/third.json");
+    fs::create_dir_all(file.with_file_name("")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&file, report.to_string()).unwrap_or_else(|e| panic!("{e}"));
+    ok(at, &["report", "0004", "--file", &file.to_string_lossy()]);
+    git(dir, &["commit", "--quiet", "--all", "-m", "the items left"]);
+    ok(at, &["land", "0004", "--ack", &read_id(at)]);
+    ok(at, &["journal", "finish", "0004", "landed"]);
+    assert!(dir.join("src/0004.rs").is_file(), "not on main");
+    let all = events(dir);
+    let of = |kind: &str| {
+        let mut of = all.iter().filter(|e| e["kind"] == kind);
+        of.next_back().cloned().unwrap_or_default()
+    };
+    for event in [of("report"), of("finish")] {
+        assert_eq!(event["start"], start, "{event}");
+        assert_eq!(event["branch"], "t0004-x", "{event}");
+    }
+    assert_eq!(of("finish")["outcome"], "landed");
+    let none = ok(at, &["next", "0004"]);
     assert!(none.starts_with("None: no item is ready"), "{none}");
-    assert_eq!(go_on(&at, "0004"), None);
+    assert_eq!(go_on(at, "0004"), None);
+}
+
+/// Crew removes each folder it made for a chat: once its item landed and the
+/// chat took another, and its last one once the course is over.
+fn folders_go_once_no_chat_sits_in_them(dir: &Path) {
+    ok(
+        &chat(dir, "crew-0003"),
+        &["journal", "finish", "0003", "landed"],
+    );
+    let (third, last) = (chat(dir, "crew-0003"), chat(dir, "crew-0004"));
+    ok(dir, &["watch", "--now", "--prose"]);
+    assert!(!third.exists(), "left behind: {}", third.display());
+    assert!(last.is_dir(), "the chat still sits there");
+    ok(dir, &["course", "--end", "--ack", &read_id(dir)]);
+    ok(dir, &["step", "--harness", "claude-code"]);
+    assert!(!last.exists(), "left behind: {}", last.display());
 }
 
 /// A hand-over that doesn't happen is a line of the conductor's look: soon

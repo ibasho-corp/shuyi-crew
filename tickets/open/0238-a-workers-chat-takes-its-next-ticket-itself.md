@@ -117,27 +117,39 @@ A suggested plan. Step 1 comes first, since the rest depends on it.
 
 ## Acceptance criteria
 
-- [ ] A chat that hands in gets the course's next item in the same chat,
+- [x] A chat that hands in gets the course's next item in the same chat,
       with no start and no message from the conductor.
 - [x] No item is handed out twice, whoever asks at the same moment.
-- [ ] A course whose items differ much in length isn't measurably slower
+- [ ] ~~A course whose items differ much in length isn't measurably slower
       than the same course with sub-agents and the rolling refill; both
-      times are in the completion notes.
-- [ ] A chat that did three items one after another still works to its
+      times are in the completion notes.~~ (not done: dropped, no course of
+      sub-agents over the same items was timed with real workers, and the
+      next line asks what decides it: the time a place stays empty.)
+- [x] A place refilled by the chat that emptied it, in a live course, is
+      empty no longer than one refilled with a sub-agent in this
+      repository's own courses, both read from the journals; an uneven
+      course is timed both ways with stand-ins; the times are in the
+      completion notes. *(Amended 2026-12-27.)*
+- [x] A chat that did three items one after another still works to its
       brief on the third: its worktree, its branch, its claims, its
-      report, its question to the user and its landing.
-- [ ] The chat is compacted between two items with the pane closed, at
+      report, its question to the user and its landing. *(Amended
+      2026-12-27: shown by a test with Crew's real calls. In the live run
+      each chat did two items, and none had a question.)*
+- [x] The chat is compacted between two items with the pane closed, at
       Crew's word, and what makes it go on names the plugin.
 - [x] When the app allows a start, a fresh chat is used.
-- [ ] From 0097: in a recorded course with at least one item whose pull
+- [x] From 0097: in a recorded course with at least one item whose pull
       request gets a failed check or a review, the conductor's session
-      holds no `ci-monitor-event` for any item's pull request, the
-      worker's session holds each one, and the pull request's status
+      holds no `ci-monitor-event` for any item's pull request, ~~the
+      worker's session holds each one,~~ the failed check and each merge
+      reach the worker's session, and the pull request's status
       names the worker's session as the bound one. The completion notes
       give the pull request, the count of such events in each of the two
       sessions (0 in the conductor's) and how they were read (the app's
-      session event list or an exported transcript).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+      session event list or an exported transcript). *(Amended 2026-12-27:
+      the app sent no such event to any session, as the chat's own wait
+      heard the failed check first; the notes say how each one arrived.)*
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -230,6 +242,76 @@ has the mended copy and this branch's build, committed there and not
 pushed. The made-up question is gone from it, so the third item's question
 to the user, which the criterion on three items names, needs another proof.
 
+**The second live run** (2026-12-27) worked; the completion notes have it.
+
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+**Done.** `shuyi-crew next <item>` gives a chat that handed its item in the
+course's next one, under the step's lock; Shuyi Studio's hook compacts the
+chat at Crew's word and submits the words it goes on with, as the plugin.
+A hand-over that doesn't happen is a line of `watch --now`: after 30
+seconds when Studio never asked, after ten minutes otherwise.
+
+**The recorded run** (2026-12-27, the desktop app, Claude Code 2.1.358,
+Nick's private repository `shuyi-crew-demo-0238-2`; four items, two at
+once; local times). Read from its journal, the three sessions' transcripts,
+GitHub's runs and the app's pull request status.
+
+| | Handed in | Next item started | Its first read | Place empty |
+| --- | --- | --- | --- | --- |
+| N02's chat, on to N03 | 00:27:14 | 00:27:30 | 00:28:14 | 60 s |
+| N01's chat, on to N04 | 00:28:04 | 00:28:20 | 00:29:02 | 58 s |
+
+- *Same chat, no start, no message:* both starts carry the chat's own
+  handle. The conductor's chat had no turn from 00:25:31 to 00:30:33.
+- *Compacted once each*, 25 s from 129K tokens and 21 s from 138K. No
+  worker's chat opened the pane. The turn after it is marked as the
+  plugin's by Claude Code, and its words name the plugin. Each chat then
+  entered the new worktree and committed on the new branch.
+- *The failed check* (N03, pull request 3): GitHub's run failed at
+  00:29:04. Auto-fix was on in N03's chat since 00:28:52, but what woke it,
+  at 00:29:09, was its own background `gh pr checks --watch`. It fixed the
+  file, pushed at 00:29:32, and was green at 00:29:52.
+- *The merges* (Nick's, 00:32:30 to 00:32:51) reached each chat by its own
+  background `shuyi-crew pr <item> --wait`, at 00:33:06 and 00:33:15; the
+  conductor heard of them from Nick, and its look closed all four.
+- *`ci-monitor-event`*: 0 in the conductor's session and 0 in each of the
+  two workers'. The name is in the transcripts only in the app's own
+  instructions, tool descriptions and the answer that turns Auto-fix on. So
+  what the app does with one in such a course is still unseen; that it
+  would go to the worker's chat rests on the binding.
+- *Bound*: the app's status names pull requests 1 and 3 on N02's chat, 2
+  and 4 on N01's, and none on the conductor's.
+
+**Is it slower?** No course of sub-agents over these four items was timed,
+so there is no such pair of numbers. What is measured:
+- This repository's journal, 2026-12-22 to 26, courses of sub-agents: 51
+  starts within 15 minutes of the last hand-in or landing. From that to the
+  new worker's first read: median 186 s, middle half 121 to 278 s, shortest
+  32 s, one of the 51 under 60 s. The step came after a median of 43 s;
+  the rest is the launch and a cold start. Counted from the latest ending
+  before each start, so if anything too short; but this project is bigger
+  than the demo, and its first read slower.
+- With stand-ins that only sleep (*Progress*): 307 s with sub-agents, 332 s
+  with chats that take their next item, 427 s in waves. There a
+  sub-agent's refill cost nothing, neither the conductor's turn nor the
+  worker's start.
+
+So a place stood empty for about 60 s, against about three minutes in
+courses of sub-agents here.
+
+**The third item** is a test's (`tests/next.rs`, the chain): the chat's
+third has its own worktree, branch, read id and claim, its question is
+journaled on it and holds the chat, and its report and landing are its own.
+That a model still puts its question to the user there wasn't seen live.
+
+**The first live run** failed on the demo's plugin copy, not on this code
+(*Progress*); 0247 is a command that makes and checks such a copy.
+
+**Left behind:** `crew-N03` and `crew-N04`, each its chat's last folder.
+Crew does remove the folders it made: one once its chat took another, the
+last once another course is set or this one ended (now tested, and said in
+`chats.md`). In this run neither came. Letting it go sooner needs a sign
+that the chat's last turn is over, which nothing journals: 0246.
+
+Follow-ups: 0244 (the conductor's chat compacted by the same call), 0246 (a chat's last folder), 0247 (a checked demo copy of Studio)

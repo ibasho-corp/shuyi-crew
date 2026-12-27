@@ -26,8 +26,9 @@ engine's own call for a slash command, works where the other is refused:
 seen in `claude -p` sessions, Claude Code 2.1.353, 2026-12-26. Its first
 use is a worker's chat between two items.
 
-**Ready on landing:** 0238's recorded run shows whether the app itself
-takes the call.
+**Ready on landing:** 0238's recorded run showed that the app itself takes
+the call (2026-12-27, Claude Code 2.1.358: two workers' chats, 21 and 25 s
+from 138K and 129K tokens), and 0238 is its only blocker.
 
 ## Nick input
 
