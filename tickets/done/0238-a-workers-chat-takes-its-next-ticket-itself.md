@@ -314,4 +314,10 @@ last once another course is set or this one ended (now tested, and said in
 `chats.md`). In this run neither came. Letting it go sooner needs a sign
 that the chat's last turn is over, which nothing journals: 0246.
 
+**Taken in from `main`** (0055, 0166; each has a test in `tests/next.rs`):
+a follow-up that joined the course is given out like any item, a paused or
+held one never. An item whose change the user looks at holds no chat: they
+answer in the conductor's chat, not in this one, and the chat goes back to
+the item then, as for a failed check.
+
 Follow-ups: 0244 (the conductor's chat compacted by the same call), 0246 (a chat's last folder), 0247 (a checked demo copy of Studio)
