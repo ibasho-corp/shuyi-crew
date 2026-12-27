@@ -135,10 +135,14 @@ None.
   An item replanned for another milestone after it joined comes off too.
 - Read against this repository's `graph` on 2026-12-27: the open items of
   `E4064`'s own are all `0.4.0`, 0242 is `Later`, 0243 is `0.4.1`, and
-  nothing waits for either. Both come off at the first plan by a build
-  with this change; it wasn't run on the live journal before the merge.
+  nothing waits for either. Each comes off at the first plan by a build
+  with this change once no run of it is open (0242 has a paused one,
+  `E4869`, that `journal finish` closes as `abandoned`). It wasn't run on
+  the live journal before the merge.
 - A course set before this change that spans several milestones knows only
   those of its items still open, as Scope says.
+- Coordinated: told 0152 which shared types change; 0132, which
+  shares only `docs/shuyi-crew-ron.md`, wasn't told.
 - The whole suite runs in CI (`AGENTS.md` rule 9).
 
 Guard: `grown.rs`'s tests `only_a_follow_up_of_the_courses_milestone_joins`
