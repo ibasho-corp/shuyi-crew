@@ -1,12 +1,13 @@
 import { expect, test } from 'claude-code/testing'
 
 import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, columnsFor, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
-import { BAND_MIN, LEVELS, bandColumns, bandRow, canMeet, gitFolders, nextAsking, ownFiles, peerNote, rowColumns, textColumns } from '../hooks/model'
+import { BAND_MIN, LEVELS, arrival, bandColumns, bandRow, canMeet, gitFolders, nextAsking, ownFiles, peerNote, previewFolder, rowColumns, textColumns } from '../hooks/model'
 import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 import { register } from '../hooks/register'
 import { COLOR } from '../hooks/model'
 import { PAUSED } from './fixtures'
+import type { Run, Snapshot } from '../types'
 
 const ROOT = 'D:/game'
 
@@ -2877,11 +2878,12 @@ test('peerNote, ownFiles and canMeet: only the plain shapes are read, and doubt 
 /**
  * Every place `register.tsx` draws a Button, by its key as the source has it
  * (a template's up to its first value), and how many: the hooks' own from
- * `register`'s text, with the stops' row, which is drawn by a function of its own.
+ * `register`'s text, with the stops' row and a change to look at's (0166), each
+ * drawn by a function of its own.
  */
 function buttonSites(): Record<string, number> {
   const source = register.toString()
-  const sites: Record<string, number> = { 'level-': 1 }
+  const sites: Record<string, number> = { 'level-': 1, 'look-at': 1 }
   // Each is `h(Button, { key: "install", …`, however it was compiled.
   const drawn = [...source.matchAll(/\bButton,\s*\{\s*key:\s*["'`]([a-z-]+)/g)]
   for (const [, key] of drawn) sites[key!] = (sites[key!] ?? 0) + 1
@@ -2889,6 +2891,96 @@ function buttonSites(): Record<string, number> {
   expect(drawn.length).toBe([...source.matchAll(/\(\s*Button\b/g)].length)
   return sites
 }
+
+// A change for the person to look at (0166).
+
+/** The sketch, its needs-you piece a change to look at: at `url`, or loaded in the pane; 0104's waits behind it, 0109's conflicts. */
+function toLookAt(url: string | null): Snapshot {
+  const previews: Record<string, Run['preview']> = {
+    '0105': { state: 'loaded', url },
+    '0104': { state: 'waiting', url: null },
+    '0109': { state: 'conflict', url: null },
+  }
+  return {
+    ...SKETCH,
+    runs: SKETCH.runs.map(r => (previews[r.item] === undefined ? r : { ...r, reason: null, at_work: false, preview: previews[r.item] })),
+  }
+}
+
+for (const surface of ['desktop', 'terminal', 'vscode'] as const) {
+  test(`a change loaded in the pane is one row with one action, which opens the pane, on ${surface} (0166)`, async ($, on) => {
+    const m = clicks({ board: toLookAt(null), opened: [], toasts: [] })
+    machine(on, m)
+    await start($)
+    const band = await $.ui.mount({ ...BAND, surface } as any)
+    expect(await band.findAll({ type: 'Text', text: /Look at this/ })).toHaveLength(1)
+    expect(await band.find({ type: 'Text', text: /Look at this: Jump shadow\./ })).not.toBe(undefined)
+    expect(await band.find({ type: 'Link' })).toBe(undefined)
+    expect(leaks(strings(await band.drawn()))).toEqual([])
+    m.opened!.length = 0
+    await band.press({ key: 'look-at' })
+    expect(m.opened).toEqual(['studio'])
+    await band.unmount()
+
+    // The "needs you" button goes there too, and drafts no question.
+    m.opened!.length = 0
+    await pressNeeds($, surface)
+    expect(m.opened).toEqual(['studio'])
+    expect(m.filled).toEqual([])
+
+    const pane = await $.ui.mount({ ...PANE, surface } as any)
+    expect(await pane.find({ type: 'Text', text: /Look at this: Jump shadow\./ })).not.toBe(undefined)
+    expect(await pane.find({ type: 'Text', text: /It's loaded, look at the pane/ })).not.toBe(undefined)
+    expect(await pane.find({ type: 'Text', text: /asks? in its own session/ })).toBe(undefined)
+    expect(leaks(strings(await pane.drawn()))).toEqual([])
+    await pane.unmount()
+  })
+
+  test(`a change at an address is one row with its link, on ${surface} (0166)`, async ($, on) => {
+    const url = 'http://localhost:8123/a'
+    const m = clicks({ board: toLookAt(url) })
+    machine(on, m)
+    await start($)
+    for (const site of [BAND, PANE]) {
+      const ui = await $.ui.mount({ ...site, surface } as any)
+      const links = await ui.findAll({ type: 'Link' })
+      expect(links.map((l: any) => [l.props.href, l.props.label])).toEqual([[url, 'Open it']])
+      expect(await ui.find({ type: 'Button', key: 'look-at' })).toBe(undefined)
+      expect(leaks(strings(await ui.drawn()))).toEqual([])
+      await ui.unmount()
+    }
+  })
+}
+
+test('a press on the desk of a change to look at says so, and drafts no question (0166)', async ($, on) => {
+  const m = clicks({ board: toLookAt(null) })
+  machine(on, m)
+  await start($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  await ui.press({ key: 'open-0105' })
+  await ui.unmount()
+  const again = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  expect(await again.find({ type: 'Text', text: /Jump shadow: its change is there to look at/ })).not.toBe(undefined)
+  expect(m.filled).toEqual([])
+  await again.unmount()
+})
+
+test('one that comes to be looked at is said in those words (0166)', async () => {
+  const before = { ...SKETCH, questions: 0, runs: SKETCH.runs.map(r => (r.item === '0105' ? { ...r, state: 'waiting' as const } : r)) }
+  expect(arrival(before, toLookAt(null))).toEqual({
+    item: '0105',
+    text: 'Jump shadow is there to look at: press "1 needs you" above the message box.',
+  })
+})
+
+test("only this chat's own copy of the plugin may be changed by a preview (0166)", async () => {
+  const own = 'C:\\Users\\n\\.claude\\dev-mods\\5f3c\\shuyi-studio'
+  expect(previewFolder(own)).toBe(own)
+  expect(previewFolder('/home/n/.claude/dev-mods/5f3c/shuyi-studio')).toBe('/home/n/.claude/dev-mods/5f3c/shuyi-studio')
+  for (const shared of ['/home/n/.claude/plugins/cache/shuyi/shuyi-studio/0.3.1', '/work/shuyi-crew/studio', '/work/dev-mods/x']) {
+    expect(previewFolder(shared)).toBe(null)
+  }
+})
 
 /** Each place a Button is drawn, and how a test comes to it (0223). A new Button needs its line here. */
 const PRESSES: { site: string; key: string; on: 'band' | 'pane'; surface?: string; m: () => Machine; state?: Record<string, unknown>; before?: ($: any, m: Machine) => Promise<void> }[] = [
@@ -2920,6 +3012,7 @@ const PRESSES: { site: string; key: string; on: 'band' | 'pane'; surface?: strin
   { site: 'hide-long-chat', key: 'hide-long-chat', on: 'band', m: () => ({ ran: [], said: [] }), state: { longChat: { shape: 'longChat-1', value: 'said' }, isConductor: true } },
   { site: 'auto-update', key: 'auto-update', on: 'band', m: () => ({ ran: [], said: [] }), state: { asksAutoUpdate: true } },
   { site: 'needs', key: 'needs', on: 'band', m: () => clicks() },
+  { site: 'look-at', key: 'look-at', on: 'band', m: () => clicks({ board: toLookAt(null) }) },
   { site: 'open-', key: 'open-0103', on: 'pane', surface: 'desktop', m: () => clicks() },
   { site: 'open-', key: 'open-0103', on: 'pane', surface: 'terminal', m: () => clicks() },
   { site: 'level-', key: 'level-designer', on: 'pane', surface: 'terminal', m: () => ({ board: NO_GOAL, ran: [], said: [] }) },

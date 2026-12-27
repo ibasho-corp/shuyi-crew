@@ -111,6 +111,31 @@ export function nextAsking(runs: readonly Run[], last: string | null, arrived: s
   return asking(runs.slice(at + 1))[0] ?? asking(runs)[0] ?? null
 }
 
+/** Whether the change of `run` is there for the user to look at (0166). */
+export function isShown(run: Run): boolean {
+  return run.state === 'needs-you' && run.preview?.state === 'loaded'
+}
+
+/** What the row over a change to look at says (0166); its one action follows it. */
+export function lookWords(run: Run): string {
+  return `Look at this: ${runName(run)}. `
+}
+
+/** The action of a change that is loaded in the pane itself (0166). */
+export const LOOK_AT_PANE = "It's loaded, look at the pane"
+
+/** The action of a change at an address, a link to it (0166). */
+export const OPEN_LINK = 'Open it'
+
+/**
+ * The folder a preview may change (0166): this plugin's own, where the app
+ * loads it from a copy made for this chat alone, under `dev-mods`. Null for
+ * an installed plugin, which every chat shares.
+ */
+export function previewFolder(root: string): string | null {
+  return /[\\/]\.claude[\\/]dev-mods[\\/]./.test(root) ? root : null
+}
+
 /**
  * What the snapshot `now` newly asks of the person since `before` (0208):
  * the toast's words, which point at the button as a toast takes no press,
@@ -122,6 +147,9 @@ export function arrival(before: Snapshot, now: Snapshot): { item: string | null;
   const came = asking(now.runs).filter(run => !had.has(run.item))
   const [first] = came
   if (first === undefined && needsYou(now) <= needsYou(before)) return null
+  if (first !== undefined && came.length === 1 && isShown(first)) {
+    return { item: first.item, text: `${runName(first)} is there to look at: press "${asksWords(needsYou(now))}" above the message box.` }
+  }
   const who = first === undefined ? 'A question needs you' : came.length === 1 ? `${runName(first)} needs you` : `${came.length} pieces need you`
   return { item: first?.item ?? null, text: `${who}: press "${asksWords(needsYou(now))}" above the message box.` }
 }
@@ -156,6 +184,7 @@ export function emptyDeskDraft(run: Run): string {
  */
 export function whyClosed(run: Run): string {
   const name = runName(run)
+  if (isShown(run)) return `${name}: its change is there to look at. Say yes or no to it in the main chat.`
   if (!atWork(run)) return `${name}: its worker isn't running, so there is nothing to open. A question about it is in the message box.`
   if (!hasSession(run)) return `${name}: a worker is at work on it, but its session wasn't recorded, so it can't be opened from here.`
   return `${name}: its worker can't be opened, as the app no longer lists its session or refused to open it.`

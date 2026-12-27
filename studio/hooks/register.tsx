@@ -106,6 +106,11 @@ import {
   hasChanged,
   hasPieces,
   hasSession,
+  isShown,
+  LOOK_AT_PANE,
+  lookWords,
+  OPEN_LINK,
+  previewFolder,
   heldWords,
   installArgv,
   isOlder,
@@ -1112,7 +1117,7 @@ async function press($: any, run: Run, surface: string, canOpen: (run: Run) => b
   await clearWhy($)
   if (canOpen(run)) return open($, run, surface)
   const line = await sayWhy($, run)
-  if (!atWork(run)) await $.prompt.fill({ text: emptyDeskDraft(run) })
+  if (!atWork(run) && !isShown(run)) await $.prompt.fill({ text: emptyDeskDraft(run) })
   return line
 }
 
@@ -1133,11 +1138,59 @@ async function pressNeeds($: any, board: Snapshot, surface: string, canOpen: (ru
   if (run === null) await clearWhy($)
   else {
     lastAsked = run.item
+    // A change to look at is in the pane, or its link is (0166).
+    if (isShown(run)) {
+      await clearWhy($)
+      await $.ui.open({ id: PANE, title: 'Shuyi Studio' })
+      return
+    }
     line = await press($, run, surface, canOpen)
   }
   if (line === null) return
   $.ui.toast(line, { timeoutMs: TOAST_MS })
   await $.ui.open({ id: PANE, title: 'Shuyi Studio' })
+}
+
+/**
+ * The changes that are there for the person to look at (0166), a row each:
+ * its name and one action, the link to it, or, where it is loaded in the
+ * pane, a press that opens the pane; in the pane itself that is only said.
+ */
+function lookRows(ui: { Box: any; Text: any; Button: any; Link: any }, $: any, runs: readonly Run[], inPane: boolean) {
+  const { Box, Text, Button, Link } = ui
+  return runs.filter(isShown).map(run => {
+    const url = run.preview?.url ?? null
+    return (
+      <Box key={`look-at-${run.item}`} flexDirection="row" flexWrap="wrap">
+        <Text color={COLOR['needs-you']}>{lookWords(run)}</Text>
+        {url !== null ? (
+          <Link href={url} label={OPEN_LINK} />
+        ) : inPane ? (
+          <Text>{LOOK_AT_PANE}.</Text>
+        ) : (
+          <Button key="look-at" plain label={LOOK_AT_PANE} onPress={() => answer($, () => $.ui.open({ id: PANE, title: 'Shuyi Studio' }))} />
+        )}
+      </Box>
+    )
+  })
+}
+
+/** How long Crew may take to load the change that waits for this folder. */
+const PREVIEW_MS = 120000
+
+/**
+ * Tells Crew the folder the conductor's chat loads this plugin from
+ * (0166), where a change of the pane is loaded for the person to look at.
+ * A Crew before it refuses the call, and nothing is loaded here.
+ */
+async function tellFolder($: any): Promise<void> {
+  try {
+    const folder = previewFolder(String($.plugin.root))
+    if (folder === null || active?.crew !== 'runs' || !(await read($, isConductor))) return
+    await $.process.run(['shuyi-crew', 'preview', '--mod', folder], { cwd: active.root, timeoutMs: PREVIEW_MS })
+  } catch {
+    // Not told: the change is said to have no place to be shown.
+  }
 }
 
 /** Takes the last press's line away (0186): a press of any kind in the pane does. */
@@ -1335,6 +1388,7 @@ export const register: Register = on => {
     // A load starts the knob afresh: a module that failed may load now.
     await update($, isKnobDown, () => false)
     await look($, root, await ownVersion($))
+    void tellFolder($)
     if (await asksForUpdates($)) await update($, asksUpdates, () => true)
     await $.command.register({ name: 'studio', description: 'Open the Shuyi Studio pane beside the chat; "/studio crew" says why Shuyi Crew was not found' })
     return started
@@ -1383,7 +1437,10 @@ export const register: Register = on => {
   // The mark stays with the chat, so a resume brings it back (0190).
   on('skill.prompt', async ($, e, next) => {
     const prompted = await next(e)
-    if (active !== null && isConductSkill(e.skill)) await update($, isConductor, () => true, { lasts: 'transcript' })
+    if (active !== null && isConductSkill(e.skill)) {
+      await update($, isConductor, () => true, { lasts: 'transcript' })
+      void tellFolder($)
+    }
     return prompted
   })
 
@@ -1425,7 +1482,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const state = await started($)
     if (state === null || e.surface === 'mobile' || e.props.hasSurvey === true) return next(e)
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const { Box, Text, Button, Link } = $.ui.resolve(e)
     const need = crewNeed(state.crew, state.crewVersion, state.pluginVersion)
     const target = state.pluginVersion
     const installing: Install | null = await read($, install)
@@ -1527,7 +1584,8 @@ export const register: Register = on => {
         </Text>
       </Box>
     ) : null
-    const notes = [longRow, crewRow, staleRow, askRow].filter((row): row is NonNullable<typeof row> => row != null)
+    const looks = now === null ? [] : lookRows({ Box, Text, Button, Link }, $, now.runs, false)
+    const notes = [...looks, longRow, crewRow, staleRow, askRow].filter((row): row is NonNullable<typeof row> => row != null)
     // No course, no piece (0110): the band counts nothing, so draws only
     // its notes.
     if (now === null || !hasPieces(now)) {
@@ -1606,7 +1664,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     const state = await started($)
     if (state === null) return next(e)
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const { Box, Text, Button, Link } = $.ui.resolve(e)
     if (e.surface === 'mobile') return <Box />
     const fresh: Snapshot | null = await read($, snapshot)
     const now = fresh !== null && (await read($, refusal)) !== null ? afterRefusal(fresh) : fresh
@@ -1635,6 +1693,7 @@ export const register: Register = on => {
       </Box>
     )
     const asks = needsYou(now)
+    const looks = lookRows({ Box, Text, Button, Link }, $, now.runs, true)
     const canOpen = await openable($)
     // Why the last press on a desk opened nothing (0186), its desk marked (0208).
     const why: Unopened | null = await read($, unopened)
@@ -1643,6 +1702,7 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column">
           {head}
+          {looks}
           <Box flexDirection="row">
             {bandRow(now, bandColumns(e.props.bodyColumns, undefined), false).map((part, i) =>
               part.kind === 'dot' && atDesk(part.run) ? (
@@ -1663,7 +1723,7 @@ export const register: Register = on => {
               {g.line === null ? '' : ` · ${g.line}`}
             </Text>
           ))}
-          {asks > 0 && <Text color={COLOR['needs-you']}>{asksWords(asks)}: {asks === 1 ? 'its worker asks in its own session' : 'each worker asks in its own session'}.</Text>}
+          {asks > looks.length && <Text color={COLOR['needs-you']}>{asksWords(asks - looks.length)}: {asks - looks.length === 1 ? 'its worker asks in its own session' : 'each worker asks in its own session'}.</Text>}
           <Text>{`How much I ask you: ${LEVELS[levelInForce(now.level).index]!.label}${levelInForce(now.level).isDefault ? ' (the default)' : ''}`}</Text>
           {stopButtons({ Box, Text, Button }, $, now.level)}
           <Text dimColor>{levelLine(now.level)}</Text>
@@ -1686,6 +1746,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" gap={1}>
         {head}
+        {looks.length > 0 && <Box key="looks" flexDirection="column">{looks}</Box>}
         <Box flexDirection="column">
           <Box key="map" alignSelf="flex-start" flexDirection="column">
             <Svg source={mapSvg(now, mapWidth, why?.item ?? null)} alt={mapAlt(now)} isInteractive width={mapWidth} height={mapHeight} />

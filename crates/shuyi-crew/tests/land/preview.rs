@@ -325,7 +325,7 @@ fn an_item_out_of_its_turn_or_not_green_is_refused() {
     pushed(&one, "a", "0001");
     host.set("ready", "pending its checks run");
     refused("its pull request isn't green");
-    assert!(actions(&one, "0001").is_empty());
+    assert_eq!(actions(&one, "0001"), Vec::<String>::new());
 }
 
 /// `land.preview` as a script of the fixture `name`, which holds `text`.
@@ -403,7 +403,7 @@ fn another_change_is_served_on_localhost_until_the_user_answers() {
     fs::remove_file(&stop).unwrap_or_else(|e| panic!("{e}"));
     held(&one, "a", "0001");
     ok(&one, &["preview", "--decline", "0001", "--why", "no"]);
-    let size = || fs::metadata(&beat).map(|m| m.len()).unwrap_or_default();
+    let size = || fs::metadata(&beat).map_or(0, |m| m.len());
     let before = size();
     std::thread::sleep(Duration::from_secs(2));
     assert_eq!(before, size(), "the preview's server still runs");
@@ -423,7 +423,7 @@ fn a_public_address_is_never_shown() {
     let out = crew(&one, &["land", "0001"]);
     assert!(!out.status.success(), "{out:?}");
     assert!(stderr(&out).contains("others may open"), "{out:?}");
-    assert!(actions(&one, "0001").is_empty());
+    assert_eq!(actions(&one, "0001"), Vec::<String>::new());
     let store = one.join(".git/shuyi-crew/preview");
     assert!(!store.join("state.json").exists() && !store.join("server").exists());
 }
