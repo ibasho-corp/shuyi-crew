@@ -904,6 +904,12 @@ fn sign_off(
     };
     let main = target_main(config);
     let patch = patch::identity(root, &main, &format!("refs/heads/{branch}"))?;
+    // The yes is to what was shown, never to a later commit (ticket 0166).
+    if crate::preview::seen(store, item)?.is_some_and(|seen| seen != patch) {
+        return Err(crate::refusal::text(&format!(
+            "{item} changed since it was shown to the user: their yes was to another result.\nland it again, which shows it as it is now: `shuyi-crew land {item} --ack R<n>`"
+        )));
+    }
     let event = lock.append(
         Kind::SignOff {
             item: item.to_owned(),
@@ -915,7 +921,8 @@ fn sign_off(
         "{}: {item} signed off at {patch} (branch `{branch}` against `{main}`); `land` lands it while its patch is unchanged, and a change to it makes this sign-off stale",
         event.id
     );
-    Ok(())
+    drop(lock);
+    crate::preview::signed(root, store, item)
 }
 
 /// The main a patch is taken against: `origin/<main>` for a project that
@@ -928,7 +935,7 @@ pub fn target_main(config: &Config) -> String {
 }
 
 /// The branch of `item`'s open start, if one is open.
-fn open_branch(events: &[Event], item: &str) -> Option<String> {
+pub fn open_branch(events: &[Event], item: &str) -> Option<String> {
     open_starts(events)
         .into_iter()
         .rev()
@@ -1005,6 +1012,52 @@ fn listing_given(
         }
     }
     Ok((Some(listing), elsewhere))
+}
+
+/// Whether the user signs `item` off, by the project's `graph` in `root`,
+/// the item's own worktree. A finished item's branch may list it no more (a
+/// ticket moved to its done folder), so then the worktree the course was set
+/// in says it, or else the clone's first: the first of them that lists it
+/// (ticket 0166). An error where none does and one can't be asked, as a
+/// sign-off is never skipped on a guess.
+pub fn signs_off(root: &Path, config: &Config, item: &str) -> Result<bool, String> {
+    let says = |l: &GraphV1| {
+        let found = l.items.iter().find(|i| i.id == item)?;
+        Some(found.human == Some(HumanV1::SignOff))
+    };
+    let Some(own) = listing(root, config)? else {
+        return Ok(false);
+    };
+    if let Some(is) = says(&own) {
+        return Ok(is);
+    }
+    let conducts = now(&Store::open(root)?.events()?).and_then(|c| c.worktree);
+    let trees = git::text(root, &["worktree", "list", "--porcelain"])?;
+    let first = trees.lines().find_map(|l| l.strip_prefix("worktree "));
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    let mut asked = vec![real(root)];
+    let mut failed = None;
+    for dir in conducts.iter().map(String::as_str).chain(first) {
+        let dir = Path::new(dir);
+        let at = real(dir);
+        if at.is_none() || asked.contains(&at) {
+            continue;
+        }
+        asked.push(at);
+        match graph_in(dir, config) {
+            Ok(l) => {
+                if let Some(is) = l.as_ref().and_then(says) {
+                    return Ok(is);
+                }
+            }
+            Err(e) => failed = Some(format!("{}: {e}", dir.display())),
+        }
+    }
+    failed.map_or(Ok(false), |e| {
+        Err(format!(
+            "whether the user signs {item} off can't be told, as its own branch lists it no more: {e}"
+        ))
+    })
 }
 
 /// The project's `graph` answer, run in `dir`.

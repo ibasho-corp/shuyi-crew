@@ -119,6 +119,15 @@ pub fn output(command: &mut Command, secs: u64, name: &str) -> Result<Output, St
     collect(child, secs, name)
 }
 
+/// Runs `command`, its streams as the caller set them, for at most `secs`
+/// seconds, as [`wait`]; `name` names it in errors.
+pub fn status(command: &mut Command, secs: u64, name: &str) -> Result<ExitStatus, String> {
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("{name} didn't start: {e}"))?;
+    wait(&mut child, secs, name)
+}
+
 /// Waits for `child` and reads what it pipes to us, all within `secs`
 /// seconds of now; past them it is stopped ([`stop`]) and that is
 /// [`timed_out`]'s error. A pipe something it started still holds once it
@@ -333,6 +342,37 @@ pub fn stop(child: &mut Child) {
     signal(known.0.get(1..).unwrap_or_default(), sysinfo::Signal::Kill);
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Stops the process `pid` that started at `at`, one another call of this
+/// program left running, and every process its parent chain leads to
+/// (ticket 0166): whether none is left. It looks again until two looks find
+/// none.
+pub fn stop_tree(pid: u32, at: u64) -> bool {
+    let me = std::process::id();
+    let end = Instant::now() + STOPPING;
+    let mut known = Known(vec![(pid, at)]);
+    let mut quiet = 0;
+    while Instant::now() < end {
+        // With no mark to look for, only for the table without zombies.
+        let table: Vec<Proc> = marked_table("").into_iter().map(|(p, _)| p).collect();
+        if table.is_empty() {
+            return false;
+        }
+        known.grow(me, &table);
+        let left: Vec<Proc> = table.into_iter().filter(|p| known.has(p)).collect();
+        if left.is_empty() {
+            quiet += 1;
+            if quiet == 2 {
+                return true;
+            }
+        } else {
+            quiet = 0;
+            kill_each(&left);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
 }
 
 /// The processes that run now; none when the table can't be read.

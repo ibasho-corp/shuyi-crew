@@ -203,9 +203,11 @@ Attended, a `decision`, a `setup` or a `sign-off` item isn't held: it
 runs as any other, and its worker asks the user in its own session
 (`journal ask`, then `journal answered`), which the studio map draws
 needs-you and opens with a click (ticket 0089). The conductor only
-starts tracks; it asks no item's question. A sign-off item's worker
-records the user's word there (`shuyi-crew sign-off`) before it lands,
-keeping its slot while it waits. Hands-off, nothing is asked, and each
+starts tracks; it asks no item's question. A sign-off is not asked there
+where `land` can show the change itself
+([`land.md`](land.md#the-users-look), ticket 0166): the user looks at it
+and says yes or no in the conductor's chat, which records it (`shuyi-crew
+sign-off`, or `preview --decline`). Hands-off, nothing is asked, and each
 is held:
 
 | Need | Held, hands-off | Code | Freed by |
@@ -227,10 +229,10 @@ plan writes now.
 user's sign-off for its patch now (`docs/decisions.md`, 2026-12-03),
 whatever it lands on. An item whose diff changes `shuyi-crew.ron`,
 landing on a local `main`, is a sign-off item too: 0031 held it with no
-answer that unlocks it, and the sign-off is that unlock. Under
-`land.to: PullRequest`, 0054 later makes `land` push a sign-off item for
-its pull request and hold only the merge; until then the refusal stands
-as written.
+answer that unlocks it, and the sign-off is that unlock. By pull
+request, where the project names `land.pr_ready`, `land` pushes a
+sign-off item and holds only what comes after its checks
+([`land.md`](land.md#the-users-look), ticket 0166).
 
 The patch's identity is the SHA-256 of `git diff --no-color
 --no-ext-diff -U0 --binary` from the branch's merge base with the main
@@ -625,6 +627,7 @@ Each in [`../crates/shuyi-crew/schemas/journal-event.v1.json`](../crates/shuyi-c
 | `course-ended` | `course --end` | no course now |
 | `mode` | `mode` | `attended` or `hands-off` |
 | `sign-off` | `sign-off` | the item and its patch's identity, `sha256:<hex>` |
+| `preview` | `land`, `preview`, `plan`, the watcher | what became of showing a sign-off item to the user ([`land.md`](land.md#the-users-look)) |
 | `retry` | `retry` | the item, which fix attempt, the failing event it answers |
 | `failed-cleared` | `clear-failed` | the item and its last failing event |
 | `done-refused` | 3714's `done` | a refused `done`: a failure the bound counts |

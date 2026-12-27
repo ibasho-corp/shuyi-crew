@@ -215,7 +215,7 @@ The answer, its schema
 | `cap` | the run's cap and what bound it, as `status` gives it; with a usage reading in force, its `usage` and `why` (ticket 0050), outside the digest |
 | `goal` | the course's title in the user's words; `null` without a course or a title |
 | `level` | how much the user is asked (3710's `direction`): `null` until 3710 |
-| `runs` | each piece on the board (the course's items; none without a course, ticket 0110): its `item` (a key, never drawn), `title`, `group`, `state`, `reason`, `review`, `session` and `at_work` |
+| `runs` | each piece on the board (the course's items; none without a course, ticket 0110): its `item` (a key, never drawn), `title`, `group`, `state`, `reason`, `review`, `session` and `at_work`, and `preview` when it has one |
 | `threads` | each pair of live runs with unread messages between them (ticket 0167): `runs`, their two items in order, and `unread`, how many messages of one the other hasn't read, both ways; by the pairs' items, `[]` when nothing is unread. A run's footprint is the one a command last read ([`messages.md`](messages.md#the-piggyback)) |
 | `questions` | the questions waiting for the user (3751's posted waiting items, 0039's blocking questions): 0 until they land |
 | `reviews` | `{waiting, batch}`: the pull requests held for the user's sign-off and the landed changes in the course's end review (0054): `{0, 0}` until 0054, and each run's `review` `null` |
@@ -260,6 +260,13 @@ resume a cut-off turn. Every desk takes a press all the same, and one
 that opens nothing says why (0186, [`studio-plugins.md`](studio-plugins.md)). Like `item`, a key:
 never drawn, never in a user string, and in the digest.
 
+**A run's `preview`** (ticket 0166) is its change, shown to the user for
+their sign-off ([`land.md`](land.md#the-users-look)): `{state, url}`.
+`loaded` makes the run needs-you, its change at `url`, or in the pane itself
+where that is `null`; `waiting` (another's is before it) makes it waiting;
+`conflict` (with the main branch) a snag. A run without one has no such
+field.
+
 **A run's `at_work`** (tickets 0089, 0186) says whether a worker is at
 work on it: a run of it is open, not idle, and not **never launched**,
 a start `step` made (it names a `harness`) that no worker's handle is on
@@ -290,10 +297,11 @@ pause` with no `resume` since, ticket 0130), whatever else it waits for;
 else it is the first that holds of needs-you (its worker asks
 the user in its own session, `journal ask` with no `answered`, `session`
 or `finish` of its start since, ticket 0089; a hold for the user,
-`question`, or `human` in a plan written before 0089; or a posted
-question), snag (a failing
-check, a blocking problem, a `failed` or `problem` hold), waiting (a
-refused claim still open, any other hold), working (`at_work`) and
+`question`, or `human` in a plan written before 0089; a posted
+question; or a `loaded` preview), snag (a failing
+check, a blocking problem, a `conflict` preview, a `failed` or `problem`
+hold), waiting (a refused claim still open, a `waiting` preview, any other
+hold), working (`at_work`) and
 queued (to run, or speculative, with no run open); an open run that is
 none of these waits. With a worker at work, a hold of the last plan
 isn't read, as the plan was written before the run was live again: that

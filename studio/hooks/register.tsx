@@ -106,6 +106,10 @@ import {
   hasChanged,
   hasPieces,
   hasSession,
+  isShown,
+  signOffWords,
+  OPEN_LINK,
+  previewFolder,
   heldWords,
   installArgv,
   isOlder,
@@ -1112,7 +1116,7 @@ async function press($: any, run: Run, surface: string, canOpen: (run: Run) => b
   await clearWhy($)
   if (canOpen(run)) return open($, run, surface)
   const line = await sayWhy($, run)
-  if (!atWork(run)) await $.prompt.fill({ text: emptyDeskDraft(run) })
+  if (!atWork(run) && !isShown(run)) await $.prompt.fill({ text: emptyDeskDraft(run) })
   return line
 }
 
@@ -1138,6 +1142,49 @@ async function pressNeeds($: any, board: Snapshot, surface: string, canOpen: (ru
   if (line === null) return
   $.ui.toast(line, { timeoutMs: TOAST_MS })
   await $.ui.open({ id: PANE, title: 'Shuyi Studio' })
+}
+
+/**
+ * The changes to sign off (0166), a line each: one at an address has its
+ * link; one loaded in the pane opens the pane when pressed in the band,
+ * and is plain text in the pane itself.
+ */
+function signOffRows(ui: { Box: any; Text: any; Button: any; Link: any }, $: any, runs: readonly Run[], inPane: boolean) {
+  const { Box, Text, Button, Link } = ui
+  return runs.filter(isShown).map(run => {
+    const url = run.preview?.url ?? null
+    const words = <Text color={COLOR['needs-you']}>{signOffWords(run)}</Text>
+    return (
+      <Box key={`sign-off-${run.item}`} flexDirection="row" flexWrap="wrap" columnGap={1}>
+        {url !== null || inPane ? (
+          words
+        ) : (
+          <Button key="sign-off" plain label={signOffWords(run)} onPress={() => answer($, () => $.ui.open({ id: PANE, title: 'Shuyi Studio' }))}>
+            {words}
+          </Button>
+        )}
+        {url !== null && <Link href={url} label={OPEN_LINK} />}
+      </Box>
+    )
+  })
+}
+
+/** How long Crew may take to load the change that waits for this folder. */
+const PREVIEW_MS = 120000
+
+/**
+ * Tells Crew the folder the conductor's chat loads this plugin from
+ * (0166), where a change of the pane is loaded for the person to look at.
+ * A Crew before it refuses the call, and nothing is loaded here.
+ */
+async function tellFolder($: any): Promise<void> {
+  try {
+    const folder = previewFolder(String($.plugin.root))
+    if (folder === null || active?.crew !== 'runs' || !(await read($, isConductor))) return
+    await $.process.run(['shuyi-crew', 'preview', '--mod', folder], { cwd: active.root, timeoutMs: PREVIEW_MS })
+  } catch {
+    // Not told: the change is said to have no place to be shown.
+  }
 }
 
 /** Takes the last press's line away (0186): a press of any kind in the pane does. */
@@ -1335,6 +1382,7 @@ export const register: Register = on => {
     // A load starts the knob afresh: a module that failed may load now.
     await update($, isKnobDown, () => false)
     await look($, root, await ownVersion($))
+    void tellFolder($)
     if (await asksForUpdates($)) await update($, asksUpdates, () => true)
     await $.command.register({ name: 'studio', description: 'Open the Shuyi Studio pane beside the chat; "/studio crew" says why Shuyi Crew was not found' })
     return started
@@ -1383,7 +1431,10 @@ export const register: Register = on => {
   // The mark stays with the chat, so a resume brings it back (0190).
   on('skill.prompt', async ($, e, next) => {
     const prompted = await next(e)
-    if (active !== null && isConductSkill(e.skill)) await update($, isConductor, () => true, { lasts: 'transcript' })
+    if (active !== null && isConductSkill(e.skill)) {
+      await update($, isConductor, () => true, { lasts: 'transcript' })
+      void tellFolder($)
+    }
     return prompted
   })
 
@@ -1425,7 +1476,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const state = await started($)
     if (state === null || e.surface === 'mobile' || e.props.hasSurvey === true) return next(e)
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const { Box, Text, Button, Link } = $.ui.resolve(e)
     const need = crewNeed(state.crew, state.crewVersion, state.pluginVersion)
     const target = state.pluginVersion
     const installing: Install | null = await read($, install)
@@ -1527,7 +1578,8 @@ export const register: Register = on => {
         </Text>
       </Box>
     ) : null
-    const notes = [longRow, crewRow, staleRow, askRow].filter((row): row is NonNullable<typeof row> => row != null)
+    const signOffs = now === null ? [] : signOffRows({ Box, Text, Button, Link }, $, now.runs, false)
+    const notes = [...signOffs, longRow, crewRow, staleRow, askRow].filter((row): row is NonNullable<typeof row> => row != null)
     // No course, no piece (0110): the band counts nothing, so draws only
     // its notes.
     if (now === null || !hasPieces(now)) {
@@ -1606,7 +1658,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     const state = await started($)
     if (state === null) return next(e)
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const { Box, Text, Button, Link } = $.ui.resolve(e)
     if (e.surface === 'mobile') return <Box />
     const fresh: Snapshot | null = await read($, snapshot)
     const now = fresh !== null && (await read($, refusal)) !== null ? afterRefusal(fresh) : fresh
@@ -1635,6 +1687,7 @@ export const register: Register = on => {
       </Box>
     )
     const asks = needsYou(now)
+    const signOffs = signOffRows({ Box, Text, Button, Link }, $, now.runs, true)
     const canOpen = await openable($)
     // Why the last press on a desk opened nothing (0186), its desk marked (0208).
     const why: Unopened | null = await read($, unopened)
@@ -1643,6 +1696,7 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column">
           {head}
+          {signOffs}
           <Box flexDirection="row">
             {bandRow(now, bandColumns(e.props.bodyColumns, undefined), false).map((part, i) =>
               part.kind === 'dot' && atDesk(part.run) ? (
@@ -1686,6 +1740,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" gap={1}>
         {head}
+        {signOffs.length > 0 && <Box key="sign-offs" flexDirection="column">{signOffs}</Box>}
         <Box flexDirection="column">
           <Box key="map" alignSelf="flex-start" flexDirection="column">
             <Svg source={mapSvg(now, mapWidth, why?.item ?? null)} alt={mapAlt(now)} isInteractive width={mapWidth} height={mapHeight} />

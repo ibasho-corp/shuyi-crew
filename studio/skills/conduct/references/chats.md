@@ -40,6 +40,9 @@ A course of chats needs these and no other, no `status` and no more flags:
   with a `--handle` for each chat;
 - `shuyi-crew journal pause <item>` and `journal resume <item>`, on the
   user's word, in their own turn ([`pause.md`](pause.md));
+- `shuyi-crew sign-off <item> --ack R<n>` or `shuyi-crew preview --decline
+  <item> --why <their words>`, on the user's yes or no to a change they
+  looked at ([`course.md`](course.md), *What the user looks at*);
 - `shuyi-crew watch --now --prose`: the course keeps its harness and its
   count, so it takes neither again.
 
