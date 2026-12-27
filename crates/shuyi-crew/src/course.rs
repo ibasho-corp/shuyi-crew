@@ -711,7 +711,9 @@ fn give(
 type Joining = (Vec<String>, Vec<(ItemId, u32)>, Vec<String>);
 
 /// What `ids` add to `course`: each with every open item it waits on,
-/// unfolded as a goal is, less what the course holds already.
+/// unfolded as a goal is, less what the course holds already. A follow-up
+/// it took on a landing is added again, as an item the user named (ticket
+/// 0055).
 fn joining(course: &Now, listing: &GraphV1, ids: &[String]) -> Result<Joining, String> {
     if ids.is_empty() {
         return Ok((Vec::new(), Vec::new(), Vec::new()));
@@ -723,7 +725,7 @@ fn joining(course: &Now, listing: &GraphV1, ids: &[String]) -> Result<Joining, S
         .items()
         .iter()
         .map(|i| i.0.clone())
-        .filter(|i| !course.items.contains(i))
+        .filter(|i| !course.items.contains(i) || course.generation(i) > 0)
         .collect();
     let waves: Vec<(ItemId, u32)> = unfolded
         .waves
@@ -1115,6 +1117,9 @@ pub struct Now {
     pub harness: Option<String>,
     /// Its workers are chats of their own (ticket 0097).
     pub chats: bool,
+    /// The generation of each item that joined it on a landing (ticket
+    /// 0055), none once the user names it.
+    pub generations: BTreeMap<String, u32>,
 }
 
 impl Now {
@@ -1122,11 +1127,17 @@ impl Now {
     pub fn branch_of(&self, item: &str) -> Option<&GivenBranch> {
         self.branches.iter().find(|b| b.item == item)
     }
+
+    /// How far `item` is from the goal: 0 for one the user's goal, or a
+    /// call of theirs, put on the course.
+    pub fn generation(&self, item: &str) -> u32 {
+        self.generations.get(item).copied().unwrap_or(0)
+    }
 }
 
 /// The course in force: the last `course`, unless a `course-ended` came
-/// after it, with each `course-added` after it folded in (ticket 0120):
-/// its items, its `outside`, its branches and the user's limit. The groups in force are
+/// after it, with each `course-grown` (ticket 0055) and `course-added`
+/// after it folded in (ticket 0120): its items, its `outside`, its branches and the user's limit. The groups in force are
 /// `groups::in_force`'s, which reads the additions' groups too.
 pub fn now(events: &[Event]) -> Option<Now> {
     let at = events
@@ -1134,6 +1145,21 @@ pub fn now(events: &[Event]) -> Option<Now> {
         .rposition(|e| matches!(e.kind, Kind::Course { .. } | Kind::CourseEnded {}))?;
     let mut now = set(&events[at])?;
     for e in &events[at + 1..] {
+        if let Kind::CourseGrown { added, outside, .. } = &e.kind {
+            for a in added {
+                if !now.items.contains(&a.item) {
+                    now.items.push(a.item.clone());
+                    now.generations.insert(a.item.clone(), a.generation);
+                } else if let Some(n) = now.generations.get_mut(&a.item) {
+                    *n = a.generation.min(*n);
+                }
+            }
+            for id in outside {
+                if !now.outside.contains(id) {
+                    now.outside.push(id.clone());
+                }
+            }
+        }
         let Kind::CourseAdded {
             items,
             outside,
@@ -1148,6 +1174,7 @@ pub fn now(events: &[Event]) -> Option<Now> {
         now.agents = agents.or(now.agents);
         now.harness = harness.clone().or(now.harness);
         for id in items {
+            now.generations.remove(id);
             if !now.items.contains(id) {
                 now.items.push(id.clone());
             }
@@ -1265,6 +1292,7 @@ fn set(last: &Event) -> Option<Now> {
             agents: *agents,
             harness: harness.clone(),
             chats: *chats,
+            generations: BTreeMap::new(),
         }),
         _ => None,
     }
@@ -1394,6 +1422,8 @@ pub struct Planning {
     pub awaiting: Vec<String>,
     /// The sign-off items signed off at their patch now.
     pub signed: Vec<String>,
+    /// The last generation of follow-ups that runs (ticket 0055).
+    pub generations: u32,
 }
 
 impl Planning {
@@ -1429,6 +1459,7 @@ impl Planning {
             failed: failed(events, config.retry.bound),
             awaiting,
             signed,
+            generations: config.course.follow_up_generations,
         }
     }
 
@@ -1521,6 +1552,13 @@ impl Planning {
             .with_course(self.course.as_ref().map(|c| {
                 Course::new(c.items.iter().map(|i| ItemId::new(i.as_str())).collect())
                     .with_fill(c.fill)
+                    .with_generations(
+                        c.generations
+                            .iter()
+                            .map(|(i, n)| (ItemId::new(i.as_str()), *n))
+                            .collect(),
+                        self.generations,
+                    )
             }))
             .with_attention(self.attention)
             .with_failed(self.failed.clone())

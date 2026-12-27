@@ -80,6 +80,14 @@ below that says background, watcher or sub-agent holds there.
   setting it again: a new `course` replaces it, with its groups, lines
   and given branches, and `course --end` ends it.
 
+- **It also grows on each landing** (ticket 0055): the tickets a landed
+  item's worker wrote join by themselves, the first call that plans
+  after it writing `course-grown`, and a later wave runs them. You
+  neither add nor drop one by hand. One held `follow-up-depth` is too
+  far from the goal to run unasked: the end report names it, and on the
+  user's word you add it (`shuyi-crew course --add <id> --ack R<n>`). An
+  idea with no ticket is only reported: ticket it if the user asks.
+
 ## Adding to it
 
 The user asks for a ticket to be worked now, while the course runs

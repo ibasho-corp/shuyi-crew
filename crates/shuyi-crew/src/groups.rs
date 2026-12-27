@@ -228,6 +228,7 @@ pub fn known(events: &[Event], planned: &[String]) -> (Vec<String>, Vec<String>)
             Kind::Course { items, .. } | Kind::CourseAdded { items, .. } => {
                 ids.extend(items.iter().cloned());
             }
+            Kind::CourseGrown { added, .. } => ids.extend(added.iter().map(|a| a.item.clone())),
             _ => {}
         }
     }

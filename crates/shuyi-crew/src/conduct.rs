@@ -364,7 +364,8 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
              bytes; `crates/shuyi-crew/schemas/work-report.v1.json` in Shuyi Crew): what \
              failed or was skipped, what is unverified and what changed outside the Scope \
              first; then the resources changed, each acceptance line with its result and \
-             evidence ref, new questions, items proposed, the sub-agents used (the total and \
+             evidence ref, new questions, items proposed (each ticket you wrote, its id first: it \
+             joins the course once yours lands), the sub-agents used (the total and \
              the most at once) and the problems you wrote. Write it to `{report}`, never in \
              your worktree: `land` refuses one with a file you didn't commit."
         ),

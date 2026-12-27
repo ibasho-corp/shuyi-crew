@@ -145,7 +145,10 @@ turns long, and the worker reads it itself.
   `crates/shuyi-crew/schemas/work-report.v1.json`): it opens with what
   failed or was skipped, what is unverified, and what changed outside
   the Scope; then the resources changed, each acceptance line with its
-  result and evidence ref, new questions, items proposed, the paths you
+  result and evidence ref, new questions, items proposed (each ticket
+  you wrote, its id first, the same ids as your ticket's `Follow-ups:`
+  line: they join the course once your item lands, ticket 0055; an entry
+  with no ticket never runs), the paths you
   changed if you list them (the conductor computes them anyway), the
   sub-agents used (the total and the most at once) and the problems you
   wrote. Write it to the path the brief names, `<git common
