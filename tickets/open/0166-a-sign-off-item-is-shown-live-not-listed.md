@@ -53,7 +53,7 @@ Say no on a second item; the pane should return to main's too.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/preview.rs`, `crates/shuyi-crew/src/main.rs`, `docs/land.md`, `docs/studio-plugins.md`, `studio/hooks/model.ts`, `studio/hooks/register.tsx`, `studio/tests/`, `studio/skills/conduct/`
+**Touches:** `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/preview.rs`, `crates/shuyi-crew/src/main.rs`, `docs/land.md`, `docs/studio-plugins.md`, `studio/hooks/model.ts`, `studio/hooks/register.tsx`, `studio/tests/`, `studio/skills/conduct/`, `studio/types/index.d.ts`, `crates/shuyi-crew/src/{conduct,config,context,course,deadline,detach,live,mcp,plan,ready,status,store,watch}.rs`, `crates/shuyi-crew/schemas/`, `crates/shuyi-crew-plan/src/`, `crates/shuyi-crew/tests/land.rs`, `docs/{course,live-state,shuyi-crew-ron,status}.md`, `.claude/skills/work-ticket/SKILL.md`
 
 **In:**
 - **One command, `shuyi-crew preview <item>`** (and `preview --restore`),
@@ -126,20 +126,20 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] A green sign-off item holding the lock is loaded: `preview` puts its
+- [x] A green sign-off item holding the lock is loaded: `preview` puts its
   branch merged with main into the live mod folder, and the pane
   snapshot shows needs-you with the preview action.
-- [ ] Two green sign-off items: only the lock holder's is loaded; the
+- [x] Two green sign-off items: only the lock holder's is loaded; the
   second is waiting until the first merges or is declined, then loaded.
-- [ ] After the user's yes, or a decline, the live mod is main's again
+- [x] After the user's yes, or a decline, the live mod is main's again
   and the journal says `preview: restored`; after a crash the next
   `plan` restores it.
-- [ ] A non-pane visible change gets a localhost address (or a private
+- [x] A non-pane visible change gets a localhost address (or a private
   artifact), never a shared one.
-- [ ] A preview that conflicts with main makes the item `snag`, with no
+- [x] A preview that conflicts with main makes the item `snag`, with no
   mod folder touched.
-- [ ] After the yes the item lands with no request that he merge.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] After the yes the item lands with no request that he merge.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -152,75 +152,44 @@ A suggested plan.
 - `preview` refuses an item not holding the lock; refuses to publish
   anything public.
 
-## Progress
-
-Checkpoint, 2026-12-26: the Rust side is written and clippy is clean. No
-new behaviour has a test yet, and the mod, the docs and the skill are
-untouched. The claim isn't pushed (`cargo xtask ticket claim 0166`): the
-branch is only local.
-
-**Done**
-- `crates/shuyi-crew/src/preview.rs`: `preview <item>`, `--restore`,
-  `--decline <item> --why <text>`, `--mod <folder>`. The state is in
-  `<store>/preview/`: `state.json`, written before anything outside the
-  store changes, `mod.json`, `tree/`, `main/`, `out.log`, `err.log`,
-  `server`, `lock`. `settle` takes down what is over or half done, then
-  loads the next that waits; `plan` and the watcher's pass call it.
-- The `preview` journal event (`loaded`, `waiting`, `conflict`, `none`,
-  `restored`, `declined`), its schema, `land.preview` in `config.rs`,
-  the `preview` of a run in the pane's snapshot and its schema, the prose
-  of `watch` and `status --pane`, `context`'s line.
-- `land`: an unsigned sign-off item is pushed until it is green, then
-  shown and held (`preview::ask`), only where it lands by pull request and
-  the project names `land.pr_ready`; otherwise it is held as before.
-  `merge.rs` holds only an item not signed off at the pushed patch.
-  `sign-off` refuses a patch other than the one shown, and restores.
-
-**Known failing**
-Of the unit tests and `tests/land.rs`, `tests/landed.rs` (683 of 685 pass;
-the other integration tests, the doctests and `cargo deny` weren't run):
-- `a_sign_off_item_is_pushed_and_never_merged` (`tests/land.rs`) asserts
-  the old rule: signed off, the item now merges through `land.merge`. It
-  is to assert both, unsigned never merged and signed merged.
-- `deadline::tests::no_child_is_waited_for_without_a_deadline` refuses the
-  whole wait in `preview.rs`'s `serve`. It is the detached process that
-  runs `land.preview` until it is taken down. Bound it, or move the wait
-  to `detach.rs`'s one allowed place; don't just loosen the guard.
-
-**Next**
-1. Fix those, then tests in `crates/shuyi-crew/tests/land.rs` on
-   `merging(name, to, merge)`, one per acceptance criterion. A crash is
-   simulated with `SHUYI_CREW_PREVIEW_KILL=loading` (debug builds): exit
-   86 after `state.json` is written. The fixture needs a
-   `studio/.claude-plugin/plugin.json` named `shuyi-studio`, and a folder
-   to stand for the live mod, given with `preview --mod`.
-2. The mod: send `preview --mod <$.plugin.root>` at `session.start` when
-   the chat conducts and in `skill.prompt`, only for a root under
-   `/dev-mods/`; ignore an older program's error. `Run.preview?` in
-   `studio/types/index.d.ts`; the pane's "look at this" row with one
-   action (a link where `url` is set). Every new Button needs its press
-   tested. `claude plugin test studio`.
-3. Worker brief (`conduct.rs` and the conduct skill's
-   `references/worker-brief.md`, kept the same by a guard), `SKILL.md`,
-   `course.md`, `journal-events.md`: land again once green, say "it's
-   loaded" in one line, `sign-off` then `land` on the yes, `preview
-   --decline` on the no. `preview` in `allowlist.rs` if the brief names it.
-4. Docs: `docs/land.md` (`preview.rs` cites its section *The user's
-   look*, not written yet), `shuyi-crew-ron.md`, `live-state.md`,
-   `course.md`, `status.md`, `studio-plugins.md`; `changelog/0166.md`.
-5. Rule 9's checks, the claim, the pull request.
-
-**Learned**
-- Main's saved files are kept in the store, not beside the mod folder as
-  the steps suggest: a second copy under `dev-mods/` loads as a mod. To be
-  named in the completion notes.
-- The live folder holds files of the harness that git doesn't
-  (`.claude-plugin/types`, `tsconfig.json`): only paths git tracks are
-  written or removed.
-- Agreed: 0238 lands after this one (its pull request 216 is a draft);
-  0055 has no order, the second to land merges `main`, and it shared
-  `journal-schema`, `store.rs`, `status.rs`, `config.rs`, both schemas.
-
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+**Done.** `land` shows a green sign-off item (`preview.rs`): a change of
+Shuyi Studio in the conductor's pane, any other through the project's
+`land.preview`. `sign-off` and `preview --decline` take it down, `plan`,
+the watcher and the mod's start settle what a crash left. The pane and the
+band draw one row with one action. The skill, the briefs and the docs say
+so.
+
+**Choices a reader wouldn't expect:**
+
+- **`main`'s saved files are in the store, not beside the mod folder**, as
+  the Scope says: a second copy under `dev-mods/` loads as a mod of its own.
+- **The mod names its folder itself** (`preview --mod`), from the
+  conductor's chat alone and only for a copy made for that chat. An
+  installed plugin is shared by every chat, so it is never changed, and the
+  hold says the change can't be shown.
+- **An unsigned item is pushed** where the project names `land.pr_ready`:
+  without its checks it could never be green. It was refused before the
+  push. A project without `pr_ready`, or on a local main, keeps the old
+  hold, and its worker asks.
+- **A signed-off item is merged by `land.merge`**, which 0131 left to the
+  user: `a_sign_off_item_is_merged_only_once_the_user_signed_it_off` asserts
+  both halves.
+- **A green branch behind `main` is shown at once**, merged with it. Its
+  checks run again when it lands.
+- **A preview's command runs for three days at most**, and has ten minutes
+  to print its address. One that ended is taken down and said, as its link
+  is dead.
+- **"Private" is the project's word for an artifact** (`private
+  https://claude.ai/...`): no address says who can open it. Any other
+  address is refused.
+
+**Not verified:** the mod's own call from a real chat's folder, as the test
+kit can't set the plugin's root; its gate and the program's side are tested.
+The app redrawing the pane from the changed files was not seen either.
+
+**Notes for Nick:** the first sign-off item after this is the real look: the
+pane changes by itself and an orange row says "Look at this".
+
+Follow-ups: none

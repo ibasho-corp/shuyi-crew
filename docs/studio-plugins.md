@@ -293,6 +293,19 @@ a hold code: a test checks every string the pane draws.
   no other has a ring on the map, and its dot is inverse on the terminal
   (0208). The line goes at the next press, or when that run's part of the
   snapshot changes, and the ring with it.
+- **A change to sign off is shown, not listed** (Nick, 2026-12-20; built
+  by 0166). A run whose snapshot has a `loaded` `preview` is one row in the
+  band and at the top of the pane: "Look at this: <its title>." and one
+  action. With a `url` that is a link, "Open it"; else the change is loaded
+  in the pane itself, and the band's "It's loaded, look at the pane" opens
+  it. The "needs you" pill goes there too, and a press on its desk drafts
+  no question. No checklist is drawn; the yes or no is typed in the main
+  chat. For a change of the pane, the mod tells Crew its own folder
+  (`shuyi-crew preview --mod <$.plugin.root>`) at `session.start` and when
+  the conduct skill runs: only in the conductor's chat, and only for a
+  copy under `.claude/dev-mods/`, which is that chat's alone. An installed
+  plugin is shared by every chat, so Crew never changes one. What Crew does
+  there is in [`land.md`](land.md#the-users-look).
 - **Every piece that needs attention is a live session** (Nick's
   choice, 2026-12-18; built by 0089). The conductor only starts tracks.
   A piece that needs the user runs like any other, and its worker asks

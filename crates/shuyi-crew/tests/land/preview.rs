@@ -259,6 +259,15 @@ fn a_no_puts_mains_back_and_holds_the_item_until_it_changes() {
     pushed(&one, "a", "0001");
     held(&one, "a", "0001");
     assert_eq!(read(&live, "hooks/pane.txt"), "lighter\n");
+
+    // A yes to what was shown is no yes to a later commit.
+    commit_file(&one, "studio/hooks/pane.txt", "darker\n");
+    let out = crew(&one, &["sign-off", "0001", "--branch", "a"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(
+        stderr(&out).contains("changed since it was shown"),
+        "{out:?}"
+    );
     assert_eq!(host.merges(), 0);
 }
 

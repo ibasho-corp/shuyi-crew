@@ -1319,6 +1319,13 @@ mod tests {
         let config = parse(&with_land(&land)).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(config.land.merge.as_deref(), Some("m {branch} {head}"));
         assert_eq!(Land::default().merge, None);
+        // A preview needs a pull request that can be told green (0166).
+        for land in [
+            format!("(to: LocalMain, {ready}, preview: Some(\"p\"))"),
+            "(to: PullRequest, preview: Some(\"p\"))".to_owned(),
+        ] {
+            assert_names(&with_land(&land), "land.preview");
+        }
         assert_names(
             &with_land("(to: LocalMain, host_checks: true)"),
             "land.host_checks",

@@ -82,9 +82,10 @@ turns long, and the worker reads it itself.
 - **Progress:** keep the ticket's `## Progress` current at each commit
   and before a hand-off, not after every step.
 - **The user answers in your session** (ticket 0089). What only the
-  user can settle (the ticket's decision, setup or sign-off, or one that
-  comes up) you ask yourself, as the level says (product classes and the
-  floor; the technical ones are yours): run `shuyi-crew journal ask
+  user can settle (the ticket's decision or setup, one that comes up, or
+  a sign-off where `land` says to ask for it) you ask yourself, as the
+  level says (product classes and the floor; the technical ones are
+  yours): run `shuyi-crew journal ask
   <item>`, then end your turn on the question, written for the user
   alone (no item id, branch or path). The map draws you needs-you and a
   click opens your session, where the user answers. Your next turn
@@ -178,9 +179,7 @@ turns long, and the worker reads it itself.
   those tools act on the conductor's chat, which relays an event in one
   line and never fixes; the fix is still the worker's.
 - **You land your own item** (ticket 0089): `shuyi-crew report <item>
-  --file <the report's path> --agents <slots> --branch <branch>`;
-  for a sign-off item, ask for the sign-off as above, and on the user's
-  yes in your session `shuyi-crew sign-off <item> --ack R<n>`; then
+  --file <the report's path> --agents <slots> --branch <branch>`; then
   `shuyi-crew land <item> --ack R<n>`. Exit 3 is queued or held, never
   a failure: land again when its last line says. A session that ends
   while its landing is queued ends with `shuyi-crew journal finish
@@ -190,7 +189,17 @@ turns long, and the worker reads it itself.
   checks** (`land.host_checks`, ticket 0211) the brief says instead: land
   as soon as it is reported, never waiting for another item or its pull
   request, and open the pull request at once; exit 3 is held only, and no
-  session ends waiting for the lock. A failed step is
+  session ends waiting for the lock. **An item the user signs off**
+  (ticket 0166), on a project that lands by pull request, is landed the
+  same way: `land` shows them the change itself, so the worker never asks
+  for their yes or lists what to check. Once its checks are green it lands
+  again: exit 3 says the change is shown, or waits for its turn to be.
+  Then it writes the `finish` below with `--why "checks green: the user
+  looks at its change"` and ends: their yes or no is given in the
+  conductor's chat ([`course.md`](course.md), *What the user looks at*).
+  Only where `land` says to ask for the sign-off (no `land.pr_ready`, or
+  a local main) does it ask as above, and on the yes run `shuyi-crew
+  sign-off <item> --ack R<n>`. A failed step is
   yours: fix it on your branch and land again, the map drawing you snag
   meanwhile. Hand it back only when you can't make it land (its checks
   keep failing past the retry bound, or a blocking `problem`):
@@ -226,7 +235,7 @@ turns long, and the worker reads it itself.
     another (0114), and lands again.
     `land` exits 3 while the checks run: land again when they have ended.
     On a draft's `[shuyi-landed]`, after `gh pr ready`, it lands again,
-    so `land` sees it open. A draft, a sign-off item and a change to
+    so `land` sees it open. A draft, an item not signed off yet and a change to
     `shuyi-crew.ron` stay the user's to merge. No agent merges by hand:
     `land` is the only way. The `finish` above ends the run, merged or not.
     **A chat of its own waits for the merge too** (ticket 0097), as the

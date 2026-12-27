@@ -111,6 +111,9 @@ one patch: a rebase that leaves the patch unchanged keeps it, and any
 change to the patch makes it stale, so a resumed run or a direct call
 can't land a result the user never saw. The patch's identity is
 [`course.md`](course.md)'s, *The sign-off and the patch's identity*.
+Where the project names `land.pr_ready`, the item is pushed all the same,
+and held only once its pull request is green, when the user is shown it
+(*The user's look*, below).
 
 **A started item lands after its report** (ticket 0107). When the
 journal holds an open start of the item on this branch, and that run
@@ -512,7 +515,7 @@ After its push, `land` checks, in this order:
 
 1. The item is a run's: the journal has a start of it on this branch.
 2. The item isn't marked for the user's sign-off by the target's `graph`
-   command, signed off or not.
+   command, or the user signed off what was pushed.
 3. The item isn't paused (`journal pause`, ticket 0130).
 4. The branch doesn't change `shuyi-crew.ron`.
 5. `land.pr_state` says `open`. A draft waits for its `Waits on:` line or
@@ -556,6 +559,60 @@ depend on what merged (*Side by side*). Then nothing is merged: it takes
 between the push and the question holds it the same way, exit 3.
 
 A project without `land.merge` runs none of this.
+
+## The user's look
+
+An item the user signs off is shown to them as the change itself, not as a
+list to check (Nick, 2026-12-20; ticket 0166). It needs a project that
+lands by pull request and names `land.pr_ready`; anywhere else the item is
+held as it was, for its worker to ask.
+
+`land` does it, in this order:
+
+1. Not signed off yet, the item is pushed as any other, so its checks run.
+   It is never merged.
+2. `land` run again once the pull request is green shows it, and exits 3:
+   its last lines say where the user looks, and what to run on their yes
+   and on their no. `shuyi-crew preview <item>` does the same by hand, and
+   refuses one that isn't green or whose turn it isn't.
+3. On the yes, `shuyi-crew sign-off <item> --ack R<n>` takes it down, and
+   the next `land` lands it, with `land.merge` as far as `main`. It
+   refuses a yes to another patch than the one shown.
+4. On the no, `shuyi-crew preview --decline <item> --why <text>` takes it
+   down, and `land` holds the item, with the user's reason, until its
+   patch changes.
+
+**What is shown** is the branch with the main branch merged in, in a
+worktree of its own under the store (`preview/tree`), so it has what landed
+since. No hook of the project runs there. One that conflicts shows nothing:
+the item is a snag, and its worker takes `main` in.
+
+- **A change under `studio/`** where that folder is Shuyi Studio (by its
+  manifest's name) is copied into the folder the conductor's chat loads the
+  mod from, and the pane redraws with it. The mod itself names that folder
+  (`preview --mod`), and only one made for that chat alone. Only files git
+  tracks are written or removed, those that were there kept in the store
+  (`preview/main`), never beside the mod, where a second copy would load
+  too.
+- **Any other change** is given to the project's `land.preview`
+  ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#having-land-show-a-change)),
+  whose address is the user's link. An address others could open is
+  refused.
+- **Neither**: the hold says that it can't be shown, and why.
+
+**One at a time.** Where items land one after the other, only the holder of
+the land lock is shown. Side by side, it is the first that is green: it
+keeps its turn, signed off, until it merged, or until the user's no or the
+end of its pull request. The others wait (`waiting`), and the next `plan`
+or watcher's pass shows the first of them.
+
+**Nothing is left behind.** `preview/state.json` says what is shown,
+written before anything outside the store changes. After a crash, or once
+an item's turn is over, the next `plan`, watcher's pass or start of the
+conductor's chat puts `main`'s files back and stops what runs.
+`shuyi-crew preview --restore` does it by hand. A `land.preview` whose
+command ended, by itself or after three days, is taken down too, and the
+conductor is told, as its link is dead.
 
 ## The land lock
 
@@ -711,6 +768,10 @@ Every step is an event ([`live-state.md`](live-state.md)):
   the project names `land.merge`: the item, its pull request's branch
   (`item_branch`), and `why`, or for a merge the `commit` on `main` that
   has it, `null` when git shows none;
+- `preview` (ticket 0166): what became of showing an item to the user:
+  `loaded`, `waiting`, `conflict`, `none`, `restored` or `declined`, with
+  its branch (`item_branch`), its `patch`, its `url` when it has one, and
+  `why`;
 - `floor`, and `push-main` (`started`, then `pushed`, `failed` or
   `unknown`);
 - `detached-start` and `detached-finish` (ticket 0142): a landing

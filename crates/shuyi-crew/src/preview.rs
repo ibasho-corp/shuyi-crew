@@ -64,6 +64,10 @@ const ENDED: &str = "its preview's command ended";
 /// [`settle`] takes the preview down and says so.
 const UP: u64 = 3 * 86_400;
 
+/// How long a preview's command may take to print its address at most, in
+/// seconds: it may install what it needs first, and `plan` waits for it.
+const COMING_UP: u64 = 600;
+
 /// How long a call waits for another that loads or takes down.
 const TURN: Duration = Duration::from_secs(60);
 
@@ -986,7 +990,7 @@ fn start(store: &Store, what: &What<'_>, line: &str, tree: &Path) -> Result<Stri
             return Ok(url);
         }
         let gone = ran && !runs || !ran && began.elapsed().as_secs() > limits.command;
-        if gone || began.elapsed().as_secs() > limits.checks {
+        if gone || began.elapsed().as_secs() > limits.checks.min(COMING_UP) {
             let how = if gone { "ended" } else { "still runs" };
             return Err(format!(
                 "`land.preview` (`{line}`) {how}, and printed no address; its output is in {}",
