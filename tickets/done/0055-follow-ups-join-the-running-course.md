@@ -5,10 +5,10 @@ type: feature
 milestone: "Engine: studio"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: ["3732", "3752"]
 nick_input: none
-completed:
+completed: 2026-12-27
 ---
 
 # 0055 — Follow-ups join the running course
