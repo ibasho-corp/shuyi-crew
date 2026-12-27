@@ -48,6 +48,9 @@ pub struct Config {
     /// 3732); every field has a default.
     #[serde(default)]
     pub retry: Retry,
+    /// How a course grows (ticket 0055); every field has a default.
+    #[serde(default)]
+    pub course: CourseRules,
     /// The checkout's own build of `shuyi-crew`, which the installed one
     /// hands every call to (ticket 0115, `crate::handoff`); only Shuyi
     /// Crew's own repository names one.
@@ -78,6 +81,29 @@ pub const RETRY_BOUND: u32 = 2;
 
 const fn default_bound() -> u32 {
     RETRY_BOUND
+}
+
+/// `course`: how a course grows on its items' landings (ticket 0055).
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CourseRules {
+    /// The generations of follow-ups that run by themselves; 2 by default,
+    /// 0 to hold every one.
+    #[serde(default = "default_generations")]
+    pub follow_up_generations: u32,
+}
+
+impl Default for CourseRules {
+    fn default() -> Self {
+        Self {
+            follow_up_generations: default_generations(),
+        }
+    }
+}
+
+/// Two generations: a fix, and the cleanup it leaves.
+const fn default_generations() -> u32 {
+    2
 }
 
 /// `deadlines`: in whole seconds, each at least 1, each defaulting to
@@ -338,6 +364,13 @@ pub struct Land {
     /// [`Self::pr_ready`].
     #[serde(default)]
     pub merge: Option<String>,
+    /// Starts a private preview of an item the user signs off, in a tree
+    /// of its branch merged with the main branch (ticket 0166): the first
+    /// line it prints that is an address says where to look, a server's
+    /// `http://localhost:<port>` or `private <address>` of an artifact only
+    /// the user can open. Only by pull request, with [`Self::pr_ready`].
+    #[serde(default)]
+    pub preview: Option<String>,
     /// Waits until the pull request of the branch `{branch}` changes, or
     /// for a time of its own, then exits (ticket 0134): the watcher runs it
     /// beside each open pull request, and its exit says only to look at
@@ -384,6 +417,7 @@ impl Default for Land {
             pr_state: None,
             pr_ready: None,
             merge: None,
+            preview: None,
             pr_wait: None,
             landed: None,
             host_checks: false,
@@ -724,6 +758,13 @@ fn check_land(land: &Land) -> Result<(), (String, String)> {
             return Err(("land.merge".to_owned(), why.to_owned()));
         }
     }
+    if land.preview.is_some() && (land.to != Target::PullRequest || land.pr_ready.is_none()) {
+        return Err((
+            "land.preview".to_owned(),
+            "needs `to: PullRequest` and `land.pr_ready`: a preview is shown once the pull request is green"
+                .to_owned(),
+        ));
+    }
     if land.host_checks && land.to != Target::PullRequest {
         return Err((
             "land.host_checks".to_owned(),
@@ -991,6 +1032,7 @@ mod tests {
                 ids: None,
                 deadlines: Deadlines::default(),
                 retry: Retry::default(),
+                course: CourseRules::default(),
                 crew: None,
             }
         );
@@ -1169,9 +1211,14 @@ mod tests {
     fn the_retry_bound_and_the_graph_command_are_read_and_may_be_left_out() {
         let config = parse(GOOD).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(config.retry.bound, 2);
+        assert_eq!(config.course.follow_up_generations, 2);
         assert_eq!(config.commands.graph, None);
         let set = GOOD
-            .replacen("\n)", "\n    retry: (bound: 0),\n)", 1)
+            .replacen(
+                "\n)",
+                "\n    retry: (bound: 0),\n    course: (follow_up_generations: 1),\n)",
+                1,
+            )
             .replacen(
                 "        checks:",
                 "        graph: Some(\"graph --json\"),\n        checks:",
@@ -1179,6 +1226,7 @@ mod tests {
             );
         let config = parse(&set).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(config.retry.bound, 0);
+        assert_eq!(config.course.follow_up_generations, 1);
         assert_eq!(config.commands.graph.as_deref(), Some("graph --json"));
         let blank = GOOD.replacen(
             "        checks:",
@@ -1304,6 +1352,13 @@ mod tests {
         let config = parse(&with_land(&land)).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(config.land.merge.as_deref(), Some("m {branch} {head}"));
         assert_eq!(Land::default().merge, None);
+        // A preview needs a pull request that can be told green (0166).
+        for land in [
+            format!("(to: LocalMain, {ready}, preview: Some(\"p\"))"),
+            "(to: PullRequest, preview: Some(\"p\"))".to_owned(),
+        ] {
+            assert_names(&with_land(&land), "land.preview");
+        }
         assert_names(
             &with_land("(to: LocalMain, host_checks: true)"),
             "land.host_checks",

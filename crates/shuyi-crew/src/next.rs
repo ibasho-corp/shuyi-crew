@@ -204,6 +204,9 @@ fn held(events: &[Event], session: &str) -> Option<String> {
                 "`{item}` isn't handed in yet (`shuyi-crew journal finish`)"
             ));
         }
+        // One whose change the user looks at (ticket 0166) waits for its merge
+        // too: their yes or no is given in the conductor's chat, so no
+        // question is open in this one.
         if waits(events, start) != Some(Waits::Merge) {
             return Some(format!("`{item}` isn't done, and this chat keeps it"));
         }
@@ -250,7 +253,8 @@ fn hand(
     let still = if open {
         format!(
             "`{old}` is handed in and its pull request, on branch `{}`, waits for its merge. It \
-             stays yours: if a check of it fails, it gets a conflict or a review, or a \
+             stays yours: if a check of it fails, it gets a conflict or a review, your conductor \
+             passes on the user's yes or no to its change, or a \
              `[shuyi-landed]` line says that what it waits on merged (its inbox is read in its own \
              worktree), finish the step you are in, go back to `{was}` with `EnterWorktree`, fix it, land and `finish` \
              it again as its own brief says, then come back to `{worktree}`. When its wait says \

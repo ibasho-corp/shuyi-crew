@@ -62,11 +62,26 @@ below that says background, watcher or sub-agent holds there.
   own session, which the map draws needs-you and opens with a click: a
   decision in `ask-nick`'s shape; a setup as a checklist run in order,
   each step with what it produces and how to confirm it (the worker
-  never runs it); a sign-off as the thing to look at (its branch, what
-  changed), the worker recording the user's word there with
-  `shuyi-crew sign-off` before it lands. You ask none of them here. A
+  never runs it). You ask none of these here. A
   parked ticket (code `parked`) isn't started: the end report names it,
   and unparking is the user's.
+- **What the user looks at** (a sign-off item; ticket 0166): once its
+  pull request is green, `land` shows them the change itself, one item
+  at a time: a change of the studio is loaded in your chat's own pane,
+  any other is a private link. The `preview` event wakes you, and the
+  pane has its line. Say one line, "Needs you: <its title>", with the
+  link where there is one, and nothing else: no checklist, no pull request,
+  no list of what changed. The answer is what they type in this chat:
+  - **yes**: `shuyi-crew sign-off <item> --ack R<n>`, which puts the pane
+    back; then its worker lands it (continue its session with "<item>
+    is signed off: land it", as a chat may be on its next item, or start a fresh one on the item). Where `land`
+    merges, never ask them to merge it.
+  - **no**: `shuyi-crew preview --decline <item> --why <their words>`,
+    which puts the pane back and holds the item until it changes; then
+    its worker gets their words and changes it.
+
+  The next one that waits is shown by itself. Never copy a branch's files
+  into the mod's folder by hand.
 - **A failure** (a landing step that failed, a refused `done`) is its
   worker's, which fixes it in its own session and lands again. Only when
   its session has ended (the run idle): `shuyi-crew retry <item> --ack
@@ -79,6 +94,14 @@ below that says background, watcher or sub-agent holds there.
 - **The course grows by `--add`** (*Adding to it*, below), never by
   setting it again: a new `course` replaces it, with its groups, lines
   and given branches, and `course --end` ends it.
+
+- **It also grows on each landing** (ticket 0055): the tickets a landed
+  item's worker wrote join by themselves, the first call that plans
+  after it writing `course-grown`, and a later wave runs them. You
+  neither add nor drop one by hand. One held `follow-up-depth` is too
+  far from the goal to run unasked: the end report names it, and on the
+  user's word you add it (`shuyi-crew course --add <id> --ack R<n>`). An
+  idea with no ticket is only reported: ticket it if the user asks.
 
 ## Adding to it
 

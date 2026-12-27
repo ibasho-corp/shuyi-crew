@@ -711,7 +711,9 @@ fn give(
 type Joining = (Vec<String>, Vec<(ItemId, u32)>, Vec<String>);
 
 /// What `ids` add to `course`: each with every open item it waits on,
-/// unfolded as a goal is, less what the course holds already.
+/// unfolded as a goal is, less what the course holds already. A follow-up
+/// it took on a landing is added again, as an item the user named (ticket
+/// 0055).
 fn joining(course: &Now, listing: &GraphV1, ids: &[String]) -> Result<Joining, String> {
     if ids.is_empty() {
         return Ok((Vec::new(), Vec::new(), Vec::new()));
@@ -723,7 +725,7 @@ fn joining(course: &Now, listing: &GraphV1, ids: &[String]) -> Result<Joining, S
         .items()
         .iter()
         .map(|i| i.0.clone())
-        .filter(|i| !course.items.contains(i))
+        .filter(|i| !course.items.contains(i) || course.generation(i) > 0)
         .collect();
     let waves: Vec<(ItemId, u32)> = unfolded
         .waves
@@ -902,6 +904,12 @@ fn sign_off(
     };
     let main = target_main(config);
     let patch = patch::identity(root, &main, &format!("refs/heads/{branch}"))?;
+    // The yes is to what was shown, never to a later commit (ticket 0166).
+    if crate::preview::seen(store, item)?.is_some_and(|seen| seen != patch) {
+        return Err(crate::refusal::text(&format!(
+            "{item} changed since it was shown to the user: their yes was to another result.\nland it again, which shows it as it is now: `shuyi-crew land {item} --ack R<n>`"
+        )));
+    }
     let event = lock.append(
         Kind::SignOff {
             item: item.to_owned(),
@@ -913,7 +921,8 @@ fn sign_off(
         "{}: {item} signed off at {patch} (branch `{branch}` against `{main}`); `land` lands it while its patch is unchanged, and a change to it makes this sign-off stale",
         event.id
     );
-    Ok(())
+    drop(lock);
+    crate::preview::signed(root, store, item)
 }
 
 /// The main a patch is taken against: `origin/<main>` for a project that
@@ -926,7 +935,7 @@ pub fn target_main(config: &Config) -> String {
 }
 
 /// The branch of `item`'s open start, if one is open.
-fn open_branch(events: &[Event], item: &str) -> Option<String> {
+pub fn open_branch(events: &[Event], item: &str) -> Option<String> {
     open_starts(events)
         .into_iter()
         .rev()
@@ -1003,6 +1012,52 @@ fn listing_given(
         }
     }
     Ok((Some(listing), elsewhere))
+}
+
+/// Whether the user signs `item` off, by the project's `graph` in `root`,
+/// the item's own worktree. A finished item's branch may list it no more (a
+/// ticket moved to its done folder), so then the worktree the course was set
+/// in says it, or else the clone's first: the first of them that lists it
+/// (ticket 0166). An error where none does and one can't be asked, as a
+/// sign-off is never skipped on a guess.
+pub fn signs_off(root: &Path, config: &Config, item: &str) -> Result<bool, String> {
+    let says = |l: &GraphV1| {
+        let found = l.items.iter().find(|i| i.id == item)?;
+        Some(found.human == Some(HumanV1::SignOff))
+    };
+    let Some(own) = listing(root, config)? else {
+        return Ok(false);
+    };
+    if let Some(is) = says(&own) {
+        return Ok(is);
+    }
+    let conducts = now(&Store::open(root)?.events()?).and_then(|c| c.worktree);
+    let trees = git::text(root, &["worktree", "list", "--porcelain"])?;
+    let first = trees.lines().find_map(|l| l.strip_prefix("worktree "));
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    let mut asked = vec![real(root)];
+    let mut failed = None;
+    for dir in conducts.iter().map(String::as_str).chain(first) {
+        let dir = Path::new(dir);
+        let at = real(dir);
+        if at.is_none() || asked.contains(&at) {
+            continue;
+        }
+        asked.push(at);
+        match graph_in(dir, config) {
+            Ok(l) => {
+                if let Some(is) = l.as_ref().and_then(says) {
+                    return Ok(is);
+                }
+            }
+            Err(e) => failed = Some(format!("{}: {e}", dir.display())),
+        }
+    }
+    failed.map_or(Ok(false), |e| {
+        Err(format!(
+            "whether the user signs {item} off can't be told, as its own branch lists it no more: {e}"
+        ))
+    })
 }
 
 /// The project's `graph` answer, run in `dir`.
@@ -1115,6 +1170,9 @@ pub struct Now {
     pub harness: Option<String>,
     /// Its workers are chats of their own (ticket 0097).
     pub chats: bool,
+    /// The generation of each item that joined it on a landing (ticket
+    /// 0055), none once the user names it.
+    pub generations: BTreeMap<String, u32>,
 }
 
 impl Now {
@@ -1122,11 +1180,17 @@ impl Now {
     pub fn branch_of(&self, item: &str) -> Option<&GivenBranch> {
         self.branches.iter().find(|b| b.item == item)
     }
+
+    /// How far `item` is from the goal: 0 for one the user's goal, or a
+    /// call of theirs, put on the course.
+    pub fn generation(&self, item: &str) -> u32 {
+        self.generations.get(item).copied().unwrap_or(0)
+    }
 }
 
 /// The course in force: the last `course`, unless a `course-ended` came
-/// after it, with each `course-added` after it folded in (ticket 0120):
-/// its items, its `outside`, its branches and the user's limit. The groups in force are
+/// after it, with each `course-grown` (ticket 0055) and `course-added`
+/// after it folded in (ticket 0120): its items, its `outside`, its branches and the user's limit. The groups in force are
 /// `groups::in_force`'s, which reads the additions' groups too.
 pub fn now(events: &[Event]) -> Option<Now> {
     let at = events
@@ -1134,6 +1198,21 @@ pub fn now(events: &[Event]) -> Option<Now> {
         .rposition(|e| matches!(e.kind, Kind::Course { .. } | Kind::CourseEnded {}))?;
     let mut now = set(&events[at])?;
     for e in &events[at + 1..] {
+        if let Kind::CourseGrown { added, outside, .. } = &e.kind {
+            for a in added {
+                if !now.items.contains(&a.item) {
+                    now.items.push(a.item.clone());
+                    now.generations.insert(a.item.clone(), a.generation);
+                } else if let Some(n) = now.generations.get_mut(&a.item) {
+                    *n = a.generation.min(*n);
+                }
+            }
+            for id in outside {
+                if !now.outside.contains(id) {
+                    now.outside.push(id.clone());
+                }
+            }
+        }
         let Kind::CourseAdded {
             items,
             outside,
@@ -1148,6 +1227,7 @@ pub fn now(events: &[Event]) -> Option<Now> {
         now.agents = agents.or(now.agents);
         now.harness = harness.clone().or(now.harness);
         for id in items {
+            now.generations.remove(id);
             if !now.items.contains(id) {
                 now.items.push(id.clone());
             }
@@ -1265,6 +1345,7 @@ fn set(last: &Event) -> Option<Now> {
             agents: *agents,
             harness: harness.clone(),
             chats: *chats,
+            generations: BTreeMap::new(),
         }),
         _ => None,
     }
@@ -1394,6 +1475,8 @@ pub struct Planning {
     pub awaiting: Vec<String>,
     /// The sign-off items signed off at their patch now.
     pub signed: Vec<String>,
+    /// The last generation of follow-ups that runs (ticket 0055).
+    pub generations: u32,
 }
 
 impl Planning {
@@ -1429,6 +1512,7 @@ impl Planning {
             failed: failed(events, config.retry.bound),
             awaiting,
             signed,
+            generations: config.course.follow_up_generations,
         }
     }
 
@@ -1521,6 +1605,13 @@ impl Planning {
             .with_course(self.course.as_ref().map(|c| {
                 Course::new(c.items.iter().map(|i| ItemId::new(i.as_str())).collect())
                     .with_fill(c.fill)
+                    .with_generations(
+                        c.generations
+                            .iter()
+                            .map(|(i, n)| (ItemId::new(i.as_str()), *n))
+                            .collect(),
+                        self.generations,
+                    )
             }))
             .with_attention(self.attention)
             .with_failed(self.failed.clone())

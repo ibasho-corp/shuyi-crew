@@ -61,6 +61,28 @@ pub enum Row {
     Held(Code),
 }
 
+/// How far the preview of a sign-off item is (ticket 0166).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PreviewState {
+    /// The user can look at it now.
+    Loaded,
+    /// It is green, and another item's preview is before it.
+    Waiting,
+    /// It conflicts with the main branch, so nothing is shown.
+    Conflict,
+}
+
+/// A sign-off item's preview, as the pane draws it (ticket 0166).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Preview {
+    /// How far it is.
+    pub state: PreviewState,
+    /// Where to look: `null` when it is loaded in the pane itself, or when
+    /// nothing is loaded.
+    pub url: Option<String>,
+}
+
 /// What the store says of one item, for [`run_state`] and [`tally`].
 #[expect(
     clippy::struct_excessive_bools,
@@ -90,15 +112,18 @@ pub struct Signals {
     pub question: bool,
     /// The user paused its open run (ticket 0130).
     pub paused: bool,
+    /// Its preview for the user's sign-off, if it has one (ticket 0166).
+    pub shown: Option<PreviewState>,
 }
 
 /// The state of the item `s` says, `None` when nothing places it.
 ///
 /// Landed when it landed in this stretch and no run of it is open; waiting
 /// while its open run is paused, whatever else it waits for (ticket 0130),
-/// as the user said to leave it; else the first of needs-you (a question, a hold for the user), snag (a
-/// failing check, a blocking problem, a `failed` or `problem` hold),
-/// waiting (a refused claim, any other hold), working (a live worker on
+/// as the user said to leave it; else the first of needs-you (a question, a hold for the user, a loaded
+/// preview, ticket 0166), snag (a failing check, a blocking problem, a
+/// preview that conflicts, a `failed` or `problem` hold), waiting (a
+/// refused claim, a preview behind another's, any other hold), working (a live worker on
 /// its open run) and queued (to run, or to run as speculative, with no run
 /// open); with none of these, waiting. So an open run with no live worker
 /// waits, and a run is working only with one (ticket 0186). A hold is the
@@ -115,10 +140,14 @@ pub fn run_state(s: &Signals) -> Option<RunState> {
         Some(Row::Held(code)) if !at_work(*s) => Some(code),
         _ => None,
     };
-    let needs_you = s.question || matches!(held, Some(Code::Human | Code::Question));
-    let snag =
-        s.failing_check || s.blocking_problem || matches!(held, Some(Code::Failed | Code::Problem));
-    let waiting = s.refused_claim || held.is_some();
+    let needs_you = s.question
+        || s.shown == Some(PreviewState::Loaded)
+        || matches!(held, Some(Code::Human | Code::Question));
+    let snag = s.failing_check
+        || s.blocking_problem
+        || s.shown == Some(PreviewState::Conflict)
+        || matches!(held, Some(Code::Failed | Code::Problem));
+    let waiting = s.refused_claim || s.shown == Some(PreviewState::Waiting) || held.is_some();
     let queued = !s.open && matches!(s.row, Some(Row::Run | Row::Speculative));
     [
         (needs_you, RunState::NeedsYou),
@@ -386,6 +415,8 @@ pub struct PaneItem {
     /// Why its run is paused (ticket 0130), as the user put it; `None` for
     /// one that isn't, or that didn't say.
     pub paused_why: Option<String>,
+    /// Its preview for the user's sign-off, if it has one (ticket 0166).
+    pub preview: Option<Preview>,
 }
 
 /// What the program read, for [`pane`].
@@ -440,6 +471,10 @@ pub struct PaneRun {
     /// never `working`. Not `session` alone: a session the user started
     /// that passed no `--own` is at work with no handle.
     pub at_work: bool,
+    /// Its preview for the user's sign-off (ticket 0166); left out when it
+    /// has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<Preview>,
 }
 
 /// Two runs that talk, and the unread messages between them (tickets
@@ -539,6 +574,7 @@ pub fn pane(input: &PaneInput) -> Pane {
                 review: None,
                 session: session(item),
                 at_work: at_work(item.signals),
+                preview: item.preview.clone(),
             })
         })
         .collect();
@@ -591,13 +627,15 @@ mod tests {
             refused_claim: false,
             question: false,
             paused: false,
+            shown: None,
         }
     }
 
     /// `row` and the facts `facts` names: `o` a run open with a live
     /// worker, `i` one open with none (idle, or never launched), `l` landed, `c` a
     /// failing check, `p` a blocking problem, `r` a refused claim, `q` a
-    /// posted question, `z` a paused run.
+    /// posted question, `z` a paused run, `L`, `W` and `C` a preview
+    /// loaded, waiting and in conflict.
     fn with(row: Option<Row>, facts: &str) -> Signals {
         Signals {
             row,
@@ -609,6 +647,13 @@ mod tests {
             refused_claim: facts.contains('r'),
             question: facts.contains('q'),
             paused: facts.contains('z'),
+            shown: [
+                ('L', PreviewState::Loaded),
+                ('W', PreviewState::Waiting),
+                ('C', PreviewState::Conflict),
+            ]
+            .into_iter()
+            .find_map(|(c, state)| facts.contains(c).then_some(state)),
         }
     }
 
@@ -647,6 +692,10 @@ mod tests {
                 with(None, "oqcpz"),
                 Some(Waiting),
             ),
+            ("a loaded preview", with(None, "iL"), Some(NeedsYou)),
+            ("one behind another", with(None, "oW"), Some(Waiting)),
+            ("one in conflict", with(None, "oC"), Some(Snag)),
+            ("one of a landed item", with(None, "lL"), Some(Landed)),
             ("a failing check", with(None, "oc"), Some(Snag)),
             (
                 "a blocking problem",
@@ -1048,6 +1097,7 @@ mod tests {
             title: None,
             signals: with(row, facts),
             paused_why: None,
+            preview: None,
             session: session.map(ToOwned::to_owned),
         };
         let session_of = |i: PaneItem| {
@@ -1087,6 +1137,7 @@ mod tests {
                     signals: with(None, facts),
                     session: None,
                     paused_why: why.map(ToOwned::to_owned),
+                    preview: None,
                 }],
                 grouping: Grouping {
                     groups: vec![],
@@ -1126,6 +1177,7 @@ mod tests {
                     title: None,
                     signals: with(row, facts),
                     paused_why: None,
+                    preview: None,
                     session: session.map(ToOwned::to_owned),
                 }],
                 ..PaneInput::default()

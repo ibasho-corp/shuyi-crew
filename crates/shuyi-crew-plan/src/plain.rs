@@ -33,7 +33,7 @@ use crate::model::Code;
 use crate::status::code_word;
 
 /// Every hold code, in the order `Code` declares them.
-pub const CODES: [Code; 15] = [
+pub const CODES: [Code; 16] = [
     Code::Blocked,
     Code::Exclusive,
     Code::Lift,
@@ -49,6 +49,7 @@ pub const CODES: [Code; 15] = [
     Code::Parked,
     Code::Failed,
     Code::OffCourse,
+    Code::FollowUpDepth,
 ];
 
 /// The code whose word (`plan --json`'s) is `word`.
@@ -373,6 +374,7 @@ mod tests {
             Code::Parked => 12,
             Code::Failed => 13,
             Code::OffCourse => 14,
+            Code::FollowUpDepth => 15,
         };
         for (i, c) in CODES.iter().enumerate() {
             assert_eq!(index(*c), i);

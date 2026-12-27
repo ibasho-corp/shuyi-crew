@@ -25,7 +25,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
-use shuyi_crew::answers::HumanV1;
 use shuyi_crew::cap::with_jobs;
 use shuyi_crew_plan::{
     Command, Freed, Lock, LockHeld, LockVerdict, PrState, Step, Target, busy, land_steps,
@@ -545,13 +544,34 @@ fn cut_off_bound(root: &Path, store: &Store, item: &str, bound: u32) -> Result<(
     )))
 }
 
+/// What an item lands onto, for its preview (ticket 0166).
+pub fn onto(root: &Path, config: &Config) -> Result<crate::preview::Onto, String> {
+    TargetMain::read(root, config).map(|t| t.preview())
+}
+
+/// Whether the land lock on `origin` is held by the pushed landing of
+/// `item` on `branch` (ticket 0166).
+pub fn holds(root: &Path, config: &Config, item: &str, branch: &str) -> Result<bool, String> {
+    let Some(commit) = refs::listed(root, LAND_REF)? else {
+        return Ok(false);
+    };
+    Ok(refs::message(root, LAND_REF, &commit)
+        .as_deref()
+        .and_then(Record::parse)
+        .is_some_and(|r| {
+            r.pushed.is_some() && r.item == item && r.branch == branch && r.main == config.land.main
+        }))
+}
+
 /// What the target says of the item before the lock: `None` to go on to
 /// the lock; else how `land` ends. The item on the target already ends
 /// it; one that changes `shuyi-crew.ron` is said, and held on a local
 /// `main`, which has no pull request's review to see the change, unless the
 /// user signed it off at its patch now (ticket 3732). A sign-off item (the
 /// target's `graph` command says `sign-off`) is held until the user signs
-/// it off at its patch now, whatever it lands on.
+/// it off at its patch now, whatever it lands on; where a green pull request
+/// can be told, it is pushed until it is green, and shown to them then
+/// ([`crate::preview`], ticket 0166).
 fn judged(
     root: &Path,
     store: &Store,
@@ -585,13 +605,9 @@ fn judged(
         );
     }
     let local = target.config.land.to == Target::LocalMain;
-    let needs_sign_off = match course::listing(root, &target.config) {
+    let needs_sign_off = match course::signs_off(root, &target.config, item) {
         Err(e) => return Some(Err(e)),
-        Ok(listing) => listing.is_some_and(|l| {
-            l.items
-                .iter()
-                .any(|i| i.id == item && i.human == Some(HumanV1::SignOff))
-        }),
+        Ok(needs) => needs,
     };
     let config_hold = changes && local;
     if !needs_sign_off && !config_hold {
@@ -609,7 +625,24 @@ fn judged(
         eprintln!(
             "shuyi-crew: {item} is signed off by the user at its patch now ({patch}): it lands"
         );
-        return None;
+        // Taken down already by `sign-off`, but where that was cut off.
+        return crate::preview::signed(root, store, item).err().map(Err);
+    }
+    if !config_hold && !local && target.config.land.pr_ready.is_some() {
+        if rebasing {
+            // An earlier landing's, ended first.
+            return None;
+        }
+        return match crate::preview::ask(root, store, &target.preview(), item, branch, before) {
+            Err(e) => Some(Err(e)),
+            Ok(crate::preview::Asked::Push) => {
+                eprintln!(
+                    "shuyi-crew: {item} waits for the user's sign-off: it is pushed for its pull request, and `land` run again once that is green shows it to them"
+                );
+                None
+            }
+            Ok(crate::preview::Asked::Held(why)) => Some(Err(refusal::text(&why))),
+        };
     }
     let stale = if signed.is_some() {
         " Its sign-off was for another patch: the result changed since the user saw it."
@@ -760,6 +793,13 @@ struct TargetMain {
 }
 
 impl TargetMain {
+    fn preview(&self) -> crate::preview::Onto {
+        crate::preview::Onto {
+            config: self.config.clone(),
+            commit: self.commit.clone(),
+        }
+    }
+
     /// The target of the worktree `root`, whose `shuyi-crew.ron` is
     /// `worktree`: `origin/<main>`, fetched first, for a project landing by
     /// pull request; the local `<main>` otherwise.

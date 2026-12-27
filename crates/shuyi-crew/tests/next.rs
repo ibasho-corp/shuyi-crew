@@ -579,3 +579,89 @@ fn no_item_is_given_out_twice() {
     let launched = usize::from(all[2].contains("launch 0004"));
     assert_eq!(given + launched, 1, "{all:?}");
 }
+
+/// A ticket a course item's worker wrote (ticket 0055) joins the course as
+/// that item lands, and the chat that landed it may take it, not before.
+#[test]
+fn a_follow_up_that_joined_the_course_is_given_out() {
+    let items = [("0001", "high"), ("0002", "high"), ("0003", "high")];
+    let dir = course("grown", &items, 2);
+    let read = read_id(&dir);
+    let only = ["course", "0001", "0002", "--harness", "claude-code"];
+    let rest = ["--agents", "2", "--chats", "--ack", &read];
+    ok(&dir, &[&only[..], &rest[..]].concat());
+    let at = chat(&dir, "0002");
+    let report = json!({
+        "schema": "shuyi-crew/work-report/v1", "item": "0002", "failed": [], "skipped": [],
+        "unverified": [], "outside_scope": [], "changed": [], "acceptance": [],
+        "questions": [], "proposed": ["0003: what it left"],
+        "subagents": {"total": 0, "most_at_once": 0}, "problems": [],
+    });
+    let file = dir.join(".git/shuyi-crew/reports/grown.json");
+    fs::create_dir_all(file.with_file_name("")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&file, report.to_string()).unwrap_or_else(|e| panic!("{e}"));
+    ok(&at, &["report", "0002", "--file", &file.to_string_lossy()]);
+    hand_in(&at, "0002");
+    let none = ok(&at, &["next", "0002"]);
+    assert!(none.starts_with("None: no item is ready"), "{none}");
+
+    ok(&at, &["journal", "finish", "0002", "landed"]);
+    let graph = fs::read_to_string(dir.join("graph.json")).unwrap_or_else(|e| panic!("{e}"));
+    let mut graph: Value = serde_json::from_str(&graph).unwrap_or_else(|e| panic!("{e}"));
+    if let Some(open) = graph["items"].as_array_mut() {
+        open.retain(|i| i["id"] != "0002");
+    }
+    write(&dir, "graph.json", &graph.to_string());
+    let given = ok(&at, &["next", "0002"]);
+    assert!(given.starts_with("`0003` ("), "{given}");
+    assert_eq!(starts(&dir, "0003").len(), 1);
+}
+
+/// A paused item is given to no other chat, nor one the plan holds.
+#[test]
+fn a_paused_or_held_item_is_given_to_no_chat() {
+    let items = [
+        ("0001", "high"),
+        ("0002", "high"),
+        ("0003", "high"),
+        ("0004", "high"),
+    ];
+    let dir = course("paused", &items, 3);
+    let graph = fs::read_to_string(dir.join("graph.json")).unwrap_or_else(|e| panic!("{e}"));
+    let mut graph: Value = serde_json::from_str(&graph).unwrap_or_else(|e| panic!("{e}"));
+    graph["items"][3]["waits_for"] = json!(["0003"]);
+    write(&dir, "graph.json", &graph.to_string());
+    let read = read_id(&dir);
+    let pause = ["journal", "pause", "0003", "--why", "later", "--ack", &read];
+    ok(&dir, &pause);
+    let at = chat(&dir, "0002");
+    hand_in(&at, "0002");
+    ready(&dir, &["0003"]);
+    let none = ok(&at, &["next", "0002"]);
+    assert!(none.starts_with("None: no item is ready"), "{none}");
+    assert_eq!(starts(&dir, "0003").len(), 1);
+    assert_eq!(starts(&dir, "0004").len(), 0);
+}
+
+/// An item whose change the user looks at (ticket 0166) holds no chat: they
+/// answer in the conductor's, and the chat is told to go back to it then.
+#[test]
+fn a_chat_whose_change_the_user_looks_at_takes_the_next() {
+    let items = [("0001", "high"), ("0002", "high"), ("0003", "high")];
+    let dir = course("look", &items, 2);
+    let at = chat(&dir, "0002");
+    let finish = ["journal", "finish", "0002", "ended-unfinished"];
+    let why = "checks green: the user looks at its change";
+    let waits = ["--waits", "merge", "--why", why];
+    ok(&at, &[&finish[..], &waits[..]].concat());
+    let given = ok(&at, &["next", "0002"]);
+    assert!(given.starts_with("`0003` ("), "{given}");
+    let on = go_on(&at, "0002").unwrap_or_else(|| panic!("nothing to go on with"));
+    for key in ["prompt", "compact"] {
+        let text = on[key].as_str().unwrap_or_default();
+        assert!(
+            text.contains("the user's yes or no to its change"),
+            "{text}"
+        );
+    }
+}

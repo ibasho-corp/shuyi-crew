@@ -1168,6 +1168,7 @@ pub fn watch_pass(
     let writer = Writer::here(root);
     let (events, more) = watch::pass(store, root, &writer, &base, resources, remote.as_ref())?;
     notes.extend(more);
+    notes.extend(crate::preview::settle(root, config, store));
     store.passed(
         SystemTime::now()
             .duration_since(UNIX_EPOCH)

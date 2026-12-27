@@ -429,6 +429,7 @@ pub fn every_user_text() -> Vec<String> {
             review: None,
             session: Some("local_x".to_owned()),
             at_work: true,
+            preview: None,
         })
         .collect();
     let pane = Pane {
@@ -493,6 +494,7 @@ mod tests {
             review: None,
             session: None,
             at_work: false,
+            preview: None,
         }
     }
 

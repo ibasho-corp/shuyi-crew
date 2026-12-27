@@ -420,6 +420,28 @@ pub enum Kind {
         /// How the command ended, and why its state can't be read.
         why: String,
     },
+    /// What became of the preview of the sign-off item `item`, of
+    /// `item_branch`, for the user to look at (ticket 0166,
+    /// [`crate::preview`]).
+    Preview {
+        /// The item.
+        item: String,
+        /// Its branch.
+        item_branch: String,
+        /// `loaded`: the user can look at it. `waiting`: another item's is
+        /// before it. `conflict`: it conflicts with the main branch, and
+        /// nothing was shown. `none`: it couldn't be shown. `restored`: it
+        /// was taken down. `declined`: the user said no.
+        action: String,
+        /// The patch it was made from, `sha256:<hex>`.
+        patch: String,
+        /// Where a `loaded` one is, when that isn't the studio pane.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+        /// Why, for any but `loaded`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    },
     /// The project's `land.merge` failed, or returned with the pull request
     /// not merged (ticket 0131).
     MergeRefused {
@@ -655,6 +677,30 @@ pub enum Kind {
         /// `--harness`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         harness: Option<String>,
+    },
+    /// The course took the follow-ups of `from`, one of its items that
+    /// landed (ticket 0055): written once for a course and an item, by the
+    /// first call that plans after the landing, from the item's last
+    /// report.
+    CourseGrown {
+        /// The `course` event of the course that grew.
+        course: String,
+        /// The item that landed.
+        from: String,
+        /// The items it added, each follow-up after the open items it
+        /// waits on.
+        added: Vec<Follow>,
+        /// The ones of `added` held as they joined, and why.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        held: Vec<HeldFollow>,
+        /// What the report proposed that names no item the project lists:
+        /// ideas nobody ticketed, for which nothing runs.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unknown: Vec<String>,
+        /// The ids the added items wait on that the project's graph
+        /// doesn't list.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        outside: Vec<String>,
     },
     /// The course was ended (ticket 3732): the plan goes back to every
     /// ready item.
@@ -1091,6 +1137,28 @@ pub struct Group {
     pub name: String,
     /// Its items.
     pub items: Vec<String>,
+}
+
+/// An item a course took on a landing (ticket 0055).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Follow {
+    /// The item.
+    pub item: String,
+    /// How far from the goal it is: 1 for a follow-up of an item the goal
+    /// unfolded to, one more than its parent's for a follow-up's own.
+    pub generation: u32,
+    /// The follow-up that waits on it, when it joined only for that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocks: Option<String>,
+}
+
+/// An item a course took and holds (ticket 0055).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldFollow {
+    /// The item.
+    pub item: String,
+    /// The plan's code for the hold.
+    pub code: shuyi_crew_plan::Code,
 }
 
 /// An item's branch, given when it joined the course (ticket 0120): the
@@ -1837,6 +1905,15 @@ impl Store {
         let dir = self.dir.join("land").join(&holder.item);
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         try_file_lock(&dir.join(LANDER_LOCK), &dir.join(LANDER_HOLDER), holder)
+    }
+
+    /// Takes the preview (ticket 0166) for this process: one at a time
+    /// loads, or takes down, what the user looks at. `None` while another
+    /// process does. The system lets go of it when its process ends.
+    pub fn try_preview(&self, holder: &LandHolder) -> Result<Option<LandLock>, String> {
+        let dir = self.dir.join("preview");
+        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        try_file_lock(&dir.join("lock"), &dir.join("lock.holder"), holder)
     }
 
     /// Takes one of this clone's `slots` for a landing's local work (ticket
@@ -4118,10 +4195,19 @@ mod tests {
         ]
     }
 
-    /// The kinds of a merge `land` makes (ticket 0131).
-    fn merge_samples() -> [Kind; 4] {
+    /// The kinds of a merge `land` makes (ticket 0131), and a preview's
+    /// (ticket 0166).
+    fn merge_samples() -> [Kind; 5] {
         let w = || "w".to_owned();
         [
+            Kind::Preview {
+                item: w(),
+                item_branch: w(),
+                action: w(),
+                patch: w(),
+                url: None,
+                why: None,
+            },
             Kind::MergeHeld {
                 item: w(),
                 item_branch: w(),
@@ -4349,6 +4435,18 @@ mod tests {
                 chats: false,
             },
             Kind::CourseEnded {},
+            Kind::CourseGrown {
+                course: "E1".to_owned(),
+                from: w(),
+                added: vec![Follow {
+                    item: w(),
+                    generation: 1,
+                    blocks: Some(w()),
+                }],
+                held: Vec::new(),
+                unknown: Vec::new(),
+                outside: Vec::new(),
+            },
             Kind::CourseAdded {
                 items: vec![w()],
                 groups: Vec::new(),

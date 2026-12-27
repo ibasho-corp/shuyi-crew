@@ -45,7 +45,8 @@ struct Look {
 /// it, and nothing holds it for the user (ticket 3732): it isn't parked,
 /// past its retry bound, a decision or a setup the user hasn't answered,
 /// or a sign-off item worked and not signed off; and, on a course that
-/// doesn't fill, it is on the course. Ready items are taken course first
+/// doesn't fill, it is on the course, and as no follow-up past the
+/// generations the course takes (ticket 0055). Ready items are taken course first
 /// (ticket 3732), then by (rank, critical-path length descending, id)
 /// while a slot is left ([`Params::cap`] agents, [`Params::sessions`]
 /// sessions), no `Exclusive` resource is shared with a running or taken
@@ -93,11 +94,12 @@ pub fn plan(graph: &Graph, running: &[Running], params: &Params) -> Plan {
     let mut wave = Wave::new(&live, &running);
     wave.edges = hard_edges(&graph, &live);
 
-    // Not ready: a cycle, a blocker, a discovered blocker, a question, the
-    // user, off the course.
+    // Not ready: a follow-up too deep, a cycle, a blocker, a discovered
+    // blocker, a question, the user, off the course.
     let fill = params.course.as_ref().is_some_and(|c| c.fill);
     for &i in &open {
-        let mut reasons = live.not_ready(i, params);
+        let mut reasons = too_deep(live.items[i], params);
+        reasons.extend(live.not_ready(i, params));
         if off_course(&live.items[i].id) && !fill {
             reasons.push((
                 Code::OffCourse,
@@ -269,6 +271,25 @@ impl<'x> Live<'x> {
             "unknown"
         }
     }
+}
+
+/// The hold of a follow-up past the generations its course takes (ticket
+/// 0055). It is said first: naming the item is what the user does about it,
+/// whatever else it waits for.
+fn too_deep(item: &Item, params: &Params) -> Vec<Reason> {
+    let course = params.course.as_ref();
+    let deep = course.and_then(|c| Some((c.too_deep(&item.id)?, c.follow_up_generations)));
+    deep.map(|(n, last)| {
+        (
+            Code::FollowUpDepth,
+            format!(
+                "a follow-up of generation {n}, past {last}: `course --add {}` lets it run",
+                item.id
+            ),
+        )
+    })
+    .into_iter()
+    .collect()
 }
 
 /// What holds `item` for the user (ticket 3732): past its retry bound, and,

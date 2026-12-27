@@ -175,6 +175,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         planned.cap.as_ref().and_then(|c| UsageNote::of(c, false)),
         planned.cap.as_ref().and_then(|c| UsageNote::of(c, true)),
     );
+    let follow_ups = crate::grown::of_plan(root, &planned);
     let (live, events) = (planned.live, planned.events);
 
     let mut by_item: BTreeMap<String, u64> = BTreeMap::new();
@@ -187,7 +188,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
             by_branch.insert(b, number(e));
         }
     }
-    let over = crate::owed::nothing_left(&planned.plan, &events);
+    let over = crate::owed::nothing_left(root, &planned.plan, &events);
     // A run that landed and kept its claims isn't running (ticket 0183).
     let landed = landed_branches(&events);
     let input = StatusInput {
@@ -217,6 +218,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         prs: pr_rows(root, config, &events),
         inbox: inbox_line(root, config, &events),
         owed: crate::owed::rows(&events, over),
+        follow_ups,
         wakes: wake_rows(root, &events),
     };
     let input = with_groups(input, &events);
@@ -493,6 +495,7 @@ fn item_of(event: &Event) -> Option<&String> {
         | Kind::MergeDone { item, .. }
         | Kind::MergeRefused { item, .. }
         | Kind::MergeUnknown { item, .. }
+        | Kind::Preview { item, .. }
         | Kind::Denied { item, .. }
         | Kind::ScopeAmended { item, .. }
         | Kind::ScopeAccepted { item, .. }
@@ -1024,6 +1027,18 @@ pub fn pane_prose(
             .as_deref()
             .map_or(String::new(), |r| format!(": {}", short(r, 160)));
         match run.state {
+            RunState::NeedsYou if run.preview.is_some() => lines.push(format!(
+                "Needs you: {} ({}), {}.",
+                short(name, 80),
+                run.item,
+                run.preview
+                    .as_ref()
+                    .and_then(|p| p.url.as_deref())
+                    .map_or_else(
+                        || "in the studio pane".to_owned(),
+                        |url| format!("at {url}")
+                    )
+            )),
             RunState::NeedsYou => lines.push(format!(
                 "Needs you: {} ({}){why}.",
                 short(name, 80),
@@ -1125,6 +1140,8 @@ struct Board<'a> {
     problems: BTreeSet<String>,
     /// The items whose run's claim was refused, the refusal open.
     refused: BTreeSet<&'a String>,
+    /// The previews of its items for the user's sign-off (ticket 0166).
+    previews: BTreeMap<String, shuyi_crew_plan::Preview>,
     /// Every title the last plan saw.
     titles: BTreeMap<String, String>,
 }
@@ -1225,6 +1242,7 @@ impl<'a> Board<'a> {
                 .into_iter()
                 .filter_map(|e| open_item(&starts, e.branch.as_deref()?))
                 .collect(),
+            previews: crate::preview::shown(events),
             titles: last.map_or_else(BTreeMap::new, |p| p.titles.clone()),
         }
     }
@@ -1251,7 +1269,9 @@ impl<'a> Board<'a> {
                         refused_claim: self.refused.contains(id),
                         question: self.asking.contains(id.as_str()),
                         paused: self.paused.contains_key(id.as_str()),
+                        shown: self.previews.get(id).map(|p| p.state),
                     },
+                    preview: self.previews.get(id).cloned(),
                     paused_why: self
                         .paused
                         .get(id.as_str())
@@ -1660,6 +1680,7 @@ mod tests {
             outside: Vec::new(),
             worktree: None,
             branches: Vec::new(),
+            generations: BTreeMap::new(),
         };
         let board = Board::read(&events[..5], None, Some(&now), 5);
         // Both landed in the course count; the one before it began doesn't.

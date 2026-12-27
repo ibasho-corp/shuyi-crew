@@ -69,10 +69,11 @@ export function countStates(runs: readonly Run[]): Record<RunState, number> {
 
 /**
  * How many things wait for the person: the runs that need them, or the
- * questions waiting, whichever the CLI counts more of.
+ * questions waiting, whichever the CLI counts more of. A change to sign off
+ * has a line of its own (`signOffWords`, 0166), so it isn't counted again.
  */
 export function needsYou(snapshot: Snapshot): number {
-  return Math.max(countStates(snapshot.runs)['needs-you'], snapshot.questions)
+  return Math.max(asking(snapshot.runs).length, snapshot.questions)
 }
 
 /** How a count of things that wait for the person is said, everywhere (0208): "1 needs you", "2 need you". */
@@ -91,9 +92,9 @@ export function stateCount(state: RunState, count: number): string {
   return `${count} ${countedWords(state, count)}`
 }
 
-/** The pieces that need the person, in the board's order. */
+/** The pieces that need the person, in the board's order, but a change to sign off, which has its own line (0166). */
 function asking(runs: readonly Run[]): Run[] {
-  return runs.filter(run => run.state === 'needs-you')
+  return runs.filter(run => run.state === 'needs-you' && !isShown(run))
 }
 
 /**
@@ -111,17 +112,44 @@ export function nextAsking(runs: readonly Run[], last: string | null, arrived: s
   return asking(runs.slice(at + 1))[0] ?? asking(runs)[0] ?? null
 }
 
+/** Whether the change of `run` is shown to the user, for their yes or no (0166). */
+export function isShown(run: Run): boolean {
+  return run.state === 'needs-you' && run.preview?.state === 'loaded'
+}
+
+/** The line of a change to sign off (0166). */
+export function signOffWords(run: Run): string {
+  return `Needs you: ${runName(run)}`
+}
+
+/** The action of a change at an address, a link to it (0166). */
+export const OPEN_LINK = 'Open it'
+
+/**
+ * The folder a preview may change (0166): this plugin's own, where the app
+ * loads it from a copy made for this chat alone, under `dev-mods`. Null for
+ * an installed plugin, which every chat shares.
+ */
+export function previewFolder(root: string): string | null {
+  return /[\\/]\.claude[\\/]dev-mods[\\/]./.test(root) ? root : null
+}
+
 /**
  * What the snapshot `now` newly asks of the person since `before` (0208):
  * the toast's words, which point at the button as a toast takes no press,
  * and the first piece that came, for the button's next press. Null where
  * nothing new came. A question no new piece shows is said without a name.
+ * A change to sign off (0166) has its own line and not the button, so it is
+ * only named, and only where nothing else came.
  */
 export function arrival(before: Snapshot, now: Snapshot): { item: string | null; text: string } | null {
   const had = new Set(asking(before.runs).map(run => run.item))
   const came = asking(now.runs).filter(run => !had.has(run.item))
   const [first] = came
-  if (first === undefined && needsYou(now) <= needsYou(before)) return null
+  if (first === undefined && needsYou(now) <= needsYou(before)) {
+    const shown = now.runs.find(run => isShown(run) && !before.runs.some(was => was.item === run.item && isShown(was)))
+    return shown === undefined ? null : { item: null, text: `${runName(shown)} needs you.` }
+  }
   const who = first === undefined ? 'A question needs you' : came.length === 1 ? `${runName(first)} needs you` : `${came.length} pieces need you`
   return { item: first?.item ?? null, text: `${who}: press "${asksWords(needsYou(now))}" above the message box.` }
 }
@@ -156,6 +184,7 @@ export function emptyDeskDraft(run: Run): string {
  */
 export function whyClosed(run: Run): string {
   const name = runName(run)
+  if (isShown(run)) return `${name} needs your yes or no in the main chat.`
   if (!atWork(run)) return `${name}: its worker isn't running, so there is nothing to open. A question about it is in the message box.`
   if (!hasSession(run)) return `${name}: a worker is at work on it, but its session wasn't recorded, so it can't be opened from here.`
   return `${name}: its worker can't be opened, as the app no longer lists its session or refused to open it.`
@@ -279,12 +308,13 @@ export function textColumns(text: string): number {
  * count per state that has pieces but landed, which the next words count,
  * else neither; then "N of M landed" and,
  * where `hasPill` and something needs the person, the pill, cut to its
- * hand and number before anything else is dropped. The counts go all at
- * once, as a part of them would read as the whole. Where not even
- * "N of M landed" fits, the row is empty.
+ * hand and number before anything else is dropped. A change to sign off
+ * has a line of its own by the row (0166), so neither the pill nor a count
+ * has it. The counts go all at once, as a part of them would read as the
+ * whole. Where not even "N of M landed" fits, the row is empty.
  */
 export function bandRow(snapshot: Snapshot, columns: number, hasPill: boolean): BandSegment[] {
-  const counts = countStates(snapshot.runs)
+  const counts = countStates(snapshot.runs.filter(run => !isShown(run)))
   const asks = hasPill ? needsYou(snapshot) : 0
   const bodies: BandSegment[][] = [
     snapshot.runs.map(run => ({ kind: 'dot', run, text: '●' })),

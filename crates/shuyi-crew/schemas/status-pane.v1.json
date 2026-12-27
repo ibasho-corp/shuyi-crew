@@ -129,6 +129,16 @@
               "at_work": {
                 "description": "Whether a worker is at work on it (tickets 0089, 0186): a run of it is open, not idle (its session ended and a successor is due), and not one `step` started that no worker's handle is on, so it is neither queued nor landed. A run at a desk with none draws as an empty desk. Not `session` alone: a run whose start recorded no handle (a session the user started that passed no `journal start --own`, ticket 0087) is at work all the same. `session` is null whenever this is false.",
                 "type": "boolean"
+              },
+              "preview": {
+                "description": "Its preview for the user's sign-off (ticket 0166); left out when it has none. `loaded`: the user can look at it, at `url`, or in this pane where `url` is null, and the run is needs-you. `waiting`: another item's preview is before it. `conflict`: it conflicts with the main branch, and the run is a snag.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["state", "url"],
+                "properties": {
+                  "state": { "enum": ["loaded", "waiting", "conflict"] },
+                  "url": { "type": ["string", "null"] }
+                }
               }
             }
           }
