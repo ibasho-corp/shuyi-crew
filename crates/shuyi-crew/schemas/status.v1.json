@@ -170,7 +170,7 @@
     "answer": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema", "digest", "brief", "course", "mode", "groups", "lines", "unworded", "charter", "cap", "running", "next_wave", "blocked", "checks", "playtest", "questions", "problems", "next_action", "limits", "clock"],
+      "required": ["schema", "digest", "brief", "course", "mode", "groups", "lines", "unworded", "regroup", "charter", "cap", "running", "next_wave", "blocked", "checks", "playtest", "questions", "problems", "next_action", "limits", "clock"],
       "properties": {
         "schema": { "const": "shuyi-crew/status/v1" },
         "digest": { "$ref": "#/$defs/digest" },
@@ -231,6 +231,22 @@
           "description": "The held items with no line, their own or their group's: what the conductor hasn't worded for the user yet (ticket 0045). Cut after the charter's rule ids.",
           "type": "array",
           "items": { "type": "string" }
+        },
+        "regroup": {
+          "description": "What is out of balance in the course's groups (ticket 0152), empty when nothing is. Only items that haven't landed count: n of them, in g groups holding at least one. Four rules: ungrouped, each item in no group once any group is named; alone, each group of one item when n is 2 or more (not one whose other items landed); crowded, each group whose count is more than twice the mean (count * g > 2 * n) or more than max(8, ceil(n / 6)); many, the number of groups when g is more than 6. Cut after the unworded items.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "line"],
+            "properties": {
+              "kind": { "enum": ["ungrouped", "alone", "crowded", "many"] },
+              "item": { "type": "string", "description": "The item in no group, or alone in its group." },
+              "group": { "type": "string", "description": "The group that is alone or crowded." },
+              "count": { "type": "integer", "minimum": 1, "description": "The items the crowded group holds, or how many groups there are." },
+              "line": { "type": "string", "description": "What is wrong and what to do about it: the text's `regroup:` line." }
+            }
+          }
         },
         "charter": {
           "description": "The charter's digest and its rules' ids; never a read id: `shuyi-crew charter` prints the rules and issues one.",

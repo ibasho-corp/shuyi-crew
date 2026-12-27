@@ -21,7 +21,12 @@ below that says background, watcher or sub-agent holds there.
   Shuyi Crew matches words to tickets.
 - **Write a title and a few groups**, in the user's terms: a short,
   accurate title ("3D rendering") and groups ("lighting", "shadows",
-  "materials", "tests"), each with its share of the course's items.
+  "materials", "tests"), each with its share of the course's items: at
+  most six, of about even size. Each `regroup:` line of the answer
+  (ticket 0152) names an item in no group (a blocker the goal pulled in),
+  a group of one, a crowded one or too many groups: regroup with
+  `shuyi-crew groups --group "<name>=<ids>" ... --ack R<n>` until the
+  answer has no `regroup:` line.
 - `shuyi-crew course <ids or milestone> --title "<words>" --group
   "<name>=<id>,<id>" ... --harness <h> --ack R<n>`, in the background
   (ticket 0102): the user can talk to you while it runs. It unfolds the goal
@@ -98,7 +103,8 @@ below that says background, watcher or sub-agent holds there.
 - **It also grows on each landing** (ticket 0055): the tickets a landed
   item's worker wrote join by themselves, the first call that plans
   after it writing `course-grown`, and a later wave runs them. You
-  neither add nor drop one by hand. One held `follow-up-depth` is too
+  neither add nor drop one by hand, and put each in a group as any item
+  that joins (`status`'s `regroup` names it). One held `follow-up-depth` is too
   far from the goal to run unasked: the end report names it, and on the
   user's word you add it (`shuyi-crew course --add <id> --ack R<n>`). An
   idea with no ticket is only reported: ticket it if the user asks.
@@ -127,7 +133,12 @@ The user asks for a ticket to be worked now, while the course runs
      stay as they are: restate none of them.
    - **`--group`** puts the item in a group, beside the items the group
      holds; a new name makes a group. Every added item goes in one, the
-     ones it brought with it too (the answer lists them).
+     ones it brought with it too (the answer lists them). In this order
+     (ticket 0152): a group already chosen that it fits; else one you
+     widen or rename so it holds its items and the new one, `shuyi-crew
+     groups --group "<new name>=<all the ids>" --group "<old name>="
+     --ack R<n>`; a new group only when neither fits. Then regroup until
+     the answer has no `regroup:` line.
    - **`--branch`** names the branch that carries the ticket. The call
      makes the item's worktree there, never a new branch from `main`,
      and reads the item from it when your checkout doesn't have the

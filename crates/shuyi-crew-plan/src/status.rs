@@ -18,10 +18,23 @@ use core::fmt::Write as _;
 use serde::Serialize;
 
 use crate::model::{Code, EdgeKind, Plan};
+use crate::pane::Group;
 
 /// The default budget, in bytes (ADR-0187 §4). Set by the ADR; no round
 /// of 3717 or 3768 has measured it.
 pub const BUDGET: usize = 6_144;
+
+/// The most groups a course reads well with: past it, [`regroup`] says
+/// [`RegroupKind::Many`]. The [`crowded`] bound divides by it too, so a
+/// course split evenly in this many groups is always balanced.
+const GROUPS: usize = 6;
+
+/// The items a group may hold on any course, whatever its size, before it
+/// is crowded for its count alone.
+const ROOMY: usize = 8;
+
+/// How many times the mean group a group may hold before it is crowded.
+const TIMES_THE_MEAN: usize = 2;
 
 /// What the program read, for [`status`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -55,6 +68,8 @@ pub struct StatusInput {
     pub groups: Vec<GroupLine>,
     /// The conductor's line for each item that has one (ticket 0045).
     pub lines: Vec<ItemLine>,
+    /// What is out of balance in the groups ([`regroup`], ticket 0152).
+    pub regroup: Vec<RegroupRow>,
     /// Whether each open pull request of the course can be merged.
     pub prs: Vec<PrRow>,
     /// The unread messages of the worktree's run (ticket 0167), if any.
@@ -207,6 +222,39 @@ pub struct ItemLine {
     pub line: String,
 }
 
+/// What is out of balance in a course's groups (ticket 0152), in the order
+/// [`regroup`] lists them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RegroupKind {
+    /// An item in no group, once any group is named.
+    Ungrouped,
+    /// A group of one item, on a course of two or more.
+    Alone,
+    /// A group that holds far more than the others, or too many to read.
+    Crowded,
+    /// More groups than read well.
+    Many,
+}
+
+/// One thing the conductor regroups (ticket 0152).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RegroupRow {
+    /// Which rule it breaks.
+    pub kind: RegroupKind,
+    /// The item in no group, or alone in its group.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+    /// The group that is alone or crowded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The items the crowded group holds, or how many groups there are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
+    /// What is wrong and what to do about it.
+    pub line: String,
+}
+
 /// An open problem, as the journal has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProblemIn {
@@ -293,6 +341,9 @@ pub struct Status {
     /// The held items with no line, their own or their group's: what the
     /// conductor hasn't worded for the user yet (ticket 0045).
     pub unworded: Vec<String>,
+    /// What is out of balance in the groups, empty when nothing is
+    /// ([`regroup`], ticket 0152).
+    pub regroup: Vec<RegroupRow>,
     /// The charter's digest and its rules' ids.
     pub charter: Charter,
     /// The run's cap.
@@ -524,6 +575,7 @@ pub fn status(input: &StatusInput, budget: usize) -> Status {
         groups: input.groups.clone(),
         lines: input.lines.clone(),
         unworded,
+        regroup: input.regroup.clone(),
         charter: Charter {
             digest: input.charter.clone(),
             rules: input.rules.clone(),
@@ -587,6 +639,118 @@ fn unworded(input: &StatusInput, held: &[HeldRow], blocked: &[HeldRow]) -> Vec<S
         .map(|h| h.item.clone())
         .filter(|i| !worded(i))
         .collect()
+}
+
+/// What is out of balance in `groups`, the groups in force, on a course of
+/// `items` (ticket 0152). It counts only the items that haven't `landed`:
+/// `n` of them, in `g` groups that hold at least one. In this order:
+///
+/// - each item in no group, once any group is named;
+/// - each group of one item, when `n` is 2 or more; one whose other items
+///   landed isn't alone;
+/// - each crowded group: more than twice the mean, or more than 8 and a
+///   sixth of `n`;
+/// - the number of groups, past 6.
+///
+/// At most 6 groups of even size report nothing, so a course
+/// always has a grouping that does. It says what is wrong, and never where
+/// an item belongs: that is the conductor's (ticket 0045).
+pub fn regroup(
+    items: &[String],
+    groups: &[Group],
+    landed: impl Fn(&str) -> bool,
+) -> Vec<RegroupRow> {
+    let open: Vec<&String> = items.iter().filter(|i| !landed(i)).collect();
+    let counted: Vec<(&Group, Vec<&String>)> = groups
+        .iter()
+        .map(|g| (g, g.items.iter().filter(|i| open.contains(i)).collect()))
+        .collect();
+    // A group whose items all landed is offered only when no other is left.
+    let held: Vec<&(&Group, Vec<&String>)> =
+        counted.iter().filter(|(_, of)| !of.is_empty()).collect();
+    let choices = |but: Option<&str>| {
+        let list = |all: bool| -> Vec<String> {
+            counted
+                .iter()
+                .filter(|(g, of)| (all || !of.is_empty()) && Some(g.name.as_str()) != but)
+                .map(|(g, of)| format!("{} ({})", g.name, of.len()))
+                .collect()
+        };
+        let some = list(false);
+        if some.is_empty() { list(true) } else { some }.join(", ")
+    };
+    let row = |kind, line| RegroupRow {
+        kind,
+        item: None,
+        group: None,
+        count: None,
+        line,
+    };
+    let mut rows = Vec::new();
+    if !groups.is_empty() {
+        let into = choices(None);
+        for item in &open {
+            if !groups.iter().any(|g| g.items.contains(item)) {
+                rows.push(RegroupRow {
+                    item: Some((*item).clone()),
+                    ..row(
+                        RegroupKind::Ungrouped,
+                        format!("{item} is in no group: put it in one of {into}"),
+                    )
+                });
+            }
+        }
+    }
+    let (n, g) = (open.len(), held.len());
+    for (group, _) in held.iter().filter(|(g, _)| n > 1 && g.items.len() == 1) {
+        let (name, item) = (&group.name, &group.items[0]);
+        let others = choices(Some(name));
+        let what = if others.is_empty() {
+            "put another item in it".to_owned()
+        } else {
+            format!("put it in one of {others}, or widen one to hold it")
+        };
+        rows.push(RegroupRow {
+            item: Some(item.clone()),
+            group: Some(name.clone()),
+            ..row(
+                RegroupKind::Alone,
+                format!("`{name}` holds only {item}: {what}"),
+            )
+        });
+    }
+    for (group, of) in held.iter().filter(|(_, of)| crowded(of.len(), g, n)) {
+        let (name, count) = (&group.name, of.len());
+        rows.push(RegroupRow {
+            group: Some(name.clone()),
+            count: Some(count),
+            ..row(
+                RegroupKind::Crowded,
+                format!(
+                    "`{name}` holds {count} of the {n} items left: split it, or move some to a \
+                     smaller group"
+                ),
+            )
+        });
+    }
+    if g > GROUPS {
+        rows.push(RegroupRow {
+            count: Some(g),
+            ..row(
+                RegroupKind::Many,
+                format!("{g} groups are too many: join some, down to {GROUPS} at most"),
+            )
+        });
+    }
+    rows
+}
+
+/// Whether a group of `count` items is crowded among `groups` groups on a
+/// course of `n`: more than [`TIMES_THE_MEAN`] the mean, or more than
+/// [`ROOMY`] and a [`GROUPS`]th of the course.
+fn crowded(count: usize, groups: usize, n: usize) -> bool {
+    count.saturating_mul(groups) > n.saturating_mul(TIMES_THE_MEAN)
+        || count > ROOMY.max(n.div_ceil(GROUPS))
 }
 
 /// The open problems' rows.
@@ -662,6 +826,7 @@ fn next_action(
 enum Part {
     Rules,
     Unworded,
+    Regroup,
     Threads,
     FollowUps,
     Blocked,
@@ -674,9 +839,10 @@ enum Part {
     Prs,
 }
 
-const ORDER: [Part; 12] = [
+const ORDER: [Part; 13] = [
     Part::Rules,
     Part::Unworded,
+    Part::Regroup,
     Part::Threads,
     Part::FollowUps,
     Part::Blocked,
@@ -693,8 +859,8 @@ const ORDER: [Part; 12] = [
 const BRIEF_CUT: usize = 160;
 
 /// `status` kept to `budget` bytes as `measure` counts them: the charter's
-/// rule ids are cut first, then the unworded items, the inbox's threads,
-/// the follow-ups,
+/// rule ids are cut first, then the unworded items, what to regroup, the
+/// inbox's threads, the follow-ups,
 /// the blocked rows, the held rows, the
 /// failing checks, the running rows' claims, the brief, what is owed, and last the pull requests, each
 /// from its end, one at a time, until the answer fits. `limits.cut` says
@@ -714,10 +880,11 @@ pub fn fit(mut status: Status, budget: usize, measure: impl Fn(&Status) -> usize
         status.inbox.as_ref().map_or(0, |i| i.threads.len()),
         status.owed.len(),
         status.follow_ups.len(),
+        status.regroup.len(),
     );
-    let mut notes: [Option<String>; 12] = Default::default();
+    let mut notes: [Option<String>; 13] = Default::default();
     let mut claims_cut = 0_usize;
-    let note_all = |status: &mut Status, notes: &[Option<String>; 12]| {
+    let note_all = |status: &mut Status, notes: &[Option<String>; 13]| {
         status.limits.cut = notes.iter().flatten().cloned().collect();
     };
     for (slot, part) in ORDER.iter().enumerate() {
@@ -732,6 +899,13 @@ pub fn fit(mut status: Status, budget: usize, measure: impl Fn(&Status) -> usize
                 Part::Unworded => status.unworded.pop().map(|_| {
                     let (k, n) = (totals.5 - status.unworded.len(), totals.5);
                     format!("unworded: {k} of {n} ids cut; `shuyi-crew plan` lists the held items")
+                }),
+                Part::Regroup => status.regroup.pop().map(|_| {
+                    let (k, n) = (totals.10 - status.regroup.len(), totals.10);
+                    format!(
+                        "regroup: {k} of {n} cut; `shuyi-crew status --budget <bytes>` with more \
+                         lists them all"
+                    )
                 }),
                 Part::Threads => status.inbox.as_mut().and_then(|i| {
                     i.threads.pop()?;
@@ -788,20 +962,32 @@ pub fn fit(mut status: Status, budget: usize, measure: impl Fn(&Status) -> usize
             note_all(&mut status, &notes);
         }
     }
-    let size = measure(&status);
-    if size > budget {
-        let mut over = size - budget;
-        // The note itself is bytes too: say the over it leaves.
-        for _ in 0..3 {
-            let mut cut: Vec<String> = notes.iter().flatten().cloned().collect();
-            cut.push(format!(
-                "over the budget by {over} bytes as measured: nothing more is cut"
-            ));
-            status.limits.cut = cut;
-            over = measure(&status).saturating_sub(budget);
-        }
-    }
+    note_over(&mut status, &notes, budget, measure);
     status
+}
+
+/// Says in `limits.cut`, after the `notes`, by how much `status` is still
+/// over `budget`, if it is.
+fn note_over(
+    status: &mut Status,
+    notes: &[Option<String>],
+    budget: usize,
+    measure: impl Fn(&Status) -> usize,
+) {
+    let size = measure(status);
+    if size <= budget {
+        return;
+    }
+    let mut over = size - budget;
+    // The note itself is bytes too: say the over it leaves.
+    for _ in 0..3 {
+        let mut cut: Vec<String> = notes.iter().flatten().cloned().collect();
+        cut.push(format!(
+            "over the budget by {over} bytes as measured: nothing more is cut"
+        ));
+        status.limits.cut = cut;
+        over = measure(status).saturating_sub(budget);
+    }
 }
 
 /// Cuts the brief to its first line, then to [`BRIEF_CUT`] bytes; `None`
@@ -877,6 +1063,9 @@ fn course_text(status: &Status, out: &mut String) {
             "unworded     {}: held with no line for the user (`shuyi-crew groups --line`)",
             status.unworded.join(" ")
         );
+    }
+    for r in &status.regroup {
+        let _ = writeln!(out, "regroup:     {}", r.line);
     }
     if status.course.is_some() || status.mode != "attended" {
         let said = if status.mode == "hands-off" {
@@ -1099,6 +1288,7 @@ mod tests {
             mode: String::new(),
             groups: vec![],
             lines: vec![],
+            regroup: vec![],
             prs: vec![],
             inbox: None,
             owed: vec![],
@@ -1295,6 +1485,138 @@ mod tests {
         );
         assert!(t.contains("line         0102: after lighting\n"), "{t}");
         assert!(t.contains("unworded     0103: held with no line"), "{t}");
+    }
+
+    /// Groups of the sizes `of`, on a course of their items and `loose`
+    /// more in none; the items' ids count up.
+    fn grouped(of: &[usize], loose: usize) -> (Vec<String>, Vec<Group>) {
+        let mut items: Vec<String> = Vec::new();
+        let mut groups = Vec::new();
+        for (g, size) in of.iter().enumerate() {
+            let from = items.len();
+            items.extend((from..from + size).map(|i| format!("{i:04}")));
+            groups.push(Group {
+                name: format!("g{g}"),
+                items: items[from..].to_vec(),
+                line: None,
+            });
+        }
+        let from = items.len();
+        items.extend((from..from + loose).map(|i| format!("{i:04}")));
+        (items, groups)
+    }
+
+    /// What [`regroup`] reports of [`grouped`]: each kind with its item or
+    /// group.
+    fn reported(of: &[usize], loose: usize) -> Vec<(RegroupKind, String)> {
+        let (items, groups) = grouped(of, loose);
+        regroup(&items, &groups, |_| false)
+            .into_iter()
+            .map(|r| (r.kind, r.group.or(r.item).unwrap_or_default()))
+            .collect()
+    }
+
+    /// Ticket 0152: the course of the user's screenshot, and the same
+    /// items in five even groups.
+    #[test]
+    fn the_screenshots_course_is_reported_and_five_even_groups_are_not() {
+        let of = |kind, name: &str| (kind, name.to_owned());
+        assert_eq!(
+            reported(&[11, 4, 2, 2, 2, 1, 1], 1),
+            [
+                of(RegroupKind::Ungrouped, "0023"),
+                of(RegroupKind::Alone, "g5"),
+                of(RegroupKind::Alone, "g6"),
+                of(RegroupKind::Crowded, "g0"),
+                of(RegroupKind::Many, ""),
+            ]
+        );
+        assert_eq!(reported(&[5, 5, 5, 5, 4], 0), []);
+        assert_eq!(reported(&[1], 0), []);
+        assert_eq!(reported(&[3], 0), []);
+    }
+
+    #[test]
+    fn each_regroup_rule_holds_at_its_boundary() {
+        let kinds = |of: &[usize], loose| -> Vec<RegroupKind> {
+            reported(of, loose).into_iter().map(|(k, _)| k).collect()
+        };
+        // In no group: said once any group is named.
+        assert_eq!(kinds(&[], 3), []);
+        assert_eq!(kinds(&[2], 1), [RegroupKind::Ungrouped]);
+        // Alone: from two items on.
+        assert_eq!(kinds(&[1, 2], 0), [RegroupKind::Alone]);
+        // Twice the mean is not crowded, one more is.
+        assert_eq!(kinds(&[6, 2, 2, 2], 0), []);
+        assert_eq!(kinds(&[7, 2, 2, 2], 0), [RegroupKind::Crowded]);
+        // Eight is not, nine is, up to 48 items; then a sixth of them.
+        assert_eq!(kinds(&[8, 8], 0), []);
+        assert_eq!(kinds(&[9, 9], 0), [RegroupKind::Crowded; 2]);
+        assert_eq!(kinds(&[8; 6], 0), []);
+        assert_eq!(kinds(&[9, 8, 8, 8, 8, 7], 0), [RegroupKind::Crowded]);
+        assert_eq!(kinds(&[9, 8, 8, 8, 8, 8], 0), []);
+        // Six groups are not too many, seven are.
+        assert_eq!(kinds(&[2; 6], 0), []);
+        assert_eq!(kinds(&[2; 7], 0), [RegroupKind::Many]);
+        // Every size of course has a grouping that reports nothing.
+        for n in 1..200_usize {
+            let g = if n < 12 { n.div_ceil(8) } else { 6 };
+            let even: Vec<usize> = (0..g).map(|i| n / g + usize::from(i < n % g)).collect();
+            assert_eq!(kinds(&even, 0), [], "{n}: {even:?}");
+        }
+    }
+
+    #[test]
+    fn landed_items_are_not_counted_and_leave_no_group_alone() {
+        let (items, groups) = grouped(&[3, 9, 1], 1);
+        let rows = |landed: &[&str]| -> Vec<String> {
+            regroup(&items, &groups, |i| landed.contains(&i))
+                .into_iter()
+                .map(|r| r.line)
+                .collect()
+        };
+        assert_eq!(
+            rows(&[]),
+            [
+                "0013 is in no group: put it in one of g0 (3), g1 (9), g2 (1)",
+                "`g2` holds only 0012: put it in one of g0 (3), g1 (9), or widen one to hold it",
+                "`g1` holds 9 of the 14 items left: split it, or move some to a smaller group",
+            ]
+        );
+        // g0 is down to one item, g1 to four, and the loose one landed.
+        let most = [
+            "0000", "0001", "0003", "0004", "0005", "0006", "0007", "0012", "0013",
+        ];
+        assert_eq!(rows(&most), Vec::<String>::new());
+        let all: Vec<&str> = items.iter().map(String::as_str).collect();
+        assert_eq!(rows(&all), Vec::<String>::new());
+        // With every grouped item landed, the groups are still offered.
+        assert_eq!(
+            rows(&all[..13]),
+            ["0013 is in no group: put it in one of g0 (0), g1 (0), g2 (0)"]
+        );
+    }
+
+    #[test]
+    fn what_to_regroup_is_said_a_line_each_and_cut_after_the_unworded() {
+        let (items, groups) = grouped(&[2, 2], 30);
+        let mut i = input(4);
+        i.regroup = regroup(&items, &groups, |_| false);
+        let whole = status(&i, BUDGET);
+        let t = text(&whole, "d");
+        assert!(
+            t.contains("regroup:     0004 is in no group: put it in one of g0 (2), g1 (2)\n"),
+            "{t}"
+        );
+        let s = fit(whole, 1_800, bytes);
+        assert!(bytes(&s) <= 1_800, "{:?}", s.limits);
+        assert!(s.unworded.is_empty() && s.regroup.len() < 30);
+        assert!(
+            s.limits.cut.iter().any(|c| c.starts_with("regroup: ")),
+            "{:?}",
+            s.limits
+        );
+        assert_eq!(s.blocked.len(), 2);
     }
 
     #[test]

@@ -415,6 +415,33 @@ state-changing call ([`charter.md`](charter.md)):
   what it hasn't worded; `status --pane --json` counts each group's
   items ([`status.md`](status.md#the-panes-snapshot)).
 
+#### Groups out of balance
+
+Which item goes where is the conductor's; whether the result is balanced
+is arithmetic, so Shuyi Crew reports it (ticket 0152), and moves,
+renames and refuses nothing. `course`, `course --add` and `groups` answer
+with one `regroup:` line per thing to settle, each saying what to do, and
+`status` has the same as `regroup`; balanced groups print nothing.
+
+```text
+regroup: 0131 is in no group: put it in one of lighting (4), shadows (3)
+```
+
+Only the course's items that haven't landed count: `n` of them, in `g`
+groups that hold at least one. The four rules:
+
+- `ungrouped`: an item in no group, once any group is named (the pane
+  draws it in "Other"): one added with no `--group`, or a blocker the
+  goal's unfolding pulled in.
+- `alone`: a group of one item, when `n` is 2 or more. A group whose
+  other items landed isn't alone.
+- `crowded`: a group of more than twice the mean (`count * g > 2 * n`),
+  or of more than 8 items and more than a sixth of `n`, rounded up.
+- `many`: more than 6 groups.
+
+At most six groups of even size report nothing, so the conductor can
+always regroup until the report is empty.
+
 ## Claims that grow on first write
 
 Tickets name about a third of the files they end up touching, so a
