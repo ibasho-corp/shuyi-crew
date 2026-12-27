@@ -5,10 +5,10 @@ type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: ["0097"]
 nick_input: none
-completed:
+completed: 2026-12-27
 ---
 
 # 0238 — A worker's chat takes its next ticket itself
@@ -286,7 +286,7 @@ GitHub's runs and the app's pull request status.
 **Is it slower?** No course of sub-agents over these four items was timed,
 so there is no such pair of numbers. What is measured:
 - This repository's journal, 2026-12-22 to 26, courses of sub-agents: 51
-  starts within 15 minutes of the last hand-in or landing. From that to the
+  starts within 15 minutes of another run's ending. From that ending to the
   new worker's first read: median 186 s, middle half 121 to 278 s, shortest
   32 s, one of the 51 under 60 s. The step came after a median of 43 s;
   the rest is the launch and a cold start. Counted from the latest ending
