@@ -51,7 +51,8 @@ A course of chats needs these and no other, no `status` and no more flags:
 1. **The user asked for each ticket in its own chat**, and your first line
    says so: "I'll set up the course now. Each ticket gets a chat of its
    own, so does a new one you ask me for on the way, and I start the next
-   ones as they finish." If their words ask for
+   ones as they finish. A chat that is done while others still work may
+   go on to another ticket itself." If their words ask for
    the tickets to be worked but not for chats of their own, ask that once,
    in one line, and set the course on their yes. Never ask again for a
    later wave.
@@ -127,6 +128,23 @@ whenever a launch may be due.
 says so), and its ending turn is what brings you here. You watch nothing
 for it.
 
+## A chat takes its next item itself
+
+The notice comes only once no chat you started is at work, so a place that
+empties beside a chat still working would wait for it. The chat that
+emptied it asks Crew instead (`shuyi-crew next <item>`, its brief says
+when; ticket 0238), and works what it is given in that item's own worktree.
+You start nothing for it and send it nothing:
+- Crew gives it an item only while another chat of the course is at work.
+  Once none is, the notice is yours, and you start fresh chats as ever.
+- An item of another model or effort than the chat's stays for a fresh one.
+- The run has the chat's handle already: record none. One handle on two
+  items is right, and the map opens that chat from both.
+- **"The chat … took … and hasn't gone on"**, a line of `watch --now`:
+  Shuyi Studio may not run in that chat. Send it the line it gives with the
+  harness's messaging, once; if it still doesn't go on, tell the user in
+  one line.
+
 ## A start the app refuses
 
 It never stalls the course in silence, and it is never worked around: no
@@ -160,5 +178,8 @@ A sub-agent would end the chain, so:
 
 When nothing is ready and nothing runs, the end report as always. Each
 chat's worktree and branch are the app's: Crew removes neither, and the app
-removes the folder when the user archives the chat. Never remove one
-yourself, nor archive a chat the user didn't ask you to.
+removes the folder when the user archives the chat. A `crew-<item>` folder
+beside them is Crew's, made for a next item: Crew removes it once the chat
+has taken another, and a chat's last one at its first look after another
+course is set or this one is ended. Say so if you name it. Never remove
+one yourself, nor archive a chat the user didn't ask you to.

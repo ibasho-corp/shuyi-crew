@@ -364,6 +364,22 @@ fn waited(events: &[Event]) -> BTreeSet<String> {
         .collect()
 }
 
+/// Whether the run of `start` said it waits on an item that hasn't landed
+/// since: its session is idle until then.
+pub fn waiting(events: &[Event], start: &Event) -> bool {
+    let mut own = events
+        .iter()
+        .enumerate()
+        .skip_while(|(_, e)| e.id != start.id);
+    own.any(|(at, e)| {
+        matches!(&e.kind, Kind::Waits { run, on, .. }
+        if start.branch.as_ref() == Some(run)
+            && !events[at..].iter().any(|l| {
+                matches!(&l.kind, Kind::Landed { item, .. } if item == on)
+            }))
+    })
+}
+
 /// Whether `item`'s landing is journaled: a run of it started since would
 /// be another.
 fn told(events: &[Event], item: &str) -> bool {
@@ -757,6 +773,7 @@ mod tests {
             parent: None,
             harness: None,
             effort: None,
+            model: None,
             agents: None,
             scored_against: Vec::new(),
         };

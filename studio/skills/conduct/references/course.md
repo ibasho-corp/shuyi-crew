@@ -73,8 +73,8 @@ below that says background, watcher or sub-agent holds there.
   link where there is one, and nothing else: no checklist, no pull request,
   no list of what changed. The answer is what they type in this chat:
   - **yes**: `shuyi-crew sign-off <item> --ack R<n>`, which puts the pane
-    back; then its worker lands it (continue its session with "signed
-    off: land it", or start a fresh one on the item). Where `land`
+    back; then its worker lands it (continue its session with "<item>
+    is signed off: land it", as a chat may be on its next item, or start a fresh one on the item). Where `land`
     merges, never ask them to merge it.
   - **no**: `shuyi-crew preview --decline <item> --why <their words>`,
     which puts the pane back and holds the item until it changes; then

@@ -57,3 +57,30 @@ export function isConductSkill(skill: string): boolean {
 export function compactsNow(isConductor: boolean, agentId: string | undefined, tokens: number | undefined): boolean {
   return isConductor && agentId === undefined && (tokens ?? 0) >= CONDUCTOR_COMPACT_TOKENS
 }
+
+// Between two items (ticket 0238), the chat of a worker that took the
+// course's next item is compacted at Crew's word and told to go on. Here
+// the mod runs `/compact` itself (`$.command.run`), which that same refusal
+// names as the way: seen in a `claude -p` session, Claude Code 2.1.353,
+// 2026-12-26, 5 to 6 seconds each. Crew writes what the summary keeps and
+// the words the chat goes on with; they are submitted as the plugin's own,
+// never as the person's.
+
+/** The tools whose command may ask Crew for a chat's next item. */
+export const SHELL_TOOLS: readonly string[] = ['Bash', 'PowerShell']
+
+/** The item a command asks Crew the next one after, if it does. */
+export function asksForNext(command: unknown): string | null {
+  return /(?:^|[\s;&|(])shuyi-crew\s+next\s+([0-9A-Za-z][\w.-]*)(?!.*--go-on)/.exec(String(command ?? ''))?.[1] ?? null
+}
+
+/** What Crew says of a chat that took an item: what its compaction keeps, and how it goes on. */
+export type GoesOn = { compact: string; prompt: string }
+
+/** `shuyi-crew next <item> --go-on`'s answer, null when it has none. */
+export function goesOn(stdout: string): GoesOn | null {
+  if (stdout.trim() === '') return null
+  const said = JSON.parse(stdout) as Partial<GoesOn> & { schema?: string }
+  if (said.schema !== 'shuyi-crew/next/v1' || !said.compact || !said.prompt) return null
+  return { compact: said.compact, prompt: said.prompt }
+}

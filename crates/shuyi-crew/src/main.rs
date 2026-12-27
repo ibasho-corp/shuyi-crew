@@ -44,6 +44,7 @@ mod landing;
 mod live;
 mod mcp;
 mod merged;
+mod next;
 mod now;
 mod others;
 mod owed;
@@ -195,6 +196,7 @@ const SUBCOMMANDS: &[&str] = &[
     "scope accept",
     "scope decline",
     "pr",
+    "next",
     "preview",
     "preview --restore",
     "preview --decline",
@@ -262,7 +264,7 @@ fn help() -> String {
         .replace("{REPORT}", report::HELP)
         .replace("{ANNOUNCE}", announce_cmd::HELP)
         .replace("{FIX}", fix_cmd::HELP)
-        .replace("{PR}", ready::HELP)
+        .replace("{PR}", &[ready::HELP, next::HELP].concat())
         .replace("{PREVIEW}", preview::HELP)
         .replace("{USAGE}", usage_cmd::HELP)
         .replace("{COURSE}", course::HELP)
@@ -294,6 +296,8 @@ enum Subcommand {
     Fix(fix_cmd::Args),
     /// `pr <item>`, and whether it waits (`--wait`).
     Pr(String, bool),
+    /// `next <item>`, and whether it goes on (`--go-on`).
+    Next(String, bool),
     Preview(preview::Args),
     Usage(usage_cmd::Args),
     Course(course::Args),
@@ -301,6 +305,17 @@ enum Subcommand {
     Groups(groups::Args),
     Game(game_cmd::Args),
     Work(work::Work),
+}
+
+/// Whether `words` are a call that quotes a read id: a blocking problem and a
+/// resolve are too, as they change the plan (ticket 3708).
+fn is_gated(words: &[&str]) -> bool {
+    charter::gated(words)
+        || course::gated(words)
+        || groups::gated(words)
+        || scope::gated(words)
+        || (words.first() == Some(&"problem")
+            && (words.contains(&"--blocking") || words.contains(&"--resolve")))
 }
 
 fn main() -> ExitCode {
@@ -337,14 +352,7 @@ fn main() -> ExitCode {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     // A state-changing call quotes a read id (ticket 3705): its flags are
     // taken out here, and checked once the project is read.
-    // A blocking problem and a resolve change the plan (ticket 3708).
-    let gated = charter::gated(&words)
-        || course::gated(&words)
-        || groups::gated(&words)
-        || scope::gated(&words)
-        || (words.first() == Some(&"problem")
-            && (words.contains(&"--blocking") || words.contains(&"--resolve")));
-    let (words, gate) = if gated {
+    let (words, gate) = if is_gated(&words) {
         match charter::take(&words) {
             Ok((rest, gate)) => (rest, Some(gate)),
             Err(e) => return usage(&e),
@@ -409,6 +417,7 @@ fn main() -> ExitCode {
         Subcommand::Announce(args) => announce_cmd::run(root, &config, &args),
         Subcommand::Fix(args) => fix_cmd::run(root, &config, &args),
         Subcommand::Pr(item, wait) => ready::run(root, &config, &item, wait),
+        Subcommand::Next(item, go_on) => next::run(root, &item, go_on),
         Subcommand::Preview(args) => preview::run(root, &config, &args),
         Subcommand::Usage(args) => usage_cmd::run(root, &args),
         Subcommand::Course(args) => course::run(root, &config, args),
@@ -591,6 +600,9 @@ fn module(words: &[&str]) -> Option<Result<Subcommand, String>> {
     if let Some(parsed) = ready::parse(words) {
         return Some(parsed.map(|(item, wait)| Subcommand::Pr(item, wait)));
     }
+    if let Some(parsed) = next::parse(words) {
+        return Some(parsed.map(|(item, go_on)| Subcommand::Next(item, go_on)));
+    }
     if let Some(parsed) = preview::parse(words) {
         return Some(parsed.map(Subcommand::Preview));
     }
@@ -666,6 +678,7 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Fix(_)
         | Subcommand::Preview(_)
         | Subcommand::Pr(..)
+        | Subcommand::Next(..)
         | Subcommand::Usage(_)
         | Subcommand::Course(_)
         | Subcommand::Step(_)
