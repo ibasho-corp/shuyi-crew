@@ -25,7 +25,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
-use shuyi_crew::answers::HumanV1;
 use shuyi_crew::cap::with_jobs;
 use shuyi_crew_plan::{
     Command, Freed, Lock, LockHeld, LockVerdict, PrState, Step, Target, busy, land_steps,
@@ -606,13 +605,9 @@ fn judged(
         );
     }
     let local = target.config.land.to == Target::LocalMain;
-    let needs_sign_off = match course::listing(root, &target.config) {
+    let needs_sign_off = match course::signs_off(root, &target.config, item) {
         Err(e) => return Some(Err(e)),
-        Ok(listing) => listing.is_some_and(|l| {
-            l.items
-                .iter()
-                .any(|i| i.id == item && i.human == Some(HumanV1::SignOff))
-        }),
+        Ok(needs) => needs,
     };
     let config_hold = changes && local;
     if !needs_sign_off && !config_hold {

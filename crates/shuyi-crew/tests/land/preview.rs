@@ -203,6 +203,31 @@ fn a_studio_change_is_loaded_and_the_users_yes_puts_mains_back_and_lands_it() {
     }
 }
 
+/// An item whose own branch lists it no more, as one that moved its ticket
+/// to done, is still the user's to sign off: the clone's other tree says so.
+#[test]
+fn an_item_its_own_branch_lists_as_done_is_still_signed_off_by_the_user() {
+    let (one, host, live) = project("preview/moved", SIDE_BY_SIDE, None);
+    git(&one, &["switch", "--quiet", "main"]);
+    let tree = one.with_file_name("tree-a");
+    git(
+        &one,
+        &["worktree", "add", "--quiet", &tree.to_string_lossy(), "a"],
+    );
+    change_studio(&tree, "a");
+    commit_file(&tree, "graph.json", r#"{"items":[{"id":"0003"}]}"#);
+    let out = crew(&tree, &["land", "0001"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(
+        stderr(&out).contains("waits for the user's sign-off"),
+        "{out:?}"
+    );
+    assert_eq!(host.merges(), 0);
+    let out = crew(&tree, &["land", "0001"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(has(&live, "a.txt"));
+}
+
 /// Two green items: the first is loaded, the second waits and is loaded by
 /// the next `plan` once the first merged, with the first's change in it.
 #[test]

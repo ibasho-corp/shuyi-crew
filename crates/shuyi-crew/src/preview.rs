@@ -20,7 +20,6 @@ use std::process::{ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use shuyi_crew::answers::HumanV1;
 use shuyi_crew::secret;
 
 use crate::config::Config;
@@ -132,12 +131,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
                 .or_else(|| last(&events, item).map(|l| l.branch.to_owned()))
                 .ok_or_else(|| format!("{item} has no open start: `land` it in its worktree"))?;
             let onto = land::onto(root, config)?;
-            let needs = course::listing(root, &onto.config)?.is_some_and(|l| {
-                l.items
-                    .iter()
-                    .any(|i| i.id == *item && i.human == Some(HumanV1::SignOff))
-            });
-            if !needs {
+            if !course::signs_off(root, &onto.config, item)? {
                 return Err(refusal::text(&format!(
                     "{item} isn't one the user signs off, so there is nothing to show.\nland it: `shuyi-crew land {item} --ack R<n>`"
                 )));

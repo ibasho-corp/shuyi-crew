@@ -111,6 +111,9 @@ one patch: a rebase that leaves the patch unchanged keeps it, and any
 change to the patch makes it stale, so a resumed run or a direct call
 can't land a result the user never saw. The patch's identity is
 [`course.md`](course.md)'s, *The sign-off and the patch's identity*.
+`graph` is asked in the item's worktree; where its branch lists the item no
+more, as one that moved its ticket to done, the worktree the course was set
+in says it, else the clone's first (ticket 0166).
 Where the project names `land.pr_ready`, the item is pushed all the same,
 and held only once its pull request is green, when the user is shown it
 (*The user's look*, below).

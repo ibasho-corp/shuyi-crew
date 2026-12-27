@@ -176,6 +176,10 @@ so.
 - **A signed-off item is merged by `land.merge`**, which 0131 left to the
   user: `a_sign_off_item_is_merged_only_once_the_user_signed_it_off` asserts
   both halves.
+- **Whether an item is a sign-off one is also asked outside its own
+  branch.** `graph` ran in the item's worktree alone, whose branch has
+  moved the ticket to `done/` by the time it lands, so in this repository
+  no sign-off item was ever held. This item's own landing showed it.
 - **A green branch behind `main` is shown at once**, merged with it. Its
   checks run again when it lands.
 - **A preview's command runs for three days at most**, and has ten minutes

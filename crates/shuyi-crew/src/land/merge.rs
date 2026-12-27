@@ -15,7 +15,6 @@ use std::process::ExitCode;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use shuyi_crew::answers::HumanV1;
 use shuyi_crew_plan::Lock;
 
 use super::{
@@ -403,11 +402,7 @@ impl Lander<'_> {
         if course::signed_off(&self.store.events()?, self.item) == Some(patch) {
             return Ok(false);
         }
-        Ok(course::listing(self.root, &self.config)?.is_some_and(|l| {
-            l.items
-                .iter()
-                .any(|i| i.id == self.item && i.human == Some(HumanV1::SignOff))
-        }))
+        course::signs_off(self.root, &self.config, self.item)
     }
 
     /// The word `land.pr_state` says of the branch, in lower case.
