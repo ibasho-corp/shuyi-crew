@@ -1028,14 +1028,14 @@ pub fn pane_prose(
             .map_or(String::new(), |r| format!(": {}", short(r, 160)));
         match run.state {
             RunState::NeedsYou if run.preview.is_some() => lines.push(format!(
-                "Look at this: {} ({}) is {}.",
+                "Needs you: {} ({}), {}.",
                 short(name, 80),
                 run.item,
                 run.preview
                     .as_ref()
                     .and_then(|p| p.url.as_deref())
                     .map_or_else(
-                        || "loaded in the studio pane".to_owned(),
+                        || "in the studio pane".to_owned(),
                         |url| format!("at {url}")
                     )
             )),

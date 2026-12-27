@@ -47,7 +47,7 @@ pane answers a needs-you worker, and workers are sub-sessions), 0131 and
 
 **Sign-off:** run a course with one sign-off pane item. When its pull
 request is green, the pane should redraw with that branch's change and
-show a needs-you item with one "look at this" action. Say yes in the
+show one line, "Needs you: <its title>". Say yes in the
 main chat; the item should land and the pane should return to main's.
 Say no on a second item; the pane should return to main's too.
 
@@ -88,17 +88,18 @@ Say no on a second item; the pane should return to main's too.
   merges or is declined; the pane shows it as waiting, not as a second
   preview. Each preview is the branch merged with main, so it shows
   what landed before it.
-- **The pane**: the item shows in the needs-you group with the text
-  "look at this" and one action (reload for a pane change, which
-  is already done, so the action reads "it's loaded, look at the pane";
-  open the link for a localhost or artifact preview). No checklist is
-  the prompt.
+- **The pane**: the item shows as one line, "Needs you: <its title>",
+  in the band and at the top of the pane (Nick, 2026-12-27). For a pane
+  change, a press on the band's line opens the pane; a localhost or
+  artifact preview has its link, "Open it". The "needs you" count leaves
+  the item out. No checklist is the prompt.
 - **The yes is the sign-off.** The user's yes in the main chat reaches
   `shuyi-crew sign-off <item>` (0089, 0158) and `land` then lands the
   item; with 0131's opt-in `land` merges, and he is never asked to merge
   it. A no restores main's pane and holds the item with its reason.
 - The `conduct` skill and the worker brief name this as the way a
-  sign-off is asked: the conductor says one line ("it's loaded") and
+  sign-off is asked: the conductor says one line ("Needs you: <its
+  title>") and
   does not paste a checklist.
 
 **Out (do not do):**
@@ -158,11 +159,17 @@ A suggested plan.
 Shuyi Studio in the conductor's pane, any other through the project's
 `land.preview`. `sign-off` and `preview --decline` take it down, `plan`,
 the watcher and the mod's start settle what a crash left. The pane and the
-band draw one row with one action. The skill, the briefs and the docs say
-so.
+band draw one line, "Needs you: <its title>". The skill, the briefs and the
+docs say so.
+
+**The wording is Nick's** (2026-12-27, on a mockup): the first one was "hella
+claude-ism", "why not Needs you like our wording elsewhere", and the sentence
+that said the change was loaded was "redundant and unnecessary".
 
 **Choices a reader wouldn't expect:**
 
+- **The map's legend keeps the needs-you mark without a number** when the
+  item with its own line is the only one, as its desk still shows the mark.
 - **`main`'s saved files are in the store, not beside the mod folder**, as
   the Scope says: a second copy under `dev-mods/` loads as a mod of its own.
 - **The mod names its folder itself** (`preview --mod`), from the
@@ -188,12 +195,11 @@ so.
 - **"Private" is the project's word for an artifact** (`private
   https://claude.ai/...`): no address says who can open it. Any other
   address is refused.
-
 **Not verified:** the mod's own call from a real chat's folder, as the test
 kit can't set the plugin's root; its gate and the program's side are tested.
 The app redrawing the pane from the changed files was not seen either.
 
 **Notes for Nick:** the first sign-off item after this is the real look: the
-pane changes by itself and an orange row says "Look at this".
+pane changes by itself and a line says "Needs you: <its title>".
 
 Follow-ups: none

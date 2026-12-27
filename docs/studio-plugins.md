@@ -294,13 +294,15 @@ a hold code: a test checks every string the pane draws.
   (0208). The line goes at the next press, or when that run's part of the
   snapshot changes, and the ring with it.
 - **A change to sign off is shown, not listed** (Nick, 2026-12-20; built
-  by 0166). A run whose snapshot has a `loaded` `preview` is one row in the
-  band and at the top of the pane: "Look at this: <its title>." and one
-  action. With a `url` that is a link, "Open it"; else the change is loaded
-  in the pane itself, and the band's "It's loaded, look at the pane" opens
-  it. The "needs you" pill goes there too, and a press on its desk drafts
-  no question. No checklist is drawn; the yes or no is typed in the main
-  chat. For a change of the pane, the mod tells Crew its own folder
+  by 0166). A run whose snapshot has a `loaded` `preview` is one line in the
+  band and at the top of the pane, "Needs you: <its title>", in the
+  needs-you colour (Nick's words, 2026-12-27). With a `url` its link follows,
+  "Open it"; else the change is loaded in the pane itself, and a press on
+  the band's line opens it. The line stands for the item: the "needs you"
+  pill, the counts by the dots and the legend's number leave it out. A
+  press on its desk drafts no question, and says that it needs a yes or no
+  in the main chat. No checklist is drawn. For a change of the pane, the
+  mod tells Crew its own folder
   (`shuyi-crew preview --mod <$.plugin.root>`) at `session.start` and when
   the conduct skill runs: only in the conductor's chat, and only for a
   copy under `.claude/dev-mods/`, which is that chat's alone. An installed

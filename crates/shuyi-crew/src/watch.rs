@@ -45,7 +45,7 @@ pub const ACTS_ON: [&str; 16] = [
     // An item landed that a run waits on (ticket 3752): the waiter is
     // woken. One nobody waits on wakes nobody ([`after`]).
     "landed",
-    // A sign-off item's preview is there to look at, or can't be shown
+    // A sign-off item's change is shown to the user, or can't be
     // (ticket 0166): one that waits or was taken down wakes nobody.
     "preview",
     "outcome-unknown",
@@ -263,12 +263,12 @@ fn preview_said(e: &Kind) -> String {
     };
     match (action.as_str(), url) {
         ("loaded", None) => format!(
-            "{item}'s change is loaded in the studio pane: tell the user \"it's loaded, look at \
-             the pane\", one line and no list to check."
+            "{item}'s change is in the studio pane: tell the user \"Needs you: <its title>\", one \
+             line and no list to check."
         ),
         ("loaded", Some(url)) => format!(
-            "{item}'s change is there to look at: give the user the link {url}, one line and no \
-             list to check."
+            "{item}'s change is at {url}: tell the user \"Needs you: <its title>\" with that link, \
+             one line and no list to check."
         ),
         _ => format!(
             "{item}'s change couldn't be shown to the user: {}.",

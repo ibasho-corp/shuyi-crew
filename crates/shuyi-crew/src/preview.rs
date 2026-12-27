@@ -360,11 +360,11 @@ enum Shown {
     Nothing(String),
 }
 
-/// The one line that says where to look.
+/// The one line that says where the change is.
 fn loaded_line(item: &str, url: Option<&str>) -> String {
     match url {
-        None => format!("{item} is loaded: the user looks at the studio pane"),
-        Some(url) => format!("{item} is there to look at: {url}"),
+        None => format!("{item} needs the user: its change is in the studio pane"),
+        Some(url) => format!("{item} needs the user: its change is at {url}"),
     }
 }
 
@@ -375,7 +375,7 @@ fn held(item: &str, shown: &Shown) -> String {
     );
     match shown {
         Shown::Loaded(url) => format!(
-            "{item} is held for the user's sign-off. {}.\nsay that in one line, with no list to check; {yes}",
+            "{item} is held for the user's sign-off. {}.\nsay \"Needs you: <its title>\" in one line, with no list to check; {yes}",
             loaded_line(item, url.as_deref())
         ),
         Shown::Waiting(other) => format!(

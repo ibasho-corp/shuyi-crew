@@ -183,7 +183,10 @@ fn a_studio_change_is_loaded_and_the_users_yes_puts_mains_back_and_lands_it() {
         pushed(&one, "a", "0001");
         is_mains(&live);
         let said = held(&one, "a", "0001");
-        assert!(said.contains("0001 is loaded"), "{said}");
+        assert!(
+            said.contains("0001 needs the user: its change is in the studio pane"),
+            "{said}"
+        );
         assert!(said.contains("no list to check"), "{said}");
         assert_eq!(read(&live, "hooks/pane.txt"), "a's\n");
         assert!(has(&live, "a.txt") && has(&live, "since.txt") && !has(&live, "old.txt"));

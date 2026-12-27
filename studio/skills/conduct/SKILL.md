@@ -554,7 +554,7 @@ an item that needs the user (a decision, a setup, a sign-off) is
 offered to run as any other, and its worker asks in its own session,
 the map drawing it needs-you; you never ask it here. A sign-off is the
 one answered here: `land` shows the user the change itself, and you say
-one line, "it's loaded", never a checklist (`course.md`, *What the user
+one line, "Needs you: <its title>", never a checklist (`course.md`, *What the user
 looks at*). The level still
 rules what the worker asks: never less than it says. A parked ticket
 isn't started: whether to unpark it is the user's call, named in the

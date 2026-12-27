@@ -262,7 +262,7 @@ never drawn, never in a user string, and in the digest.
 
 **A run's `preview`** (ticket 0166) is its change, shown to the user for
 their sign-off ([`land.md`](land.md#the-users-look)): `{state, url}`.
-`loaded` makes the run needs-you, to look at `url`, or at the pane itself
+`loaded` makes the run needs-you, its change at `url`, or in the pane itself
 where that is `null`; `waiting` (another's is before it) makes it waiting;
 `conflict` (with the main branch) a snag. A run without one has no such
 field.

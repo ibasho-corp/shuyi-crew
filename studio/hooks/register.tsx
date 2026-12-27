@@ -107,8 +107,7 @@ import {
   hasPieces,
   hasSession,
   isShown,
-  LOOK_AT_PANE,
-  lookWords,
+  signOffWords,
   OPEN_LINK,
   previewFolder,
   heldWords,
@@ -1138,12 +1137,6 @@ async function pressNeeds($: any, board: Snapshot, surface: string, canOpen: (ru
   if (run === null) await clearWhy($)
   else {
     lastAsked = run.item
-    // A change to look at is in the pane, or its link is (0166).
-    if (isShown(run)) {
-      await clearWhy($)
-      await $.ui.open({ id: PANE, title: 'Shuyi Studio' })
-      return
-    }
     line = await press($, run, surface, canOpen)
   }
   if (line === null) return
@@ -1152,24 +1145,25 @@ async function pressNeeds($: any, board: Snapshot, surface: string, canOpen: (ru
 }
 
 /**
- * The changes that are there for the person to look at (0166), a row each:
- * its name and one action, the link to it, or, where it is loaded in the
- * pane, a press that opens the pane; in the pane itself that is only said.
+ * The changes to sign off (0166), a line each: one at an address has its
+ * link; one loaded in the pane opens the pane when pressed in the band,
+ * and is plain text in the pane itself.
  */
-function lookRows(ui: { Box: any; Text: any; Button: any; Link: any }, $: any, runs: readonly Run[], inPane: boolean) {
+function signOffRows(ui: { Box: any; Text: any; Button: any; Link: any }, $: any, runs: readonly Run[], inPane: boolean) {
   const { Box, Text, Button, Link } = ui
   return runs.filter(isShown).map(run => {
     const url = run.preview?.url ?? null
+    const words = <Text color={COLOR['needs-you']}>{signOffWords(run)}</Text>
     return (
-      <Box key={`look-at-${run.item}`} flexDirection="row" flexWrap="wrap">
-        <Text color={COLOR['needs-you']}>{lookWords(run)}</Text>
-        {url !== null ? (
-          <Link href={url} label={OPEN_LINK} />
-        ) : inPane ? (
-          <Text>{LOOK_AT_PANE}.</Text>
+      <Box key={`sign-off-${run.item}`} flexDirection="row" flexWrap="wrap" columnGap={1}>
+        {url !== null || inPane ? (
+          words
         ) : (
-          <Button key="look-at" plain label={LOOK_AT_PANE} onPress={() => answer($, () => $.ui.open({ id: PANE, title: 'Shuyi Studio' }))} />
+          <Button key="sign-off" plain label={signOffWords(run)} onPress={() => answer($, () => $.ui.open({ id: PANE, title: 'Shuyi Studio' }))}>
+            {words}
+          </Button>
         )}
+        {url !== null && <Link href={url} label={OPEN_LINK} />}
       </Box>
     )
   })
@@ -1584,8 +1578,8 @@ export const register: Register = on => {
         </Text>
       </Box>
     ) : null
-    const looks = now === null ? [] : lookRows({ Box, Text, Button, Link }, $, now.runs, false)
-    const notes = [...looks, longRow, crewRow, staleRow, askRow].filter((row): row is NonNullable<typeof row> => row != null)
+    const signOffs = now === null ? [] : signOffRows({ Box, Text, Button, Link }, $, now.runs, false)
+    const notes = [...signOffs, longRow, crewRow, staleRow, askRow].filter((row): row is NonNullable<typeof row> => row != null)
     // No course, no piece (0110): the band counts nothing, so draws only
     // its notes.
     if (now === null || !hasPieces(now)) {
@@ -1693,7 +1687,7 @@ export const register: Register = on => {
       </Box>
     )
     const asks = needsYou(now)
-    const looks = lookRows({ Box, Text, Button, Link }, $, now.runs, true)
+    const signOffs = signOffRows({ Box, Text, Button, Link }, $, now.runs, true)
     const canOpen = await openable($)
     // Why the last press on a desk opened nothing (0186), its desk marked (0208).
     const why: Unopened | null = await read($, unopened)
@@ -1702,7 +1696,7 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column">
           {head}
-          {looks}
+          {signOffs}
           <Box flexDirection="row">
             {bandRow(now, bandColumns(e.props.bodyColumns, undefined), false).map((part, i) =>
               part.kind === 'dot' && atDesk(part.run) ? (
@@ -1723,7 +1717,7 @@ export const register: Register = on => {
               {g.line === null ? '' : ` · ${g.line}`}
             </Text>
           ))}
-          {asks > looks.length && <Text color={COLOR['needs-you']}>{asksWords(asks - looks.length)}: {asks - looks.length === 1 ? 'its worker asks in its own session' : 'each worker asks in its own session'}.</Text>}
+          {asks > 0 && <Text color={COLOR['needs-you']}>{asksWords(asks)}: {asks === 1 ? 'its worker asks in its own session' : 'each worker asks in its own session'}.</Text>}
           <Text>{`How much I ask you: ${LEVELS[levelInForce(now.level).index]!.label}${levelInForce(now.level).isDefault ? ' (the default)' : ''}`}</Text>
           {stopButtons({ Box, Text, Button }, $, now.level)}
           <Text dimColor>{levelLine(now.level)}</Text>
@@ -1746,7 +1740,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" gap={1}>
         {head}
-        {looks.length > 0 && <Box key="looks" flexDirection="column">{looks}</Box>}
+        {signOffs.length > 0 && <Box key="sign-offs" flexDirection="column">{signOffs}</Box>}
         <Box flexDirection="column">
           <Box key="map" alignSelf="flex-start" flexDirection="column">
             <Svg source={mapSvg(now, mapWidth, why?.item ?? null)} alt={mapAlt(now)} isInteractive width={mapWidth} height={mapHeight} />

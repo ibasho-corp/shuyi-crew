@@ -69,8 +69,8 @@ below that says background, watcher or sub-agent holds there.
   pull request is green, `land` shows them the change itself, one item
   at a time: a change of the studio is loaded in your chat's own pane,
   any other is a private link. The `preview` event wakes you, and the
-  pane has its one action. Say one line, "it's loaded, look at the
-  pane", or the link, and nothing else: no checklist, no pull request,
+  pane has its line. Say one line, "Needs you: <its title>", with the
+  link where there is one, and nothing else: no checklist, no pull request,
   no list of what changed. The answer is what they type in this chat:
   - **yes**: `shuyi-crew sign-off <item> --ack R<n>`, which puts the pane
     back; then its worker lands it (continue its session with "signed
