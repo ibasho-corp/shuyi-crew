@@ -229,12 +229,13 @@ pub fn wave_again(
     // that aren't ready are planned too, held with why.
     let (mut listing, elsewhere) = course::listing_elsewhere(root, config)?;
     ready_elsewhere(&listing_of, none, &elsewhere, &mut ids);
-    for item in listing.iter().flat_map(|l| &l.items) {
-        if let Some(title) = item.title.as_ref().filter(|t| !t.trim().is_empty()) {
-            titles.insert(item.id.clone(), title.clone());
-        }
+    titles.extend(titles_of(listing.as_ref()));
+    let mut seen = live_runs(root, config, ended)?;
+    // The follow-ups of what landed join the course (ticket 0055).
+    if crate::grown::grow(root, config, listing.as_ref(), &seen.1) {
+        seen = live_runs(root, config, ended)?;
     }
-    let (live, events, refused) = live_runs(root, config, ended)?;
+    let (live, events, refused) = seen;
     drop_landed(&events, &mut ids, &mut listing);
     let on_course = course::now(&events).is_some_and(|c| !c.items.is_empty())
         || !course::worked(&events).is_empty();
@@ -325,6 +326,15 @@ pub fn wave_again(
         awaiting: planning.awaiting,
         turns,
         notes,
+    })
+}
+
+/// The title of each item of `listing` that has one.
+fn titles_of(listing: Option<&GraphV1>) -> impl Iterator<Item = (String, String)> {
+    let items = listing.into_iter().flat_map(|l| &l.items);
+    items.filter_map(|item| {
+        let title = item.title.as_ref().filter(|t| !t.trim().is_empty())?;
+        Some((item.id.clone(), title.clone()))
     })
 }
 

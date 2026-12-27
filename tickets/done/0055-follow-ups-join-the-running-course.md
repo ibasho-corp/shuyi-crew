@@ -5,10 +5,10 @@ type: feature
 milestone: "Engine: studio"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: ["3732", "3752"]
 nick_input: none
-completed:
+completed: 2026-12-27
 ---
 
 # 0055 — Follow-ups join the running course
@@ -54,7 +54,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew-plan/src/model.rs`, `docs/schemas/plan.v1.json`, `crates/shuyi-crew-plan/src/plan.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/status.rs`, `studio/skills/conduct/references/course.md`, `studio/skills/conduct/references/worker-brief.md`, `studio/skills/conduct/references/journal-events.md`, `.claude/skills/work-ticket/SKILL.md`, `docs/course.md`, `docs/shuyi-crew-ron.md`
+**Touches:** `crates/shuyi-crew-plan/src/model.rs`, `docs/schemas/plan.v1.json`, `crates/shuyi-crew-plan/src/plan.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/status.rs`, `studio/skills/conduct/references/course.md`, `studio/skills/conduct/references/worker-brief.md`, `studio/skills/conduct/references/journal-events.md`, `.claude/skills/work-ticket/SKILL.md`, `docs/course.md`, `docs/shuyi-crew-ron.md`, `docs/status.md`, `crates/shuyi-crew/src/grown.rs`, `crates/shuyi-crew/src/owed.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/landing.rs`, `crates/shuyi-crew/src/endreport.rs`, `crates/shuyi-crew/src/plan.rs`, `crates/shuyi-crew/src/wave.rs`, `crates/shuyi-crew/src/groups.rs`, `crates/shuyi-crew/src/conduct.rs`, `crates/shuyi-crew/src/report.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/schemas/status.v1.json`, `crates/shuyi-crew/schemas/work-report.v1.json`, `crates/shuyi-crew-plan/src/status.rs`, `crates/shuyi-crew-plan/src/plain.rs`, `crates/shuyi-crew-plan/src/lib.rs`, `crates/shuyi-crew/tests/course.rs`, `crates/shuyi-crew-plan/tests/golden/plans.ron`, `studio/tests/plain.ts`, `changelog/0055.md`
 
 **In:**
 - **What a follow-up is.** An entry of a course item's report
@@ -152,26 +152,26 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A course item whose report proposes a ticket it wrote: after its
+- [x] A course item whose report proposes a ticket it wrote: after its
       `landed`, the next `plan` writes one `course-grown` naming it,
       and a later wave runs it without `--fill`.
-- [ ] Before the parent's `landed` (report written, pull request open),
+- [x] Before the parent's `landed` (report written, pull request open),
       the follow-up is not on the course.
-- [ ] A follow-up with a `blocked_by` edge off the course brings that
+- [x] A follow-up with a `blocked_by` edge off the course brings that
       blocker in, ordered first, as 3732's unfold does.
-- [ ] Two `plan` calls, and a `plan` after a restart, write one
+- [x] Two `plan` calls, and a `plan` after a restart, write one
       `course-grown` for one parent.
-- [ ] A parked follow-up is held `parked`; one with `nick_input` is held
+- [x] A parked follow-up is held `parked`; one with `nick_input` is held
       `human` attended and `hands-off` hands-off; none is started.
-- [ ] A third-generation follow-up with the default bound is held
+- [x] A third-generation follow-up with the default bound is held
       `follow-up-depth`, listed in the end report, and runs after a
       `course` call names it.
-- [ ] A `proposed` entry that names no listed item is in `course-grown`'s
+- [x] A `proposed` entry that names no listed item is in `course-grown`'s
       `unknown` and in the end report as proposed, not ticketed, and
       nothing runs for it.
-- [ ] The end report lists the follow-ups taken and held, each with a
+- [x] The end report lists the follow-ups taken and held, each with a
       plain clause and no bare code or ref.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
 
 ## Tests required
 
@@ -186,6 +186,34 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`.)*
+- `crates/shuyi-crew/src/grown.rs`: `grow` runs in every call that plans
+  and writes one `course-grown` for a course and a landed item, from the
+  `landed` event and the item's last report; `rows` gives the end report
+  and `status` the same lines. The planner holds a follow-up past the
+  bound (`Course::generations`, `Code::FollowUpDepth`).
+- **Attended, an item with a `nick_input` runs and its worker asks**, a
+  follow-up's as any other's: since 0089 no plan writes `human`. So the
+  acceptance line's "held `human` attended" reads as 0089's rule, and the
+  test checks that; hands-off it is held `hands-off`.
+- **A checkout behind the landing grows nothing yet.** While `graph` still
+  lists the landed item as open, the checkout it reads doesn't have the
+  follow-ups' files either, and each would be taken for an idea. The next
+  call looks again. So with an id it doesn't list while it lacks the
+  landing's commit, and with a report it can't read; until then the end
+  report and `status` name the landed item (`pending`), and what is owed at
+  the course's end isn't due.
+- The report read is the last one of the run that landed, not of the item.
+- `course-grown` also has each added item's `generation`, `blocks` (the
+  follow-up an item joined for, when it is only a blocker) and `outside`.
+  `held` has the holds at the moment it joined; the plan decides them anew
+  each time.
+- A report that proposes nothing writes no event.
+- Recorded run: the integration test
+  `a_follow_up_joins_the_course_when_its_parent_lands_and_an_idea_does_not`
+  (a temporary repository, the built program). Its end report: "Landed 2
+  of 3 items", then "0005 (tidy the format), from 0001: ready to run." and
+  the two ideas under "Proposed, not ticketed, so nothing runs for them:".
+- The whole suite, `cargo nextest run --workspace`, ran in CI (`AGENTS.md`
+  rule 9), and here the tests the change touches.
+
+Follow-ups: none

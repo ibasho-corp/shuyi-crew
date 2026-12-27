@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use shuyi_crew::answers::{GraphV1, HumanV1};
-use shuyi_crew_plan::{Attention, Code, Plan};
+use shuyi_crew_plan::{Attention, Code, FollowUpKind, Plan};
 
 use crate::config::Config;
 use crate::course::{self, Now};
@@ -39,10 +39,16 @@ pub struct Input<'a> {
     /// The items whose run only waits, for its merge or the land lock
     /// (ticket 0195).
     pub waiting: Vec<String>,
+    /// The landed items whose follow-ups aren't on the course yet (ticket
+    /// 0055).
+    pub pending: Vec<String>,
 }
 
 /// The end report of the project in `root`.
 pub fn run(root: &Path, config: &Config) -> Result<String, String> {
+    // What landed since the last call is told first: its follow-ups join the
+    // course as this plans (ticket 0055).
+    crate::landed::sweep(root, config);
     let planned = plan::wave(root, config, None, None, None)?;
     let listing = course::listing(root, config)?;
     let now = course::now(&planned.events);
@@ -57,6 +63,7 @@ pub fn run(root: &Path, config: &Config) -> Result<String, String> {
         ),
         attention: course::attention(&planned.events),
         waiting: planned.waiting.iter().map(|w| w.item.clone()).collect(),
+        pending: crate::grown::pending(root, &planned.events),
     };
     Ok(render(&input))
 }
@@ -86,12 +93,78 @@ pub fn render(input: &Input<'_>) -> String {
             let _ = writeln!(out, "- {}", ask.text);
         }
     }
+    out.push_str(&follow_ups(input));
+    out.push_str(&owed(input));
     out.push_str(&problems(input));
     out.push_str(&redone(input));
     out.push_str(&assumed(input));
     out.push_str(
         "\nThe details: `shuyi-crew status` for the state now, `shuyi-crew journal` for every event.\n",
     );
+    out
+}
+
+/// What became of the follow-ups the course's work left (ticket 0055): the
+/// ones taken, the ones held and what frees each, the ideas nobody
+/// ticketed.
+fn follow_ups(input: &Input<'_>) -> String {
+    let titles: BTreeMap<String, String> = input
+        .listing
+        .iter()
+        .flat_map(|l| &l.items)
+        .filter_map(|i| Some((i.id.clone(), i.title.clone()?)))
+        .collect();
+    let rows = crate::grown::rows(
+        input.events,
+        input.plan,
+        &titles,
+        &input.waiting,
+        &input.pending,
+    );
+    let mut out = String::new();
+    for (kind, heading) in [
+        (FollowUpKind::Pending, "Follow-ups not on the course yet:"),
+        (
+            FollowUpKind::Taken,
+            "Follow-ups the finished work left, taken on:",
+        ),
+        (FollowUpKind::Held, "Follow-ups held:"),
+        (
+            FollowUpKind::Idea,
+            "Proposed, not ticketed, so nothing runs for them:",
+        ),
+    ] {
+        let mut of = rows.iter().filter(|r| r.kind == kind).peekable();
+        if of.peek().is_some() {
+            let _ = writeln!(out, "\n{heading}");
+        }
+        for row in of {
+            let _ = writeln!(out, "- {}", row.line);
+        }
+    }
+    out
+}
+
+/// What is owed and not closed (ticket 0136), under a heading of its own:
+/// a course doesn't end with a promise unsaid.
+fn owed(input: &Input<'_>) -> String {
+    let rows = crate::owed::rows(input.events, true);
+    if rows.is_empty() {
+        return String::new();
+    }
+    let mut out = "\nWhat was promised and isn't done yet:\n".to_owned();
+    for row in rows {
+        let to = if row.to == "user" {
+            "you".to_owned()
+        } else {
+            crate::owed::whom(&row)
+        };
+        let _ = writeln!(
+            out,
+            "- {} (promised to {to}: journal event {}).",
+            row.what, row.id
+        );
+    }
     out
 }
 
@@ -144,6 +217,12 @@ fn held(input: &Input<'_>) -> Held {
             Code::Parked => format!(
                 "{name} is parked: it starts only when you say so{freeing}.\n  Action: say whether to start it."
             ),
+            // One a follow-up waits on is freed with it: one question.
+            Code::FollowUpDepth if !freed_with_another(input, id) => {
+                format!(
+                    "{name} was found while doing follow-up work, further from your goal than a course goes by itself{freeing}.\n  Action: say \"add {id}\" to have it done in this course."
+                )
+            }
             Code::Failed => {
                 held.failed += 1;
                 failed_text(input, id, &name, &freeing)
@@ -162,6 +241,20 @@ fn held(input: &Input<'_>) -> Held {
     held.asks
         .sort_by(|a, b| b.frees.cmp(&a.frees).then_with(|| a.id.cmp(&b.id)));
     held
+}
+
+/// Whether `id` joined the course only for a follow-up that still waits on
+/// it: naming that one frees both.
+fn freed_with_another(input: &Input<'_>, id: &str) -> bool {
+    let waits = |on: &Now, i: &shuyi_crew::answers::GraphItem| {
+        on.items.contains(&i.id) && i.waits_for.iter().any(|w| w == id)
+    };
+    input.course.is_some_and(|c| {
+        crate::grown::is_a_blocker(input.events, c, id)
+            && input
+                .listing
+                .is_some_and(|l| l.items.iter().any(|i| waits(c, i)))
+    })
 }
 
 /// What the user must do about `id`, held `failed`.
@@ -260,6 +353,10 @@ fn outcome(input: &Input<'_>, held: &Held) -> String {
     }
     if ready > 0 {
         open.push(format!("{ready} are ready to run"));
+    }
+    if !input.pending.is_empty() {
+        let n = input.pending.len();
+        open.push(format!("{n} landed with follow-ups still to take on"));
     }
     let open = if open.is_empty() {
         "nothing is left open".to_owned()
@@ -486,6 +583,7 @@ mod tests {
             bound: (2, false),
             attention: Attention::HandsOff,
             waiting: Vec::new(),
+            pending: Vec::new(),
         })
     }
 
@@ -504,6 +602,7 @@ mod tests {
             agents: None,
             harness: None,
             chats: false,
+            generations: BTreeMap::new(),
             id: "E1".to_owned(),
             goal: "3D".to_owned(),
             items: ["1", "2", "3", "4", "5", "6", "7"]

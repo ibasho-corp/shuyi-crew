@@ -44,6 +44,9 @@
     { "$ref": "#/$defs/answered" },
     { "$ref": "#/$defs/paused" },
     { "$ref": "#/$defs/resumed" },
+    { "$ref": "#/$defs/owed" },
+    { "$ref": "#/$defs/owed-kept" },
+    { "$ref": "#/$defs/owed-dropped" },
     { "$ref": "#/$defs/own-session" },
     { "$ref": "#/$defs/denied" },
     { "$ref": "#/$defs/scope-amended" },
@@ -62,6 +65,7 @@
     { "$ref": "#/$defs/groups" },
     { "$ref": "#/$defs/course-ended" },
     { "$ref": "#/$defs/course-added" },
+    { "$ref": "#/$defs/course-grown" },
     { "$ref": "#/$defs/mode" },
     { "$ref": "#/$defs/sign-off" },
     { "$ref": "#/$defs/retry" },
@@ -548,6 +552,33 @@
         "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
       }
     },
+    "owed": {
+      "description": "Something is owed (ticket 0136, `docs/live-state.md`): a promise made for later by the chat on the event's branch, `what` to `to` (`user`, or an item's id for its worker), due at `due`. Open until an `owed-kept` or `owed-dropped` names it, whatever a chat or a note says. Written by `journal owe`.",
+      "required": ["kind", "what", "to", "due"],
+      "properties": {
+        "kind": { "const": "owed" },
+        "what": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "to": { "type": "string", "minLength": 1 },
+        "due": { "type": "string", "pattern": "^(after-compaction|after:.+|course-end|next-message)$" }
+      }
+    },
+    "owed-kept": {
+      "description": "What the `owed` event `owed` promised was done (ticket 0136). Written by `journal owe --kept`.",
+      "required": ["kind", "owed"],
+      "properties": {
+        "kind": { "const": "owed-kept" },
+        "owed": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
+      }
+    },
+    "owed-dropped": {
+      "description": "The user no longer wants what the `owed` event `owed` promised, `why` what they said (ticket 0136). Written by `journal owe --dropped`.",
+      "required": ["kind", "owed", "why"],
+      "properties": {
+        "kind": { "const": "owed-dropped" },
+        "owed": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "why": { "type": "string", "minLength": 1 }
+      }
+    },
     "own-session": {
       "description": "The session working the open start `start` recorded its own handle `session` (`journal start --own`): a session the user started, never a conductor's helper. Written only on a run its own session started and no conductor's handle (the start's `session`, a `session` event) is on, so it never replaces or pre-empts a conductor's. Like `session`, it makes an idle run live again.",
       "required": ["kind", "start", "session"],
@@ -773,6 +804,19 @@
         "branches": { "type": "array", "items": { "type": "object", "required": ["item", "branch"], "properties": { "item": { "type": "string" }, "branch": { "type": "string" }, "pr": { "type": "integer", "minimum": 1 } } }, "description": "The items that already have a branch, and maybe a pull request: `step` starts each there, never on a new branch." },
         "agents": { "type": "integer", "minimum": 1, "description": "The most workers the user allows at once from here on, when the call gave a count; alone, with no items, it only changes that limit (ticket 0193)." },
         "harness": { "type": "string", "description": "The harness the course's workers are launched in from here on; alone, with no items, it only changes that (ticket 0134)." }
+      }
+    },
+    "course-grown": {
+      "description": "The course took the follow-ups of `from`, one of its items that landed (ticket 0055): written once for a course and an item, by the first call that plans after the landing, from the item's last report.",
+      "required": ["kind", "course", "from", "added"],
+      "properties": {
+        "kind": { "const": "course-grown" },
+        "course": { "type": "string", "pattern": "^E[1-9][0-9]*$", "description": "The `course` event of the course that grew." },
+        "from": { "type": "string", "description": "The item that landed." },
+        "added": { "type": "array", "items": { "type": "object", "required": ["item", "generation"], "properties": { "item": { "type": "string" }, "generation": { "type": "integer", "minimum": 1, "description": "1 for a follow-up of an item the goal unfolded to, one more than its parent's for a follow-up's own." }, "blocks": { "type": "string", "description": "The follow-up that waits on it, when it joined only for that." } } }, "description": "The items it added, each follow-up after the open items it waits on." },
+        "held": { "type": "array", "items": { "type": "object", "required": ["item", "code"], "properties": { "item": { "type": "string" }, "code": { "enum": ["parked", "hands-off", "follow-up-depth"] } } }, "description": "The ones of `added` held as they joined, and the plan's code for each." },
+        "unknown": { "type": "array", "items": { "type": "string" }, "description": "What the report proposed that names no item the project lists: ideas nobody ticketed, for which nothing runs." },
+        "outside": { "type": "array", "items": { "type": "string" }, "description": "The ids the added items wait on that the project's graph doesn't list." }
       }
     },
     "mode": {

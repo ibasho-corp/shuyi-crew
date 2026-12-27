@@ -31,6 +31,7 @@ mod endreport;
 mod fix_cmd;
 mod game_cmd;
 mod groups;
+mod grown;
 mod handoff;
 mod harness_cmd;
 mod hook;
@@ -45,6 +46,7 @@ mod mcp;
 mod merged;
 mod now;
 mod others;
+mod owed;
 mod patch;
 mod plan;
 mod problem;
@@ -892,8 +894,9 @@ mod tests {
         // problem, its resolve, journal finish, release --force, report,
         // fix claim; say, reply, choice, agree and post (ticket 3730);
         // scope amend and decline (ticket 0158); journal pause (0130);
+        // journal owe and its --dropped (0136);
         // wait-for and a `waits` reply (ticket 3752).
-        assert_eq!(writers.len(), 16, "{writers:#?}");
+        assert_eq!(writers.len(), 18, "{writers:#?}");
         for entry in writers {
             assert!(
                 entry.contains(shuyi_crew::secret::HELP_LINE),

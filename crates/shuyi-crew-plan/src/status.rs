@@ -59,6 +59,10 @@ pub struct StatusInput {
     pub prs: Vec<PrRow>,
     /// The unread messages of the worktree's run (ticket 0167), if any.
     pub inbox: Option<InboxLine>,
+    /// What is owed and not closed, the due ones first (ticket 0136).
+    pub owed: Vec<OwedRow>,
+    /// What became of the course's follow-ups (ticket 0055).
+    pub follow_ups: Vec<FollowUpRow>,
     /// The waiters nobody woke yet (ticket 3752).
     pub wakes: Vec<WakeRow>,
 }
@@ -106,6 +110,51 @@ pub struct ThreadRow {
     pub item: Option<String>,
     /// The unread messages of that run in it.
     pub unread: u32,
+}
+
+/// What became of something a course's finished work proposed (ticket
+/// 0055), in the order they are listed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FollowUpKind {
+    /// A landed item's follow-ups a plan couldn't take yet.
+    Pending,
+    /// On the course, and nothing holds it for the user.
+    Taken,
+    /// On the course, and held until the user acts.
+    Held,
+    /// Never ticketed: nothing runs for it.
+    Idea,
+}
+
+/// A follow-up of the course in force (ticket 0055).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FollowUpRow {
+    /// Taken, held, or an idea.
+    pub kind: FollowUpKind,
+    /// The item; none for an idea or what isn't taken yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+    /// The landed item whose worker proposed it.
+    pub from: String,
+    /// What became of it, for the user.
+    pub line: String,
+}
+
+/// Something owed and not closed (ticket 0136).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct OwedRow {
+    /// Its `owed` event, `E<n>`: what `journal owe --kept` takes.
+    pub id: String,
+    /// What is owed.
+    pub what: String,
+    /// `user`, or an item's id for its worker.
+    pub to: String,
+    /// When: `after-compaction`, `after:<item>`, `course-end` or
+    /// `next-message`.
+    pub due: String,
+    /// Whether that moment has come.
+    pub is_due: bool,
 }
 
 /// Whether an open pull request can be merged (ticket 0185), as
@@ -256,6 +305,15 @@ pub struct Status {
     /// when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inbox: Option<InboxLine>,
+    /// What is owed and not closed, the due ones first (ticket 0136); left
+    /// out when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub owed: Vec<OwedRow>,
+    /// What became of the course's follow-ups (ticket 0055): the ones taken,
+    /// the ones held, the ideas nobody ticketed; left out when there is
+    /// none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub follow_ups: Vec<FollowUpRow>,
     /// The runs that wait on an item that landed and haven't heard (ticket
     /// 3752); left out when there is none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -388,6 +446,7 @@ pub const fn code_word(code: Code) -> &'static str {
         Code::Parked => "parked",
         Code::Failed => "failed",
         Code::OffCourse => "off-course",
+        Code::FollowUpDepth => "follow-up-depth",
     }
 }
 
@@ -473,6 +532,8 @@ pub fn status(input: &StatusInput, budget: usize) -> Status {
         cap: input.cap.clone(),
         prs: input.prs.clone(),
         inbox: input.inbox.clone(),
+        owed: input.owed.clone(),
+        follow_ups: input.follow_ups.clone(),
         wakes: input.wakes.clone(),
         running,
         next_wave,
@@ -602,25 +663,29 @@ enum Part {
     Rules,
     Unworded,
     Threads,
+    FollowUps,
     Blocked,
     Held,
     Problems,
     Checks,
     Claims,
     Brief,
+    Owed,
     Prs,
 }
 
-const ORDER: [Part; 10] = [
+const ORDER: [Part; 12] = [
     Part::Rules,
     Part::Unworded,
     Part::Threads,
+    Part::FollowUps,
     Part::Blocked,
     Part::Held,
     Part::Problems,
     Part::Checks,
     Part::Claims,
     Part::Brief,
+    Part::Owed,
     Part::Prs,
 ];
 
@@ -629,8 +694,9 @@ const BRIEF_CUT: usize = 160;
 
 /// `status` kept to `budget` bytes as `measure` counts them: the charter's
 /// rule ids are cut first, then the unworded items, the inbox's threads,
+/// the follow-ups,
 /// the blocked rows, the held rows, the
-/// failing checks, the running rows' claims, the brief, and last the pull requests, each
+/// failing checks, the running rows' claims, the brief, what is owed, and last the pull requests, each
 /// from its end, one at a time, until the answer fits. `limits.cut` says
 /// what was cut and where the whole is. When nothing more can be cut, the
 /// answer says by how much it is over.
@@ -646,10 +712,12 @@ pub fn fit(mut status: Status, budget: usize, measure: impl Fn(&Status) -> usize
         status.unworded.len(),
         status.prs.len(),
         status.inbox.as_ref().map_or(0, |i| i.threads.len()),
+        status.owed.len(),
+        status.follow_ups.len(),
     );
-    let mut notes: [Option<String>; 10] = Default::default();
+    let mut notes: [Option<String>; 12] = Default::default();
     let mut claims_cut = 0_usize;
-    let note_all = |status: &mut Status, notes: &[Option<String>; 10]| {
+    let note_all = |status: &mut Status, notes: &[Option<String>; 12]| {
         status.limits.cut = notes.iter().flatten().cloned().collect();
     };
     for (slot, part) in ORDER.iter().enumerate() {
@@ -702,6 +770,14 @@ pub fn fit(mut status: Status, budget: usize, measure: impl Fn(&Status) -> usize
                         )
                     }),
                 Part::Brief => cut_brief(&mut status.brief),
+                Part::FollowUps => status.follow_ups.pop().map(|_| {
+                    let (k, n) = (totals.9 - status.follow_ups.len(), totals.9);
+                    format!("follow_ups: {k} of {n} cut; `shuyi-crew course --report` says each")
+                }),
+                Part::Owed => status.owed.pop().map(|_| {
+                    let (k, n) = (totals.8 - status.owed.len(), totals.8);
+                    format!("owed: {k} of {n} cut; `shuyi-crew journal` has each `owed` line")
+                }),
                 Part::Prs => status.prs.pop().map(|_| {
                     let (k, n) = (totals.6 - status.prs.len(), totals.6);
                     format!("prs: {k} of {n} cut; `shuyi-crew pr <item>` says each")
@@ -812,11 +888,29 @@ fn course_text(status: &Status, out: &mut String) {
     }
 }
 
-/// The pull requests' lines and the unread messages' (ticket 0167), onto
+/// The pull requests' lines, what is owed (ticket 0136) and the unread
+/// messages' (ticket 0167), onto
 /// `out`.
 fn mail_text(status: &Status, out: &mut String) {
     for pr in &status.prs {
         let _ = writeln!(out, "pr           {}", pr.line);
+    }
+    for o in &status.owed {
+        let due = if o.is_due { "due now, " } else { "" };
+        let _ = writeln!(
+            out,
+            "owed         {} to {}, {due}{}: {}",
+            o.id, o.to, o.due, o.what
+        );
+    }
+    for f in &status.follow_ups {
+        let kind = match f.kind {
+            FollowUpKind::Pending => "not taken yet",
+            FollowUpKind::Taken => "taken on",
+            FollowUpKind::Held => "held",
+            FollowUpKind::Idea => "proposed, not ticketed",
+        };
+        let _ = writeln!(out, "follow-up    {kind}: {}", f.line);
     }
     for w in &status.wakes {
         let how = w.address.as_ref().map_or_else(
@@ -1007,6 +1101,8 @@ mod tests {
             lines: vec![],
             prs: vec![],
             inbox: None,
+            owed: vec![],
+            follow_ups: vec![],
             wakes: Vec::new(),
         }
     }

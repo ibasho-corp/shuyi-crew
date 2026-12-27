@@ -87,6 +87,17 @@ the conducting, so it stays fast and its compactions are rare:
   it goes into the repository by a ticket, written off the thread as
   above, to a check, a hook, a mod or guarded text, in that order, and
   never only into an agent's memory.
+- **A promise is a journal line** (ticket 0136). When you tell the user
+  you will do something later, run `shuyi-crew journal owe --what <one
+  sentence> --to user --due <when>` in the same turn; `<when>` is
+  `after-compaction`, `after:<item>`, `course-end` or `next-message`.
+  Never save a promise only to memory or leave it only in the chat: a
+  compaction loses it there. The step, `status` and the hook after a
+  compaction say each one that is due: do it, then run `shuyi-crew
+  journal owe --kept E<n>` in the same turn; one the user no longer wants
+  is `--dropped E<n> --why <what they said>`. A `next-message` one goes
+  into your next answer to them, never a message of its own, and you
+  never write one to say that something is still owed.
 - **Prose only.** Every `shuyi-crew` call in a wake turn is its prose
   form (`--prose`, or `status --pane` with no `--json`): a few lines, no
   JSON, journal lines, diffs, logs or help text. Past its bound a
@@ -112,7 +123,8 @@ the conducting, so it stays fast and its compactions are rare:
 - **Silent unless it is the user's.** You write the user a message for
   only four things: **a PR ready to merge**, **a decision or action that
   is the user's**, **a failure that reached you** (as condensed), or
-  **an answer to the user's own message**; and once, when the loop
+  **an answer to the user's own message** (what you owed them and is
+  due counts as one, ticket 0136); and once, when the loop
   stops, the end report (*Deliverables*). Nothing else is said: a wake
   turn with none of the four (a worker waiting on its own background
   work, a peer's message, a worker's progress, a launch, a landing the

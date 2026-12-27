@@ -150,6 +150,48 @@ shuyi-crew course --branch <item>=<branch> [--pr <item>=<n>] ... --ack R<n>
   doesn't list the item, is said on standard error and the item is not
   planned.
 
+### Follow-ups join it
+
+A worker that finds work outside its Scope writes a ticket and names it
+in its report's `proposed`, the ticket's id first (ticket 0055). Once
+the worker's own item is on `main`, those tickets join the course, so
+nobody closes them out by hand:
+
+- **When.** The first call that plans (`plan`, `status`, `step`, the end
+  report) after the item's `landed` ([`messages.md`](messages.md), ticket
+  3752) reads its last report and writes one `course-grown`: the parent,
+  the items added, the ones held as they joined, and the entries that
+  name no item. The journal's lock keeps it to one for a course and a
+  parent, whoever calls. It takes no read id: it follows from a course
+  the user set, and a landing and a report already in the journal.
+- **Not before the landing**, as the ticket's file is on the worker's
+  branch until then. While the project's `graph` still lists the landed
+  item as open, the checkout it reads is behind, and the next call looks
+  again. So it does when a report names an id `graph` doesn't list and
+  the checkout lacks the landing's commit, and when the report can't be
+  read or the event can't be written. Meanwhile the course isn't over:
+  what was owed at its end isn't due, and the end report and `status`
+  name the landed item.
+- **Whose report.** The last one of the run that landed, when two runs
+  worked the item.
+- **What joins.** Each entry whose first word is an id `graph` lists,
+  with every open item it waits on, unfolded as a goal is. They are
+  planned as any item of the course, with or without `--fill`. An entry
+  that names none is an idea nobody ticketed: nothing runs for it, and
+  the end report says so.
+- **Held as any item:** a parked one with code `parked`, one that needs
+  the user with `hands-off` while they are away (attended, it runs and
+  its worker asks), one past its bound with `failed`.
+- **Generations.** A follow-up of an item the goal unfolded to is
+  generation 1, a follow-up's own follow-up one more, and what joins
+  because one waits on it has the same. Past
+  `course.follow_up_generations` in `shuyi-crew.ron` (2 by default) an
+  item is held with code `follow-up-depth`, so work that writes work
+  can't feed itself without end. Naming it frees it, with what it waits
+  on: `shuyi-crew course --add <id> --ack R<n>` puts it at generation 0.
+
+A session that works a ticket outside any course grows nothing.
+
 ## What needs the user
 
 The project says what each item needs of the user, in its `graph`
@@ -284,19 +326,21 @@ parameters. `shuyi-crew-plan` (pure, `no_std`, `AGENTS.md` rule 7) adds:
 
 - on an `Item`: `human: Option<Human>` (`Decision`, `Setup`, `SignOff`)
   and `parked`;
-- in `Params`: the `course` (its items, and `fill`), the user's
+- in `Params`: the `course` (its items, `fill`, its follow-ups'
+  `generations` and the last that runs), the user's
   `attention` (`Attended`, `HandsOff`), the items past their bound
   (`failed`, each with its last failing event and its attempts), the
   sign-off items `worked` and those `signed_off` at their patch now, and
   the items the project says `not_ready` for a reason the graph doesn't
   hold;
-- the codes `hands-off`, `parked`, `failed` and `off-course` (and
+- the codes `hands-off`, `parked`, `failed`, `off-course` and
+  `follow-up-depth` (and
   `human`, read in a plan written before ticket 0089, written by none),
   pure data in plan/v1 ([`schemas/plan.v1.json`](schemas/plan.v1.json));
 - `unfold`, the course's closure, which refuses a cycle.
 
 The program reads the journal for these (the last `course` or
-`course-ended` and each `course-added` after it, the last `mode`, the
+`course-ended` and each `course-added` and `course-grown` after it, the last `mode`, the
 failures, `retry`,
 `failed-cleared` and `sign-off` events) and the project's `graph`
 answer, and adds the course's items that aren't ready to the graph, each
@@ -553,19 +597,21 @@ and wants no technical question (`AGENTS.md`). Its form:
    the one that frees the most items first: a decision to answer, a
    setup checklist to follow, a result to look at and sign off, a parked
    item to start or not, a failed item whose cause to fix before it is
-   cleared.
-3. **The problems** the runs reported, not yet resolved (every open
+   cleared, a follow-up too far from the goal to add or not.
+3. **The follow-ups** (ticket 0055): the ones taken on, each with the
+   item it came from and where it stands; the ones held, each with why
+   and what frees it; the ideas proposed and not ticketed. `status`
+   prints the same lines.
+4. **The problems** the runs reported, not yet resolved (every open
    one, not only those on failed items), and the items redone because
    other work changed under them, beside their failed attempts.
-4. **What was assumed or turned on,** each with how to turn it off:
+5. **What was assumed or turned on,** each with how to turn it off:
    hands-off, `--fill`, the retry bound, work waiting outside the
    listing.
-5. **Where the details are:** `status` and the journal.
+6. **Where the details are:** `status` and the journal.
 
 No hold code or ref appears without a plain clause saying what it
-means: a journal event is "journal event E12, the record of …". 0055
-adds a block after what the user must do, for the follow-ups the course
-took.
+means: a journal event is "journal event E12, the record of …".
 
 ## The events
 
@@ -575,6 +621,7 @@ Each in [`../crates/shuyi-crew/schemas/journal-event.v1.json`](../crates/shuyi-c
 |---|---|---|
 | `course` | `course` | the goal, its items, `fill`, the title, the groups, `outside`, the conductor's worktree |
 | `course-added` | `course --add`, `course --branch` | the items added to the course in force, the groups it names, `outside`, each item's given branch with its pull request, and `agents`, the user's limit when given (alone, from `step` or `watch`: ticket 0193) |
+| `course-grown` | the first call that plans after a course item's `landed` | the `course` event, the landed item (`from`), the items `added` (each with its `generation`, and `blocks`, the follow-up that waits on it when it joined only for that), those `held` with their code, the `unknown` entries that name no item, `outside` |
 | `course-ended` | `course --end` | no course now |
 | `mode` | `mode` | `attended` or `hands-off` |
 | `sign-off` | `sign-off` | the item and its patch's identity, `sha256:<hex>` |

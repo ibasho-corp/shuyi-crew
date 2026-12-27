@@ -48,6 +48,9 @@ pub struct Config {
     /// 3732); every field has a default.
     #[serde(default)]
     pub retry: Retry,
+    /// How a course grows (ticket 0055); every field has a default.
+    #[serde(default)]
+    pub course: CourseRules,
     /// The checkout's own build of `shuyi-crew`, which the installed one
     /// hands every call to (ticket 0115, `crate::handoff`); only Shuyi
     /// Crew's own repository names one.
@@ -78,6 +81,29 @@ pub const RETRY_BOUND: u32 = 2;
 
 const fn default_bound() -> u32 {
     RETRY_BOUND
+}
+
+/// `course`: how a course grows on its items' landings (ticket 0055).
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CourseRules {
+    /// The generations of follow-ups that run by themselves; 2 by default,
+    /// 0 to hold every one.
+    #[serde(default = "default_generations")]
+    pub follow_up_generations: u32,
+}
+
+impl Default for CourseRules {
+    fn default() -> Self {
+        Self {
+            follow_up_generations: default_generations(),
+        }
+    }
+}
+
+/// Two generations: a fix, and the cleanup it leaves.
+const fn default_generations() -> u32 {
+    2
 }
 
 /// `deadlines`: in whole seconds, each at least 1, each defaulting to
@@ -991,6 +1017,7 @@ mod tests {
                 ids: None,
                 deadlines: Deadlines::default(),
                 retry: Retry::default(),
+                course: CourseRules::default(),
                 crew: None,
             }
         );
@@ -1169,9 +1196,14 @@ mod tests {
     fn the_retry_bound_and_the_graph_command_are_read_and_may_be_left_out() {
         let config = parse(GOOD).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(config.retry.bound, 2);
+        assert_eq!(config.course.follow_up_generations, 2);
         assert_eq!(config.commands.graph, None);
         let set = GOOD
-            .replacen("\n)", "\n    retry: (bound: 0),\n)", 1)
+            .replacen(
+                "\n)",
+                "\n    retry: (bound: 0),\n    course: (follow_up_generations: 1),\n)",
+                1,
+            )
             .replacen(
                 "        checks:",
                 "        graph: Some(\"graph --json\"),\n        checks:",
@@ -1179,6 +1211,7 @@ mod tests {
             );
         let config = parse(&set).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(config.retry.bound, 0);
+        assert_eq!(config.course.follow_up_generations, 1);
         assert_eq!(config.commands.graph.as_deref(), Some("graph --json"));
         let blank = GOOD.replacen(
             "        checks:",

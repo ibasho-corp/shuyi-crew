@@ -651,6 +651,30 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         harness: Option<String>,
     },
+    /// The course took the follow-ups of `from`, one of its items that
+    /// landed (ticket 0055): written once for a course and an item, by the
+    /// first call that plans after the landing, from the item's last
+    /// report.
+    CourseGrown {
+        /// The `course` event of the course that grew.
+        course: String,
+        /// The item that landed.
+        from: String,
+        /// The items it added, each follow-up after the open items it
+        /// waits on.
+        added: Vec<Follow>,
+        /// The ones of `added` held as they joined, and why.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        held: Vec<HeldFollow>,
+        /// What the report proposed that names no item the project lists:
+        /// ideas nobody ticketed, for which nothing runs.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unknown: Vec<String>,
+        /// The ids the added items wait on that the project's graph
+        /// doesn't list.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        outside: Vec<String>,
+    },
     /// The course was ended (ticket 3732): the plan goes back to every
     /// ready item.
     CourseEnded {},
@@ -753,6 +777,30 @@ pub enum Kind {
         item: String,
         /// The `start` event of the run.
         start: String,
+    },
+    /// Something is owed (ticket 0136): a promise the event's branch's chat
+    /// made for later. Open until an `owed-kept` or `owed-dropped` of it.
+    Owed {
+        /// What, in a sentence.
+        what: String,
+        /// To whom: `user`, or an item's id for its worker.
+        to: String,
+        /// When: `after-compaction`, `after:<item>`, `course-end` or
+        /// `next-message`.
+        due: String,
+    },
+    /// The `owed` line `owed` was done (ticket 0136).
+    OwedKept {
+        /// The `owed` event.
+        owed: String,
+    },
+    /// The user no longer wants what the `owed` line `owed` promised
+    /// (ticket 0136).
+    OwedDropped {
+        /// The `owed` event.
+        owed: String,
+        /// What the user said, at most [`WHY_BYTES`] bytes.
+        why: String,
     },
     /// A run says it starts on `resources`, and why (ticket 3730): every
     /// other live run whose claims, predicted footprint or intents share
@@ -1062,6 +1110,28 @@ pub struct Group {
     pub name: String,
     /// Its items.
     pub items: Vec<String>,
+}
+
+/// An item a course took on a landing (ticket 0055).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Follow {
+    /// The item.
+    pub item: String,
+    /// How far from the goal it is: 1 for a follow-up of an item the goal
+    /// unfolded to, one more than its parent's for a follow-up's own.
+    pub generation: u32,
+    /// The follow-up that waits on it, when it joined only for that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocks: Option<String>,
+}
+
+/// An item a course took and holds (ticket 0055).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldFollow {
+    /// The item.
+    pub item: String,
+    /// The plan's code for the hold.
+    pub code: shuyi_crew_plan::Code,
 }
 
 /// An item's branch, given when it joined the course (ticket 0120): the
@@ -2576,10 +2646,10 @@ fn claims_text(claims: &Claims) -> Result<String, String> {
 }
 
 /// A finish's `why`, if any, within [`WHY_BYTES`]: never cut.
-fn within_why(why: Option<&str>) -> Result<(), String> {
+pub fn within_why(why: Option<&str>) -> Result<(), String> {
     match why {
         Some(why) if why.len() > WHY_BYTES => Err(format!(
-            "a finish's why is at most {WHY_BYTES} bytes; this one is {}: say it shorter, \
+            "a why is at most {WHY_BYTES} bytes; this one is {}: say it shorter, \
              nothing is cut",
             why.len()
         )),
@@ -4316,6 +4386,18 @@ mod tests {
                 chats: false,
             },
             Kind::CourseEnded {},
+            Kind::CourseGrown {
+                course: "E1".to_owned(),
+                from: w(),
+                added: vec![Follow {
+                    item: w(),
+                    generation: 1,
+                    blocks: Some(w()),
+                }],
+                held: Vec::new(),
+                unknown: Vec::new(),
+                outside: Vec::new(),
+            },
             Kind::CourseAdded {
                 items: vec![w()],
                 groups: Vec::new(),
@@ -4407,11 +4489,29 @@ mod tests {
         ]
     }
 
+    /// The kinds ticket 0136 added.
+    fn samples_0136() -> [Kind; 3] {
+        let w = || "w".to_owned();
+        [
+            Kind::Owed {
+                what: w(),
+                to: w(),
+                due: w(),
+            },
+            Kind::OwedKept { owed: w() },
+            Kind::OwedDropped {
+                owed: w(),
+                why: w(),
+            },
+        ]
+    }
+
     /// The kinds ticket 3708 added, and those after it.
     fn samples_3708() -> Vec<Kind> {
         let mut kinds = samples_0158();
         kinds.push(sample_0168());
         kinds.extend(samples_0130());
+        kinds.extend(samples_0136());
         let w = || "w".to_owned();
         kinds.extend([
             Kind::Ask {

@@ -503,6 +503,10 @@ pub enum CodeV1 {
     /// Off the course, which doesn't fill idle slots.
     #[serde(rename = "off-course")]
     OffCourse,
+    /// A follow-up past the generations the course takes: the user frees
+    /// it by naming it in a `course` call.
+    #[serde(rename = "follow-up-depth")]
+    FollowUpDepth,
 }
 
 /// An edge: `to` waits for `from`, or was scored against it (`Soft`).
@@ -1147,6 +1151,7 @@ mod tests {
             Code::Parked,
             Code::Failed,
             Code::OffCourse,
+            Code::FollowUpDepth,
         ] {
             let v: CodeV1 = same(&code).unwrap_or_else(|e| panic!("{e}"));
             assert_eq!(
