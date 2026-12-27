@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config;
 use crate::course;
+use crate::landed;
 use crate::now::{in_a_chat, open_runs};
 use crate::run::check_id;
 use crate::step::{self, Asker, LaunchRow, One};
@@ -158,6 +159,12 @@ fn take(root: &Path, store: &Store, events: &[Event], last: &Event) -> Result<St
     let row = match step::one(main, &config, &asker, &|events| held(events, &session))? {
         One::Row(row) => row,
         One::None(why) => return Ok(none(&why)),
+        One::Again(item, line) => {
+            return Ok(format!(
+                "None yet: {line}. That is this chat's: in `{item}`'s worktree, `shuyi-crew land \
+                 {item}` takes the base in. Hand it in again as its brief says, then ask again."
+            ));
+        }
     };
     let handed = hand(root, &store.events()?, last, item, &course, &row);
     write(store, &last.id, &handed)?;
@@ -204,6 +211,7 @@ fn held(events: &[Event], session: &str) -> Option<String> {
             && live(events, s)
             && !asking(events, s)
             && paused(events, s).is_none()
+            && !landed::waiting(events, s)
     });
     (!another).then(|| {
         "no other chat of the course is at work, so your ended turn has the conductor start \
@@ -237,8 +245,9 @@ fn hand(
     let still = if open {
         format!(
             "`{old}` is handed in and its pull request, on branch `{}`, waits for its merge. It \
-             stays yours: if a check of it fails, or it gets a conflict or a review, finish the \
-             step you are in, go back to `{was}` with `EnterWorktree`, fix it, land and `finish` \
+             stays yours: if a check of it fails, it gets a conflict or a review, or a \
+             `[shuyi-landed]` line says that what it waits on merged (its inbox is read in its own \
+             worktree), finish the step you are in, go back to `{was}` with `EnterWorktree`, fix it, land and `finish` \
              it again as its own brief says, then come back to `{worktree}`. When its wait says \
              `merged`, go on: nothing is left of it.",
             last.branch.as_deref().unwrap_or_default()

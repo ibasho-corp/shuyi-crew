@@ -38,6 +38,7 @@ mod hosted;
 mod id;
 mod kept;
 mod land;
+mod landed;
 mod landing;
 mod live;
 mod mcp;
@@ -45,6 +46,7 @@ mod merged;
 mod next;
 mod now;
 mod others;
+mod owed;
 mod patch;
 mod plan;
 mod problem;
@@ -54,6 +56,7 @@ mod refusal;
 mod rehydrate;
 mod removal;
 mod report;
+mod rerun;
 mod run;
 mod scope;
 mod share;
@@ -167,6 +170,8 @@ const SUBCOMMANDS: &[&str] = &[
     "watch",
     "say",
     "reply",
+    "wait-for",
+    "woke",
     "choice",
     "agree",
     "post",
@@ -896,8 +901,10 @@ mod tests {
             .collect();
         // problem, its resolve, journal finish, release --force, report,
         // fix claim; say, reply, choice, agree and post (ticket 3730);
-        // scope amend and decline (ticket 0158); journal pause (0130).
-        assert_eq!(writers.len(), 14, "{writers:#?}");
+        // scope amend and decline (ticket 0158); journal pause (0130);
+        // journal owe and its --dropped (0136);
+        // wait-for and a `waits` reply (ticket 3752).
+        assert_eq!(writers.len(), 18, "{writers:#?}");
         for entry in writers {
             assert!(
                 entry.contains(shuyi_crew::secret::HELP_LINE),

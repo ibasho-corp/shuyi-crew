@@ -60,7 +60,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/next.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/conduct.rs`, `crates/shuyi-crew/src/now.rs`, `crates/shuyi-crew/tests/next.rs`, `studio/hooks/compact.ts`, `studio/hooks/register.tsx`, `studio/tests/compact.test.tsx`, `studio/skills/conduct/references/chats.md`, `studio/skills/conduct/references/worker-brief.md`, `docs/course.md`
+**Touches:** `crates/shuyi-crew/src/next.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/conduct.rs`, `crates/shuyi-crew/src/landed.rs`, `crates/shuyi-crew/src/now.rs`, `crates/shuyi-crew/tests/next.rs`, `studio/hooks/compact.ts`, `studio/hooks/register.tsx`, `studio/tests/compact.test.tsx`, `studio/skills/conduct/references/chats.md`, `studio/skills/conduct/references/worker-brief.md`, `docs/course.md`
 
 **In:**
 - **One call for the next item.** A worker's chat that has handed in asks
@@ -189,17 +189,30 @@ refill. So the criterion on speed stays open until the live run.
 auto mode says of a turn the plugin opened, how long a chat of 200K tokens
 or more takes to compact, and 0097's pull-request events.
 
-**Draft, waits on #213 (builds-on)**; after #213 merges: merge
-`origin/main`, run the checks, then the live run, the notes, `ticket done`,
-`gh pr ready`.
+**Taken in from `main`** (2026-12-26: 3752, 0212, 0136). What `next` does
+changed with it:
+- A pull request that needs the base taken in (0212) is work again. One of
+  the chat's own comes first: `next` names it (`None yet: …`) and gives no
+  item. Another chat's takes its place in the course's count, as in a step.
+- A chat that waits for another item to land (`wait-for`, 3752) is at no
+  work, as one that asks: it alone gives no other chat a next item.
+- The words a chat goes on with say to go back for a `[shuyi-landed]` line
+  of its last item too, and to read that inbox in that item's worktree.
+- 0136 changed nothing here: a promise is kept by the branch it was made
+  on, and the hook still prints it at the compaction between two items.
+
+**Draft until the live run.** Left: that run, the notes, `ticket done`,
+CodeRabbit's one review, `gh pr ready`.
 
 **The live run is prepared** in `D:/shuyi-crew-demo-0238`, a local
 repository with no remote: four tickets, two at once. N01 is long; one chat
-should do N02, N03 (its check on GitHub fails first) and N04 (it asks
-Nick). `bin/` and the plugin's copy are this branch's. It needs, from Nick:
-a private scratch repository on GitHub with that folder pushed to it, and
-one message in a chat opened there: "Work N01 to N04, each in a chat of its
-own, two at once."
+should do N02, N03 (its check on GitHub fails first) and N04. `bin/` and the
+plugin's copy are this branch's, after that merge. It has no made-up
+question any more, so it does not show the third item's question to the
+user, which the criterion on three items names: that part needs another
+proof. It needs, from Nick: a private scratch repository on GitHub with that
+folder pushed to it, and one message in a chat opened there: "Work N01 to
+N04, each in a chat of its own, two at once." Nick has not agreed to it yet.
 
 ## Completion notes
 

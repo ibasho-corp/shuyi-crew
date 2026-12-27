@@ -293,6 +293,98 @@ fn a_place_a_fresh_chat_can_fill_is_left_to_it() {
     assert!(woke.contains("launch 0003"), "{woke}");
 }
 
+/// A chat that waits for another item to land is at no work either (ticket
+/// 3752), and is at work again once it has landed.
+#[test]
+fn a_chat_that_waits_for_a_landing_is_not_at_work() {
+    let items = [("0001", "high"), ("0002", "high"), ("0003", "high")];
+    let dir = course("waits", &items, 2);
+    let wait = ["wait-for", "0002", "--why", "it needs its type"];
+    ok(&chat(&dir, "0001"), &wait);
+    let at = chat(&dir, "0002");
+    hand_in(&at, "0002");
+    let none = ok(&at, &["next", "0002"]);
+    assert!(none.contains("start fresh ones"), "{none}");
+    assert_eq!(starts(&dir, "0003").len(), 0);
+    ok(&at, &["journal", "finish", "0002", "landed"]);
+    ok(&dir, &["status"]);
+    let landed = |e: &Value| e["kind"] == "landed" && e["item"] == "0002";
+    assert!(events(&dir).iter().any(landed), "no `landed` event");
+    let given = ok(&at, &["next", "0002"]);
+    assert!(given.starts_with("`0003` ("), "{given}");
+}
+
+/// A pull request that needs the base taken in is work again (ticket 0212):
+/// its own chat does that first, and it takes the place another chat would
+/// fill, so the user's count holds.
+#[test]
+fn a_pull_request_that_needs_the_base_comes_before_a_next_item() {
+    let items = [
+        ("0001", "high"),
+        ("0002", "high"),
+        ("0003", "high"),
+        ("0004", "high"),
+        ("0005", "high"),
+    ];
+    let dir = course("base", &items, 3);
+    let ron = fs::read_to_string(dir.join("shuyi-crew.ron")).unwrap_or_default();
+    let land = "land: (to: PullRequest, host_checks: true, rerun_on: [\"lock\"], \
+                pr_ready: Some(\"git config --file prs.cfg pr.{branch}.ready\")), session:";
+    write(&dir, "shuyi-crew.ron", &ron.replacen("session:", land, 1));
+    let origin = dir.with_file_name("base-origin.git");
+    let _ = fs::remove_dir_all(&origin);
+    let origin = origin.to_string_lossy();
+    git(
+        &dir,
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "--initial-branch=main",
+            &origin,
+        ],
+    );
+    git(&dir, &["remote", "add", "origin", &origin]);
+    let commit = |at: &Path, file: &str, text: &str| {
+        write(at, file, text);
+        git(at, &["add", file]);
+        git(at, &["commit", "--quiet", "-m", "change"]);
+        git(at, &["push", "--quiet", "origin", "HEAD"]);
+    };
+    commit(&dir, "shuyi-crew.ron.txt", "x\n");
+    for id in ["0002", "0003"] {
+        commit(&chat(&dir, id), &format!("{id}.txt"), "mine\n");
+        let key = format!("pr.claude/{id}.ready");
+        git(&dir, &["config", "--file", "prs.cfg", &key, "ready"]);
+    }
+    let two = chat(&dir, "0002");
+    hand_in(&two, "0002");
+    let given = ok(&two, &["next", "0002"]);
+    assert!(given.starts_with("`0004` ("), "{given}");
+    // Those in flight are still ready on `main`, as a project's tickets are.
+    ready(&dir, &["0001", "0002", "0003", "0004", "0005"]);
+
+    // 0001 and 0004 at work, and now 0002's base to take in: three of three.
+    commit(&dir, "0002.txt", "theirs\n");
+    let three = chat(&dir, "0003");
+    hand_in(&three, "0003");
+    let none = ok(&three, &["next", "0003"]);
+    assert!(none.starts_with("None: no item is ready"), "{none}");
+    assert_eq!(starts(&dir, "0005").len(), 0);
+
+    // The chat of 0002 is done with 0004 too: its own comes first.
+    let four = chat(&dir, "crew-0004");
+    hand_in(&four, "0004");
+    let own = ok(&four, &["next", "0004"]);
+    assert!(own.starts_with("None yet: "), "{own}");
+    assert!(own.contains("`shuyi-crew land 0002`"), "{own}");
+    assert_eq!(go_on(&four, "0004"), None);
+
+    ok(&two, &["journal", "finish", "0002", "landed"]);
+    let given = ok(&three, &["next", "0003"]);
+    assert!(given.starts_with("`0005` ("), "{given}");
+}
+
 /// A chat whose question waits takes nothing, nor one that handed its item
 /// back undone, nor a worker that is no chat.
 #[test]

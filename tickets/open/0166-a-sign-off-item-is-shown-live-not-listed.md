@@ -1,6 +1,6 @@
 ---
 id: "0166"
-title: "When the item holding the land lock is a green sign-off item, the user is shown the change itself and not a list to check: a pane change is loaded into the session's live mod, merged with main, and restored after, any other visible change gets a one-click private preview, the pane draws it as needs-you with that one action, and the user's yes in the main chat is the sign-off after which it lands"
+title: "When a sign-off item is green (any one, for a project with land.host_checks, else the one holding the land lock), the user is shown the change itself and not a list to check: a pane change is loaded into the session's live mod, merged with main, and restored after, any other visible change gets a one-click private preview, the pane draws it as needs-you with that one action, and the user's yes in the main chat is the sign-off after which it lands"
 type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
@@ -58,7 +58,9 @@ Say no on a second item; the pane should return to main's too.
 **In:**
 - **One command, `shuyi-crew preview <item>`** (and `preview --restore`),
   run by `land` itself when the item has a sign-off, its pull request is
-  green and it holds the land lock, never by an agent's own copy. It:
+  green and it holds the land lock (for a project with
+  `land.host_checks`, where nobody holds it: any green sign-off item,
+  ticket 0212), never by an agent's own copy. It:
   1. makes the preview branch's tree: the item's branch with `origin/main`
      merged in (in a scratch worktree under the git common dir's
      `shuyi-crew/`; a conflict makes the item `snag`, not a preview);
@@ -82,7 +84,7 @@ Say no on a second item; the pane should return to main's too.
      item no longer holds the lock.
 - **One preview at a time, the lock holder's.** `preview` refuses an
   item that doesn't hold the land lock (the head of the landing
-  queue). The second green sign-off item is not loaded until the first
+  queue); with `land.host_checks`, one while another's is loaded. The second green sign-off item is not loaded until the first
   merges or is declined; the pane shows it as waiting, not as a second
   preview. Each preview is the branch merged with main, so it shows
   what landed before it.
@@ -100,7 +102,8 @@ Say no on a second item; the pane should return to main's too.
   does not paste a checklist.
 
 **Out (do not do):**
-- Loading any item that does not hold the land lock into the live pane.
+- Loading any item that does not hold the land lock into the live pane,
+  but with `land.host_checks` any green sign-off item, one at a time.
 - Publishing or sharing an artifact beyond the user; opening a port
   beyond localhost.
 - Merging (0131/0132).

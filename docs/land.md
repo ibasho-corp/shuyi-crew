@@ -52,7 +52,22 @@ open:
   again: exit 0 too, and its last line says so;
 - it never reads `refs/shuyi-crew/land` but to let go of a record its
   own item left there, from before the project landed so
-  (`land-released`, `side by side`).
+  (`land-released`, `side by side`);
+- **run again after `<main>` moved, it leaves a green branch as pushed**
+  (ticket 0212): when `origin` has the branch as it is and its pull
+  request is `ready` by `land.pr_ready` and by *What merged since*
+  ([`shuyi-crew-ron.md`](shuyi-crew-ron.md)), a push would only run the
+  same checks again. In any doubt `<main>` comes in: a commit not pushed
+  yet, a check that failed or still runs, a conflict, a draft, a file both
+  changed, or no answer;
+- **the work on this machine takes a slot** (ticket 0212): the project's
+  steps, `land.checks`, and a push that runs a pre-push hook. A clone has
+  `land.local_at_once` of them, 1 by default, each a file the system
+  locks (`land-slot-<n>.lock` in the store), so a landing that dies frees
+  its own. Fetches, merges and the guard of reserved ids take none. With
+  every slot taken, `land` waits, saying whose they are, for `--wait` in
+  all (480 s by default here); past it the branch is put back and it exits
+  3, its last line naming `land --detach`, which waits until its turn.
 
 Nobody is queued: a run that ended `--waits lock` (an older session's) is
 offered by `step`, `plan`, `status` and `course` as one to resume, all of
@@ -306,8 +321,9 @@ below (`land --break` is for a person):
   journal, but one another clone's `land` makes (it saw the pull request
   closed) is not; another clone's holder: none of its releases reaches
   this clone;
-- no notification reaches the queued run (ticket 3752 isn't done): run
-  `land` again once the holder's landing ends, or its pull request
+- no notification reaches the queued run itself: the conductor's step
+  offers it again when it is its turn (ticket 0195), or run `land` again
+  once the holder's landing ends, or its pull request
   merges or closes.
 
 A `land` of an item whose lander still runs in this clone is queued
@@ -497,13 +513,14 @@ After its push, `land` checks, in this order:
 1. The item is a run's: the journal has a start of it on this branch.
 2. The item isn't marked for the user's sign-off by the target's `graph`
    command, signed off or not.
-3. The branch doesn't change `shuyi-crew.ron`.
-4. `land.pr_state` says `open`. A draft waits for its `Waits on:` line or
+3. The item isn't paused (`journal pause`, ticket 0130).
+4. The branch doesn't change `shuyi-crew.ron`.
+5. `land.pr_state` says `open`. A draft waits for its `Waits on:` line or
    for the user; so does a branch with no pull request yet.
-5. `land.pr_ready` says `ready`, and `origin` still has the branch at the
+6. `land.pr_ready` says `ready`, and `origin` still has the branch at the
    commit this landing pushed.
 
-Side by side, it reads `land.pr_state` again once it has the lock. Then it
+Side by side, it checks the pause and `land.pr_state` again once it has the lock. Then it
 runs `land.merge`, once, with the commit it judged as `{head}`, so a branch that moved merges nothing, and reads `land.pr_state` again, a few
 times over some seconds, as a host may show a merge late.
 
@@ -533,8 +550,10 @@ queues this one, exit 3, or for `--wait` at most.
 
 **No other order.** `land` waits on no other pull request. An agreed order
 is a draft, which it never merges. Side by side, a `land` run again after
-`main` moved takes `main` in and pushes, so the host checks it again;
-ticket 0212 is to spare that where the checks don't depend on it.
+`main` moved merges a green pull request as it is, unless its checks
+depend on what merged (*Side by side*). Then nothing is merged: it takes
+`main` in and pushes, and the host checks it again. A merge that comes
+between the push and the question holds it the same way, exit 3.
 
 A project without `land.merge` runs none of this.
 
@@ -697,10 +716,11 @@ Every step is an event ([`live-state.md`](live-state.md)):
 - `detached-start` and `detached-finish` (ticket 0142): a landing
   started with `--detach`, and its own end with its exit `code`.
 
-When ticket 3752 is done, `land` writes its `landed` event when the
-item is on `main`, an open `land-queued` is one of its waits on the item
-it names as `behind`, and its wake carries `land-released` to the runs
-of this clone queued behind that item. Events stay per clone: a
+On a local main, `land` writes the item's `landed` event once it merged
+it, which tells the runs that wait on it ([`messages.md`](messages.md),
+ticket 3752). A run queued for the lock isn't told by it: the conductor's
+step looks at the lock and offers the first of the queue again (ticket
+0195). Events stay per clone: a
 release written in one clone never reaches a run queued in another,
 which runs `land` again, as its message says.
 

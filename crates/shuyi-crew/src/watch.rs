@@ -30,7 +30,7 @@ mod overlap;
 /// (a failed one is its to fix; a session that ends on it writes the
 /// `finish` that wakes), a `land-queued`, a non-blocking `problem`
 /// ([`after`]), an `ask` or `answered`, a peer's message.
-pub const ACTS_ON: [&str; 13] = [
+pub const ACTS_ON: [&str; 15] = [
     // The course's open pull requests answered for (ticket 0185); one with
     // no line in it is the watcher's own note ([`after`]).
     "pull-requests",
@@ -42,6 +42,9 @@ pub const ACTS_ON: [&str; 13] = [
     // clearing needs nothing of the conductor, so it wakes none.
     "overlap",
     "finish",
+    // An item landed that a run waits on (ticket 3752): the waiter is
+    // woken. One nobody waits on wakes nobody ([`after`]).
+    "landed",
     "outcome-unknown",
     "problem",
     "resolved",
@@ -54,6 +57,9 @@ pub const ACTS_ON: [&str; 13] = [
     // on it as on a `land` that returned. A `denied` wakes nobody: its
     // worker goes on, or reports a problem, which does.
     "detached-finish",
+    // The conductor's own compaction, only when something it owed came due
+    // with it (ticket 0136, [`after`]): no other compaction wakes.
+    "compacted",
 ];
 
 /// The events after `E<after>` of a kind in [`ACTS_ON`], whoever wrote
@@ -66,6 +72,11 @@ pub fn after(events: &[Event], after: u64) -> Vec<&Event> {
     let ours = ours(events);
     events
         .iter()
+        .filter(|e| {
+            e.id.trim_start_matches('E')
+                .parse::<u64>()
+                .is_ok_and(|n| n > after)
+        })
         .filter(|e| match &e.kind {
             Kind::Conflict { a, b, .. }
             | Kind::Cleared { a, b, .. }
@@ -74,12 +85,9 @@ pub fn after(events: &[Event], after: u64) -> Vec<&Event> {
             // from the journal: it needs nothing of the conductor now.
             Kind::Problem { blocking, .. } => *blocking,
             Kind::PullRequests { prs, .. } => !prs.is_empty(),
+            Kind::Compacted { .. } => crate::owed::comes_due_at(events, e),
+            Kind::Landed { to, .. } => to.iter().any(|r| r.reason != crate::landed::SHARES),
             _ => true,
-        })
-        .filter(|e| {
-            e.id.trim_start_matches('E')
-                .parse::<u64>()
-                .is_ok_and(|n| n > after)
         })
         .filter(|e| {
             serde_json::to_value(&e.kind)
@@ -287,6 +295,11 @@ fn said(e: &Event) -> String {
             pr.as_ref()
                 .map_or_else(String::new, |pr| format!(" {}", short(pr, 150)))
         ),
+        Kind::Landed { item, pr, .. } => format!(
+            "{item} landed{}, and a run waits on it: `shuyi-crew woke` says whom to wake.",
+            pr.as_ref()
+                .map_or_else(String::new, |pr| format!(" ({pr})"))
+        ),
         Kind::OutcomeUnknown { item, why, .. } => {
             format!(
                 "{item}'s worker is gone without a finish: {}.",
@@ -310,6 +323,9 @@ fn said(e: &Event) -> String {
              ticket of its own.",
             short(why, 200)
         ),
+        Kind::Compacted { .. } => {
+            "This chat was compacted, and what it owes after that is due.".to_owned()
+        }
         Kind::Rework { item, caused_by } => {
             format!("{item} is to be redone, because of {caused_by}.")
         }

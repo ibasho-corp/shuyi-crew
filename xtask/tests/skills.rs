@@ -98,6 +98,9 @@ const WAITING: &str = "the silence toward a run that only waits, ticket 0205,";
 /// Why a phrase on the chats that aren't the conductor's is kept.
 const OWN_RUNS: &str = "Nick's rule that a conductor leaves other chats alone, ticket 0214,";
 
+/// What the conductor owes is in the journal.
+const OWED: &str = "a promise is a journal line, ticket 0136,";
+
 /// Why a phrase on who hears a merge is kept.
 const HEARD: &str = "the merge the course hears by itself, ticket 0134,";
 
@@ -113,6 +116,9 @@ const CHAIN: &str = "the app starts the next chats only on its own notice, ticke
 
 /// Why finished items never wait for another's pull request.
 const SIDE_BY_SIDE: &str = "Nick's side-by-side rule, ticket 0211,";
+
+/// Why a merge sends no item round again but on its own line.
+const ROUND_AGAIN: &str = "a merge restarts only the checks that depend on it, ticket 0212,";
 
 /// Why the limit on a stress run is kept.
 const STRESS: &str = "Nick's stress-run rule, ticket 0231,";
@@ -134,6 +140,12 @@ const PHRASES: &[(&str, &str, &str)] = &[
         CONDUCT,
         "Finished items run their CI side by side: never hold a finished item back for another's          pull request",
         SIDE_BY_SIDE,
+    ),
+    (
+        CONDUCT,
+        "**A merge sends an item round again only on its line `needs a fix: take in the base`, \
+         or a conflict, never by your own reading of what merged** (ticket 0212)",
+        ROUND_AGAIN,
     ),
     (
         ANNOUNCE_STEP,
@@ -465,6 +477,32 @@ const PHRASES: &[(&str, &str, &str)] = &[
         "A conductor's worker runs none and leaves its pull request to the course's watcher",
         HEARD,
     ),
+    (
+        CONDUCT,
+        "When you tell the user you will do something later, run `shuyi-crew journal owe",
+        OWED,
+    ),
+    (
+        CONDUCT,
+        "Never save a promise only to memory or leave it only in the chat",
+        OWED,
+    ),
+    (CONDUCT, "journal owe --kept E<n>` in the same turn", OWED),
+    (
+        CONDUCT,
+        "you never write one to say that something is still owed",
+        OWED,
+    ),
+    (
+        JOURNAL_EVENTS,
+        "in the same turn, never only a memory note: it writes the `owed` line",
+        OWED,
+    ),
+    (
+        JOURNAL_EVENTS,
+        "Do what is owed, then `shuyi-crew journal owe --kept E<n>` in the same turn",
+        OWED,
+    ),
 ];
 
 /// Each `(file, phrase, why)` a text must not carry: the rule that an
@@ -718,6 +756,25 @@ fn a_rule_of_0205_removed_is_named_with_its_file_and_the_ticket() {
     }
 }
 
+/// Each sentence of ticket 0136 (a promise is a journal line, never only a
+/// memory note), taken out, is named with its file and the ticket.
+#[test]
+fn a_sentence_of_0136_removed_is_named_with_its_file_and_the_ticket() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let kept: Vec<_> = PHRASES.iter().filter(|(_, _, w)| *w == OWED).collect();
+    assert_eq!(kept.len(), 6);
+    for (file, phrase, why) in kept {
+        let text = fs::read_to_string(root.join(file))
+            .unwrap_or_else(|e| panic!("{file} can't be read: {e}"));
+        let without = squash(&text).replace(&squash(phrase), "");
+        let found = missing(file, &without, &[(phrase, why)]);
+        assert_eq!(found.len(), 1, "{file}: {phrase}");
+        for part in [*file, *phrase, "0136"] {
+            assert!(found[0].contains(part), "{part} not in {}", found[0]);
+        }
+    }
+}
+
 /// Each part of ticket 0214's rule (the rule, what to do instead, the two
 /// exceptions), taken out of the skill, is named with the file and the
 /// ticket.
@@ -757,6 +814,27 @@ fn a_rule_of_0211_removed_is_named_with_its_file_and_the_ticket() {
         for part in [*file, *phrase, "0211"] {
             assert!(found[0].contains(part), "{part} not in {}", found[0]);
         }
+    }
+}
+
+/// Ticket 0212's sentence, taken out of the conduct skill, is named with
+/// the file and the ticket.
+#[test]
+fn the_round_again_rule_removed_is_named_with_its_file_and_0212() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let kept: Vec<_> = PHRASES
+        .iter()
+        .filter(|(_, _, w)| *w == ROUND_AGAIN)
+        .collect();
+    assert_eq!(kept.len(), 1);
+    let (file, phrase, why) = kept[0];
+    let text =
+        fs::read_to_string(root.join(file)).unwrap_or_else(|e| panic!("{file} can't be read: {e}"));
+    let without = squash(&text).replace(&squash(phrase), "");
+    let found = missing(file, &without, &[(phrase, why)]);
+    assert_eq!(found.len(), 1, "{file}");
+    for part in [*file, "0212"] {
+        assert!(found[0].contains(part), "{part} not in {}", found[0]);
     }
 }
 

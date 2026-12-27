@@ -87,6 +87,17 @@ the conducting, so it stays fast and its compactions are rare:
   it goes into the repository by a ticket, written off the thread as
   above, to a check, a hook, a mod or guarded text, in that order, and
   never only into an agent's memory.
+- **A promise is a journal line** (ticket 0136). When you tell the user
+  you will do something later, run `shuyi-crew journal owe --what <one
+  sentence> --to user --due <when>` in the same turn; `<when>` is
+  `after-compaction`, `after:<item>`, `course-end` or `next-message`.
+  Never save a promise only to memory or leave it only in the chat: a
+  compaction loses it there. The step, `status` and the hook after a
+  compaction say each one that is due: do it, then run `shuyi-crew
+  journal owe --kept E<n>` in the same turn; one the user no longer wants
+  is `--dropped E<n> --why <what they said>`. A `next-message` one goes
+  into your next answer to them, never a message of its own, and you
+  never write one to say that something is still owed.
 - **Prose only.** Every `shuyi-crew` call in a wake turn is its prose
   form (`--prose`, or `status --pane` with no `--json`): a few lines, no
   JSON, journal lines, diffs, logs or help text. Past its bound a
@@ -112,7 +123,8 @@ the conducting, so it stays fast and its compactions are rare:
 - **Silent unless it is the user's.** You write the user a message for
   only four things: **a PR ready to merge**, **a decision or action that
   is the user's**, **a failure that reached you** (as condensed), or
-  **an answer to the user's own message**; and once, when the loop
+  **an answer to the user's own message** (what you owed them and is
+  due counts as one, ticket 0136); and once, when the loop
   stops, the end report (*Deliverables*). Nothing else is said: a wake
   turn with none of the four (a worker waiting on its own background
   work, a peer's message, a worker's progress, a launch, a landing the
@@ -352,8 +364,9 @@ degrades to the CLI's own check, never to no check.
      session `ended`: resume it once, as the journal-event table says,
      and its row is the launch into its open start. A finished run whose
      turn at the land lock came (every one queued for it at once, with
-     `land.host_checks`), or whose pull request closed unmerged,
-     is one too (ticket 0195). **Record the handle after a message as
+     `land.host_checks`), whose pull request closed unmerged, or needs the
+     base taken in (`ended` is then its line, ticket 0212), is one too
+     (ticket 0195). **Record the handle after a message as
      after a launch** (ticket 0186): a message resumes the ended worker
      under its own id, and nothing journals it, so give the same
      `--handle <item>=<handle>` again in the handles' call; without it
@@ -463,6 +476,10 @@ degrades to the CLI's own check, never to no check.
    as it is reported and only the merge keeps an order; without that
    field, `land`'s own queue lands them one at a time, and you add no
    other wait.
+   **A merge sends an item round again only on its line `needs a fix: take
+   in the base`, or a conflict, never by your own reading of what merged**
+   (ticket 0212). The step offers that run under `resume`; every other
+   item keeps its checks, and nothing runs for it.
    **A landing longer than a call** (ticket 0142): where the harness
    ends a long call and doesn't say when a background one exits
    (`harnesses.ron`, the longest foreground call and the notice on a
@@ -477,7 +494,10 @@ degrades to the CLI's own check, never to no check.
    step 6, *Waited on*). By pull request its session ended before the
    merge, so you send them, once, on the run's `finish landed`, whoever
    wrote it: to each session still at work that its `Waited on by:` and
-   `Coordinated: told` lines name. A worker that handed back, its session ended,
+   `Coordinated: told` lines name. A run of this clone that said it
+   waits (`wait-for`), or waits by its ticket, is told by the journal
+   instead (ticket 3752): the watcher prints a `landed` line, and you push
+   what `shuyi-crew woke` gives you (`journal-events.md`). A worker that handed back, its session ended,
    is an item with no session at work: start a fresh worker on it
    (`retry`, `journal-events.md`), which lands it.
    On its `finish landed`, the step has removed its worktree (never

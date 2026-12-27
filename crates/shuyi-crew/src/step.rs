@@ -34,8 +34,9 @@ use crate::plan;
 use crate::report;
 use crate::run::check_id;
 use crate::store::{
-    Event, GivenBranch, Kind, Locked, Outcome, Reported, ScoredAgainst, StartWith, Store, Writer,
-    claimed_while_idle, open_starts, paused, session_of, start_item, takes, unlaunched,
+    Event, GivenBranch, Kind, Locked, Outcome, Reported, ScoredAgainst, StartWith, Store, Waits,
+    Writer, claimed_while_idle, open_starts, paused, session_of, start_item, takes, unlaunched,
+    waits,
 };
 use crate::waiting::Waiting;
 
@@ -266,6 +267,10 @@ pub struct StepV1 {
     /// watcher's own event has just said it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub prs: Vec<crate::store::PrLine>,
+    /// What is owed and due (ticket 0136); once nothing is left to run,
+    /// all that is owed. Left out when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub owed: Vec<shuyi_crew_plan::OwedRow>,
     /// What else it found, in a line each.
     pub notes: Vec<String>,
     /// Why the step failed, when it did: run by `watch` or `course`, a
@@ -427,7 +432,8 @@ pub struct LaunchRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat: Option<Chat>,
     /// For a run to resume, how its last session ended (`E<n> <outcome>:
-    /// <why>`).
+    /// <why>`), or, for one whose pull request needs the base taken in,
+    /// that pull request's line (ticket 0212).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended: Option<String>,
     /// What to do before sending `prompt`, on an `unlaunched` row: its
@@ -533,6 +539,9 @@ pub fn rows_file(store: &Store, answer: &StepV1) -> Result<String, String> {
     ))
 }
 
+/// The room the count of what is owed always has in the step's prose.
+const OWED_COUNT_BYTES: usize = 120;
+
 /// The step's prose (ticket 0122): where its whole answer is, then a line
 /// for each launch (its model, its effort and its one-line prompt, to send as it is),
 /// each run to resume or launch again, and each other row; past the prose
@@ -550,10 +559,25 @@ pub fn prose(answer: &StepV1, rows: &str) -> String {
             crate::prose::short(&items.join(", "), 1000)
         )]
     });
-    [rows_prose(answer, rows), landed, prs].concat().join("\n")
+    let mut lines = [rows_prose(answer, rows), landed, prs].concat();
+    // What is owed (ticket 0136) takes the room they leave, or is a count.
+    let used: usize = lines.iter().map(|l| l.len() + 1).sum();
+    let left = crate::prose::limit()
+        .saturating_sub(used)
+        .max(OWED_COUNT_BYTES);
+    let owed = answer.owed.iter().map(crate::owed::line).collect();
+    lines.extend(crate::prose::bounded_in(owed, left, || {
+        vec![format!(
+            "{} promises are open, {} of them due: `shuyi-crew status` has each",
+            answer.owed.len(),
+            answer.owed.iter().filter(|o| o.is_due).count()
+        )]
+    }));
+    lines.join("\n")
 }
 
-/// [`prose`]'s lines but the landings' and the pull requests'.
+/// [`prose`]'s lines but the landings', the pull requests' and what is
+/// owed.
 fn rows_prose(answer: &StepV1, rows: &str) -> Vec<String> {
     if let Some(e) = &answer.error {
         return vec![format!(
@@ -828,9 +852,14 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
     let since = args
         .since
         .unwrap_or(store.events()?.last().map_or(0, landing::number));
-    let (landings, over) = finish_landings(root, config, &store, since, &mut answer)?;
+    let (landings, mut over) = finish_landings(root, config, &store, since, &mut answer)?;
 
-    let planned = plan::wave(root, config, args.agents, None, Some(&over))?;
+    // Read before the plan: a run whose pull request needs the base taken
+    // in has work again (ticket 0212).
+    let again = pull_requests(root, config, &store.events()?, args.answered, &mut answer);
+    over.extend(again.keys().cloned());
+
+    let planned = plan::wave_again(root, config, args.agents, None, Some(&over), &again)?;
     answer.notes.extend(planned.notes.iter().cloned());
     answer.waiting.clone_from(&planned.waiting);
     plan::write_pane(root, &planned);
@@ -843,6 +872,7 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
         harness: &name,
         listing: listing.as_ref(),
         chat: None,
+        again: &again,
     };
     let admitted = admitted(&planned);
     let mut made = BTreeSet::new();
@@ -911,10 +941,7 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
             )),
         }
     }
-    if !args.answered {
-        answer.prs = crate::ready::lines(root, config, &events);
-    }
-    answer.detached = detached(&events, &config.land);
+    still_open(&mut answer, config, &planned, &events);
     let next: Vec<&str> = answer.launches.iter().map(|l| l.item.as_str()).collect();
     answer.landed = landing::rows(&landings, since, &next);
     Ok((answer, planned))
@@ -942,6 +969,9 @@ pub struct Asker {
 pub enum One {
     /// The item it started for the chat.
     Row(Box<LaunchRow>),
+    /// Nothing yet: a pull request of the chat's own needs the base taken in
+    /// (ticket 0212). Its item and its line.
+    Again(String, String),
     /// Nothing, and why.
     None(String),
 }
@@ -968,8 +998,21 @@ pub fn one(
     }
     let since = events.last().map_or(0, landing::number);
     let mut answer = StepV1::default();
-    let (_, over) = finish_landings(root, config, &store, since, &mut answer)?;
-    let mut planned = plan::wave(root, config, None, None, Some(&over))?;
+    let (_, mut over) = finish_landings(root, config, &store, since, &mut answer)?;
+    // As the step has it: a run whose pull request needs the base taken in
+    // has work again, and a place (ticket 0212). The chat's own comes first.
+    let events = store.events()?;
+    let again = pull_requests(root, config, &events, true, &mut answer);
+    let own = open_starts(&events).into_iter().find_map(|s| {
+        let line = again.get(&s.id)?;
+        (session_of(&events, s).as_ref() == Some(&asker.session))
+            .then(|| (start_item(s).cloned().unwrap_or_default(), line.clone()))
+    });
+    if let Some((item, line)) = own {
+        return Ok(One::Again(item, line));
+    }
+    over.extend(again.keys().cloned());
+    let mut planned = plan::wave_again(root, config, None, None, Some(&over), &again)?;
     plan::write_pane(root, &planned);
     for note in fetched.iter().chain(&planned.notes) {
         eprintln!("shuyi-crew: {note}");
@@ -983,6 +1026,7 @@ pub fn one(
         harness: &name,
         listing: listing.as_ref(),
         chat: Some(&asker.session),
+        again: &again,
     };
     let events = store.events()?;
     let open = open_starts(&events);
@@ -1013,7 +1057,7 @@ pub fn one(
             break;
         };
         let past = agents.saturating_add(u32::try_from(left.len()).unwrap_or(u32::MAX));
-        planned = plan::wave(root, config, Some(past), None, Some(&over))?;
+        planned = plan::wave_again(root, config, Some(past), None, Some(&over), &again)?;
     }
     Ok(One::None(if left.is_empty() {
         "no item is ready for it".to_owned()
@@ -1023,6 +1067,51 @@ pub fn one(
             left.join(", ")
         )
     }))
+}
+
+/// Adds what is still open to `answer`: the detached steps among `events`,
+/// and what is owed and due (ticket 0136), or all of it once nothing is left
+/// to run, read from the journal `planned` was made of.
+fn still_open(answer: &mut StepV1, config: &Config, planned: &plan::Planned, events: &[Event]) {
+    answer.detached = detached(events, &config.land);
+    let over = crate::owed::nothing_left(&planned.plan, &planned.events);
+    answer.owed = crate::owed::rows(&planned.events, over);
+    answer.owed.retain(|o| over || o.is_due);
+}
+
+/// The line of each open pull request, in `answer` unless the caller said
+/// them (`answered`): the runs that wait for their merge and need the base
+/// taken in, each start with its line. Read all the same where items land
+/// side by side, as those are offered again.
+fn pull_requests(
+    root: &Path,
+    config: &Config,
+    events: &[Event],
+    answered: bool,
+    answer: &mut StepV1,
+) -> BTreeMap<String, String> {
+    let merging: Vec<&Event> = open_starts(events)
+        .into_iter()
+        .filter(|s| waits(events, s) == Some(Waits::Merge))
+        .collect();
+    if answered && (merging.is_empty() || !config.land.side_by_side()) {
+        return BTreeMap::new();
+    }
+    let prs = crate::ready::lines(root, config, events);
+    let again = prs
+        .iter()
+        .filter(|pr| pr.again)
+        .filter_map(|pr| {
+            let start = merging
+                .iter()
+                .find(|s| s.branch.as_deref() == Some(pr.branch.as_str()))?;
+            Some((start.id.clone(), pr.line.clone()))
+        })
+        .collect();
+    if !answered {
+        answer.prs = prs;
+    }
+    again
 }
 
 /// What `step` does of each landing before it plans, so the plan sees
@@ -1772,6 +1861,9 @@ struct Starter<'a> {
     /// The chat that takes the item itself (ticket 0238), its handle: it
     /// works in a folder Crew makes. `None` for the conductor's step.
     chat: Option<&'a str>,
+    /// The starts whose pull request needs the base taken in, each with its
+    /// line: why their runs are resumed (ticket 0212).
+    again: &'a BTreeMap<String, String>,
 }
 
 impl Starter<'_> {
@@ -1792,7 +1884,10 @@ impl Starter<'_> {
             .filter(|s| start_item(s).map(String::as_str) == Some(item))
             .find(|s| turn.is_none_or(|turn| s.id == turn))
         {
-            let ended = last_end(&events, start);
+            let ended = match self.again.get(&start.id) {
+                Some(line) => Some(format!("{line}; `shuyi-crew land {item}` takes it in")),
+                None => last_end(&events, start),
+            };
             return self
                 .row_of(start, speculative, ended)
                 .map(|row| Started::Resume(Box::new(row)));
@@ -2345,5 +2440,36 @@ mod tests {
         assert_eq!(parse(&["step"]), Some(Ok(Parsed::Step(Args::default()))));
         assert!(parse(&["plan"]).is_none());
         assert!(parse(&["journal", "start", "0001"]).is_none());
+    }
+
+    /// Ticket 0136: what is owed takes the room the other lines leave; past
+    /// it, one line counts it, and says how much of it is due.
+    #[test]
+    fn what_is_owed_shares_the_proses_bound_and_is_counted_past_it() {
+        let owed = |n: usize| StepV1 {
+            schema: SCHEMA,
+            owed: (0..n)
+                .map(|i| shuyi_crew_plan::OwedRow {
+                    id: format!("E{}", i + 1),
+                    what: "x".repeat(270),
+                    to: "user".to_owned(),
+                    due: "after-compaction".to_owned(),
+                    is_due: i == 0,
+                })
+                .collect(),
+            ..StepV1::default()
+        };
+        let rows = "/tmp/project/.git/shuyi-crew/steps/E4-1.json";
+        let few = prose(&owed(2), rows);
+        assert_eq!(few.matches("owe --kept E").count(), 2, "{few}");
+        for n in 3..8 {
+            let said = prose(&owed(n), rows);
+            assert!(said.len() <= crate::prose::limit(), "{n}: {}", said.len());
+        }
+        let many = prose(&owed(7), rows);
+        assert!(
+            many.contains("7 promises are open, 1 of them due"),
+            "{many}"
+        );
     }
 }

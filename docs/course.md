@@ -362,11 +362,15 @@ then, where a course of sub-agents refills it at once. So its last call is
   from the conductor's worktree, its cap, order and holds. So two chats that
   ask at once, or a chat beside `watch --now`, never get one item twice.
 - **Only for a place that would stay empty**: another chat of the course is
-  at work. Otherwise it says `None`, the chat ends its turn, and the
-  conductor starts fresh ones.
+  at work, not asking, paused or waiting for a landing (`wait-for`).
+  Otherwise it says `None`, the chat ends its turn, and the conductor
+  starts fresh ones.
 - **Not** while a run of that chat is at work, asks, is paused or was handed
   back undone; and never an item of another model or effort than the chat's
   own (a start's `model` and `effort`), which it looks past.
+- **A pull request that needs the base taken in comes first** (0212): one of
+  the chat's own is named instead of an item, and another chat's takes its
+  place in the course's count, as in a step.
 - It makes the worktree beside the app's, `.claude/worktrees/crew-<item>` of
   the clone's checkout, since Claude Code lets a session in a worktree
   switch only to one of those. Crew removes it after the landing, once the

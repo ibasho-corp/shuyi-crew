@@ -134,6 +134,17 @@ on standard error and exits 0, doing nothing, but those that need none:
         // never `commands.checks` (docs/land.md, *Side by side*). Default
         // false; refused with `LocalMain`.
         host_checks: bool,
+        // Globs (`*` within a folder, `**` across) of what every check
+        // rests on, such as the toolchain or the lockfile: a merge that
+        // changed one sends each waiting pull request round again (*What
+        // merged since*, below; ticket 0212). Default none; refused
+        // without `host_checks`.
+        rerun_on: [String],
+        // How many landings of one clone run the project's commands, or a
+        // push's pre-push hook, at the same time, with `host_checks`
+        // (docs/land.md, *Side by side*; ticket 0212). Default 1; 0 is
+        // refused.
+        local_at_once: u32,
     ),
     // The ids the project numbers, each reserved before it is used
     // (docs/ids.md): `shuyi-crew id`, and `land`'s guard. Left out, the
@@ -324,6 +335,31 @@ first parent; for any other answer, `CONFLICTING` too, git merges the two
 in memory, and a conflict there is a fix while a clean merge is
 `settling`. Checks from before the base last moved count, with a note that
 says so.
+
+#### What merged since
+
+With `land.host_checks`, a `ready` whose checks ran before the base moved
+is looked at once more (ticket 0212), from git's objects alone. What merged
+is the change from the merge base of the branch's pushed tip and the base,
+to the base's tip. The checks depend on it when it changed
+
+1. a path the branch changed too, even where git merges the two cleanly:
+   neither side's checks saw the file as it will be; or
+2. a path a glob of `land.rerun_on` names.
+
+Then the verdict is `needs a fix: take in the base: #161 changed <path>,
+which its checks depend on` (the first path, and how many more). Otherwise
+it is the command's `ready` and its note, word for word, and nothing runs
+again. A question git can't answer (a commit that can't be fetched, no
+shared history) is `waiting`, saying why, never `ready`.
+
+`step` offers the run under `resume`, with the line as the reason, for this
+and for a conflict; `shuyi-crew land <item>` takes the base in and pushes.
+What merged is then empty, and the new checks decide.
+
+Shuyi Crew knows no project's files, so a merge that breaks a branch it
+shares no path with is seen only by the checks on the base. Name in
+`rerun_on` what every check rests on.
 
 ### Having `land` merge
 
