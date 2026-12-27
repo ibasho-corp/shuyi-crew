@@ -5,10 +5,10 @@ type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: ["0097"]
 nick_input: sign-off
-completed:
+completed: 2026-12-27
 ---
 
 # 0166 — A sign-off item is shown live, not listed
