@@ -214,10 +214,34 @@ fn chat_waits_line(item: &str) -> String {
          your background, and end your turn meanwhile. Once the checks are green and that \
          `finish` is journaled, start `shuyi-crew pr {item} --wait` in your background and end \
          the turn on your hand-back. Its exit wakes you with one word. `merged`: end on one \
-         line saying so, and journal nothing. `closed without merging`: say so in one line, for \
+         line saying so, and journal nothing (the next line says when to ask for another item \
+         first). `closed without merging`: say so in one line, for \
          the user to decide. If an event brings you back first (a failed check, a conflict, a \
          review), fix it, land again, `finish` the same way and wait again. Send your conductor \
          no message at any point: your ended turn is what it hears."
+    )
+}
+
+/// The line a worker's brief ends on in a course of chats, on the item its
+/// chat takes next (ticket 0238), and in no other brief: a chat that handed
+/// in fills its own place, which the app would leave empty until every
+/// other chat has stopped.
+#[must_use]
+pub fn next_line(item: &str, pull_request: bool) -> String {
+    let when = if pull_request {
+        "once that `finish` is journaled and `pr --wait` runs in your background, and again when \
+         it says `merged` while you work no other item"
+    } else {
+        "once your item is journaled `landed`"
+    };
+    format!(
+        "- **Then ask for your next item** (ticket 0238): {when}, run `shuyi-crew next {item}` as the last call of your turn, and do what \
+         it says. It gives this chat an item only for a place that would stay empty, else it \
+         says `None` and why: end as you would have. Given one, end the turn and start nothing \
+         of it: Shuyi Studio, a plugin and not the user, shortens this chat, then tells you to \
+         go on, with that item's own worktree, branch and brief. Never ask with a question to \
+         the user open, or with something of `{item}` left but its merge or the user's look at its change, and never start an \
+         item it didn't give you."
     )
 }
 
@@ -237,6 +261,9 @@ fn scope_line(item: &str) -> String {
     )
 }
 
+/// The `why` of a run whose change the user looks at (ticket 0166).
+const WAITS_ON_LOOK: &str = "checks green: the user looks at its change";
+
 /// The worker's brief's line on its hand-back (ticket 0122).
 const HAND_BACK: &str = "- **Your hand-back is prose:** the message your session ends on is at \
      most 5 plain lines: the pull request and whether it is green and ready, what the user must \
@@ -249,8 +276,9 @@ const HAND_BACK: &str = "- **Your hand-back is prose:** the message your session
 fn asking_line(item: &str) -> String {
     format!(
         "- **The user answers in your session.** What only the user can settle (the \
-         ticket's decision, setup or sign-off, or one that comes up) you ask yourself, as \
-         the level says (product classes and the floor; the technical ones are yours): run \
+         ticket's decision or setup, one that comes up, or a sign-off where `land` says to \
+         ask for it) you ask yourself, as the level \
+         says (product classes and the floor; the technical ones are yours): run \
          `shuyi-crew journal ask {item}`, then end your turn on the question, written for \
          the user alone (no item id, branch or path). Your next turn begins with the \
          answer: run `shuyi-crew journal answered {item}`, and go on. A last paragraph \
@@ -421,11 +449,25 @@ fn land_line(
              for the land lock\"`: a step offers the run again at its turn."
         )
     };
+    let sign_off = if pull_request {
+        format!(
+            " **An item the user signs off** is landed the same way: `land` shows them the \
+             change itself, so never ask for their yes or list what to check. Once its checks \
+             are green, land it again: exit 3 says it is shown, or waits for its turn to be. \
+             Then write the `finish` below with `--why \"{WAITS_ON_LOOK}\"` and end: their yes \
+             or no is given in your conductor's chat. Only where `land` says to ask for the \
+             sign-off, ask as above."
+        )
+    } else {
+        format!(
+            " For an item the user signs off, ask for the sign-off as above first, and on their \
+             yes `shuyi-crew sign-off {item} --ack R<n>`."
+        )
+    };
     let report = format!(
         "`shuyi-crew report {item} --file {file} --agents {slots} \
-         --branch {branch}`; for a sign-off item, ask for the sign-off as above, and on the \
-         user's yes `shuyi-crew sign-off {item} --ack R<n>`; then `shuyi-crew land {item} \
-         --ack R<n>`{exits} A failed step is yours: fix it on your branch and land again."
+         --branch {branch}`; then `shuyi-crew land {item} \
+         --ack R<n>`{exits}{sign_off} A failed step is yours: fix it on your branch and land again."
     );
     let open = if side_by_side {
         "open it at once"

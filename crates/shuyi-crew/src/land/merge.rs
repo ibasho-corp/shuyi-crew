@@ -2,8 +2,8 @@
 //! `docs/land.md`, *Merging a green pull request*), only where the target's
 //! `shuyi-crew.ron` names `land.merge`.
 //!
-//! `land` decides, in the call that merges: the item is a run's, no
-//! sign-off item, not paused and no change to `shuyi-crew.ron`, its pull request is
+//! `land` decides, in the call that merges: the item is a run's, waits for no
+//! sign-off, isn't paused and doesn't change `shuyi-crew.ron`, its pull request is
 //! open and no draft (`land.pr_state`), and it can be merged now
 //! (`land.pr_ready`). Then it runs the project's command, once, and looks
 //! at what came of it. Nothing is left for the host to merge later.
@@ -15,7 +15,6 @@ use std::process::ExitCode;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use shuyi_crew::answers::HumanV1;
 use shuyi_crew_plan::Lock;
 
 use super::{
@@ -285,7 +284,9 @@ impl Lander<'_> {
         }
         if self.signs_off()? {
             return waits(
-                "the user signs off its result, so the user merges its pull request".to_owned(),
+                "the user signs off its result first: once its checks are green, `land` run \
+                 again shows it to them"
+                    .to_owned(),
             );
         }
         if let Some(why) = self.is_paused()? {
@@ -393,13 +394,15 @@ impl Lander<'_> {
         }))
     }
 
-    /// Whether the target's listing marks the item for the user's sign-off.
+    /// Whether the target's listing marks the item for the user's sign-off,
+    /// and what was pushed isn't signed off (ticket 0166).
     fn signs_off(&self) -> Result<bool, String> {
-        Ok(course::listing(self.root, &self.config)?.is_some_and(|l| {
-            l.items
-                .iter()
-                .any(|i| i.id == self.item && i.human == Some(HumanV1::SignOff))
-        }))
+        let head = self.at.as_deref().unwrap_or_default();
+        let patch = crate::patch::identity(self.root, &self.onto, head)?;
+        if course::signed_off(&self.store.events()?, self.item) == Some(patch) {
+            return Ok(false);
+        }
+        course::signs_off(self.root, &self.config, self.item)
     }
 
     /// The word `land.pr_state` says of the branch, in lower case.

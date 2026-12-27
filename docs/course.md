@@ -203,9 +203,11 @@ Attended, a `decision`, a `setup` or a `sign-off` item isn't held: it
 runs as any other, and its worker asks the user in its own session
 (`journal ask`, then `journal answered`), which the studio map draws
 needs-you and opens with a click (ticket 0089). The conductor only
-starts tracks; it asks no item's question. A sign-off item's worker
-records the user's word there (`shuyi-crew sign-off`) before it lands,
-keeping its slot while it waits. Hands-off, nothing is asked, and each
+starts tracks; it asks no item's question. A sign-off is not asked there
+where `land` can show the change itself
+([`land.md`](land.md#the-users-look), ticket 0166): the user looks at it
+and says yes or no in the conductor's chat, which records it (`shuyi-crew
+sign-off`, or `preview --decline`). Hands-off, nothing is asked, and each
 is held:
 
 | Need | Held, hands-off | Code | Freed by |
@@ -227,10 +229,10 @@ plan writes now.
 user's sign-off for its patch now (`docs/decisions.md`, 2026-12-03),
 whatever it lands on. An item whose diff changes `shuyi-crew.ron`,
 landing on a local `main`, is a sign-off item too: 0031 held it with no
-answer that unlocks it, and the sign-off is that unlock. Under
-`land.to: PullRequest`, 0054 later makes `land` push a sign-off item for
-its pull request and hold only the merge; until then the refusal stands
-as written.
+answer that unlocks it, and the sign-off is that unlock. By pull
+request, where the project names `land.pr_ready`, `land` pushes a
+sign-off item and holds only what comes after its checks
+([`land.md`](land.md#the-users-look), ticket 0166).
 
 The patch's identity is the SHA-256 of `git diff --no-color
 --no-ext-diff -U0 --binary` from the branch's merge base with the main
@@ -386,12 +388,52 @@ runs no watcher and nothing else in its background, nor a sub-agent:
   (`shuyi-crew pr <item> --wait`, in its own background), and its ending
   turn is that notice;
 - a start the app refuses is said to the user in one line, whose one word
-  restores the chain: the next call offers it again.
+  restores the chain: the next call offers it again;
+- a chat that handed in takes the next item itself where its place would
+  stay empty, below.
 
 `watch --until-event` is refused (exit 3) while a chat the conductor
 started works an item of the course. The skill's `references/chats.md`
 is the loop; hands-off, and on every other harness, workers are
 sub-agents and the watcher stays.
+
+### A chat takes its next item itself (0238)
+
+The app's notice comes once no chat the conductor started is at work. A
+chat that finishes beside a long one would leave its place empty until
+then, where a course of sub-agents refills it at once. So its last call is
+`shuyi-crew next <item>`, `<item>` the one it handed in:
+
+- **The same answer as a step's**, under the step's lock: its plan, planned
+  from the conductor's worktree, its cap, order and holds. So two chats that
+  ask at once, or a chat beside `watch --now`, never get one item twice.
+- **Only for a place that would stay empty**: another chat of the course is
+  at work, not asking, paused or waiting for a landing (`wait-for`).
+  Otherwise it says `None`, the chat ends its turn, and the conductor
+  starts fresh ones.
+- **Not** while a run of that chat is at work, asks, is paused or was handed
+  back undone; and never an item of another model or effort than the chat's
+  own (a start's `model` and `effort`), which it looks past. An item whose
+  change the user looks at (0166) holds no chat: they answer in the
+  conductor's, which sends the chat back to it, as a failed check would.
+- **A pull request that needs the base taken in comes first** (0212): one of
+  the chat's own is named instead of an item, and another chat's takes its
+  place in the course's count, as in a step.
+- It makes the worktree beside the app's, `.claude/worktrees/crew-<item>` of
+  the clone's checkout, since Claude Code lets a session in a worktree
+  switch only to one of those. Crew removes it after the landing, once the
+  chat has taken another item or the course is over: another is set, or this
+  one is ended (0246 is to let a chat's last folder go sooner).
+
+**Between the two items the chat is compacted.** It ends its turn on the
+answer. Shuyi Studio's hook, with the pane open or closed, then asks Crew
+once (`next <item> --go-on`) for what the summary keeps and drops and for
+the words to go on with, runs `/compact` with the first and submits the
+second as the plugin's own message, which says it is the plugin and not the
+user. A compaction that fails keeps no item waiting. After the person's
+Stop it waits for the end of a later turn. A chat that hasn't gone on ten
+minutes later is a line of the conductor's `watch --now`; one whose hook
+never asked is so after 30 seconds, as Studio isn't at work in that chat.
 
 ### The bookkeeping runs off the turn (0102)
 
@@ -625,6 +667,7 @@ Each in [`../crates/shuyi-crew/schemas/journal-event.v1.json`](../crates/shuyi-c
 | `course-ended` | `course --end` | no course now |
 | `mode` | `mode` | `attended` or `hands-off` |
 | `sign-off` | `sign-off` | the item and its patch's identity, `sha256:<hex>` |
+| `preview` | `land`, `preview`, `plan`, the watcher | what became of showing a sign-off item to the user ([`land.md`](land.md#the-users-look)) |
 | `retry` | `retry` | the item, which fix attempt, the failing event it answers |
 | `failed-cleared` | `clear-failed` | the item and its last failing event |
 | `done-refused` | 3714's `done` | a refused `done`: a failure the bound counts |

@@ -820,6 +820,12 @@ impl<'a> On<'a> {
             Kind::MergeUnknown { item, why, .. } if mine(item) => {
                 Some(format!("{id}  merge not known ({why})"))
             }
+            Kind::Preview {
+                item, action, why, ..
+            } if mine(item) => Some(match why {
+                Some(why) => format!("{id}  preview {action} ({why})"),
+                None => format!("{id}  preview {action}"),
+            }),
             Kind::Claim { resources } if resources.iter().any(|r| self.resource(r)) => {
                 Some(format!("{id}  claim by {branch}: {}", resources.join(", ")))
             }
@@ -937,6 +943,7 @@ mod tests {
             parent: None,
             harness: None,
             effort: None,
+            model: None,
             agents: None,
             scored_against: Vec::new(),
         }

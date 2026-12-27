@@ -119,6 +119,10 @@ on standard error and exits 0, doing nothing, but those that need none:
         // default, the user merges. Only by pull request, and with
         // `pr_state` and `pr_ready`.
         merge: Option<String>,
+        // Starts a private preview of an item the user signs off
+        // (*Having `land` show a change*, below; ticket 0166). Only by
+        // pull request, and with `pr_ready`.
+        preview: Option<String>,
         // Blocks until something about the pull request of the branch
         // `{branch}` changes, or a time of its own runs out, then exits
         // (*Hearing a merge*, below; ticket 0134). Only by pull request,
@@ -219,7 +223,8 @@ What the program checks when it reads the file:
   `{item}`, and `context.item`, when given, `{id}`, `context.amend`
   `{event}`.
 - `land.pr_wait` goes with `to: PullRequest` and `land.pr_state`;
-  `land.merge` with those two and `land.pr_ready`, and it has `{head}` too.
+  `land.merge` with those two and `land.pr_ready`, and it has `{head}` too;
+  `land.preview` with `to: PullRequest` and `land.pr_ready`.
 - `items_none`, when given, isn't blank.
 - `ids`, when given, has at least one kind; each kind's `name` is
   letters, digits, `_` and `-`, and given once; `digits` is 1 to 9; `from`
@@ -393,6 +398,32 @@ started the checks of the newest commit; "no check failed" isn't enough.
 What `land` never merges, and what it says and journals, is in
 [`land.md`](land.md#merging-a-green-pull-request). `land` reads the opt-in
 from the `main` it lands on, never from the item's branch.
+
+### Having `land` show a change
+
+`land.preview` (ticket 0166) starts a preview of an item the user signs
+off, for a project whose changes are seen in a page or a UI of its own. For
+a web project:
+
+```ron
+preview: Some("npm run dev -- --host localhost"),
+```
+
+It runs in a worktree of the item's branch merged with `main`, freshly
+checked out, so it installs what it needs itself; `{item}` and `{branch}`
+are filled in where it has them. The first line it prints that is an
+address, alone on the line, is where the user looks:
+
+- `http://localhost:<port>/...` (or `127.0.0.1`, `[::1]`): a server, which
+  goes on running until the user answered, three days at most. It must
+  listen on this machine alone.
+- `private https://claude.ai/...`: an artifact it built, which only the
+  user can open. The word `private` is the project's promise: the command
+  never shares or publishes it. It may end once it printed the address.
+
+Any other address is refused, and nothing is shown. It has ten
+minutes to print one, or `checks_secs` if that is less. When it is shown, and what the user's answer does, is in
+[`land.md`](land.md#the-users-look).
 
 ### Hearing a merge
 

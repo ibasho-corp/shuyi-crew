@@ -249,7 +249,10 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    known credential shape is refused.
    **What needs Nick is asked in this session** (ticket 0089): the
    ticket's `nick_input` (a decision, a setup, a sign-off) or a product
-   question that comes up, never a technical one. Where there is a
+   question that comes up, never a technical one. A conductor's worker
+   asks for no sign-off: `shuyi-crew land` run again on the green pull
+   request shows Nick the change itself, and he answers in the main chat
+   (ticket 0166, its brief says how it ends). Where there is a
    journal, run `shuyi-crew journal ask <NNNN>`, then end the turn on the
    question, in Nick's words (no id, branch or path). In a chat of the
    desktop app, show it in the app's card (`mcp__ccd_turn__wrap_up`, a

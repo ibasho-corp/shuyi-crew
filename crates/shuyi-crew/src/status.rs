@@ -495,6 +495,7 @@ fn item_of(event: &Event) -> Option<&String> {
         | Kind::MergeDone { item, .. }
         | Kind::MergeRefused { item, .. }
         | Kind::MergeUnknown { item, .. }
+        | Kind::Preview { item, .. }
         | Kind::Denied { item, .. }
         | Kind::ScopeAmended { item, .. }
         | Kind::ScopeAccepted { item, .. }
@@ -1026,6 +1027,18 @@ pub fn pane_prose(
             .as_deref()
             .map_or(String::new(), |r| format!(": {}", short(r, 160)));
         match run.state {
+            RunState::NeedsYou if run.preview.is_some() => lines.push(format!(
+                "Needs you: {} ({}), {}.",
+                short(name, 80),
+                run.item,
+                run.preview
+                    .as_ref()
+                    .and_then(|p| p.url.as_deref())
+                    .map_or_else(
+                        || "in the studio pane".to_owned(),
+                        |url| format!("at {url}")
+                    )
+            )),
             RunState::NeedsYou => lines.push(format!(
                 "Needs you: {} ({}){why}.",
                 short(name, 80),
@@ -1127,6 +1140,8 @@ struct Board<'a> {
     problems: BTreeSet<String>,
     /// The items whose run's claim was refused, the refusal open.
     refused: BTreeSet<&'a String>,
+    /// The previews of its items for the user's sign-off (ticket 0166).
+    previews: BTreeMap<String, shuyi_crew_plan::Preview>,
     /// Every title the last plan saw.
     titles: BTreeMap<String, String>,
 }
@@ -1227,6 +1242,7 @@ impl<'a> Board<'a> {
                 .into_iter()
                 .filter_map(|e| open_item(&starts, e.branch.as_deref()?))
                 .collect(),
+            previews: crate::preview::shown(events),
             titles: last.map_or_else(BTreeMap::new, |p| p.titles.clone()),
         }
     }
@@ -1253,7 +1269,9 @@ impl<'a> Board<'a> {
                         refused_claim: self.refused.contains(id),
                         question: self.asking.contains(id.as_str()),
                         paused: self.paused.contains_key(id.as_str()),
+                        shown: self.previews.get(id).map(|p| p.state),
                     },
+                    preview: self.previews.get(id).cloned(),
                     paused_why: self
                         .paused
                         .get(id.as_str())
@@ -1439,6 +1457,7 @@ mod tests {
                 parent: None,
                 harness: None,
                 effort: None,
+                model: None,
                 agents: None,
                 scored_against: Vec::new(),
             };
@@ -1484,6 +1503,7 @@ mod tests {
             parent: None,
             harness: None,
             effort: None,
+            model: None,
             agents: None,
             scored_against: Vec::new(),
         };

@@ -28,6 +28,13 @@ export type Run = {
    * (0173). Absent from a CLI before it, read as at work.
    */
   at_work?: boolean
+  /**
+   * Its change, for the user to look at and say yes or no to (0166):
+   * `loaded` in this pane, or at `url` where there is one; `waiting` behind
+   * another's; `conflict` with the main branch, so not shown. Absent when
+   * it has none, and from a CLI before it.
+   */
+  preview?: { state: 'loaded' | 'waiting' | 'conflict'; url: string | null }
 }
 
 /** One of the conductor's groups, with the CLI's counts. */
