@@ -415,6 +415,28 @@ pub enum Kind {
         /// How the command ended, and why its state can't be read.
         why: String,
     },
+    /// What became of the preview of the sign-off item `item`, of
+    /// `item_branch`, for the user to look at (ticket 0166,
+    /// [`crate::preview`]).
+    Preview {
+        /// The item.
+        item: String,
+        /// Its branch.
+        item_branch: String,
+        /// `loaded`: the user can look at it. `waiting`: another item's is
+        /// before it. `conflict`: it conflicts with the main branch, and
+        /// nothing was shown. `none`: it couldn't be shown. `restored`: it
+        /// was taken down. `declined`: the user said no.
+        action: String,
+        /// The patch it was made from, `sha256:<hex>`.
+        patch: String,
+        /// Where a `loaded` one is, when that isn't the studio pane.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+        /// Why, for any but `loaded`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    },
     /// The project's `land.merge` failed, or returned with the pull request
     /// not merged (ticket 0131).
     MergeRefused {
@@ -1832,6 +1854,15 @@ impl Store {
         let dir = self.dir.join("land").join(&holder.item);
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         try_file_lock(&dir.join(LANDER_LOCK), &dir.join(LANDER_HOLDER), holder)
+    }
+
+    /// Takes the preview (ticket 0166) for this process: one at a time
+    /// loads, or takes down, what the user looks at. `None` while another
+    /// process does. The system lets go of it when its process ends.
+    pub fn try_preview(&self, holder: &LandHolder) -> Result<Option<LandLock>, String> {
+        let dir = self.dir.join("preview");
+        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        try_file_lock(&dir.join("lock"), &dir.join("lock.holder"), holder)
     }
 
     /// Takes one of this clone's `slots` for a landing's local work (ticket
@@ -4109,10 +4140,19 @@ mod tests {
         ]
     }
 
-    /// The kinds of a merge `land` makes (ticket 0131).
-    fn merge_samples() -> [Kind; 4] {
+    /// The kinds of a merge `land` makes (ticket 0131), and a preview's
+    /// (ticket 0166).
+    fn merge_samples() -> [Kind; 5] {
         let w = || "w".to_owned();
         [
+            Kind::Preview {
+                item: w(),
+                item_branch: w(),
+                action: w(),
+                patch: w(),
+                url: None,
+                why: None,
+            },
             Kind::MergeHeld {
                 item: w(),
                 item_branch: w(),

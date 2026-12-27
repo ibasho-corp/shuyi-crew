@@ -126,6 +126,10 @@ impl Planned {
 pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
     // A run whose pull request merged takes no slot (ticket 0183).
     let over = crate::merged::say(root, config);
+    // A preview whose turn is over, or a crash left (ticket 0166).
+    for note in crate::preview::settle(root, config, &Store::open(root)?) {
+        eprintln!("shuyi-crew: {note}");
+    }
     let planned = wave(
         root,
         config,

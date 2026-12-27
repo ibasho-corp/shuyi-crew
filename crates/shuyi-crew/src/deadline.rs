@@ -335,6 +335,37 @@ pub fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
+/// Stops the process `pid` that started at `at`, one another call of this
+/// program left running, and every process its parent chain leads to
+/// (ticket 0166): whether none is left. It looks again until two looks find
+/// none.
+pub fn stop_tree(pid: u32, at: u64) -> bool {
+    let me = std::process::id();
+    let end = Instant::now() + STOPPING;
+    let mut known = Known(vec![(pid, at)]);
+    let mut quiet = 0;
+    while Instant::now() < end {
+        // With no mark to look for, only for the table without zombies.
+        let table: Vec<Proc> = marked_table("").into_iter().map(|(p, _)| p).collect();
+        if table.is_empty() {
+            return false;
+        }
+        known.grow(me, &table);
+        let left: Vec<Proc> = table.into_iter().filter(|p| known.has(p)).collect();
+        if left.is_empty() {
+            quiet += 1;
+            if quiet == 2 {
+                return true;
+            }
+        } else {
+            quiet = 0;
+            kill_each(&left);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
 /// The processes that run now; none when the table can't be read.
 fn process_table() -> Vec<Proc> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate};

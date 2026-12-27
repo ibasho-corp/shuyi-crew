@@ -338,6 +338,13 @@ pub struct Land {
     /// [`Self::pr_ready`].
     #[serde(default)]
     pub merge: Option<String>,
+    /// Starts a private preview of an item the user signs off, in a tree
+    /// of its branch merged with the main branch (ticket 0166): the first
+    /// line it prints that is an address says where to look, a server's
+    /// `http://localhost:<port>` or `private <address>` of an artifact only
+    /// the user can open. Only by pull request, with [`Self::pr_ready`].
+    #[serde(default)]
+    pub preview: Option<String>,
     /// Waits until the pull request of the branch `{branch}` changes, or
     /// for a time of its own, then exits (ticket 0134): the watcher runs it
     /// beside each open pull request, and its exit says only to look at
@@ -384,6 +391,7 @@ impl Default for Land {
             pr_state: None,
             pr_ready: None,
             merge: None,
+            preview: None,
             pr_wait: None,
             landed: None,
             host_checks: false,
@@ -723,6 +731,13 @@ fn check_land(land: &Land) -> Result<(), (String, String)> {
         if let Some(why) = why {
             return Err(("land.merge".to_owned(), why.to_owned()));
         }
+    }
+    if land.preview.is_some() && (land.to != Target::PullRequest || land.pr_ready.is_none()) {
+        return Err((
+            "land.preview".to_owned(),
+            "needs `to: PullRequest` and `land.pr_ready`: a preview is shown once the pull request is green"
+                .to_owned(),
+        ));
     }
     if land.host_checks && land.to != Target::PullRequest {
         return Err((

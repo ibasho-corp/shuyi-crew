@@ -902,6 +902,12 @@ fn sign_off(
     };
     let main = target_main(config);
     let patch = patch::identity(root, &main, &format!("refs/heads/{branch}"))?;
+    // The yes is to what was shown, never to a later commit (ticket 0166).
+    if crate::preview::seen(store, item)?.is_some_and(|seen| seen != patch) {
+        return Err(crate::refusal::text(&format!(
+            "{item} changed since it was shown to the user: their yes was to another result.\nland it again, which shows it as it is now: `shuyi-crew land {item} --ack R<n>`"
+        )));
+    }
     let event = lock.append(
         Kind::SignOff {
             item: item.to_owned(),
@@ -913,7 +919,8 @@ fn sign_off(
         "{}: {item} signed off at {patch} (branch `{branch}` against `{main}`); `land` lands it while its patch is unchanged, and a change to it makes this sign-off stale",
         event.id
     );
-    Ok(())
+    drop(lock);
+    crate::preview::signed(root, store, item)
 }
 
 /// The main a patch is taken against: `origin/<main>` for a project that
@@ -926,7 +933,7 @@ pub fn target_main(config: &Config) -> String {
 }
 
 /// The branch of `item`'s open start, if one is open.
-fn open_branch(events: &[Event], item: &str) -> Option<String> {
+pub fn open_branch(events: &[Event], item: &str) -> Option<String> {
     open_starts(events)
         .into_iter()
         .rev()

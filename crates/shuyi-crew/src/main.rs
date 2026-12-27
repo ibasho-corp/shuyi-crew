@@ -48,6 +48,7 @@ mod others;
 mod owed;
 mod patch;
 mod plan;
+mod preview;
 mod problem;
 mod prose;
 mod ready;
@@ -116,7 +117,7 @@ usage:
                                   the newest that is (docs/releasing.md).
                                   Needs no shuyi-crew.ron; exit 0 whatever
                                   it finds, 1 only when GitHub can't answer
-{STATUS}{GAME}{CONTEXT}{CHARTER}{LIVE}{WORK}{LAND}{ID}{PROBLEM}{SCOPE}{REPORT}{ANNOUNCE}{FIX}{PR}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{MCP}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
+{STATUS}{GAME}{CONTEXT}{CHARTER}{LIVE}{WORK}{LAND}{ID}{PROBLEM}{SCOPE}{REPORT}{ANNOUNCE}{FIX}{PR}{PREVIEW}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{MCP}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
                                   as <subcommand>, the project's commands'
                                   standard error shown as they write it.
                                   Without it, a command's standard error is
@@ -193,6 +194,10 @@ const SUBCOMMANDS: &[&str] = &[
     "scope accept",
     "scope decline",
     "pr",
+    "preview",
+    "preview --restore",
+    "preview --decline",
+    "preview --mod",
     "report",
     "announce",
     "announce --step",
@@ -257,6 +262,7 @@ fn help() -> String {
         .replace("{ANNOUNCE}", announce_cmd::HELP)
         .replace("{FIX}", fix_cmd::HELP)
         .replace("{PR}", ready::HELP)
+        .replace("{PREVIEW}", preview::HELP)
         .replace("{USAGE}", usage_cmd::HELP)
         .replace("{COURSE}", course::HELP)
         .replace("{STEP}", step::HELP)
@@ -287,6 +293,7 @@ enum Subcommand {
     Fix(fix_cmd::Args),
     /// `pr <item>`, and whether it waits (`--wait`).
     Pr(String, bool),
+    Preview(preview::Args),
     Usage(usage_cmd::Args),
     Course(course::Args),
     Step(step::Parsed),
@@ -300,7 +307,12 @@ fn main() -> ExitCode {
     // A detached call's supervisor (ticket 0142): started by `land
     // --detach` from this very program, so it is never handed off.
     if args.len() == 1 && args[0] == detach::SUPERVISE {
-        return detach::supervise();
+        // A preview's command, started the same way (ticket 0166).
+        return if preview::serves() {
+            preview::serve()
+        } else {
+            detach::supervise()
+        };
     }
     // A project that names its own build runs it (ticket 0115).
     if let Some(code) = handoff::run(&args) {
@@ -396,6 +408,7 @@ fn main() -> ExitCode {
         Subcommand::Announce(args) => announce_cmd::run(root, &config, &args),
         Subcommand::Fix(args) => fix_cmd::run(root, &config, &args),
         Subcommand::Pr(item, wait) => ready::run(root, &config, &item, wait),
+        Subcommand::Preview(args) => preview::run(root, &config, &args),
         Subcommand::Usage(args) => usage_cmd::run(root, &args),
         Subcommand::Course(args) => course::run(root, &config, args),
         Subcommand::Step(args) => step::run(root, &config, &args),
@@ -552,6 +565,7 @@ fn no_credential(subcommand: &Subcommand) -> Result<(), String> {
         Subcommand::Course(args) => args.no_credential(),
         Subcommand::Announce(args) => args.no_credential(),
         Subcommand::Fix(args) => args.no_credential(),
+        Subcommand::Preview(args) => args.no_credential(),
         Subcommand::Groups(args) => args.no_credential(),
         Subcommand::Game(args) => args.no_credential(),
         Subcommand::Work(work) => work.no_credential(),
@@ -575,6 +589,9 @@ fn module(words: &[&str]) -> Option<Result<Subcommand, String>> {
     }
     if let Some(parsed) = ready::parse(words) {
         return Some(parsed.map(|(item, wait)| Subcommand::Pr(item, wait)));
+    }
+    if let Some(parsed) = preview::parse(words) {
+        return Some(parsed.map(Subcommand::Preview));
     }
     if let Some(parsed) = problem::parse(words) {
         return Some(parsed.map(Subcommand::Problem));
@@ -646,6 +663,7 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Report(_)
         | Subcommand::Announce(_)
         | Subcommand::Fix(_)
+        | Subcommand::Preview(_)
         | Subcommand::Pr(..)
         | Subcommand::Usage(_)
         | Subcommand::Course(_)
@@ -893,9 +911,9 @@ mod tests {
         // problem, its resolve, journal finish, release --force, report,
         // fix claim; say, reply, choice, agree and post (ticket 3730);
         // scope amend and decline (ticket 0158); journal pause (0130);
-        // journal owe and its --dropped (0136);
+        // journal owe and its --dropped (0136); preview --decline (0166);
         // wait-for and a `waits` reply (ticket 3752).
-        assert_eq!(writers.len(), 18, "{writers:#?}");
+        assert_eq!(writers.len(), 19, "{writers:#?}");
         for entry in writers {
             assert!(
                 entry.contains(shuyi_crew::secret::HELP_LINE),
@@ -939,6 +957,10 @@ mod tests {
         let words = ["frobnicate"];
         let args = ["frobnicate".to_owned()];
         assert!(matches!(subcommand(&words, &args), Err(c) if c == ExitCode::from(2)));
+    }
+
+    #[test]
+    fn the_dispatcher_takes_each_listed_form() {
         // Each listed form, with its arguments, is taken (cap and harness
         // answer at once: they are left to their own tests).
         for words in [
@@ -980,6 +1002,8 @@ mod tests {
             &["watch", "--until-event", "--after", "E1"],
             &["watch", "--now", "--prose"],
             &["pr", "0001", "--wait"],
+            &["preview", "0001"],
+            &["preview", "--decline", "0001", "--why", "w"],
             &["land", "0001"],
             &["land", "--break"],
             &["floor", "push-main", "yes"],

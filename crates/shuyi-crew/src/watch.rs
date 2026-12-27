@@ -30,7 +30,7 @@ mod overlap;
 /// (a failed one is its to fix; a session that ends on it writes the
 /// `finish` that wakes), a `land-queued`, a non-blocking `problem`
 /// ([`after`]), an `ask` or `answered`, a peer's message.
-pub const ACTS_ON: [&str; 15] = [
+pub const ACTS_ON: [&str; 16] = [
     // The course's open pull requests answered for (ticket 0185); one with
     // no line in it is the watcher's own note ([`after`]).
     "pull-requests",
@@ -45,6 +45,9 @@ pub const ACTS_ON: [&str; 15] = [
     // An item landed that a run waits on (ticket 3752): the waiter is
     // woken. One nobody waits on wakes nobody ([`after`]).
     "landed",
+    // A sign-off item's preview is there to look at, or can't be shown
+    // (ticket 0166): one that waits or was taken down wakes nobody.
+    "preview",
     "outcome-unknown",
     "problem",
     "resolved",
@@ -86,6 +89,9 @@ pub fn after(events: &[Event], after: u64) -> Vec<&Event> {
             Kind::Problem { blocking, .. } => *blocking,
             Kind::PullRequests { prs, .. } => !prs.is_empty(),
             Kind::Compacted { .. } => crate::owed::comes_due_at(events, e),
+            Kind::Preview { action, .. } => {
+                matches!(action.as_str(), "loaded" | "conflict" | "none")
+            }
             Kind::Landed { to, .. } => to.iter().any(|r| r.reason != crate::landed::SHARES),
             _ => true,
         })
@@ -243,6 +249,34 @@ fn kind_of(e: &Event) -> String {
         .unwrap_or_default()
 }
 
+/// A preview for the user's sign-off, as a line of prose (ticket 0166).
+fn preview_said(e: &Kind) -> String {
+    let Kind::Preview {
+        item,
+        action,
+        url,
+        why,
+        ..
+    } = e
+    else {
+        return String::new();
+    };
+    match (action.as_str(), url) {
+        ("loaded", None) => format!(
+            "{item}'s change is loaded in the studio pane: tell the user \"it's loaded, look at \
+             the pane\", one line and no list to check."
+        ),
+        ("loaded", Some(url)) => format!(
+            "{item}'s change is there to look at: give the user the link {url}, one line and no \
+             list to check."
+        ),
+        _ => format!(
+            "{item}'s change couldn't be shown to the user: {}.",
+            crate::prose::short(why.as_deref().unwrap_or("no reason was given"), 200)
+        ),
+    }
+}
+
 /// One event the conductor acts on, as a line of prose.
 fn said(e: &Event) -> String {
     use crate::prose::short;
@@ -300,6 +334,7 @@ fn said(e: &Event) -> String {
             pr.as_ref()
                 .map_or_else(String::new, |pr| format!(" ({pr})"))
         ),
+        Kind::Preview { .. } => preview_said(&e.kind),
         Kind::OutcomeUnknown { item, why, .. } => {
             format!(
                 "{item}'s worker is gone without a finish: {}.",

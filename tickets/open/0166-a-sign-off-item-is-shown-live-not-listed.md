@@ -152,6 +152,75 @@ A suggested plan.
 - `preview` refuses an item not holding the lock; refuses to publish
   anything public.
 
+## Progress
+
+Checkpoint, 2026-12-26: the Rust side is written and clippy is clean. No
+new behaviour has a test yet, and the mod, the docs and the skill are
+untouched. The claim isn't pushed (`cargo xtask ticket claim 0166`): the
+branch is only local.
+
+**Done**
+- `crates/shuyi-crew/src/preview.rs`: `preview <item>`, `--restore`,
+  `--decline <item> --why <text>`, `--mod <folder>`. The state is in
+  `<store>/preview/`: `state.json`, written before anything outside the
+  store changes, `mod.json`, `tree/`, `main/`, `out.log`, `err.log`,
+  `server`, `lock`. `settle` takes down what is over or half done, then
+  loads the next that waits; `plan` and the watcher's pass call it.
+- The `preview` journal event (`loaded`, `waiting`, `conflict`, `none`,
+  `restored`, `declined`), its schema, `land.preview` in `config.rs`,
+  the `preview` of a run in the pane's snapshot and its schema, the prose
+  of `watch` and `status --pane`, `context`'s line.
+- `land`: an unsigned sign-off item is pushed until it is green, then
+  shown and held (`preview::ask`), only where it lands by pull request and
+  the project names `land.pr_ready`; otherwise it is held as before.
+  `merge.rs` holds only an item not signed off at the pushed patch.
+  `sign-off` refuses a patch other than the one shown, and restores.
+
+**Known failing**
+Of the unit tests and `tests/land.rs`, `tests/landed.rs` (683 of 685 pass;
+the other integration tests, the doctests and `cargo deny` weren't run):
+- `a_sign_off_item_is_pushed_and_never_merged` (`tests/land.rs`) asserts
+  the old rule: signed off, the item now merges through `land.merge`. It
+  is to assert both, unsigned never merged and signed merged.
+- `deadline::tests::no_child_is_waited_for_without_a_deadline` refuses the
+  whole wait in `preview.rs`'s `serve`. It is the detached process that
+  runs `land.preview` until it is taken down. Bound it, or move the wait
+  to `detach.rs`'s one allowed place; don't just loosen the guard.
+
+**Next**
+1. Fix those, then tests in `crates/shuyi-crew/tests/land.rs` on
+   `merging(name, to, merge)`, one per acceptance criterion. A crash is
+   simulated with `SHUYI_CREW_PREVIEW_KILL=loading` (debug builds): exit
+   86 after `state.json` is written. The fixture needs a
+   `studio/.claude-plugin/plugin.json` named `shuyi-studio`, and a folder
+   to stand for the live mod, given with `preview --mod`.
+2. The mod: send `preview --mod <$.plugin.root>` at `session.start` when
+   the chat conducts and in `skill.prompt`, only for a root under
+   `/dev-mods/`; ignore an older program's error. `Run.preview?` in
+   `studio/types/index.d.ts`; the pane's "look at this" row with one
+   action (a link where `url` is set). Every new Button needs its press
+   tested. `claude plugin test studio`.
+3. Worker brief (`conduct.rs` and the conduct skill's
+   `references/worker-brief.md`, kept the same by a guard), `SKILL.md`,
+   `course.md`, `journal-events.md`: land again once green, say "it's
+   loaded" in one line, `sign-off` then `land` on the yes, `preview
+   --decline` on the no. `preview` in `allowlist.rs` if the brief names it.
+4. Docs: `docs/land.md` (`preview.rs` cites its section *The user's
+   look*, not written yet), `shuyi-crew-ron.md`, `live-state.md`,
+   `course.md`, `status.md`, `studio-plugins.md`; `changelog/0166.md`.
+5. Rule 9's checks, the claim, the pull request.
+
+**Learned**
+- Main's saved files are kept in the store, not beside the mod folder as
+  the steps suggest: a second copy under `dev-mods/` loads as a mod. To be
+  named in the completion notes.
+- The live folder holds files of the harness that git doesn't
+  (`.claude-plugin/types`, `tsconfig.json`): only paths git tracks are
+  written or removed.
+- Agreed: 0238 lands after this one (its pull request 216 is a draft);
+  0055 has no order, the second to land merges `main`, and it shared
+  `journal-schema`, `store.rs`, `status.rs`, `config.rs`, both schemas.
+
 ## Completion notes
 
 *(Filled in by the session that completes the ticket.)*
