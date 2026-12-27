@@ -198,6 +198,11 @@ on standard error and exits 0, doing nothing, but those that need none:
     retry: (
         bound: u32,             // fix attempts after its first run, default 2
     ),
+    // How far a course follows the tickets its own work leaves (ticket
+    // 0055, docs/course.md, *Follow-ups join it*); left out, the default.
+    course: (
+        follow_up_generations: u32, // past it they are held, default 2
+    ),
     // Only in a checkout of Shuyi Crew itself: its own build of
     // `shuyi-crew`, which the installed one hands each call to (below).
     crew: Option<(

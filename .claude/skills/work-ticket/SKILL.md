@@ -375,7 +375,9 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    following another path than the steps is not one. Always a
    `Follow-ups:` line, each item starting with a written ticket's id,
    or `Follow-ups: none`: a follow-up without a ticket is written first,
-   in this PR (`write-ticket`), never left as a placeholder. A `bug` has
+   in this PR (`write-ticket`), never left as a placeholder. Under a
+   conductor, your report's `proposed` names the same tickets, each id
+   first: they join the course once yours lands (ticket 0055). A `bug` has
    a `Guard:` line (`AGENTS.md` rule 14).
    A ticket that changes what `shuyi-crew`, `shuyi-crew-plan` or Shuyi
    Studio does writes its changelog entry in a file of its own,

@@ -31,6 +31,7 @@ mod endreport;
 mod fix_cmd;
 mod game_cmd;
 mod groups;
+mod grown;
 mod handoff;
 mod harness_cmd;
 mod hook;

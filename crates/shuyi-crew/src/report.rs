@@ -73,7 +73,8 @@ pub struct WorkReport {
     pub acceptance: Vec<Acceptance>,
     /// New questions.
     pub questions: Vec<String>,
-    /// Items proposed, never started.
+    /// Items proposed, never started: each ticket the worker wrote, its id
+    /// first, which joins the course once the item lands ([`crate::grown`]).
     pub proposed: Vec<String>,
     /// The paths the worker says it changed, if it says.
     #[serde(default, skip_serializing_if = "Option::is_none")]

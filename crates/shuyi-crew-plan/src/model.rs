@@ -853,12 +853,43 @@ pub struct Course {
     /// Whether a slot the course leaves idle takes a ready item off it.
     #[serde(default)]
     pub fill: bool,
+    /// The items that joined it as follow-ups (ticket 0055), each with its
+    /// generation: 1 for a follow-up of an item the goal unfolded to, one
+    /// more than its parent's for a follow-up's own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub generations: Vec<(ItemId, u32)>,
+    /// The last generation that runs: a later one is held with
+    /// [`Code::FollowUpDepth`].
+    #[serde(default)]
+    pub follow_up_generations: u32,
 }
 
 impl Course {
     /// The course of `items`, no fill.
     pub fn new(items: Vec<ItemId>) -> Self {
-        Self { items, fill: false }
+        Self {
+            items,
+            fill: false,
+            generations: Vec::new(),
+            follow_up_generations: 0,
+        }
+    }
+
+    /// With these items on it as follow-ups, each of its generation, and
+    /// the ones past generation `last` held (ticket 0055).
+    #[must_use]
+    pub fn with_generations(mut self, generations: Vec<(ItemId, u32)>, last: u32) -> Self {
+        self.generations = generations;
+        self.follow_up_generations = last;
+        self
+    }
+
+    /// `item`'s generation, when it is past the last one that runs.
+    pub fn too_deep(&self, item: &ItemId) -> Option<u32> {
+        let of = self.generations.iter().filter(|(id, _)| id == item);
+        of.map(|(_, n)| *n)
+            .min()
+            .filter(|n| *n > self.follow_up_generations)
     }
 
     /// Filling idle slots off the course, or not.
@@ -1100,6 +1131,10 @@ pub enum Code {
     /// 3732).
     #[serde(rename = "off-course")]
     OffCourse,
+    /// A follow-up of a follow-up, past the generations the course takes
+    /// (ticket 0055): it runs once the user names it in a `course` call.
+    #[serde(rename = "follow-up-depth")]
+    FollowUpDepth,
 }
 
 /// Why an item waits, or why an edge is there: one line of at most

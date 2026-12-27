@@ -945,7 +945,7 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
             )),
         }
     }
-    still_open(&mut answer, config, &planned, &events);
+    still_open(root, &mut answer, config, &planned, &events);
     let next: Vec<&str> = answer.launches.iter().map(|l| l.item.as_str()).collect();
     answer.landed = landing::rows(&landings, since, &next);
     Ok((answer, planned))
@@ -954,9 +954,15 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
 /// Adds what is still open to `answer`: the detached steps among `events`,
 /// and what is owed and due (ticket 0136), or all of it once nothing is left
 /// to run, read from the journal `planned` was made of.
-fn still_open(answer: &mut StepV1, config: &Config, planned: &plan::Planned, events: &[Event]) {
+fn still_open(
+    root: &Path,
+    answer: &mut StepV1,
+    config: &Config,
+    planned: &plan::Planned,
+    events: &[Event],
+) {
     answer.detached = detached(events, &config.land);
-    let over = crate::owed::nothing_left(&planned.plan, &planned.events);
+    let over = crate::owed::nothing_left(root, &planned.plan, &planned.events);
     answer.owed = crate::owed::rows(&planned.events, over);
     answer.owed.retain(|o| over || o.is_due);
 }
