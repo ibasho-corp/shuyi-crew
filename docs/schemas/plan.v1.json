@@ -123,6 +123,11 @@
           "description": "Off the course, which doesn't fill idle slots.",
           "type": "string",
           "const": "off-course"
+        },
+        {
+          "description": "A follow-up past the generations the course takes: the user frees\nit by naming it in a `course` call.",
+          "type": "string",
+          "const": "follow-up-depth"
         }
       ]
     },

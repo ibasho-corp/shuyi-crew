@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use shuyi_crew::answers::{GraphV1, HumanV1};
-use shuyi_crew_plan::{Attention, Code, Plan};
+use shuyi_crew_plan::{Attention, Code, FollowUpKind, Plan};
 
 use crate::config::Config;
 use crate::course::{self, Now};
@@ -86,6 +86,7 @@ pub fn render(input: &Input<'_>) -> String {
             let _ = writeln!(out, "- {}", ask.text);
         }
     }
+    out.push_str(&follow_ups(input));
     out.push_str(&owed(input));
     out.push_str(&problems(input));
     out.push_str(&redone(input));
@@ -93,6 +94,40 @@ pub fn render(input: &Input<'_>) -> String {
     out.push_str(
         "\nThe details: `shuyi-crew status` for the state now, `shuyi-crew journal` for every event.\n",
     );
+    out
+}
+
+/// What became of the follow-ups the course's work left (ticket 0055): the
+/// ones taken, the ones held and what frees each, the ideas nobody
+/// ticketed.
+fn follow_ups(input: &Input<'_>) -> String {
+    let titles: BTreeMap<String, String> = input
+        .listing
+        .iter()
+        .flat_map(|l| &l.items)
+        .filter_map(|i| Some((i.id.clone(), i.title.clone()?)))
+        .collect();
+    let rows = crate::grown::rows(input.events, input.plan, &titles, &input.waiting);
+    let mut out = String::new();
+    for (kind, heading) in [
+        (
+            FollowUpKind::Taken,
+            "Follow-ups the finished work left, taken on:",
+        ),
+        (FollowUpKind::Held, "Follow-ups held:"),
+        (
+            FollowUpKind::Idea,
+            "Proposed, not ticketed, so nothing runs for them:",
+        ),
+    ] {
+        let mut of = rows.iter().filter(|r| r.kind == kind).peekable();
+        if of.peek().is_some() {
+            let _ = writeln!(out, "\n{heading}");
+        }
+        for row in of {
+            let _ = writeln!(out, "- {}", row.line);
+        }
+    }
     out
 }
 
@@ -168,6 +203,16 @@ fn held(input: &Input<'_>) -> Held {
             Code::Parked => format!(
                 "{name} is parked: it starts only when you say so{freeing}.\n  Action: say whether to start it."
             ),
+            // One a follow-up waits on is freed with it: one question.
+            Code::FollowUpDepth
+                if !input
+                    .course
+                    .is_some_and(|c| crate::grown::is_a_blocker(input.events, c, id)) =>
+            {
+                format!(
+                    "{name} was found while doing follow-up work, further from your goal than a course goes by itself{freeing}.\n  Action: say \"add {id}\" to have it done in this course."
+                )
+            }
             Code::Failed => {
                 held.failed += 1;
                 failed_text(input, id, &name, &freeing)
@@ -528,6 +573,7 @@ mod tests {
             agents: None,
             harness: None,
             chats: false,
+            generations: BTreeMap::new(),
             id: "E1".to_owned(),
             goal: "3D".to_owned(),
             items: ["1", "2", "3", "4", "5", "6", "7"]

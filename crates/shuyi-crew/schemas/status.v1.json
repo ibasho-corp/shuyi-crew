@@ -25,7 +25,7 @@
       "required": ["item", "code", "why", "last", "age"],
       "properties": {
         "item": { "type": "string" },
-        "code": { "enum": ["blocked", "exclusive", "lift", "score", "cap", "question", "discovered", "cycle", "problem", "no-footprint", "human", "hands-off", "parked", "failed", "off-course"] },
+        "code": { "enum": ["blocked", "exclusive", "lift", "score", "cap", "question", "discovered", "cycle", "problem", "no-footprint", "human", "hands-off", "parked", "failed", "off-course", "follow-up-depth"] },
         "why": { "type": "string", "maxLength": 160 },
         "last": { "$ref": "#/$defs/last" },
         "age": { "$ref": "#/$defs/age" }
@@ -308,6 +308,21 @@
               "to": { "type": "string", "description": "`user`, or an item's id for its worker." },
               "due": { "type": "string", "pattern": "^(after-compaction|after:.+|course-end|next-message)$" },
               "is_due": { "type": "boolean", "description": "Whether that moment has come." }
+            }
+          }
+        },
+        "follow_ups": {
+          "description": "What became of the follow-ups of the course in force (ticket 0055, docs/course.md): the ones taken, the ones held for the user, the ideas nobody ticketed; left out when there is none.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "from", "line"],
+            "properties": {
+              "kind": { "enum": ["taken", "held", "idea"] },
+              "item": { "type": "string", "description": "The item; left out for an idea." },
+              "from": { "type": "string", "description": "The landed item whose worker proposed it." },
+              "line": { "type": "string", "description": "What became of it, in the user's words." }
             }
           }
         },

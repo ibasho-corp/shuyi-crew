@@ -651,6 +651,30 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         harness: Option<String>,
     },
+    /// The course took the follow-ups of `from`, one of its items that
+    /// landed (ticket 0055): written once for a course and an item, by the
+    /// first call that plans after the landing, from the item's last
+    /// report.
+    CourseGrown {
+        /// The `course` event of the course that grew.
+        course: String,
+        /// The item that landed.
+        from: String,
+        /// The items it added, each follow-up after the open items it
+        /// waits on.
+        added: Vec<Follow>,
+        /// The ones of `added` held as they joined, and why.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        held: Vec<HeldFollow>,
+        /// What the report proposed that names no item the project lists:
+        /// ideas nobody ticketed, for which nothing runs.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unknown: Vec<String>,
+        /// The ids the added items wait on that the project's graph
+        /// doesn't list.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        outside: Vec<String>,
+    },
     /// The course was ended (ticket 3732): the plan goes back to every
     /// ready item.
     CourseEnded {},
@@ -1086,6 +1110,28 @@ pub struct Group {
     pub name: String,
     /// Its items.
     pub items: Vec<String>,
+}
+
+/// An item a course took on a landing (ticket 0055).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Follow {
+    /// The item.
+    pub item: String,
+    /// How far from the goal it is: 1 for a follow-up of an item the goal
+    /// unfolded to, one more than its parent's for a follow-up's own.
+    pub generation: u32,
+    /// The follow-up that waits on it, when it joined only for that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocks: Option<String>,
+}
+
+/// An item a course took and holds (ticket 0055).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldFollow {
+    /// The item.
+    pub item: String,
+    /// The plan's code for the hold.
+    pub code: shuyi_crew_plan::Code,
 }
 
 /// An item's branch, given when it joined the course (ticket 0120): the
@@ -4340,6 +4386,21 @@ mod tests {
                 chats: false,
             },
             Kind::CourseEnded {},
+            Kind::CourseGrown {
+                course: "E1".to_owned(),
+                from: w(),
+                added: vec![Follow {
+                    item: w(),
+                    generation: 1,
+                    blocks: Some(w()),
+                }],
+                held: vec![HeldFollow {
+                    item: w(),
+                    code: shuyi_crew_plan::Code::FollowUpDepth,
+                }],
+                unknown: vec![w()],
+                outside: vec![w()],
+            },
             Kind::CourseAdded {
                 items: vec![w()],
                 groups: Vec::new(),

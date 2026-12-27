@@ -188,6 +188,8 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         }
     }
     let over = crate::owed::nothing_left(&planned.plan, &events);
+    let waits: Vec<String> = planned.waiting.iter().map(|w| w.item.clone()).collect();
+    let follow_ups = crate::grown::rows(&events, &planned.plan, &planned.titles, &waits);
     // A run that landed and kept its claims isn't running (ticket 0183).
     let landed = landed_branches(&events);
     let input = StatusInput {
@@ -217,6 +219,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         prs: pr_rows(root, config, &events),
         inbox: inbox_line(root, config, &events),
         owed: crate::owed::rows(&events, over),
+        follow_ups,
         wakes: wake_rows(root, &events),
     };
     let input = with_groups(input, &events);
@@ -1658,6 +1661,7 @@ mod tests {
             outside: Vec::new(),
             worktree: None,
             branches: Vec::new(),
+            generations: BTreeMap::new(),
         };
         let board = Board::read(&events[..5], None, Some(&now), 5);
         // Both landed in the course count; the one before it began doesn't.
