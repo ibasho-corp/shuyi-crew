@@ -56,6 +56,14 @@ const STUDIO_NAME: &str = "shuyi-studio";
 /// until it merged.
 const SIGNED: &str = "signed off";
 
+/// The `why` of a preview whose command no longer serves its address.
+const ENDED: &str = "its preview's command ended";
+
+/// How long a preview's command runs at most, in seconds: three days, a
+/// weekend the user is away. Past it, or once it ended by itself, the next
+/// [`settle`] takes the preview down and says so.
+const UP: u64 = 3 * 86_400;
+
 /// How long a call waits for another that loads or takes down.
 const TURN: Duration = Duration::from_secs(60);
 
@@ -291,8 +299,14 @@ fn ready(root: &Path, store: &Store, onto: &Onto, what: &What<'_>) -> Result<Tur
         return Ok(Turn::Not(format!("the user said no to it: {why}")));
     }
     Ok(match ready::now(root, &onto.config, what.branch) {
-        Ready::Yes => Turn::Now,
-        Ready::Pending(why) | Ready::Behind(why) | Ready::No(why) => {
+        // Behind the main branch, it was green, and is shown merged with it.
+        Ready::Yes | Ready::Behind(_) => Turn::Now,
+        // One in conflict is told as that ([`Shown::Conflict`]), whatever
+        // the host calls it.
+        Ready::Pending(_) | Ready::No(_) if ready::conflicts(root, &onto.config, what.branch) => {
+            Turn::Now
+        }
+        Ready::Pending(why) | Ready::No(why) => {
             Turn::Not(format!("its pull request isn't green: {why}"))
         }
     })
@@ -624,7 +638,7 @@ fn show(root: &Path, store: &Store, onto: &Onto, what: &What<'_>) -> Result<Show
     if let Some(state) = &state
         && state.item == what.item
         && state.patch == what.patch
-        && last(&events, what.item).is_some_and(|l| l.action == "loaded")
+        && over(&events, store, state).is_none()
     {
         return Ok(Shown::Loaded(state.url.clone()));
     }
@@ -641,10 +655,12 @@ fn show(root: &Path, store: &Store, onto: &Onto, what: &What<'_>) -> Result<Show
         return Ok(Shown::Waiting(other));
     }
     if let Some(state) = state {
-        let why = if state.item == what.item {
+        let why = if state.item != what.item {
+            "its turn is over"
+        } else if state.patch != what.patch {
             "its patch changed"
         } else {
-            "its turn is over"
+            "it is shown anew"
         };
         take_down(root, store, &state, why)?;
     }
@@ -874,10 +890,10 @@ fn swap_in(
             }),
         },
     )?;
-    crash_point("loading");
     for path in copies {
         put(&from.join(path), &to.join(path))?;
     }
+    crash_point("loading");
     for path in removed {
         remove(&to.join(path))?;
     }
@@ -981,6 +997,9 @@ fn start(store: &Store, what: &What<'_>, line: &str, tree: &Path) -> Result<Stri
     }
 }
 
+/// Where an artifact of the user's own is.
+const ARTIFACT: &str = "https://claude.ai/";
+
 /// The address the line `line` of a preview's output gives, `None` for any
 /// other line; an error for one that others could open.
 fn address(line: &str) -> Option<Result<String, String>> {
@@ -998,7 +1017,7 @@ fn address(line: &str) -> Option<Result<String, String>> {
         .iter()
         .any(|h| host.strip_prefix(h).is_some_and(is_port));
     let plain = !url.contains(|c: char| c.is_whitespace() || c.is_control());
-    let artifact = private && scheme == "https" && host == "claude.ai";
+    let artifact = private && url.starts_with(ARTIFACT);
     Some(if plain && (local || artifact) {
         Ok(url.to_owned())
     } else {
@@ -1034,22 +1053,34 @@ pub fn serve() -> ExitCode {
             &serve.line,
             &[("{item}", &serve.item), ("{branch}", &serve.branch)],
         );
-        // Waited for whole: it serves until it is taken down.
-        let ended = command
-            .shell()
-            .current_dir(&serve.tree)
-            .env_remove(SERVE)
-            .stdin(Stdio::null())
-            .stdout(out)
-            .stderr(err)
-            .status();
+        // It serves until it is taken down, or for UP.
+        let ended = shuyi_crew::deadline::status(
+            command
+                .shell()
+                .current_dir(&serve.tree)
+                .env_remove(SERVE)
+                .stdin(Stdio::null())
+                .stdout(out)
+                .stderr(err),
+            UP,
+            "`land.preview`",
+        );
         remove(&serve.server)?;
-        ended.map(|_| ()).map_err(|e| e.to_string())
+        ended.map(|_| ())
     };
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => ExitCode::FAILURE,
     }
+}
+
+/// The process that runs a preview's command, while it lives: its id and
+/// its start.
+fn running(store: &Store) -> Option<(u32, u64)> {
+    let text = fs::read_to_string(folder(store).join("server")).ok()?;
+    let (pid, at) = text.split_once(' ')?;
+    let (pid, at) = (pid.parse().ok()?, at.trim().parse().ok()?);
+    process::alive(pid, at).then_some((pid, at))
 }
 
 /// Puts back what `state` changed and stops what it started. Run again
@@ -1068,11 +1099,7 @@ fn put_back(root: &Path, store: &Store, state: &State) -> Result<(), String> {
         }
     } else {
         let server = dir.join("server");
-        let text = fs::read_to_string(&server).unwrap_or_default();
-        if let Some((pid, at)) = text
-            .split_once(' ')
-            .and_then(|(p, a)| Some((p.parse().ok()?, a.trim().parse().ok()?)))
-            && process::alive(pid, at)
+        if let Some((pid, at)) = running(store)
             && !shuyi_crew::deadline::stop_tree(pid, at)
         {
             return Err(format!("the preview's process {pid} can't be stopped"));
@@ -1148,6 +1175,18 @@ fn settled(root: &Path, config: &Config, store: &Store) -> Result<Vec<String>, S
             && let Some(why) = over(&events, store, &state)
         {
             take_down(root, store, &state, why)?;
+            if why == ENDED {
+                // Said to the conductor: the user's link is dead.
+                let kind = Kind::Preview {
+                    item: state.item.clone(),
+                    item_branch: state.branch.clone(),
+                    action: "none".to_owned(),
+                    patch: state.patch.clone(),
+                    url: None,
+                    why: Some(format!("{ENDED}; landing it again shows it anew")),
+                };
+                note(root, store, kind)?;
+            }
             notes.push(format!("{}'s change is no longer shown: {why}", state.item));
             events = store.events()?;
         }
@@ -1198,7 +1237,16 @@ fn over(events: &[Event], store: &Store, state: &State) -> Option<&'static str> 
     if is_signed {
         return Some(SIGNED);
     }
-    (busy(events, store).as_deref() != Some(state.item.as_str())).then_some("its turn is over")
+    if busy(events, store).as_deref() != Some(state.item.as_str()) {
+        return Some("its turn is over");
+    }
+    // An artifact's command ends once it is built; a server's address is
+    // dead without it.
+    let served = state
+        .url
+        .as_deref()
+        .is_some_and(|url| !url.starts_with(ARTIFACT));
+    (served && running(store).is_none()).then_some(ENDED)
 }
 
 #[cfg(test)]

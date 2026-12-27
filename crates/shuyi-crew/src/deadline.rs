@@ -119,6 +119,15 @@ pub fn output(command: &mut Command, secs: u64, name: &str) -> Result<Output, St
     collect(child, secs, name)
 }
 
+/// Runs `command`, its streams as the caller set them, for at most `secs`
+/// seconds, as [`wait`]; `name` names it in errors.
+pub fn status(command: &mut Command, secs: u64, name: &str) -> Result<ExitStatus, String> {
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("{name} didn't start: {e}"))?;
+    wait(&mut child, secs, name)
+}
+
 /// Waits for `child` and reads what it pipes to us, all within `secs`
 /// seconds of now; past them it is stopped ([`stop`]) and that is
 /// [`timed_out`]'s error. A pipe something it started still holds once it

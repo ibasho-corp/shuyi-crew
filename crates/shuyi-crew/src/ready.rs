@@ -252,12 +252,13 @@ fn on_the_base(root: &Path, config: &Config, branch: &str, verdict: Verdict) -> 
     if !config.land.side_by_side() || verdict.word == WAITING {
         return verdict;
     }
-    let tips = rerun::tips(root, &config.land, branch);
     if verdict.word == FIX {
-        let again = tips.is_ok_and(|tips| rerun::conflicts(root, &tips));
+        let again = conflicts(root, config, branch);
         return Verdict { again, ..verdict };
     }
-    match tips.and_then(|tips| rerun::needed(root, &config.land, &tips)) {
+    match rerun::tips(root, &config.land, branch)
+        .and_then(|tips| rerun::needed(root, &config.land, &tips))
+    {
         Ok(None) => verdict,
         Ok(Some(why)) => Verdict {
             word: FIX,
@@ -307,6 +308,12 @@ pub(crate) fn now(root: &Path, config: &Config, branch: &str) -> Ready {
         }
         Err(why) => Ready::No(why),
     }
+}
+
+/// Whether `branch`, as pushed, conflicts with the base; false where that
+/// can't be told.
+pub(crate) fn conflicts(root: &Path, config: &Config, branch: &str) -> bool {
+    rerun::tips(root, &config.land, branch).is_ok_and(|tips| rerun::conflicts(root, &tips))
 }
 
 /// What the command `template` of `field` prints for `branch`. Its standard

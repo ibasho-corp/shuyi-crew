@@ -27,6 +27,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+#[path = "land/preview.rs"]
+mod preview;
 mod trace;
 use trace::Trace;
 
@@ -4537,9 +4539,10 @@ fn a_branch_that_names_land_merge_itself_is_not_merged() {
     assert_eq!(merge_events(&one), []);
 }
 
-/// Signed off, it lands; its merge stays the user's.
+/// Until the user signs it off it is pushed for its checks and never merged;
+/// signed off, `land` merges it, and nobody asks the user to (ticket 0166).
 #[test]
-fn a_sign_off_item_is_pushed_and_never_merged() {
+fn a_sign_off_item_is_merged_only_once_the_user_signed_it_off() {
     let (one, host) = merging("merge/sign-off", SIDE_BY_SIDE, true);
     let print = if cfg!(windows) { "type" } else { "cat" };
     git(&one, &["switch", "--quiet", "main"]);
@@ -4558,8 +4561,21 @@ fn a_sign_off_item_is_pushed_and_never_merged() {
     git(&one, &["push", "--quiet", "origin", "main"]);
     git(&one, &["switch", "--quiet", "a"]);
     git(&one, &["rebase", "--quiet", "origin/main"]);
+    merge_held(
+        &one,
+        &host,
+        "0001",
+        0,
+        "the user signs off its result first",
+    );
+    // Green, and still theirs to say yes to.
+    let out = crew(&one, &["land", "0001"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert_eq!(host.merges(), 0);
     ok(&one, &["sign-off", "0001", "--branch", "a"]);
-    merge_held(&one, &host, "0001", 0, "the user signs off its result");
+    let said = ok(&one, &["land", "0001"]);
+    assert_eq!(host.merges(), 1, "{said}");
+    assert!(said.contains("merged"), "{said}");
 }
 
 /// Side by side, two landings never merge at once: the second is queued

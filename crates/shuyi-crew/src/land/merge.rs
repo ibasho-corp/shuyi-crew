@@ -2,8 +2,8 @@
 //! `docs/land.md`, *Merging a green pull request*), only where the target's
 //! `shuyi-crew.ron` names `land.merge`.
 //!
-//! `land` decides, in the call that merges: the item is a run's, sign-off item
-//! the user hasn't signed off, not paused and no change to `shuyi-crew.ron`, its pull request is
+//! `land` decides, in the call that merges: the item is a run's, waits for no
+//! sign-off, isn't paused and doesn't change `shuyi-crew.ron`, its pull request is
 //! open and no draft (`land.pr_state`), and it can be merged now
 //! (`land.pr_ready`). Then it runs the project's command, once, and looks
 //! at what came of it. Nothing is left for the host to merge later.
