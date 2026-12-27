@@ -5,10 +5,10 @@ type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: ["0131", "0055"]
 nick_input: setup
-completed:
+completed: 2026-12-27
 ---
 
 # 0132 — This repository's green PRs merge themselves
