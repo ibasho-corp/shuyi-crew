@@ -22,6 +22,7 @@ use serde::Deserialize;
 use shuyi_crew::ids::repo_of;
 
 use super::sessions::Runner;
+use super::shipping;
 
 /// The reviewer's login, whose review is asked for in a comment.
 const REVIEWER: &str = "coderabbitai";
@@ -273,12 +274,8 @@ impl Pr {
         checks <= ROWS && self.review_threads.total_count <= ROWS
     }
 
-    /// Whether the last review asked for in a comment isn't delivered yet:
-    /// no review of the reviewer's since, no passed check of its on any of
-    /// the last commits (a push may follow the review), and no word that
-    /// it won't. A skip counts as that word only while none of its checks
-    /// runs: a review of an earlier commit may be at work.
-    fn review_owed(&self) -> bool {
+    /// The last comment that asks for a review.
+    fn asked(&self) -> Option<&Comment> {
         let asks = |c: &&Comment| {
             !is_reviewer(c.author.as_ref())
                 && c.body.lines().any(|line| {
@@ -290,7 +287,23 @@ impl Pr {
                         && matches!(words.next(), Some("review" | "full"))
                 })
         };
-        let Some(asked) = self.comments.nodes.iter().rfind(asks) else {
+        self.comments.nodes.iter().rfind(asks)
+    }
+
+    /// Whether it had, or was asked for, its one review (`AGENTS.md`
+    /// rule 10).
+    fn review_begun(&self) -> bool {
+        let mut reviews = self.reviews.nodes.iter();
+        self.asked().is_some() || reviews.any(|r| is_reviewer(r.author.as_ref()))
+    }
+
+    /// Whether the last review asked for in a comment isn't delivered yet:
+    /// no review of the reviewer's since, no passed check of its on any of
+    /// the last commits (a push may follow the review), and no word that
+    /// it won't. A skip counts as that word only while none of its checks
+    /// runs: a review of an earlier commit may be at work.
+    fn review_owed(&self) -> bool {
+        let Some(asked) = self.asked() else {
             return false;
         };
         let asked = asked.created_at.as_str();
@@ -532,6 +545,15 @@ pub fn run(root: &Path, branch: &str, runner: &dyn Runner) -> Result<Verdict, St
         .ok_or_else(|| format!("origin has no {base}"))?;
     let mut verdict = judge(pr, tip, &mut || merge(runner, root, tip, &pr.head_ref_oid));
     if verdict.word == "ready" {
+        // Last, as the review is asked for once the checks are green.
+        if !pr.review_begun()
+            && let Some(size) = review_due(runner, root, tip, &pr.head_ref_oid)?
+        {
+            return Ok(Verdict::new(
+                "not-ready",
+                format!("its CodeRabbit review isn't asked for yet (AGENTS.md rule 10: {size})"),
+            ));
+        }
         verdict.why = note(runner, root, pr, &repository);
     }
     Ok(verdict)
@@ -565,9 +587,21 @@ fn note(runner: &dyn Runner, root: &Path, pr: &Pr, repository: &[String]) -> Str
     old_checks(checked, &merged)
 }
 
-/// Merges `head` into `tip` in memory, both fetched by their commits: no
-/// ref moves, `FETCH_HEAD` included, as several of these run at once.
-fn merge(runner: &dyn Runner, root: &Path, tip: &str, head: &str) -> Merge {
+/// Why `AGENTS.md` rule 10 gives the change of `head` a review, `None` when
+/// it gives none.
+fn review_due(
+    runner: &dyn Runner,
+    root: &Path,
+    tip: &str,
+    head: &str,
+) -> Result<Option<String>, String> {
+    fetched(runner, root, tip, head)?;
+    Ok(shipping::size(runner, root, tip, head)?.reviewed())
+}
+
+/// Has the commits `tip` and `head` here, fetched if need be: no ref moves,
+/// `FETCH_HEAD` included, as several of these run at once.
+fn fetched(runner: &dyn Runner, root: &Path, tip: &str, head: &str) -> Result<(), String> {
     let here = |commit: &str| {
         let commit = format!("{commit}^{{commit}}");
         ok(runner, root, "git", &["cat-file", "-e", &commit]).is_ok()
@@ -585,9 +619,15 @@ fn merge(runner: &dyn Runner, root: &Path, tip: &str, head: &str) -> Merge {
             tip,
             head,
         ];
-        if ok(runner, root, "git", &fetch).is_err() {
-            return Merge::Untried;
-        }
+        ok(runner, root, "git", &fetch)?;
+    }
+    Ok(())
+}
+
+/// Merges `head` into `tip` in memory.
+fn merge(runner: &dyn Runner, root: &Path, tip: &str, head: &str) -> Merge {
+    if fetched(runner, root, tip, head).is_err() {
+        return Merge::Untried;
     }
     let args = [
         "merge-tree",
@@ -628,7 +668,12 @@ fn ask<T: for<'de> Deserialize<'de>>(
 }
 
 /// What `program args` prints in `root`, or why it failed.
-fn ok(runner: &dyn Runner, root: &Path, program: &str, args: &[&str]) -> Result<String, String> {
+pub(super) fn ok(
+    runner: &dyn Runner,
+    root: &Path,
+    program: &str,
+    args: &[&str],
+) -> Result<String, String> {
     let ran = runner.run(root, program, args)?;
     if ran.ok {
         return Ok(ran.stdout);
@@ -698,6 +743,8 @@ mod tests {
         pr: Value,
         merged: Value,
         merges: Option<(i32, &'static str)>,
+        /// The lines of shipping code it adds; `None` and git can't say.
+        adds: Option<usize>,
         calls: RefCell<Vec<String>>,
     }
 
@@ -707,6 +754,7 @@ mod tests {
                 pr,
                 merged: json!([]),
                 merges: Some((0, "7ree\n")),
+                adds: Some(0),
                 calls: RefCell::default(),
             }
         }
@@ -738,6 +786,14 @@ mod tests {
                     let (code, out) = self.merges.unwrap_or((128, ""));
                     ran(code, out.to_owned())
                 }
+                ("git", ["-c", _, "diff", ..]) => match self.adds {
+                    Some(n) => {
+                        let file = "diff --git a/deny.toml b/deny.toml\n--- a/deny.toml\n\
+                                    +++ b/deny.toml\n@@ -0,0 +1 @@\n";
+                        ran(0, file.to_owned() + &"+x\n".repeat(n))
+                    }
+                    None => ran(128, String::new()),
+                },
                 ("git", _) => ran(1, String::new()),
                 (_, a) if a.iter().any(|a| a.contains("states:MERGED")) => {
                     ran(0, list(self.merged.clone()))
@@ -889,6 +945,41 @@ mod tests {
                 pr["comments"]["nodes"][0]["updatedAt"] = json!(after);
             }),
             "ready"
+        );
+    }
+
+    /// Rule 10's review of a big change (ticket 0132): due once the rest is
+    /// green, until it is asked for or was given.
+    #[test]
+    fn a_big_change_isnt_ready_before_its_one_review_is_asked_for() {
+        let mut fake = Fake::new(good());
+        fake.adds = Some(299);
+        assert_eq!(fake.says(), "ready");
+        fake.adds = Some(300);
+        assert_eq!(
+            fake.says(),
+            "not-ready its CodeRabbit review isn't asked for yet (AGENTS.md rule 10: 300 lines \
+             of shipping code)"
+        );
+        // A size git can't tell is no `ready`.
+        fake.adds = None;
+        assert!(run(Path::new("."), "t0159-x", &fake).is_err());
+        fake.adds = Some(300);
+        fake.pr["reviews"]["nodes"] =
+            json!([{"submittedAt": "2026-12-23T12:20:00Z", "author": {"login": "coderabbitai"}}]);
+        assert_eq!(fake.says(), "ready");
+        // Its open thread waits for the worker's answer.
+        fake.pr["reviewThreads"]["nodes"] = json!([{"isResolved": false}]);
+        assert_eq!(fake.says(), "not-ready 1 unresolved review thread");
+        fake.pr = good();
+        fake.pr["comments"]["nodes"] = json!([comment(
+            "nick",
+            "@coderabbitai review",
+            "2026-12-23T12:00:00Z"
+        )]);
+        assert_eq!(
+            fake.says(),
+            "pending a review was asked for and isn't delivered"
         );
     }
 

@@ -37,6 +37,7 @@ use crate::ticket_lint::{self, Ticket};
 pub mod hosted;
 pub mod ready;
 pub mod sessions;
+mod shipping;
 pub mod wait;
 
 /// The line `tickets ready` prints when no ticket is ready: the

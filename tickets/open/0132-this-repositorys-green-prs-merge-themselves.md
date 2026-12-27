@@ -138,26 +138,26 @@ completion notes say so with what was observed.
 
 ## Acceptance criteria
 
-- [ ] `shuyi-crew check` accepts this repository's `shuyi-crew.ron`
+- [x] `shuyi-crew check` accepts this repository's `shuyi-crew.ron`
       with `land.merge`, `land.pr_state` and `land.pr_ready`.
-- [ ] This repository's `land.merge` holds no `--auto` (a test reads
+- [x] This repository's `land.merge` holds no `--auto` (a test reads
       the root `shuyi-crew.ron`).
-- [ ] The `pr_state` command prints `open`, `draft`, `merged` or
+- [x] The `pr_state` command prints `open`, `draft`, `merged` or
       `closed` for a pull request in each state (a test with a stand-in
       for `gh`).
-- [ ] The `pr_ready` command prints `ready` only with every check
+- [x] The `pr_ready` command prints `ready` only with every check
       passed, no conflict, not a draft and the review handled;
       `pending` with a check running; `not-ready` naming a failed
       check, a conflict, or an open review (a test each, with a
       stand-in for `gh`).
-- [ ] The completion notes say what the harness's check showed, with
+- [x] The completion notes say what the harness's check showed, with
       the date and what was run or read; if a rule is needed, the
       notes and `docs/shuyi-crew-ron.md` give the exact line, it names
       `shuyi-crew land`, and the pull request's diff touches no
       Claude Code settings file.
-- [ ] No skill or `AGENTS.md` line still says Nick merges every pull
+- [x] No skill or `AGENTS.md` line still says Nick merges every pull
       request.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -168,11 +168,45 @@ completion notes say so with what was observed.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+This repository names `land.merge`, so `shuyi-crew land` merges a run's
+pull request once it is open, no draft, green and its review is handled.
+What it never merges was built and tested by 0131 (`tests/land.rs`: a
+draft, a sign-off item before Nick's yes, a change to `shuyi-crew.ron`, an
+item of no run).
+
+**The harness's check, 2026-12-27.** In a repository made for the test,
+whose `origin` is a bare folder, `shuyi-crew land` was run by a sub-agent
+in Claude Code's auto mode with this repository's own `land.merge`. The
+harness let it run: `gh pr merge a --squash --match-head-commit <sha>`
+started and `gh` answered "none of the git remotes configured for this
+repository point to a known GitHub host". So no setup is asked of Nick.
+Claude Code's docs that day (`permission-modes`, `auto-mode-config`): the
+classifier judges the command an agent runs, with the session around it;
+what they say of a command started by another is nothing; "merging a pull
+request no human has approved" is blocked by default; and a narrow
+`permissions.allow` rule is settled before the classifier. **Unseen:** a
+`land` in auto mode whose pull request is a real one. If that is ever
+refused, the line Nick adds is in `docs/shuyi-crew-ron.md`, *This
+repository's own profile*: `"Bash(shuyi-crew land *)"`.
+
+Choices a reader wouldn't expect:
+
+- `pr-state` and `pr-ready` existed (0134, 0185). `pr-state` now says
+  `draft`, which `land` needs to leave one alone.
+- `pr-ready` counts the shipping code of rule 10 itself
+  (`xtask/src/tickets/shipping.rs`), and says `not-ready` for a green
+  change big enough for a `CodeRabbit` review nobody asked for. An asked
+  review not delivered yet is `pending`, as before; one refused at the
+  hourly limit holds nothing.
+- `land/`, split from `land.rs` by 0131, counts as code that writes git
+  state; `AGENTS.md` rule 10 says so now.
+- No changelog entry: only this repository changes.
+
+For Nick: merging this pull request turns it on. The next item's `land`
+after that merges its own.
+
+Coordinated: told 0152 (`a08c4ee4a08a22583`) before the first edit
+Coordinated: 0242 only waits, not told
+Coordinated: 0243 only waits, not told
+
+Follow-ups: none

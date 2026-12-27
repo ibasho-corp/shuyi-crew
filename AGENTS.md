@@ -27,6 +27,12 @@ course with the `conduct` skill.
    **Finished tickets run their CI side by side: each is pushed and gets
    its pull request as soon as it is done, and only the merge keeps an
    order** (Nick, 2026-12-23; ticket 0211, `land.host_checks`).
+   **`shuyi-crew land` merges a run's pull request once it is green and
+   not a draft** (Nick, 2026-12-19; ticket 0132, `land.merge`). No agent
+   merges one any other way, nor turns on GitHub's auto-merge. Nick
+   merges only what `land` leaves to him: a change to `shuyi-crew.ron`,
+   and a pull request of no run. A sign-off ticket waits for his yes,
+   and a draft for what its `Waits on:` line names.
 2. **No unticketed work.** Found something else to do? Write a ticket
    (`write-ticket` skill). A standing rule Nick gives in chat is work
    too: it goes into the repository by a ticket, to a check, a hook, a
@@ -92,11 +98,12 @@ course with the `conduct` skill.
       they are most of a PR's lines and least of its risk. A PR gets a
       review when that count is 300 or more, or 100 or more in code
       that writes git refs, pushes, merges or writes files under the
-      git common dir (today `git.rs`, `refs.rs`, `ids.rs`, `land.rs`
-      and `store.rs` in `crates/shuyi-crew/src/`), where a bug
+      git common dir (today `git.rs`, `refs.rs`, `ids.rs`, `land.rs`,
+      `land/` and `store.rs` in `crates/shuyi-crew/src/`), where a bug
       corrupts state and the tests are weakest. A bug fix, a
       Dependabot PR, a chore, a docs-only change or a merge-only push
-      never gets one below those counts.
+      never gets one below those counts. `cargo xtask tickets pr-ready`
+      counts them, and says when a review is due (ticket 0132).
     - **How:** post `@coderabbitai review` once, after the PR's last
       planned push, with the checks green; no need to ask Nick. Never
       post `@coderabbitai resume`, and never ask again after a fix

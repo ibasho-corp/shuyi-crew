@@ -39,6 +39,8 @@ pub const EVENTS: [&str; 6] = [
 struct Pr {
     url: String,
     state: String,
+    #[serde(default)]
+    is_draft: bool,
     is_cross_repository: bool,
 }
 
@@ -58,7 +60,7 @@ fn of_branch(root: &Path, branch: &str, runner: &dyn Runner) -> Result<Option<Pr
         "--limit",
         "20",
         "--json",
-        "url,state,isCrossRepository",
+        "url,state,isDraft,isCrossRepository",
     ];
     let ran = runner.run(root, "gh", &args)?;
     if !ran.ok {
@@ -74,7 +76,7 @@ fn of_branch(root: &Path, branch: &str, runner: &dyn Runner) -> Result<Option<Pr
     Ok((at < prs.len()).then(|| prs.swap_remove(at)))
 }
 
-/// `open`, `merged`, `closed` or `none`: where `branch`'s pull request
+/// `open`, `draft`, `merged`, `closed` or `none`: where `branch`'s pull request
 /// stands.
 ///
 /// # Errors
@@ -84,6 +86,7 @@ pub fn pr_state(root: &Path, branch: &str, runner: &dyn Runner) -> Result<&'stat
     match of_branch(root, branch, runner)? {
         None => Ok("none"),
         Some(pr) => match pr.state.as_str() {
+            "OPEN" if pr.is_draft => Ok("draft"),
             "OPEN" => Ok("open"),
             "MERGED" => Ok("merged"),
             "CLOSED" => Ok("closed"),

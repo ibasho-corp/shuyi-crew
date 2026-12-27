@@ -337,7 +337,9 @@ failure's line has its last one.
 This repository's (`cargo xtask tickets pr-ready <branch>`) answers
 `ready` only with the pull request open and no draft, every check run and
 commit status passed or skipped and one of the code's own passed, the last
-`CodeRabbit` review asked for delivered or refused at its limit, no review
+`CodeRabbit` review asked for delivered or refused at its limit, one asked
+for where `AGENTS.md` rule 10 gives the change one (it counts the lines of
+shipping code, ticket 0132), no review
 thread unresolved, and no conflict **with the base as it is now**. GitHub
 works a merge out in the background, so its answer counts only when the
 pull request's test merge commit has the base's tip on `origin` as its
@@ -998,6 +1000,24 @@ Shuyi Crew plans its own tickets (ticket 0022): its root's
 commands and `AGENTS.md` rule 9's checks, and lands by pull request, side
 by side (`host_checks`, ticket 0211): `land` runs the format check and the
 ticket lint, and CI the rest.
+
+It names `land.merge` (ticket 0132), so `land` merges a run's pull request
+once `tickets pr-state` says `open` and `tickets pr-ready` says `ready`:
+Nick merged each one only to close out its follow-ups, and those join the
+course by themselves now (ticket 0055). The merge is a plain one that `land`
+decides on, never GitHub's auto-merge. A change to `shuyi-crew.ron` and a
+sign-off ticket stay his, as everywhere ([`land.md`](land.md#merging-a-green-pull-request)).
+
+Claude Code's auto mode refuses an agent's own merge of a pull request no
+person approved. It let the one `land` runs through on 2026-12-27, in a
+repository made for the test, without a pull request to merge. If it ever
+refuses `shuyi-crew land` itself, the rule that allows it is one line under
+`permissions.allow` in this repository's `.claude/settings.json`, which only
+Nick adds:
+
+```json
+"Bash(shuyi-crew land *)"
+```
 
 - `tickets ready` lists the ready tickets by `tickets/README.md`'s
   *Blockers*, or `No ticket is ready.`, leaving out a ticket another

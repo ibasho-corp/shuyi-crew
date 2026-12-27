@@ -922,6 +922,28 @@ fn no_skill_or_brief_merges_by_hand_and_no_profile_arms_a_merge() {
             path.display()
         );
     }
+    // This repository's own (ticket 0132): a plain merge of the commit
+    // `land` judged.
+    let own = read(&root.join("shuyi-crew.ron"));
+    assert!(
+        own.lines().any(|l| l.trim()
+            == "merge: Some(\"gh pr merge {branch} --squash --match-head-commit {head}\"),"),
+        "shuyi-crew.ron no longer merges the commit `land` judged, now (0132)"
+    );
+    // Nobody is told that Nick merges each pull request.
+    for file in [AGENTS, WORK_TICKET] {
+        let text = squash(&read(&root.join(file)));
+        for old in [
+            "so Nick merges",
+            "user merges whatever",
+            "the user merges them",
+        ] {
+            assert!(
+                !text.contains(old),
+                "{file} says \"{old}\": `land` merges (0132)"
+            );
+        }
+    }
     let engine = read(&root.join("docs/profiles/shuyi-engine.ron"));
     assert!(
         !engine.lines().any(|l| l.trim().starts_with("merge:")),

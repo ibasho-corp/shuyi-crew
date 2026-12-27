@@ -97,8 +97,8 @@ usage:
       second line when only GitHub's own answer is waited for: this
       repository's `land.pr_ready`, which `shuyi-crew pr` asks (0185)
   cargo xtask tickets pr-state <branch>
-      where the branch's pull request stands: `open`, `merged`, `closed` or
-      `none`: this repository's `land.pr_state` (0134)
+      where the branch's pull request stands: `open`, `draft`, `merged`,
+      `closed` or `none`: this repository's `land.pr_state` (0134)
   cargo xtask tickets pr-wait <branch>
       wait until GitHub's event stream tells of a change to the branch's
       open pull request (its state, a push, a conflict, a check suite, a
