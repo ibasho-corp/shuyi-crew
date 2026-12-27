@@ -5,7 +5,7 @@ type: feature
 milestone: "Engine: studio"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: in-progress
 blocked_by: ["3732", "3752"]
 nick_input: none
 completed:
