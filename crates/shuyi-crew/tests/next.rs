@@ -276,6 +276,39 @@ fn a_chat_takes_one_item_after_another_beside_a_chat_at_work() {
     assert_eq!(go_on(&at, "0004"), None);
 }
 
+/// A hand-over that doesn't happen is a line of the conductor's look: soon
+/// when Studio never asked for it (its hook runs as the turn ends), and only
+/// after a compaction's time once it did.
+#[test]
+fn a_hand_over_that_doesnt_happen_is_said() {
+    let items = [("0001", "high"), ("0002", "high"), ("0003", "high")];
+    let dir = course("untaken", &items, 2);
+    let at = chat(&dir, "0002");
+    hand_in(&at, "0002");
+    ok(&at, &["next", "0002"]);
+    let look = || ok(&dir, &["watch", "--now", "--prose"]);
+    assert!(!look().contains("hasn't gone on"));
+    // The start as of a minute ago.
+    let journal = dir.join(".git/shuyi-crew/journal.jsonl");
+    let text = fs::read_to_string(&journal).unwrap_or_else(|e| panic!("{e}"));
+    let start = starts(&dir, "0003")[0].clone();
+    let taken = start["at"].as_u64().unwrap_or_default();
+    let line = |at: u64| format!("\"id\":{},\"at\":{at},", start["id"]);
+    let old = text.replace(&line(taken), &line(taken - 60));
+    assert_ne!(old, text);
+    fs::write(&journal, old).unwrap_or_else(|e| panic!("{e}"));
+    let said = look();
+    assert!(
+        said.contains("The chat local_0002 took 0003 and hasn't gone on"),
+        "{said}"
+    );
+    assert!(said.contains("Studio isn't at work in that chat"), "{said}");
+    // Taken by the hook, its compaction has its time.
+    assert!(go_on(&at, "0002").is_some());
+    let said = look();
+    assert!(!said.contains("hasn't gone on"), "{said}");
+}
+
 /// With no other chat at work the app wakes the conductor, who starts a
 /// fresh chat: so the chat takes none. A chat that waits for its answer is
 /// at no work.

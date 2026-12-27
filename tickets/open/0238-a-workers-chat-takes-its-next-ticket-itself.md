@@ -204,15 +204,31 @@ changed with it:
 **Draft until the live run.** Left: that run, the notes, `ticket done`,
 CodeRabbit's one review, `gh pr ready`.
 
-**The live run is prepared** in `D:/shuyi-crew-demo-0238`, a local
-repository with no remote: four tickets, two at once. N01 is long; one chat
-should do N02, N03 (its check on GitHub fails first) and N04. `bin/` and the
-plugin's copy are this branch's, after that merge. It has no made-up
-question any more, so it does not show the third item's question to the
-user, which the criterion on three items names: that part needs another
-proof. It needs, from Nick: a private scratch repository on GitHub with that
-folder pushed to it, and one message in a chat opened there: "Work N01 to
-N04, each in a chat of its own, two at once." Nick has not agreed to it yet.
+**The first live run** (2026-12-27 UTC, the desktop app, Claude Code
+2.1.358, private repository of Nick's) stopped at the hand-over. N01 and N02
+were worked and pushed, both checks green, and `next` gave each chat its
+item (E23, E29). Then nothing: Studio never asked `next --go-on` (both
+answers still said `given: false`).
+- *Cause:* the demo's plugin copy, not this branch's code. Claude Code loads
+  no project copy that has an installed plugin's name, so the copy is named
+  `shuyi-studio-demo`, and so must be the plugin its `$.state` values name.
+  The refresh of 2026-12-26 copied `register.tsx`, `model.ts` and
+  `types/index.d.ts` over without that. Its `session.start` then failed
+  ("state.set: denied: shuyi-studio owns that value and only its owner
+  writes it"), which only a debug log shows, and the mod did nothing.
+- *Seen in a throwaway course* on the same Claude Code, `claude -p` with the
+  app's stream of messages, model Haiku: that copy fails so; with the names
+  put right the chat was compacted (8.0 s), went on by itself and entered
+  the next item's worktree. The app refused neither call there. The app
+  itself hasn't been seen to do it yet.
+- *Now said:* a chat whose hook never asked is a line of `watch --now` after
+  30 seconds, not 10 minutes, and says that Studio isn't at work there.
+
+**The next live run** needs a new project: this one's journal has N03 and
+N04 started, and its chats loaded the broken copy. `D:/shuyi-crew-demo-0238`
+has the mended copy and this branch's build, committed there and not
+pushed. The made-up question is gone from it, so the third item's question
+to the user, which the criterion on three items names, needs another proof.
 
 ## Completion notes
 

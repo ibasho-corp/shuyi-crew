@@ -52,6 +52,11 @@ const FOLDER: &str = "next";
 /// seconds: its compaction takes seconds, a long chat's a few minutes.
 const STUCK_AFTER: u64 = 600;
 
+/// How long Shuyi Studio's hook may take to ask for what it passes on, in
+/// seconds: it asks as the turn ends in which the chat took the item, so one
+/// that hasn't by then isn't running in that chat.
+const UNTAKEN_AFTER: u64 = 30;
+
 /// An item a chat took, and how the chat goes on to it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Handed {
@@ -370,9 +375,17 @@ pub fn stuck(store: &Store, events: &[Event]) -> Vec<String> {
         .filter_map(|h| {
             let start = events.iter().find(|e| e.id == h.start)?;
             let chat = session_of(events, start)?;
-            (now.saturating_sub(start.at) >= STUCK_AFTER).then(|| {
+            let (after, why) = if h.given {
+                (STUCK_AFTER, "")
+            } else {
+                (
+                    UNTAKEN_AFTER,
+                    ", as Shuyi Studio isn't at work in that chat (say so to the user)",
+                )
+            };
+            (now.saturating_sub(start.at) >= after).then(|| {
                 format!(
-                    "The chat {chat} took {} and hasn't gone on to it: send it this one line with \
+                    "The chat {chat} took {} and hasn't gone on to it{why}: send it this one line with \
                      your harness's messaging: \"Go on with your next item: run `shuyi-crew \
                      context {}` in {}, then follow the brief {}.\"",
                     h.item,

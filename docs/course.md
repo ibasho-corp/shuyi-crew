@@ -383,7 +383,8 @@ the words to go on with, runs `/compact` with the first and submits the
 second as the plugin's own message, which says it is the plugin and not the
 user. A compaction that fails keeps no item waiting. After the person's
 Stop it waits for the end of a later turn. A chat that hasn't gone on ten
-minutes later is a line of the conductor's `watch --now`.
+minutes later is a line of the conductor's `watch --now`; one whose hook
+never asked is so after 30 seconds, as Studio isn't at work in that chat.
 
 ### The bookkeeping runs off the turn (0102)
 
