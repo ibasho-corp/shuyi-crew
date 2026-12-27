@@ -115,7 +115,7 @@ pub struct ThreadRow {
 /// What became of something a course's finished work proposed (ticket
 /// 0055), in the order they are listed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum FollowUpKind {
     /// A landed item's follow-ups a plan couldn't take yet.
     Pending,
@@ -123,6 +123,8 @@ pub enum FollowUpKind {
     Taken,
     /// On the course, and held until the user acts.
     Held,
+    /// Off the course: it is planned for another milestone (ticket 0248).
+    LeftOut,
     /// Never ticketed: nothing runs for it.
     Idea,
 }
@@ -130,7 +132,7 @@ pub enum FollowUpKind {
 /// A follow-up of the course in force (ticket 0055).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FollowUpRow {
-    /// Taken, held, or an idea.
+    /// Taken, held, left out, or an idea.
     pub kind: FollowUpKind,
     /// The item; none for an idea or what isn't taken yet.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -908,6 +910,7 @@ fn mail_text(status: &Status, out: &mut String) {
             FollowUpKind::Pending => "not taken yet",
             FollowUpKind::Taken => "taken on",
             FollowUpKind::Held => "held",
+            FollowUpKind::LeftOut => "left out",
             FollowUpKind::Idea => "proposed, not ticketed",
         };
         let _ = writeln!(out, "follow-up    {kind}: {}", f.line);

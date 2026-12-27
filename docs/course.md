@@ -179,6 +179,26 @@ nobody closes them out by hand:
   planned as any item of the course, with or without `--fill`. An entry
   that names none is an idea nobody ticketed: nothing runs for it, and
   the end report says so.
+- **What stays off** (ticket 0248): a follow-up whose `milestone` in
+  `graph` is none of the course's, which are the ones of the items the
+  goal itself names, recorded on the `course` event as it is set. What
+  the goal only unfolds to, and what `--add` puts on it, adds none.
+  Milestones are compared whole, in any case; Crew reads no order in
+  them. A follow-up with no milestone joins, so does every one where the
+  goal's items have none, and so does an open item that something on the
+  course, or a follow-up that joins, waits for. `course-grown` names each
+  one left out with its milestone, and `status` and the end report say
+  it; it doesn't keep the course from being over. `shuyi-crew course
+  --add <id> --ack R<n>` takes it in, at generation 0.
+- **What comes off.** An item that joined on a landing and that this rule
+  would leave out (the course grew before the rule, or the item was
+  planned anew since) leaves the course by the next call that plans,
+  written as one more `course-grown` of its parent with nothing `added`.
+  One that a run works stays, and so does one that something on the
+  course waits for or that the user added.
+- **A course set before 0248** has no milestones recorded: they are read
+  from its `course` event's items that `graph` still lists, and with none
+  left every follow-up joins.
 - **Held as any item:** a parked one with code `parked`, one that needs
   the user with `hands-off` while they are away (attended, it runs and
   its worker asks), one past its bound with `failed`.
@@ -642,7 +662,8 @@ and wants no technical question (`AGENTS.md`). Its form:
    cleared, a follow-up too far from the goal to add or not.
 3. **The follow-ups** (ticket 0055): the ones taken on, each with the
    item it came from and where it stands; the ones held, each with why
-   and what frees it; the ideas proposed and not ticketed. `status`
+   and what frees it; the ones left for another milestone, each with how
+   to take it in; the ideas proposed and not ticketed. `status`
    prints the same lines.
 4. **The problems** the runs reported, not yet resolved (every open
    one, not only those on failed items), and the items redone because
@@ -661,9 +682,9 @@ Each in [`../crates/shuyi-crew/schemas/journal-event.v1.json`](../crates/shuyi-c
 
 | Kind | Written by | Says |
 |---|---|---|
-| `course` | `course` | the goal, its items, `fill`, the title, the groups, `outside`, the conductor's worktree |
+| `course` | `course` | the goal, its items, `fill`, the title, the groups, `outside`, the conductor's worktree, the `milestones` of the items the goal names |
 | `course-added` | `course --add`, `course --branch` | the items added to the course in force, the groups it names, `outside`, each item's given branch with its pull request, and `agents`, the user's limit when given (alone, from `step` or `watch`: ticket 0193) |
-| `course-grown` | the first call that plans after a course item's `landed` | the `course` event, the landed item (`from`), the items `added` (each with its `generation`, and `blocks`, the follow-up that waits on it when it joined only for that), those `held` with their code, the `unknown` entries that name no item, `outside` |
+| `course-grown` | the first call that plans after a course item's `landed` | the `course` event, the landed item (`from`), the items `added` (each with its `generation`, and `blocks`, the follow-up that waits on it when it joined only for that), those `held` with their code, the `unknown` entries that name no item, `outside`, and those `left_out` with their milestone |
 | `course-ended` | `course --end` | no course now |
 | `mode` | `mode` | `attended` or `hands-off` |
 | `sign-off` | `sign-off` | the item and its patch's identity, `sha256:<hex>` |
