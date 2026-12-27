@@ -24,6 +24,7 @@ In this order:
 | `cap` | the run's cap, and what bound it (ticket 0003): `shuyi-crew cap`; `bound` is `agents`, `machine` or `usage` (the usage window, ticket 0050). With a usage reading in force, `usage` (each window's percentage, reset and the reading's age) and `why`, the bound in plain words |
 | `prs` | for each open pull request of the course, whether it can be merged, as `shuyi-crew pr` says it (ticket 0185): read afresh by each call, side by side under one deadline, one not read in time `waiting`, and one whose checks depend on what merged since `needs a fix: take in the base` (ticket 0212). Left out when there is none, or when the project names no `land.pr_ready`; `--pane` never has it |
 | `owed` | what is owed and not closed ([`live-state.md`](live-state.md), ticket 0136), the due ones first: each `owed` event's `id`, `what`, `to`, `due` and `is_due`. Left out when there is none; in the digest, so `--since` says when a line comes due |
+| `follow_ups` | what became of the course's follow-ups ([`course.md`](course.md#follow-ups-join-it), ticket 0055), as the end report says it: each row's `kind` (`taken`, `held` or `idea`), its `item`, the landed item it came `from`, and its `line`. Left out when there is none |
 | `inbox` | the unread messages of the run of the worktree it runs in, as `shuyi-crew inbox` counts them ([`messages.md`](messages.md), ticket 0167): `unread`, the `oldest` ref, and each thread they are in: its `ref`, the other `run` (its branch, or `main`) with its `item`, and its `unread`. Left out when nothing is unread; `status` marks nothing read |
 | `wakes` | the runs that wait on an item that landed and haven't heard ([`messages.md`](messages.md), ticket 3752): the `landed` event's `ref`, the item that `landed`, the waiter's `item` and `run`, and its session's `address`, `null` for one no push reaches. Left out when there is none |
 | `running` | each live run: its item, its branch, the resources it holds |
@@ -57,14 +58,15 @@ their end, one row at a time, in this order:
 1. the charter's rule ids (`shuyi-crew charter` prints them all);
 2. the unworded items (`shuyi-crew plan` lists the held items);
 3. the inbox's threads, never its count (`shuyi-crew inbox`);
-4. the blocked rows (`shuyi-crew plan` lists them);
-5. the held rows;
-6. the open problems (`shuyi-crew journal` has each);
-7. the failing checks (`shuyi-crew journal` has each landing step);
-8. the running rows' claims;
-9. the brief, to its first line, then to 160 bytes;
-10. what is owed (`shuyi-crew journal` has each `owed` line);
-11. the pull requests' lines (`shuyi-crew pr <item>` says each).
+4. the follow-ups (`shuyi-crew course --report` says each);
+5. the blocked rows (`shuyi-crew plan` lists them);
+6. the held rows;
+7. the open problems (`shuyi-crew journal` has each);
+8. the failing checks (`shuyi-crew journal` has each landing step);
+9. the running rows' claims;
+10. the brief, to its first line, then to 160 bytes;
+11. what is owed (`shuyi-crew journal` has each `owed` line);
+12. the pull requests' lines (`shuyi-crew pr <item>` says each).
 
 `limits.cut` says, a line each, what was cut and where the whole is. The
 items to run and the running items are never cut: an answer that still

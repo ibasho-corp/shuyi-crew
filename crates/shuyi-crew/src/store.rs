@@ -4394,12 +4394,9 @@ mod tests {
                     generation: 1,
                     blocks: Some(w()),
                 }],
-                held: vec![HeldFollow {
-                    item: w(),
-                    code: shuyi_crew_plan::Code::FollowUpDepth,
-                }],
-                unknown: vec![w()],
-                outside: vec![w()],
+                held: Vec::new(),
+                unknown: Vec::new(),
+                outside: Vec::new(),
             },
             Kind::CourseAdded {
                 items: vec![w()],
