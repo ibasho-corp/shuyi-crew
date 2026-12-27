@@ -133,11 +133,14 @@ pub enum Row {
     /// Starts a worker as a session of its own, linked to the conductor's
     /// (ticket 0097), which the user opens and answers in.
     LinkedSessions,
+    /// Puts what a chat owes in front of it after a compaction (ticket
+    /// 0136).
+    OwedAfterCompaction,
 }
 
 impl Row {
     /// Every row, in order.
-    pub const ALL: [Row; 15] = [
+    pub const ALL: [Row; 16] = [
         Row::ParallelWorkers,
         Row::WavesAsAScript,
         Row::RehydrateAfterCompaction,
@@ -153,6 +156,7 @@ impl Row {
         Row::ListAndStopSessions,
         Row::ConductorCompactPoint,
         Row::LinkedSessions,
+        Row::OwedAfterCompaction,
     ];
 
     /// The row's words, as `harness` prints them.
@@ -177,6 +181,7 @@ impl Row {
             Row::ListAndStopSessions => "can list and stop its sessions",
             Row::ConductorCompactPoint => "sets the conductor's compaction point alone",
             Row::LinkedSessions => "starts a worker as a linked session of its own",
+            Row::OwedAfterCompaction => "shows what a chat owes after a compaction",
         }
     }
 }

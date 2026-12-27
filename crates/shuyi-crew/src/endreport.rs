@@ -86,12 +86,36 @@ pub fn render(input: &Input<'_>) -> String {
             let _ = writeln!(out, "- {}", ask.text);
         }
     }
+    out.push_str(&owed(input));
     out.push_str(&problems(input));
     out.push_str(&redone(input));
     out.push_str(&assumed(input));
     out.push_str(
         "\nThe details: `shuyi-crew status` for the state now, `shuyi-crew journal` for every event.\n",
     );
+    out
+}
+
+/// What is owed and not closed (ticket 0136), under a heading of its own:
+/// a course doesn't end with a promise unsaid.
+fn owed(input: &Input<'_>) -> String {
+    let rows = crate::owed::rows(input.events, true);
+    if rows.is_empty() {
+        return String::new();
+    }
+    let mut out = "\nWhat was promised and isn't done yet:\n".to_owned();
+    for row in rows {
+        let to = if row.to == "user" {
+            "you".to_owned()
+        } else {
+            crate::owed::whom(&row)
+        };
+        let _ = writeln!(
+            out,
+            "- {} (promised to {to}: journal event {}).",
+            row.what, row.id
+        );
+    }
     out
 }
 

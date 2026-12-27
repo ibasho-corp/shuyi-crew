@@ -2191,6 +2191,99 @@ fn a_compactions_session_start_reinjects_the_handoff_and_expires_the_read_id() {
     assert_eq!(events_of(&main, "compacted").len(), 2);
 }
 
+/// Ticket 0136: the compaction's answer has the open owed lines of its own
+/// checkout's branch, within a bound; a worker's has none of the
+/// conductor's, whether it hooks from its worktree or, as a sub-agent, from
+/// the conductor's checkout; and with nothing owed it is as it was.
+#[test]
+fn a_compactions_answer_says_what_its_own_chat_owes_and_no_other() {
+    let (main, a) = conducted("owed/repo");
+    start_with_agents(&a, "0001", "agent-a", None);
+    let compact = |cwd: &Path, agent: Option<&str>| {
+        let mut input = json!({
+            "session_id": "s",
+            "hook_event_name": "SessionStart",
+            "cwd": cwd.to_string_lossy(),
+            "source": "compact",
+        });
+        if let Some(agent) = agent {
+            input["agent_id"] = json!(agent);
+        }
+        agent_text(&hook(cwd, "claude-code", "SessionStart", &input))
+    };
+    let owe = |dir: &Path, what: &str| {
+        let args = ["--what", what, "--to", "user", "--due", "after-compaction"];
+        let out = crew(dir, &[&["journal", "owe"][..], &args].concat());
+        assert!(out.status.success(), "{out:?}");
+        stdout(&out)
+    };
+    assert!(!compact(&main, None).contains("owe"), "nothing is owed");
+
+    let mine = owe(&main, "the conductor's report");
+    let theirs = owe(&a, "the worker's note");
+    let worker = compact(&a, None);
+    assert!(worker.contains("the worker's note"), "{worker}");
+    assert!(!worker.contains("the conductor's report"), "{worker}");
+    let worker = compact(&main, Some("agent-a"));
+    assert!(worker.contains("the worker's note"), "{worker}");
+    assert!(!worker.contains("the conductor's report"), "{worker}");
+    // That was the worker's compaction: the conductor's line isn't due.
+    let status = stdout(&crew(&main, &["status"]));
+    assert!(
+        status.contains(&format!("{theirs} to user, due now")),
+        "{status}"
+    );
+    assert!(
+        status.contains(&format!("{mine} to user, after-compaction")),
+        "{status}"
+    );
+
+    // Nor is it for a sub-agent whose handle nobody recorded: its compaction
+    // isn't the conductor's, and it is told nothing of what that owes.
+    let marks = events_of(&main, "compacted").len();
+    let stranger = compact(&main, Some("agent-z"));
+    assert!(!stranger.contains("the conductor's report"), "{stranger}");
+    assert_eq!(events_of(&main, "compacted").len(), marks);
+
+    for n in 0..40 {
+        owe(&main, &format!("promise {n}: {}", "x".repeat(100)));
+    }
+    let said = compact(&main, None);
+    assert!(
+        said.contains("due now, to the user: the conductor's report"),
+        "{said}"
+    );
+    let at = said.find("This chat still owes").unwrap_or(0);
+    assert!(at > 0 && said[at..].len() <= 2048, "{}", said[at..].len());
+    let shown = said[at..].matches("owe --kept E").count();
+    assert!(
+        said.contains(&format!("and {} more: `shuyi-crew status`", 41 - shown)),
+        "{said}"
+    );
+
+    // A store it can't read: exit 0 and nothing of what is owed, only the
+    // word, once a session, that the checks are off. A folder of no
+    // project: nothing.
+    let journal = store(&main).join("journal.jsonl");
+    fs::write(&journal, "not a journal\n{}\n").unwrap_or_else(|e| panic!("{e}"));
+    let input =
+        |cwd: &Path| json!({"session_id": "t", "cwd": cwd.to_string_lossy(), "source": "compact"});
+    let said = hook(&main, "claude-code", "SessionStart", &input(&main));
+    assert!(
+        said.contains("checks are off") && !said.contains("owes"),
+        "{said}"
+    );
+    assert_eq!(
+        hook(&main, "claude-code", "SessionStart", &input(&main)),
+        ""
+    );
+    let bare = outside("owed");
+    assert_eq!(
+        hook(&bare, "claude-code", "SessionStart", &input(&bare)),
+        ""
+    );
+}
+
 /// A Crew project whose every command writes `ran` and fails, so a hook
 /// that ran one shows it.
 fn trap_project(dir: &Path) {
