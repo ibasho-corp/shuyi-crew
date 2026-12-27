@@ -3025,3 +3025,189 @@ fn a_third_generation_follow_up_is_held_until_a_course_call_names_it() {
     lands(&dir, "0004", &item("0005"), &["0005"]);
     assert_eq!(plan(&dir, "1")["run"], json!(["0005"]));
 }
+
+/// Ticket 0055: two runs of one item, the other's report the later: the
+/// landed run's follow-ups join, and an item landed twice grows it once.
+#[test]
+fn the_landed_runs_report_counts_and_two_landings_grow_the_course_once() {
+    let dir = folder("grown-two-runs");
+    let first = json!({"items": [{"id": "0001", "title": "the mesh format"}]});
+    project(&dir, &first, &["0001"]);
+    acked(&dir, &["course", "0001"]);
+    reports(&dir, "0001", &["0002"]);
+    let of_the_run = events(&dir)
+        .into_iter()
+        .rfind(|e| e["kind"] == "report")
+        .unwrap_or_default();
+    let mut other = json!({"start": "E900", "report": "out/of-the-other-run"});
+    for key in [
+        "kind",
+        "item",
+        "paths",
+        "changed",
+        "outside",
+        "first",
+        "most_at_once",
+    ] {
+        other[key] = of_the_run[key].clone();
+    }
+    journal(&dir, 901, &other);
+    ok(&dir, &["journal", "finish", "0001", "landed"]);
+    plan(&dir, "1");
+    assert_eq!(count(&dir, "landed"), 1);
+    let again = json!({"kind": "landed", "item": "0001", "to": [],
+        "pr": null, "commit": null, "base": null, "title": null});
+    journal(&dir, 950, &again);
+    let open = json!({"items": [{"id": "0002", "title": "a"}, {"id": "0003", "title": "b"}]});
+    write(&dir, "graph.json", &open.to_string());
+    ready_now(&dir, &["0002", "0003"]);
+    assert_eq!(plan(&dir, "2")["run"], json!(["0002"]));
+    assert_eq!(grown(&dir).len(), 1);
+}
+
+/// Ticket 0055: a blocker another landed item's worker proposes by itself
+/// is a follow-up from then on, and the report says so.
+#[test]
+fn a_blocker_proposed_by_itself_later_is_reported_as_a_follow_up() {
+    let dir = folder("grown-blocker");
+    let first = json!({"items": [
+        {"id": "0001", "title": "one"}, {"id": "0002", "title": "two"},
+    ]});
+    project(&dir, &first, &["0001", "0002"]);
+    acked(&dir, &["course", "0001,0002"]);
+    let five = json!({"id": "0005", "title": "tidy", "waits_for": ["0006"]});
+    let six = json!({"id": "0006", "title": "test", "parked": true});
+    reports(&dir, "0001", &["0005"]);
+    lands(
+        &dir,
+        "0001",
+        &json!([first["items"][1], five, six]),
+        &["0002"],
+    );
+    plan(&dir, "2");
+    let report = ok(&dir, &["course", "--report"]);
+    assert!(under(&report, HELD).is_empty(), "{report}");
+    reports(&dir, "0002", &["0006"]);
+    lands(&dir, "0002", &json!([five, six]), &[]);
+    plan(&dir, "2");
+    assert_eq!(grown(&dir).len(), 2);
+    let report = ok(&dir, &["course", "--report"]);
+    assert_eq!(
+        under(&report, HELD),
+        ["- 0006 (test), from 0002: it is parked, and starts once you say so."]
+    );
+}
+
+/// Ticket 0055: a blocker held as too deep is asked about by itself once
+/// nothing waits on it any more.
+#[test]
+fn a_deep_blocker_nothing_waits_on_is_asked_about_by_itself() {
+    let dir = folder("grown-deep-blocker");
+    let ron = ron(1).replacen(
+        "    session:",
+        "    course: (follow_up_generations: 0),\n    session:",
+        1,
+    );
+    project(
+        &dir,
+        &json!({"items": [{"id": "0001", "title": "one"}]}),
+        &["0001"],
+    );
+    write(&dir, "shuyi-crew.ron", &ron);
+    acked(&dir, &["course", "0001"]);
+    reports(&dir, "0001", &["0005"]);
+    let five = |waits: &[&str]| json!({"id": "0005", "title": "tidy", "waits_for": waits});
+    let six = json!({"id": "0006", "title": "test"});
+    lands(&dir, "0001", &json!([five(&["0006"]), six]), &["0006"]);
+    let report = ok(&dir, &["course", "--report"]);
+    assert!(report.contains("say \"add 0005\""), "{report}");
+    assert!(!report.contains("say \"add 0006\""), "{report}");
+    let open = json!({"items": [five(&[]), six]});
+    write(&dir, "graph.json", &open.to_string());
+    ready_now(&dir, &["0005", "0006"]);
+    let report = ok(&dir, &["course", "--report"]);
+    assert!(report.contains("say \"add 0006\""), "{report}");
+}
+
+/// Ticket 0055: a checkout without the landing's commit may lack the
+/// ticket it brought, so an id not listed there is no idea yet, and the
+/// course isn't over.
+#[test]
+fn an_id_a_checkout_behind_the_landing_lacks_waits_for_it() {
+    let dir = folder("grown-behind");
+    let first = json!({"items": [{"id": "0001", "title": "one"}]});
+    project(&dir, &first, &["0001"]);
+    acked(&dir, &["course", "0001"]);
+    reports(&dir, "0001", &["0002"]);
+    ok(
+        &dir,
+        &[
+            "journal",
+            "owe",
+            "--what",
+            "sum it up",
+            "--to",
+            "user",
+            "--due",
+            "course-end",
+        ],
+    );
+    // The landing is on a commit this checkout doesn't have.
+    let tree = git(&dir, &["rev-parse", "HEAD^{tree}"]);
+    let ahead = git(&dir, &["commit-tree", &tree, "-p", "HEAD", "-m", "work"]);
+    let landed = json!({"kind": "landed", "item": "0001", "commit": ahead, "to": [],
+        "pr": null, "base": null, "title": null});
+    journal(&dir, 900, &landed);
+    ok(&dir, &["journal", "finish", "0001", "landed"]);
+    write(&dir, "graph.json", &json!({"items": []}).to_string());
+    ready_now(&dir, &[]);
+    plan(&dir, "1");
+    assert_eq!(grown(&dir), Vec::<Value>::new());
+    let status: Value =
+        serde_json::from_str(&ok(&dir, &["status", "--json"])).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(status["follow_ups"][0]["kind"], "pending", "{status}");
+    assert_eq!(status["owed"][0]["is_due"], false, "{status}");
+
+    git(&dir, &["merge", "--quiet", "--ff-only", &ahead]);
+    let open = json!({"items": [{"id": "0002", "title": "two"}]});
+    write(&dir, "graph.json", &open.to_string());
+    ready_now(&dir, &["0002"]);
+    assert_eq!(plan(&dir, "1")["run"], json!(["0002"]));
+}
+
+/// Ticket 0055: a report that can't be read is said in the end report, not
+/// only as a warning, and is read again once it can be.
+#[test]
+fn follow_ups_that_cant_be_read_keep_the_course_open_and_are_said() {
+    let dir = folder("grown-unread");
+    project(
+        &dir,
+        &json!({"items": [{"id": "0001", "title": "one"}]}),
+        &["0001"],
+    );
+    acked(&dir, &["course", "0001"]);
+    reports(&dir, "0001", &["0002"]);
+    let kept = events(&dir)
+        .iter()
+        .rfind(|e| e["kind"] == "report")
+        .and_then(|e| e["report"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let file = dir.join(".git/shuyi-crew").join(kept);
+    let text = fs::read(&file).unwrap_or_else(|e| panic!("{e}"));
+    fs::remove_file(&file).unwrap_or_else(|e| panic!("{e}"));
+    lands(
+        &dir,
+        "0001",
+        &json!([{"id": "0002", "title": "two"}]),
+        &["0002"],
+    );
+    let report = ok(&dir, &["course", "--report"]);
+    assert!(!report.contains("nothing is left open"), "{report}");
+    assert_eq!(
+        under(&report, "Follow-ups not on the course yet:").len(),
+        1,
+        "{report}"
+    );
+    fs::write(&file, text).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(plan(&dir, "1")["run"], json!(["0002"]));
+}

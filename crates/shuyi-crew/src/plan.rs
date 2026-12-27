@@ -230,9 +230,12 @@ pub fn wave_again(
     let (mut listing, elsewhere) = course::listing_elsewhere(root, config)?;
     ready_elsewhere(&listing_of, none, &elsewhere, &mut ids);
     titles.extend(titles_of(listing.as_ref()));
-    let (live, mut events, refused) = live_runs(root, config, ended)?;
+    let mut seen = live_runs(root, config, ended)?;
     // The follow-ups of what landed join the course (ticket 0055).
-    crate::grown::grow(root, config, listing.as_ref(), &mut events);
+    if crate::grown::grow(root, config, listing.as_ref(), &seen.1) {
+        seen = live_runs(root, config, ended)?;
+    }
+    let (live, events, refused) = seen;
     drop_landed(&events, &mut ids, &mut listing);
     let on_course = course::now(&events).is_some_and(|c| !c.items.is_empty())
         || !course::worked(&events).is_empty();

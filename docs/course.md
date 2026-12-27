@@ -167,7 +167,13 @@ nobody closes them out by hand:
 - **Not before the landing**, as the ticket's file is on the worker's
   branch until then. While the project's `graph` still lists the landed
   item as open, the checkout it reads is behind, and the next call looks
-  again.
+  again. So it does when a report names an id `graph` doesn't list and
+  the checkout lacks the landing's commit, and when the report can't be
+  read or the event can't be written. Meanwhile the course isn't over:
+  what was owed at its end isn't due, and the end report and `status`
+  name the landed item.
+- **Whose report.** The last one of the run that landed, when two runs
+  worked the item.
 - **What joins.** Each entry whose first word is an id `graph` lists,
   with every open item it waits on, unfolded as a goal is. They are
   planned as any item of the course, with or without `--fill`. An entry

@@ -117,6 +117,8 @@ pub struct ThreadRow {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FollowUpKind {
+    /// A landed item's follow-ups a plan couldn't take yet.
+    Pending,
     /// On the course, and nothing holds it for the user.
     Taken,
     /// On the course, and held until the user acts.
@@ -130,7 +132,7 @@ pub enum FollowUpKind {
 pub struct FollowUpRow {
     /// Taken, held, or an idea.
     pub kind: FollowUpKind,
-    /// The item; none for an idea.
+    /// The item; none for an idea or what isn't taken yet.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
     /// The landed item whose worker proposed it.
@@ -903,6 +905,7 @@ fn mail_text(status: &Status, out: &mut String) {
     }
     for f in &status.follow_ups {
         let kind = match f.kind {
+            FollowUpKind::Pending => "not taken yet",
             FollowUpKind::Taken => "taken on",
             FollowUpKind::Held => "held",
             FollowUpKind::Idea => "proposed, not ticketed",

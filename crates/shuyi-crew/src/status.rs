@@ -175,6 +175,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         planned.cap.as_ref().and_then(|c| UsageNote::of(c, false)),
         planned.cap.as_ref().and_then(|c| UsageNote::of(c, true)),
     );
+    let follow_ups = crate::grown::of_plan(root, &planned);
     let (live, events) = (planned.live, planned.events);
 
     let mut by_item: BTreeMap<String, u64> = BTreeMap::new();
@@ -187,9 +188,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
             by_branch.insert(b, number(e));
         }
     }
-    let over = crate::owed::nothing_left(&planned.plan, &events);
-    let waits: Vec<String> = planned.waiting.iter().map(|w| w.item.clone()).collect();
-    let follow_ups = crate::grown::rows(&events, &planned.plan, &planned.titles, &waits);
+    let over = crate::owed::nothing_left(root, &planned.plan, &events);
     // A run that landed and kept its claims isn't running (ticket 0183).
     let landed = landed_branches(&events);
     let input = StatusInput {

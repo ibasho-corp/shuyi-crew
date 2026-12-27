@@ -54,7 +54,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew-plan/src/model.rs`, `docs/schemas/plan.v1.json`, `crates/shuyi-crew-plan/src/plan.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/status.rs`, `studio/skills/conduct/references/course.md`, `studio/skills/conduct/references/worker-brief.md`, `studio/skills/conduct/references/journal-events.md`, `.claude/skills/work-ticket/SKILL.md`, `docs/course.md`, `docs/shuyi-crew-ron.md`, `docs/status.md`, `crates/shuyi-crew/src/grown.rs`, `crates/shuyi-crew/src/endreport.rs`, `crates/shuyi-crew/src/plan.rs`, `crates/shuyi-crew/src/wave.rs`, `crates/shuyi-crew/src/groups.rs`, `crates/shuyi-crew/src/conduct.rs`, `crates/shuyi-crew/src/report.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/schemas/status.v1.json`, `crates/shuyi-crew/schemas/work-report.v1.json`, `crates/shuyi-crew-plan/src/status.rs`, `crates/shuyi-crew-plan/src/plain.rs`, `crates/shuyi-crew-plan/src/lib.rs`, `crates/shuyi-crew/tests/course.rs`, `crates/shuyi-crew-plan/tests/golden/plans.ron`, `studio/tests/plain.ts`, `changelog/0055.md`
+**Touches:** `crates/shuyi-crew-plan/src/model.rs`, `docs/schemas/plan.v1.json`, `crates/shuyi-crew-plan/src/plan.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/status.rs`, `studio/skills/conduct/references/course.md`, `studio/skills/conduct/references/worker-brief.md`, `studio/skills/conduct/references/journal-events.md`, `.claude/skills/work-ticket/SKILL.md`, `docs/course.md`, `docs/shuyi-crew-ron.md`, `docs/status.md`, `crates/shuyi-crew/src/grown.rs`, `crates/shuyi-crew/src/owed.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/landing.rs`, `crates/shuyi-crew/src/endreport.rs`, `crates/shuyi-crew/src/plan.rs`, `crates/shuyi-crew/src/wave.rs`, `crates/shuyi-crew/src/groups.rs`, `crates/shuyi-crew/src/conduct.rs`, `crates/shuyi-crew/src/report.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/schemas/status.v1.json`, `crates/shuyi-crew/schemas/work-report.v1.json`, `crates/shuyi-crew-plan/src/status.rs`, `crates/shuyi-crew-plan/src/plain.rs`, `crates/shuyi-crew-plan/src/lib.rs`, `crates/shuyi-crew/tests/course.rs`, `crates/shuyi-crew-plan/tests/golden/plans.ron`, `studio/tests/plain.ts`, `changelog/0055.md`
 
 **In:**
 - **What a follow-up is.** An entry of a course item's report
@@ -198,7 +198,11 @@ None.
 - **A checkout behind the landing grows nothing yet.** While `graph` still
   lists the landed item as open, the checkout it reads doesn't have the
   follow-ups' files either, and each would be taken for an idea. The next
-  call looks again.
+  call looks again. So with an id it doesn't list while it lacks the
+  landing's commit, and with a report it can't read; until then the end
+  report and `status` name the landed item (`pending`), and what is owed at
+  the course's end isn't due.
+- The report read is the last one of the run that landed, not of the item.
 - `course-grown` also has each added item's `generation`, `blocks` (the
   follow-up an item joined for, when it is only a blocker) and `outside`.
   `held` has the holds at the moment it joined; the plan decides them anew

@@ -25,74 +25,124 @@ use shuyi_crew_plan::{Attention, Code, FollowUpKind, FollowUpRow, ItemId, Open, 
 use crate::address::number;
 use crate::config::Config;
 use crate::course::{self, Now};
-use crate::plan::landed_items;
+use crate::git;
+use crate::plan::{Planned, landed_items};
 use crate::report::{self, WorkReport};
 use crate::store::{
-    Event, Follow, HeldFollow, Kind, Store, Writer, open_starts, paused, start_item,
+    Event, Follow, HeldFollow, Kind, Outcome, Store, Writer, open_starts, paused, start_item,
 };
 
 /// The most bytes of an idea's text in a line the user reads.
 const IDEA_BYTES: usize = 200;
 
 /// Adds to the course in force the follow-ups of each of its items that
-/// landed since, `listing` being the project's open items, and to `events`
-/// what it wrote. A failure is one warning, and never the caller's: the
-/// next call tries again.
-pub fn grow(root: &Path, config: &Config, listing: Option<&GraphV1>, events: &mut Vec<Event>) {
-    let Some(listing) = listing else { return };
-    if due(events, listing).is_empty() {
-        return;
+/// landed since, `listing` being the project's open items as read in
+/// `root`; whether it wrote any, so the caller reads the store again. A
+/// failure is one warning, and never the caller's: the next call tries
+/// again, and [`pending`] says what is left meanwhile.
+pub fn grow(root: &Path, config: &Config, listing: Option<&GraphV1>, events: &[Event]) -> bool {
+    let Some(listing) = listing else { return false };
+    let ripe: Vec<Due> = due(events)
+        .into_iter()
+        .filter(|d| d.is_out(listing))
+        .collect();
+    if ripe.is_empty() {
+        return false;
     }
-    let write = |events: &mut Vec<Event>| -> Result<(), String> {
+    let write = || -> Result<bool, String> {
         let store = Store::open(root)?;
         let last = config.course.follow_up_generations;
-        let writer = Writer::here(root);
         // Read before the lock: a report is written once and never changes.
-        let mut reports: BTreeMap<String, Option<WorkReport>> = BTreeMap::new();
-        for (parent, reference) in due(events, listing) {
-            let read = fs::read(store.dir().join(&reference))
-                .map_err(|e| format!("{reference}: {e}"))
-                .and_then(|bytes| report::check(&bytes, &parent));
-            let read = read.map_err(|e| {
-                eprintln!("shuyi-crew: warning: the follow-ups of {parent} weren't read: {e}");
-            });
-            reports.insert(reference, read.ok());
-        }
-        if !reports.values().flatten().any(|r| !r.proposed.is_empty()) {
-            return Ok(());
-        }
-        let lock = store.lock()?;
-        let mut now = lock.events()?;
-        for (parent, reference) in due(&now, listing) {
-            let Some(Some(report)) = reports.get(&reference) else {
-                continue;
-            };
-            if let Some(kind) = growth(&now, listing, &parent, &report.proposed, last) {
-                now.push(lock.append(kind, &writer)?);
+        let mut reports: BTreeMap<String, WorkReport> = BTreeMap::new();
+        for d in ripe {
+            match d.read(&store) {
+                Ok(read)
+                    if read.proposed.is_empty() || unsure(root, events, listing, &d, &read) => {}
+                Ok(read) => {
+                    reports.insert(d.report, read);
+                }
+                Err(e) => eprintln!(
+                    "shuyi-crew: warning: the follow-ups of {} weren't read: {e}",
+                    d.parent
+                ),
             }
         }
-        *events = now;
-        Ok(())
+        if reports.is_empty() {
+            return Ok(false);
+        }
+        let writer = Writer::here(root);
+        let lock = store.lock()?;
+        let mut now = lock.events()?;
+        let mut wrote = false;
+        for d in due(&now) {
+            let Some(report) = reports.get(&d.report) else {
+                continue;
+            };
+            if let Some(kind) = growth(&now, listing, &d.parent, &report.proposed, last) {
+                now.push(lock.append(kind, &writer)?);
+                wrote = true;
+            }
+        }
+        Ok(wrote)
     };
-    if let Err(e) = write(events) {
+    write().unwrap_or_else(|e| {
         eprintln!("shuyi-crew: warning: the course didn't take what landed left: {e}");
+        false
+    })
+}
+
+/// The items of the course in force that landed and whose follow-ups a
+/// plan couldn't take yet: the report can't be read, the checkout is behind
+/// the landing, or the journal couldn't be written. The course isn't over
+/// while there is one.
+pub fn pending(root: &Path, events: &[Event]) -> Vec<String> {
+    let due = due(events);
+    let Some(store) = (!due.is_empty()).then(|| Store::open(root).ok()).flatten() else {
+        return due.into_iter().map(|d| d.parent).collect();
+    };
+    due.into_iter()
+        .filter(|d| d.read(&store).map_or(true, |r| !r.proposed.is_empty()))
+        .map(|d| d.parent)
+        .collect()
+}
+
+/// An item of the course that landed, its follow-ups not taken yet.
+struct Due {
+    parent: String,
+    /// The report of the run that landed, a store ref.
+    report: String,
+    /// The commit that brought it in, when known.
+    commit: Option<String>,
+}
+
+impl Due {
+    /// Whether `listing` no longer has it as open. One it still has waits:
+    /// the checkout it was read from is behind the landing, so it doesn't
+    /// have the follow-ups either.
+    fn is_out(&self, listing: &GraphV1) -> bool {
+        !listing.items.iter().any(|i| i.id == self.parent)
+    }
+
+    fn read(&self, store: &Store) -> Result<WorkReport, String> {
+        let bytes = fs::read(store.dir().join(&self.report))
+            .map_err(|e| format!("{}: {e}", self.report))?;
+        report::check(&bytes, &self.parent)
     }
 }
 
 /// The items of the course in force that landed since it was set and whose
-/// follow-ups haven't joined, each with its last report's store ref. One
-/// `listing` still has as open waits: the checkout it was read from is
-/// behind the landing, so it doesn't have the follow-ups either.
-fn due(events: &[Event], listing: &GraphV1) -> Vec<(String, String)> {
+/// follow-ups haven't joined, each once, however often it landed.
+fn due(events: &[Event]) -> Vec<Due> {
     let Some(course) = course::now(events) else {
         return Vec::new();
     };
-    let since = events.iter().filter(|e| number(&e.id) > number(&course.id));
-    let mut landed: Vec<&String> = Vec::new();
+    let mut landed: BTreeMap<&String, &Option<String>> = BTreeMap::new();
     let mut grown: BTreeSet<&String> = BTreeSet::new();
-    for e in since {
+    for e in events.iter().filter(|e| number(&e.id) > number(&course.id)) {
         match &e.kind {
-            Kind::Landed { item, .. } if course.items.contains(item) => landed.push(item),
+            Kind::Landed { item, commit, .. } if course.items.contains(item) => {
+                landed.insert(item, commit);
+            }
             Kind::CourseGrown { from, .. } => {
                 grown.insert(from);
             }
@@ -101,18 +151,65 @@ fn due(events: &[Event], listing: &GraphV1) -> Vec<(String, String)> {
     }
     landed
         .into_iter()
-        .filter(|item| !grown.contains(item))
-        .filter(|item| !listing.items.iter().any(|i| i.id == **item))
-        .filter_map(|item| {
-            let report = events.iter().rev().find_map(|e| match &e.kind {
-                Kind::Report {
-                    item: of, report, ..
-                } if of == item => Some(report.clone()),
-                _ => None,
-            })?;
-            Some((item.clone(), report))
+        .filter(|(item, _)| !grown.contains(item))
+        .filter_map(|(item, commit)| {
+            Some(Due {
+                parent: item.clone(),
+                report: report_of(events, item)?,
+                commit: commit.clone(),
+            })
         })
         .collect()
+}
+
+/// The last report of the run of `item` that landed, as another run of the
+/// same item may have reported too; the item's last one where no `finish`
+/// says which run it was.
+fn report_of(events: &[Event], item: &str) -> Option<String> {
+    let run = events.iter().rev().find_map(|e| match &e.kind {
+        Kind::Finish {
+            item: of, outcome, ..
+        } if of == item && Outcome::read(outcome) == Outcome::Landed => {
+            crate::landing::start_of(events, e)
+        }
+        _ => None,
+    });
+    events.iter().rev().find_map(|e| match &e.kind {
+        Kind::Report {
+            item: of,
+            start,
+            report,
+            ..
+        } if of == item && run.is_none_or(|r| r.id == *start) => Some(report.clone()),
+        _ => None,
+    })
+}
+
+/// Whether `report` names what looks like an item `listing` doesn't have
+/// while the checkout in `root` lacks the landing's commit: the item may
+/// have come in with it, so nothing is decided until the checkout has it.
+fn unsure(
+    root: &Path,
+    events: &[Event],
+    listing: &GraphV1,
+    due: &Due,
+    report: &WorkReport,
+) -> bool {
+    let landed = landed(events);
+    let missing = report
+        .proposed
+        .iter()
+        .filter_map(|entry| first_word(entry))
+        .any(|id| {
+            id.contains(|c: char| c.is_ascii_digit())
+                && !landed.contains(id)
+                && !listing.items.iter().any(|i| i.id == id)
+        });
+    let has = |commit: &String| {
+        git::run(root, &["merge-base", "--is-ancestor", commit, "HEAD"])
+            .is_ok_and(|o| o.status.success())
+    };
+    missing && !due.commit.as_ref().is_none_or(has)
 }
 
 /// The item id an entry of `proposed` starts with, if it starts with a
@@ -170,13 +267,20 @@ fn growth(
             |u| (u.items(), u.outside),
         );
         for item in items {
-            if has(item.as_str()) || added.iter().any(|a| a.item == item.0) {
+            // One on it only for what waits on it is a follow-up from here.
+            let first_named = item.as_str() == *id && is_a_blocker(events, &course, id);
+            if (has(item.as_str()) && !first_named) || added.iter().any(|a| a.item == item.0) {
                 continue;
             }
             let blocks = (!named.contains(&item.as_str())).then(|| (*id).to_owned());
+            let nearest = if first_named {
+                generation.min(course.generation(id)).max(1)
+            } else {
+                generation
+            };
             added.push(Follow {
                 item: item.0,
-                generation,
+                generation: nearest,
                 blocks,
             });
         }
@@ -192,7 +296,7 @@ fn growth(
         .filter_map(|a| {
             let listed = listing.items.iter().find(|i| i.id == a.item)?;
             let asks = matches!(listed.human, Some(HumanV1::Decision | HumanV1::Setup));
-            let code = if generation > last {
+            let code = if a.generation > last {
                 Code::FollowUpDepth
             } else if listed.parked {
                 Code::Parked
@@ -269,12 +373,13 @@ fn follows<'a>(
 /// What became of the follow-ups of the course in force: the ones taken,
 /// then the ones held, then the ideas proposed and never ticketed. Each
 /// line is written for the user. `titles` are the open items', `waiting`
-/// the items whose run only waits to land.
+/// the items whose run only waits to land, `pending` what [`pending`] says.
 pub fn rows(
     events: &[Event],
     plan: &Plan,
     titles: &BTreeMap<String, String>,
     waiting: &[String],
+    pending: &[String],
 ) -> Vec<FollowUpRow> {
     let Some(course) = course::now(events) else {
         return Vec::new();
@@ -293,7 +398,17 @@ pub fn rows(
             .or_else(told)
             .map_or_else(|| id.to_owned(), |t| format!("{id} ({t})"))
     };
-    let mut rows: Vec<FollowUpRow> = Vec::new();
+    let mut rows: Vec<FollowUpRow> = pending
+        .iter()
+        .map(|from| FollowUpRow {
+            kind: FollowUpKind::Pending,
+            item: None,
+            from: from.clone(),
+            line: format!(
+                "what {from} left isn't on the course yet: its report couldn't be read, or this checkout doesn't have its landing yet; the next plan tries again."
+            ),
+        })
+        .collect();
     for (from, follow) in follows(events, &course).filter(|(_, f)| f.blocks.is_none()) {
         let id = follow.item.as_str();
         if rows.iter().any(|r| r.item.as_deref() == Some(id)) {
@@ -347,6 +462,14 @@ pub fn rows(
     }
     rows.sort_by_key(|r| r.kind);
     rows
+}
+
+/// [`rows`] of what `planned` read, for `status`.
+pub fn of_plan(root: &Path, planned: &Planned) -> Vec<FollowUpRow> {
+    let waiting: Vec<String> = planned.waiting.iter().map(|w| w.item.clone()).collect();
+    let (events, titles) = (&planned.events, &planned.titles);
+    let pending = pending(root, events);
+    rows(events, &planned.plan, titles, &waiting, &pending)
 }
 
 /// Why a follow-up is held for the user and what frees it, in plain words;

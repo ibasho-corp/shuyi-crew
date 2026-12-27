@@ -293,10 +293,14 @@ pub fn comes_due_at(events: &[Event], event: &Event) -> bool {
         })
 }
 
-/// Whether nothing is left to run: the plan starts nothing, and no run is
-/// open (one that waits for its merge is).
-pub fn nothing_left(plan: &Plan, events: &[Event]) -> bool {
-    plan.run.is_empty() && plan.speculative.is_empty() && open_starts(events).is_empty()
+/// Whether nothing is left to run: the plan starts nothing, no run is open
+/// (one that waits for its merge is), and no landed item's follow-ups are
+/// still to join the course ([`crate::grown::pending`]).
+pub fn nothing_left(root: &Path, plan: &Plan, events: &[Event]) -> bool {
+    plan.run.is_empty()
+        && plan.speculative.is_empty()
+        && open_starts(events).is_empty()
+        && crate::grown::pending(root, events).is_empty()
 }
 
 /// Whom `row` is owed to, in words.
