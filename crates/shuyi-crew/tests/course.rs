@@ -2823,3 +2823,205 @@ fn promises_for_a_landing_and_for_the_end_come_due_there() {
         );
     }
 }
+
+/// Runs `item` in `dir` as far as its report, which proposes `proposed`.
+fn reports(dir: &Path, item: &str, proposed: &[&str]) {
+    ok(dir, &["journal", "start", item]);
+    let report = json!({
+        "schema": "shuyi-crew/work-report/v1",
+        "item": item,
+        "failed": [], "skipped": [], "unverified": [], "outside_scope": [],
+        "changed": [], "acceptance": [], "questions": [], "proposed": proposed,
+        "subagents": {"total": 0, "most_at_once": 0},
+        "problems": [],
+    });
+    let file = dir.with_extension("report.json");
+    fs::write(&file, report.to_string()).unwrap_or_else(|e| panic!("{e}"));
+    ok(dir, &["report", item, "--file", &file.to_string_lossy()]);
+}
+
+/// `item` lands, and the project lists `open` from then on, `ready` ready.
+fn lands(dir: &Path, item: &str, open: &Value, ready: &[&str]) {
+    ok(dir, &["journal", "finish", item, "landed"]);
+    write(dir, "graph.json", &json!({ "items": open }).to_string());
+    ready_now(dir, ready);
+}
+
+fn grown(dir: &Path) -> Vec<Value> {
+    let of = |e: &Value| e["kind"] == "course-grown";
+    events(dir).into_iter().filter(of).collect()
+}
+
+/// The end report's lines under `heading`.
+fn under(report: &str, heading: &str) -> Vec<String> {
+    report
+        .lines()
+        .skip_while(|l| *l != heading)
+        .skip(1)
+        .take_while(|l| l.starts_with("- "))
+        .map(str::to_owned)
+        .collect()
+}
+
+const TAKEN: &str = "Follow-ups the finished work left, taken on:";
+const HELD: &str = "Follow-ups held:";
+const IDEAS: &str = "Proposed, not ticketed, so nothing runs for them:";
+
+/// Ticket 0055: a ticket a course item's worker wrote joins the course on
+/// that item's landing, never before, with what it waits on, once.
+#[test]
+fn a_follow_up_joins_the_course_when_its_parent_lands_and_an_idea_does_not() {
+    let dir = folder("grown");
+    let before = json!({"items": [
+        {"id": "0001", "title": "the mesh format"},
+        {"id": "0005", "title": "tidy the format", "waits_for": ["0006"]},
+        {"id": "0006", "title": "the format's test"},
+    ]});
+    project(&dir, &before, &["0001", "0006"]);
+    acked(&dir, &["course", "0001"]);
+    reports(
+        &dir,
+        "0001",
+        &[
+            "0005: tidy it",
+            "a dark theme, some day",
+            "0099 never written",
+        ],
+    );
+    // Its report is in, its landing isn't.
+    assert_eq!(code(&plan(&dir, "2"), "0006"), "off-course");
+    assert_eq!(grown(&dir), Vec::<Value>::new());
+
+    // Landed, and this checkout is behind: it still lists the parent.
+    ok(&dir, &["journal", "finish", "0001", "landed"]);
+    plan(&dir, "2");
+    assert_eq!(grown(&dir), Vec::<Value>::new());
+
+    let open = json!([before["items"][1], before["items"][2]]);
+    write(&dir, "graph.json", &json!({ "items": open }).to_string());
+    ready_now(&dir, &["0006"]);
+    let p = plan(&dir, "2");
+    assert_eq!(p["run"], json!(["0006"]), "its blocker first: {p}");
+    assert_eq!(code(&p, "0005"), "blocked");
+    let written = grown(&dir);
+    assert_eq!(written.len(), 1, "{written:?}");
+    assert_eq!(written[0]["from"], "0001");
+    assert_eq!(
+        written[0]["added"],
+        json!([
+            {"item": "0006", "generation": 1, "blocks": "0005"},
+            {"item": "0005", "generation": 1},
+        ])
+    );
+    assert_eq!(
+        written[0]["unknown"],
+        json!(["a dark theme, some day", "0099 never written"])
+    );
+    plan(&dir, "2");
+    ok(&dir, &["status"]);
+    assert_eq!(grown(&dir).len(), 1, "once for one parent");
+
+    ok(&dir, &["journal", "start", "0006"]);
+    lands(
+        &dir,
+        "0006",
+        &json!([{"id": "0005", "title": "tidy the format"}]),
+        &["0005"],
+    );
+    assert_eq!(plan(&dir, "2")["run"], json!(["0005"]), "a later wave");
+
+    let report = ok(&dir, &["course", "--report"]);
+    assert!(report.starts_with("Landed 2 of 3 items"), "{report}");
+    assert_eq!(
+        under(&report, TAKEN),
+        ["- 0005 (tidy the format), from 0001: ready to run."]
+    );
+    assert_eq!(
+        under(&report, IDEAS),
+        [
+            "- \"a dark theme, some day\", from 0001.",
+            "- \"0099 never written\", from 0001."
+        ]
+    );
+    assert!(!report.contains(HELD), "{report}");
+    let status: Value =
+        serde_json::from_str(&ok(&dir, &["status", "--json"])).unwrap_or_else(|e| panic!("{e}"));
+    let rows = status["follow_ups"].as_array().cloned().unwrap_or_default();
+    let kinds: Vec<&Value> = rows.iter().map(|r| &r["kind"]).collect();
+    assert_eq!(kinds, ["taken", "idea", "idea"], "{status}");
+    let said = ok(&dir, &["status"]);
+    assert!(
+        said.contains("follow-up    taken on: 0005 (tidy the format), from 0001"),
+        "{said}"
+    );
+}
+
+/// Ticket 0055: joining the course lifts no hold.
+#[test]
+fn a_parked_follow_up_and_one_that_needs_the_user_are_held_as_any_item() {
+    let dir = folder("grown-held");
+    let first = json!({"items": [{"id": "0001", "title": "the mesh format"}]});
+    project(&dir, &first, &["0001"]);
+    acked(&dir, &["course", "0001"]);
+    acked(&dir, &["mode", "hands-off"]);
+    reports(&dir, "0001", &["0005", "0006"]);
+    let open = json!([
+        {"id": "0005", "title": "a big rewrite", "parked": true},
+        {"id": "0006", "title": "pick a name", "human": "decision"},
+    ]);
+    lands(&dir, "0001", &open, &["0006"]);
+    let p = plan(&dir, "2");
+    assert_eq!(p["run"], json!([]));
+    assert_eq!(code(&p, "0005"), "parked");
+    assert_eq!(code(&p, "0006"), "hands-off");
+    assert_eq!(
+        grown(&dir)[0]["held"],
+        json!([{"item": "0005", "code": "parked"}, {"item": "0006", "code": "hands-off"}])
+    );
+    let report = ok(&dir, &["course", "--report"]);
+    let held = under(&report, HELD);
+    assert_eq!(held.len(), 2, "{report}");
+    assert_eq!(
+        held[0],
+        "- 0005 (a big rewrite), from 0001: it is parked, and starts once you say so."
+    );
+    assert!(!report.contains("hands-off:"), "{report}");
+    // Attended, its worker asks in its own session, as any item's does.
+    acked(&dir, &["mode", "attended"]);
+    assert_eq!(plan(&dir, "2")["run"], json!(["0006"]));
+}
+
+/// Ticket 0055: follow-ups of follow-ups stop at the bound, until the user
+/// names one.
+#[test]
+fn a_third_generation_follow_up_is_held_until_a_course_call_names_it() {
+    let dir = folder("grown-deep");
+    let item = |id: &str| json!([{"id": id, "title": format!("work {id}")}]);
+    project(&dir, &json!({"items": item("0001")}), &["0001"]);
+    acked(&dir, &["course", "0001"]);
+    for (parent, next) in [("0001", "0002"), ("0002", "0003"), ("0003", "0004")] {
+        assert_eq!(plan(&dir, "1")["run"], json!([parent]));
+        reports(&dir, parent, &[next]);
+        lands(&dir, parent, &item(next), &[next]);
+    }
+    let p = plan(&dir, "1");
+    assert_eq!(p["run"], json!([]));
+    assert_eq!(code(&p, "0004"), "follow-up-depth");
+    let last = grown(&dir).pop().unwrap_or_default();
+    assert_eq!(last["added"], json!([{"item": "0004", "generation": 3}]));
+    assert_eq!(
+        last["held"],
+        json!([{"item": "0004", "code": "follow-up-depth"}])
+    );
+    let report = ok(&dir, &["course", "--report"]);
+    assert!(report.contains("say \"add 0004\""), "{report}");
+    assert_eq!(under(&report, HELD).len(), 1, "{report}");
+    assert!(!report.contains("follow-up-depth"), "{report}");
+
+    acked(&dir, &["course", "--add", "0004"]);
+    assert_eq!(plan(&dir, "1")["run"], json!(["0004"]));
+    // Named, it is the user's own: what it leaves is a first generation.
+    reports(&dir, "0004", &["0005"]);
+    lands(&dir, "0004", &item("0005"), &["0005"]);
+    assert_eq!(plan(&dir, "1")["run"], json!(["0005"]));
+}
