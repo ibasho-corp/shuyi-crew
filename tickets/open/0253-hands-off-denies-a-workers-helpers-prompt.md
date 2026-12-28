@@ -24,6 +24,9 @@ handle, so its request is left to the harness and waits for an answer
 nobody gives, and its worker waits on it. Found by reading the hook while
 working 0226; not seen in a course yet.
 
+**Ready on landing:** 0226's pull request writes this ticket and
+finishes its only blocker.
+
 ## Nick input
 
 `None.`
