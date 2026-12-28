@@ -1,0 +1,116 @@
+---
+id: "0258"
+title: "A course whose workers are chats of the desktop app is watched live too, by one watcher Shuyi Crew starts itself outside the conductor's chat, which journals each merge within seconds without ending a turn"
+type: feature
+change: feature
+milestone: "0.4.0"
+model: opus-5.6 / gpt-6.1-sol
+effort: high
+status: todo
+blocked_by: ["0255", "0257"]
+nick_input: none
+completed:
+---
+
+# 0258 — A course of chats is watched live too
+
+## Context
+
+Nick asked on 2026-12-28 that Crew watch "every open pull request of a
+course live, by default, and enforce it" (whole in 0254), and "I want it
+in 0.4.0." The Claude desktop app comes first (`AGENTS.md` rule 3), and
+there a course's workers are chats of their own (0097).
+
+**In such a course the watcher of 0255 can't run.** The app lets the
+conductor start chats only on the user's own turn or on its notice that a
+chat ended a turn. A background command that exits opens another kind of
+turn and breaks that chain, so `watch --until-event` is refused there
+(`now.rs`, `not_beside_chats`). Today each worker's chat waits for its own
+merge (`pr <item> --wait`), and its ending turn wakes the conductor. So a
+pull request whose worker's chat is gone, or that has no item (0256), is
+heard by nobody until the conductor's next turn.
+
+**What can be had, and what can't.** Crew can hear everything within
+seconds and have it in the journal, so the next turn, `status` and Studio
+are right at once. It can't *wake* the conductor's chat: only the app's
+notice does that, and nothing may stand in for it (`chats.md`). An item's
+merge still wakes it, through the worker's chat. One with no such chat is
+told at the next turn, whoever opens it. That is the one part of Nick's
+"wake the conductor within seconds" that can't be done as written in the
+desktop app; say it so in the documents.
+
+**Side by side** with 0259 and 0260 once 0257 has landed.
+
+## Nick input
+
+None.
+
+## Scope
+
+**Touches:** `crates/shuyi-crew/src/now.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/process.rs`, `crates/shuyi-crew/src/ready.rs`, `crates/shuyi-crew/src/stophook.rs`, `crates/shuyi-crew/tests/hosted.rs`, `crates/shuyi-crew/tests/wake.rs`, `crates/shuyi-crew/tests/hook.rs`, `studio/skills/conduct/references/chats.md`, `xtask/tests/skills.rs`, `docs/course.md`, `docs/live-state.md`, `changelog/0258.md`
+
+**In:**
+- **Crew starts the watcher itself**: `course … --chats` and each `watch
+  --now` start one, where a pull request of the course may be open and none
+  is alive. It is a process of its own that holds none of the caller's
+  streams, as `land --detach`'s supervisor (0142), so its end is no turn.
+  No agent starts, stops or counts it.
+- **It is 0255's watcher**, with its lock, record, listeners, limits and
+  fallbacks, but it never ends on news: it journals and goes on. A merge is
+  the whole landing's bookkeeping but the step, which stays the
+  conductor's next `watch --now`: only a turn there can start chats.
+- **It ends** within a minute of the course ending or being replaced, once
+  no pull request of the course is open and no run is, and after 12 hours
+  with no call of the conductor's. The next `watch --now` starts another.
+- **One listener per pull request.** `pr <item> --wait` waits on the
+  journal while a live watcher hears its pull request, and listens itself
+  only when none does.
+- **Watched live**, for 0257, takes this watcher as the conductor's though
+  its session isn't: the course's own record says which it is.
+- **The Stop hook there** holds the conductor's turn under 0257's rules
+  when no such watcher runs, and its action is `shuyi-crew watch --now
+  --prose`, a call in the foreground that starts one. It never asks for a
+  background command.
+- **`chats.md`** says that Crew watches by itself there and that the chat
+  still runs no background command; `xtask/tests/skills.rs` keeps that
+  sentence.
+
+**Out (do not do):**
+- Anything that opens a turn of the conductor's chat.
+- The course of sub-agents: 0255 and 0257 as they are.
+
+## Implementation steps
+
+1. Prove by hand in the desktop app that a process started so by a
+   foreground call outlives it, opens no window and no turn. If it
+   doesn't, stop here and say so: the rest rests on it, and the ticket
+   then ends with 0257's lines and `pr --wait` as the watch.
+2. The watcher that doesn't end on news, and its ends.
+3. Who starts it; `pr --wait` on the journal; the hook; `chats.md`.
+
+## Acceptance criteria
+
+- [ ] In a course of chats on the stand-in `gh`, a merge of an item with
+      no worker's chat, and of a registered pull request, is in the journal
+      within 10 s with nobody calling anything, and the next `watch --now`
+      tells it (a test each).
+- [ ] Two `watch --now` at once leave one watcher; a killed one is named by
+      `status` and started again by the next `watch --now` (tests).
+- [ ] It ends in each case in Scope (a test each, on a fake clock where
+      time decides).
+- [ ] `pr <item> --wait` starts no listener while the watcher hears that
+      pull request, and still returns when the watcher is killed.
+- [ ] The Stop hook's action there names no background command (a test).
+- [ ] Seen by hand in the desktop app: no window, no turn opened by it, and
+      the conductor still starts the next chats after a merge.
+- [ ] The checks in `AGENTS.md` rule 9 pass.
+
+## Tests required
+
+- The ones above; step 1's proof in the completion notes.
+
+**Estimated size:** medium, about 400 lines of code.
+
+## Completion notes
+
+*(Filled in by the session that completes the ticket.)*
