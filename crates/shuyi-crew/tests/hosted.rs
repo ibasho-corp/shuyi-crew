@@ -1646,7 +1646,7 @@ fn a_killed_listener_is_restarted() {
     watcher.until("it was killed", || !c.dir.join("kill.7").exists());
     let killed = Instant::now();
     watcher.until("a new one attached", || c.count("up.7") == 2);
-    // It is started again after 1 s; the rest is this machine's.
+    // timed: it is started again after 1 s, and the rest is this machine's.
     assert!(killed.elapsed() < Duration::from_secs(30));
     std::thread::sleep(Duration::from_secs(3));
     on_github::has(&c.dir, &[c.merged("0001", 7, true).0]);

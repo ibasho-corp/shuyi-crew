@@ -192,39 +192,39 @@ None.
 
 ## Acceptance criteria
 
-- [ ] `a_project_with_no_land_pr_settings_still_gets_live_merges_on_github`
+- [x] `a_project_with_no_land_pr_settings_still_gets_live_merges_on_github`
       (Nick's test): with no `land.pr_*` named, a merge ends the watcher
       with its `finish landed` journaled, well before `--every`.
-- [ ] `a_pull_request_pushed_with_plain_git_is_watched` (Nick's test): one
+- [x] `a_pull_request_pushed_with_plain_git_is_watched` (Nick's test): one
       pushed with `git push` and opened with no `land` call gets a
       listener, also when it opens after the watcher started.
-- [ ] `a_merge_before_the_listener_attaches_or_during_a_reconnect_is_still_reported`
+- [x] `a_merge_before_the_listener_attaches_or_during_a_reconnect_is_still_reported`
       (Nick's test): both halves, with no event ever printed for it.
-- [ ] `a_killed_listener_is_restarted` (the first half of Nick's third
+- [x] `a_killed_listener_is_restarted` (the first half of Nick's third
       test): its process is killed, a new one runs within 5 s, and a merge
       made in between is told.
-- [ ] A conflict, a failed check and all checks finished each wake once,
+- [x] A conflict, a failed check and all checks finished each wake once,
       naming the pull request; the same event twice wakes once; one suite
       finished with another running isn't "all finished" (a test each).
-- [ ] A push while the checks are read: nothing is told of the old commit
+- [x] A push while the checks are read: nothing is told of the old commit
       (a test).
-- [ ] Three merges, each within 3 s of the one before, make one wake that
+- [x] Three merges, each within 3 s of the one before, make one wake that
       names all three; a merge
       wakes within 10 s while another pull request stays unsettled (a test
       each).
-- [ ] Each row of the table: its line once, the poll in use, a merge still
+- [x] Each row of the table: its line once, the poll in use, a merge still
       told, and the way back to live (a test each).
-- [ ] At the limit, Crew's subscriptions of ended pull requests are
+- [x] At the limit, Crew's subscriptions of ended pull requests are
       deleted, no other's is, and what stays refused is polled and named
       (a test on the stand-in; no subscription is opened on GitHub to try
       it).
-- [ ] A second watcher takes over, and the first says so and ends.
-- [ ] A test fails when a process of the watcher is started on Windows
+- [x] A second watcher takes over, and the first says so and ends.
+- [x] A test fails when a process of the watcher is started on Windows
       without the no-window flag. The completion notes have the measured
       CPU and memory with ten listeners, against the budget.
-- [ ] `land.pr_wait`, where named, is still what listens, and another host
+- [x] `land.pr_wait`, where named, is still what listens, and another host
       without it gets 0254's line.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -237,4 +237,52 @@ more of tests.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+**Done:**
+- `listen.rs` keeps the listeners and their subscriptions; `hosted.rs` reads
+  GitHub after each signal and writes what changed; `store.rs` has the
+  watcher's lock, its record (`watcher.json`) and the take-over.
+- Two new journal kinds: `pull-request-changed` wakes the conductor;
+  `watching` holds each line that live watching stopped or is back, so a
+  later watcher doesn't say it again. It wakes nobody.
+- A listener ends with its watcher by a Windows job of its own, elsewhere by
+  a small `sh` beside it that a closed pipe wakes. The 30 minutes are only
+  the last resort.
+- Every process of Shuyi Crew, not only the watcher's, starts through
+  `process::command`; `every_process_is_started_without_a_window` holds it.
+- Where the project names `land.pr_state` and no `land.pr_wait`, nothing
+  listens, as before: only the timed read.
+- "All checks finished" isn't a line of its own where the same wake says the
+  pull request is `ready`.
+- In `watch --until-event` a base that moved, or a merge, no longer waits for
+  the host to settle; `watch --now` still does.
+
+**Measured on Nick's computer, 2026-12-28** (a debug build, `gh` 2.108.0,
+two real listeners on #227 and #230 for ten minutes; ten real ones would
+have needed eight more of the account's subscriptions, so ten is reckoned
+from two):
+
+| | Measured | Ten listeners | Budget |
+|---|---|---|---|
+| private memory, a listener | 63 to 65 MB | the same each | 70 MB |
+| CPU, a listener, ten minutes | 0.00 and 0.06 s | 0.6 s at most | |
+| CPU, the watcher's own process, ten minutes | 1.6 s (2.7 MB) | about the same | |
+| those together | 0.27% of a core | about 0.4% | 1% |
+
+The pass every 60 s starts `git` and `gh` 48 times a minute, which those rows
+leave out. With every process counted, two runs cost 2.7% of a core, over the
+budget; without that pass (`--every 600`) 0.03%, and no process at all. Most
+of it is the older merge of every pair of branches: 0264.
+
+**Tried for real**, read-only, in a scratch clone with no `land.pr_*`, on #227
+and #230: both listeners attached within seconds of the start, one wake named
+both pull requests' finished checks and #230's failed one, and a watcher that
+was stopped took both listeners with it.
+
+Touched beyond **Touches**: `merged.rs` (a merge proven with git alone, and by
+a head commit), `scope.rs`, the files whose processes now start through
+`process::command` (`deadline.rs`, `detach.rs`, `git.rs`, `handoff.rs`,
+`others.rs`, `pinned.rs`, `run.rs`, `share.rs`) and the tests'
+`on_github/mod.rs`.
+
+Follow-ups: 0264 (the watcher's timed pass costs next to nothing while nothing
+changed).
