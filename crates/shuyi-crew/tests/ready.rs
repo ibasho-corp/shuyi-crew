@@ -14,6 +14,8 @@ use std::process::{Command, Output};
 
 use serde_json::{Value, json};
 
+mod on_github;
+
 const RUNS: [(&str, u32); 2] = [("0001", 159), ("0002", 161)];
 
 /// The project's `land.pr_ready`.
@@ -567,4 +569,221 @@ fn what_merged_that_cant_be_read_waits() {
         said.contains("origin has no `refs/heads/t0001-x`"),
         "{said}"
     );
+}
+
+// ---- Read by Shuyi Crew itself, on GitHub (ticket 0254) -------------------
+
+/// [`project`] with `land`, on GitHub, both runs pushed (a file of its own
+/// each) and handed back, their pull requests open and green.
+fn on_github(name: &str, land: &str) -> Project {
+    let mut p = project(name, land);
+    on_github::origin(&p.dir, &p.dir.with_file_name(format!("{name}-origin.git")));
+    p.gh = on_github::gh(&p.dir);
+    for (item, file) in [("0001", "one"), ("0002", "two")] {
+        push_item(&p, item, file);
+        p.hand_back(item);
+    }
+    p.github(&[p.pull("0001"), p.pull("0002")]);
+    p
+}
+
+impl Project {
+    fn github(&self, rows: &[Value]) {
+        on_github::has(&self.dir, rows);
+    }
+
+    fn head(&self, item: &str) -> String {
+        git(&worktree(&self.dir, item), &["rev-parse", "HEAD"])
+    }
+
+    /// `item`'s pull request, green, tested against the base as it is.
+    fn pull(&self, item: &str) -> Value {
+        let base = git(&self.dir, &["rev-parse", "main"]);
+        let number = RUNS.iter().find(|(i, _)| *i == item).map_or(0, |r| r.1);
+        on_github::pr(number, &branch(item), &self.head(item), &base)
+    }
+
+    /// `pr 0001`, its pull request changed by `change`.
+    fn pr_with(&self, change: &dyn Fn(&mut Value)) -> String {
+        let mut row = self.pull("0001");
+        change(&mut row);
+        self.github(&[row]);
+        self.pr("0001")
+    }
+
+    /// GitHub's last push of 0001 was at `at`.
+    fn pushed_at(&self, at: &str) {
+        let last = json!([{"after": self.head("0001"), "timestamp": at}]);
+        write(&self.dir, "activity.json", &last.to_string());
+    }
+}
+
+/// With no `land.pr_*` named: each verdict with its reason.
+#[test]
+fn a_project_on_github_that_names_nothing_is_read_by_crew_itself() {
+    let p = on_github("own", "main: \"main\"");
+    assert_eq!(p.pr("0001"), "0001 #159: ready");
+    let checks = |row: &mut Value, checks: &[(&str, Option<&str>)]| {
+        let head = row["headRefOid"].as_str().unwrap_or_default().to_owned();
+        row["commits"]["nodes"][0]["commit"] = on_github::commit(&head, checks);
+    };
+    let is = |change: &dyn Fn(&mut Value), want: &str| {
+        assert_eq!(p.pr_with(change), format!("0001 #159: {want}"));
+    };
+    is(&|r| r["isDraft"] = json!(true), "waiting: it is a draft");
+    is(
+        &|r| checks(r, &[("lint", Some("SUCCESS")), ("test", None)]),
+        "waiting: test still running",
+    );
+    is(
+        &|r| checks(r, &[("lint", Some("FAILURE")), ("test", None)]),
+        "needs a fix: lint failed",
+    );
+    is(
+        &|r| r["reviewDecision"] = json!("REVIEW_REQUIRED"),
+        "waiting: it needs a review",
+    );
+    is(
+        &|r| r["mergeStateStatus"] = json!("BLOCKED"),
+        "waiting: GitHub's rules for the branch hold it back",
+    );
+    // No check: too soon, long after the push, and at a time not known.
+    p.pushed_at("2099-01-01T00:00:00Z");
+    is(&|r| checks(r, &[]), "waiting: no check has reported yet");
+    p.pushed_at("2026-01-01T00:00:00Z");
+    is(&|r| checks(r, &[]), "ready, no check ran on it");
+    write(&p.dir, "activity.json", "[]");
+    assert!(p.pr_with(&|r| checks(r, &[])).contains("waiting: no check"));
+
+    // GitHub still answers for the base before: git says.
+    let old = |r: &mut Value| {
+        r["potentialMergeCommit"]["parents"]["nodes"][0]["oid"] = json!("0");
+    };
+    is(
+        &old,
+        "waiting: the host hasn't worked out yet whether it merges",
+    );
+    write(&p.dir, "one", "theirs\n");
+    git(&p.dir, &["add", "one"]);
+    git(&p.dir, &["commit", "--quiet", "-m", "theirs"]);
+    git(&p.dir, &["push", "--quiet", "origin", "main"]);
+    is(&old, "needs a fix: it conflicts with `main`");
+}
+
+/// What can't be read is no `open` and no `ready`, and says why.
+#[test]
+fn an_unread_answer_of_githubs_waits_and_says_why() {
+    let mut p = on_github("own-unread", "main: \"main\"");
+    write(&p.dir, "github.json", "{\"data\": {\"repository\": null}}");
+    let unread = p.pr("0001");
+    assert!(
+        unread.starts_with("0001: waiting: couldn't read it (GitHub shows no repository"),
+        "{unread}"
+    );
+    let status = p.ok(&["status"]);
+    assert!(status.contains("pr           0001: waiting: couldn't read it"));
+    assert!(!status.contains(": ready"), "{status}");
+    p.gh = p.dir.join("no-such-gh");
+    assert!(p.pr("0001").contains("waiting: couldn't read it ("));
+    // A fork's of the same name is none of ours.
+    p.gh = p.dir.join(on_github::GH);
+    let fork = p.pr_with(&|r| r["headRepositoryOwner"]["login"] = json!("fork"));
+    assert_eq!(fork, "0001: waiting: its branch has no pull request");
+}
+
+/// The 2026-12-28 report: merged pull requests were offered as ready.
+#[test]
+fn one_that_merged_since_is_never_offered_again() {
+    let p = on_github("own-merged", "main: \"main\"");
+    let step = |p: &Project| p.ok(&["step", "--harness", "claude-code", "--prose"]);
+    let ready = "0001 #159: ready";
+    assert_eq!(p.watch(&p.last()), [ready, "0002 #161: ready"]);
+    assert!(p.ok(&["status"]).contains(ready));
+    assert!(step(&p).contains(ready));
+    // Merged at an earlier push, so the run stays one and is asked about.
+    let earlier = |mut row: Value| {
+        row["headRefOid"] = json!("0");
+        on_github::merged(row, "2099-01-01T00:00:00Z", "0123456789abcdef")
+    };
+    p.github(&[earlier(p.pull("0001")), p.pull("0002")]);
+    assert_eq!(p.pr("0001"), "0001 #159: merged as 0123456789ab");
+    for said in [p.ok(&["status"]), step(&p)] {
+        assert!(!said.contains(ready), "{said}");
+        assert!(said.contains("0002 #161: ready"), "{said}");
+    }
+    let closed = on_github::closed(p.pull("0001"), "2099-01-01T00:00:00Z");
+    p.github(&[closed]);
+    assert_eq!(p.pr("0001"), "0001 #159: closed without merging");
+    // One from before the run started is an earlier run's.
+    let old = on_github::merged(p.pull("0001"), "2020-01-01T00:00:00Z", "0");
+    p.github(&[old]);
+    assert_eq!(
+        p.pr("0001"),
+        "0001: waiting: its branch has no pull request"
+    );
+}
+
+/// With the verdict the project's own, the state is still read first: by
+/// GitHub, and by the project's `land.pr_state`.
+#[test]
+fn a_merged_one_is_never_asked_of_the_projects_verdict() {
+    let ready = format!("pr_ready: Some({FROM_FILE:?})");
+    let p = on_github("own-state", &ready);
+    p.says("0001", "ready its own words");
+    assert_eq!(p.pr("0001"), "0001 #159: ready, its own words");
+    let row = p.pull("0001");
+    p.github(&[on_github::merged(row, "2099-01-01T00:00:00Z", "abc")]);
+    assert_eq!(p.pr("0001"), "0001 #159: merged as abc");
+
+    let state = "git config --file prs.cfg state.{branch}";
+    let p = project(
+        "named-state",
+        &format!("{ready}, pr_state: Some({state:?})"),
+    );
+    p.hand_back("0001");
+    let says = |word: &str| {
+        let key = format!("state.{}", branch("0001"));
+        git(&p.dir, &["config", "--file", "prs.cfg", &key, word]);
+        p.pr("0001")
+    };
+    assert_eq!(says("open"), "0001 #159: ready");
+    assert_eq!(says("merged"), "0001 #159: merged");
+    assert_eq!(says("closed"), "0001 #159: closed without merging");
+    assert!(says("maybe").contains("waiting: couldn't read it (`land.pr_state` printed `maybe`"));
+}
+
+/// A push: the old head's green checks are never the new one's.
+#[test]
+fn a_push_between_two_readings_never_shows_the_old_heads_checks() {
+    let p = on_github("own-push", "main: \"main\"");
+    assert_eq!(p.pr("0001"), "0001 #159: ready");
+    let old = p.pull("0001");
+    push_item(&p, "0001", "more");
+    // GitHub's answer is still all of the old head.
+    p.github(std::slice::from_ref(&old));
+    assert!(p.pr("0001").contains(": waiting: "));
+    // Then the new head, with the old one's checks beside it.
+    let mut half = p.pull("0001");
+    half["commits"] = old["commits"].clone();
+    p.github(&[half]);
+    assert!(p.pr("0001").contains(": waiting: "));
+    // Then the new head, its checks not begun.
+    p.pushed_at("2099-01-01T00:00:00Z");
+    let said = p.pr_with(&|r| {
+        let head = r["headRefOid"].as_str().unwrap_or_default().to_owned();
+        r["commits"]["nodes"][0]["commit"] = on_github::commit(&head, &[]);
+    });
+    assert_eq!(said, "0001 #159: waiting: no check has reported yet");
+}
+
+/// All of a course's pull requests are one call.
+#[test]
+fn every_pull_request_is_read_in_one_call() {
+    let p = on_github("own-once", "main: \"main\"");
+    let asked = || fs::read_to_string(p.dir.join("asked")).map_or(0, |t| t.lines().count());
+    let lines = |out: String| out.lines().filter(|l| l.starts_with("pr  ")).count();
+    let before = asked();
+    assert_eq!(lines(p.ok(&["status"])), 2);
+    // One for what merged, one for the lines.
+    assert_eq!(asked(), before + 2);
 }

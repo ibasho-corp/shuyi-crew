@@ -521,7 +521,8 @@ After its push, `land` checks, in this order:
    command, or the user signed off what was pushed.
 3. The item isn't paused (`journal pause`, ticket 0130).
 4. The branch doesn't change `shuyi-crew.ron`.
-5. `land.pr_state` says `open`. A draft waits for its `Waits on:` line or
+5. `land.pr_state` says `open`, or, on `github.com` with none named, GitHub
+   does (ticket 0254; `land.merge` is refused on another host without it). A draft waits for its `Waits on:` line or
    for the user; so does a branch with no pull request yet.
 6. `origin` still has the branch at the commit this landing pushed.
 7. `land.pr_ready` says `ready`, asked last, right before the merge. A host
@@ -656,13 +657,15 @@ When may a lock whose holder crashed be taken, and by whom (ticket
   became of the lander that pushed; only the same item, on the same
   branch and for the same `main`, takes it over, while no other landing
   of it is (one alive, or
-  on another machine). Shuyi Crew calls no host's API itself: what a
-  pull request is, the project says by the command it names,
-  `land.pr_state` (ticket 0011; [`shuyi-crew-ron.md`](shuyi-crew-ron.md)),
-  such as `gh pr view {branch} --json state,baseRefName,headRefOid --jq
+  on another machine). What a pull request is, the project's command
+  `land.pr_state` says where it names one (ticket 0011;
+  [`shuyi-crew-ron.md`](shuyi-crew-ron.md)). Where it names none and
+  `origin` is on `github.com`, Shuyi Crew reads it itself through `gh`
+  (Nick, 2026-12-28; ticket 0254), and its answer has the same words; on
+  any other host only the project's command says it. Such a command is `gh pr view {branch} --json state,baseRefName,headRefOid --jq
   '.state, (select(.state == "MERGED" and .baseRefName == "main") |
   "head " + .headRefOid)'`. A lander that
-  sees a pushed lock runs it, `{branch}` the lock's branch, and reads
+  sees a pushed lock asks, `{branch}` the lock's branch, and reads
   one word, any case, and the commit a second line `head <commit>` names
   (whether a pull request can be merged is another
   command's, `land.pr_ready`, which only `land`'s own merge asks: *Merging
@@ -679,8 +682,8 @@ When may a lock whose holder crashed be taken, and by whom (ticket
     host merged while a landing of its item was taking the lock over (a
     fix on top) merged an earlier push: the lock is kept, as when the two
     commits can't be compared, and `land` says why and what frees it;
-  - `none`, no pull request, leaves it to `origin`, as without
-    `land.pr_state`: its push on `main`, or its branch gone, frees it, and
+  - `none`, no pull request, leaves it to `origin`, as where nobody
+    reads pull requests: its push on `main`, or its branch gone, frees it, and
     its own item takes it over;
   - `open` keeps it, even with its branch gone, and so does `draft`
     (ticket 0131);
@@ -693,14 +696,15 @@ When may a lock whose holder crashed be taken, and by whom (ticket
     than 4096 bytes; a lookup's standard error is shown, never kept.
     A lander past `--wait` never takes its own lock over.
 
-  A branch on `origin` that isn't a plain name (letters, digits, `.`,
+  With `land.pr_state` named, a branch on `origin` that isn't a plain name (letters, digits, `.`,
   `_`, `-` and `/`, not all digits, which `gh pr view` would read as
   another pull request's number) is never given to the shell: that
   lock, pushed before the project named `land.pr_state`, is read by
-  `origin` alone, as without it. With `land.pr_state` named, `land` refuses such a
+  `origin` alone, as without it, and `land` refuses such a
   branch a new lock, so none is pushed anew; one pushed before still
   lands again (a fix), taking its own lock over.
-  Without `land.pr_state`, `origin` is all it reads, a later push `main`
+  Without `land.pr_state`, on another host than `github.com`, `origin` is
+  all it reads, a later push `main`
   has squashed among it: a pull request
   closed with its branch kept holds the lock until the branch is
   deleted.

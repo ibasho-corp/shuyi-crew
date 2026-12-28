@@ -8,10 +8,10 @@
 //! for `conflict` and `overlap` for good.
 //!
 //! The read is the project's `land.pr_state` for each branch where its
-//! `shuyi-crew.ron` names one, else one `gh pr list --state closed` (the
-//! read [`crate::others`] makes, ticket 0121) where `origin` is on GitHub,
-//! the looks of `land.pr_state` sharing one network deadline and `gh`'s
-//! read having its own; none runs under the store's
+//! `shuyi-crew.ron` names one, else one read of [`crate::github`] for all
+//! of them where `origin` is on GitHub ([`crate::pull`], ticket 0254), the
+//! looks of `land.pr_state` sharing one network deadline and `gh`'s read
+//! having its own; none runs under the store's
 //! lock, which is held only to write the `finish` lines. A read that fails
 //! is one note, and the count is what it was.
 //!
@@ -43,9 +43,10 @@ use shuyi_crew_plan::Target;
 use crate::config::Config;
 use crate::course::target_main;
 use crate::fix_cmd::plain_branch;
+use crate::pull::Reader;
 use crate::run::ProjectCommand;
 use crate::store::{FinishBy, Kind, Outcome, Store, Waits, Writer, open_starts, start_item, waits};
-use crate::{git, others, refs};
+use crate::{git, github};
 
 /// An open start of this clone, with its branch's local tip.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,13 +238,11 @@ fn close_runs(root: &Path, config: &Config, late: &[Late]) -> Read {
     if runs.is_empty() {
         return Read::default();
     }
-    let found = match &config.land.pr_state {
-        Some(line) => by_pr_state(root, config, line, &runs),
-        None => match by_gh(root) {
-            Some(Ok(prs)) => listed(root, &runs, &prs),
-            Some(Err(e)) => return failed(&e),
-            None => return Read::default(),
-        },
+    let reader = Reader::of(root, config);
+    let found = match &reader {
+        Reader::Command(_) => by_pr_state(root, config, &reader, &runs),
+        Reader::GitHub(repo) => listed(&runs, &by_github(root, repo, &branches(&runs))),
+        Reader::Nobody => return Read::default(),
     };
     let mut read = Read::default();
     match found.failed.as_slice() {
@@ -409,26 +408,18 @@ fn unmerged(runs: &[Run], prs: &[EndedPr]) -> Vec<(Run, String)> {
         .collect()
 }
 
-/// What `gh`'s list `prs` says of `runs`. A branch may have an open pull
-/// request beside one that ended: that one's merge is still to come, so the
-/// open ones are read too before a wait is over, and only then.
-fn listed(root: &Path, runs: &[Run], prs: &[EndedPr]) -> Found {
-    let mut found = Found {
-        merged: merged_at_tip(runs, prs),
-        over: unmerged(runs, prs),
-        untold: undated(runs, prs),
-        failed: Vec::new(),
-    };
-    if !found.over.is_empty() {
-        match others::open_branches(root) {
-            Ok(open) => found.over.retain(|(run, _)| !open.contains(&run.branch)),
-            Err(e) => {
-                found.over.clear();
-                found.failed.push(e);
-            }
-        }
+/// What GitHub says of `runs`. A branch may have an open pull request beside
+/// one that ended: that one's merge is still to come, so no wait of its is
+/// over.
+fn listed(runs: &[Run], read: &Listed) -> Found {
+    let mut over = unmerged(runs, &read.ended);
+    over.retain(|(run, _)| !read.open.contains(&run.branch));
+    Found {
+        merged: merged_at_tip(runs, &read.ended),
+        over,
+        untold: undated(runs, &read.ended),
+        failed: read.failed.clone(),
     }
-    found
 }
 
 /// How the `why` of a `finish` Crew wrote itself ends: no worker said it was
@@ -459,17 +450,60 @@ pub fn merge_of(why: &str) -> &str {
 /// The URL of the pull request of `branch` that ended at `tip`, where `gh`
 /// can say.
 pub fn ended_at(root: &Path, branch: &str, tip: &str) -> Option<String> {
-    let prs = by_gh(root)?.ok()?;
-    prs.into_iter()
+    let read = by_github(root, &github::repo(root)?, &[branch]);
+    read.ended
+        .into_iter()
         .find(|pr| pr.branch == branch && pr.oid == tip)
         .map(|pr| pr.url)
 }
 
-/// The merged and closed pull requests `gh` lists, where `origin` is on GitHub;
-/// `None` where there is no such `origin`, so nothing to read.
-fn by_gh(root: &Path) -> Option<Result<Vec<EndedPr>, String>> {
-    let url = git::text(root, &["remote", "get-url", refs::REMOTE]).ok()?;
-    url.contains("github.com").then(|| others::ended_prs(root))
+/// What GitHub has of some branches' pull requests.
+#[derive(Debug, Default)]
+struct Listed {
+    /// Those that merged or closed.
+    ended: Vec<EndedPr>,
+    /// The branches with an open one.
+    open: BTreeSet<String>,
+    /// Why a branch's weren't read, each reason once.
+    failed: Vec<String>,
+}
+
+/// The branches of `runs`, each once.
+fn branches(runs: &[Run]) -> Vec<&str> {
+    let all: BTreeSet<&str> = runs.iter().map(|run| run.branch.as_str()).collect();
+    all.into_iter().collect()
+}
+
+/// The pull requests of `branches` in `repo`, by `gh`, in one read.
+fn by_github(root: &Path, repo: &str, branches: &[&str]) -> Listed {
+    let end = Instant::now() + Duration::from_secs(deadline::get().network_git);
+    let mut listed = Listed::default();
+    for (branch, prs) in github::read(root, repo, branches, end) {
+        let prs = match prs {
+            Ok(prs) => prs,
+            Err(why) => {
+                if !listed.failed.contains(&why) {
+                    listed.failed.push(why);
+                }
+                continue;
+            }
+        };
+        for pr in prs {
+            if pr.state == github::State::Open {
+                listed.open.insert(branch.clone());
+                continue;
+            }
+            listed.ended.push(EndedPr {
+                branch: branch.clone(),
+                merged: pr.state == github::State::Merged,
+                merged_at: pr.merged_at,
+                commit: pr.commit.clone(),
+                oid: pr.head.commit().to_owned(),
+                url: pr.url,
+            });
+        }
+    }
+    listed
 }
 
 /// The runs `land.pr_state` says merged, where the branch's local tip is
@@ -481,7 +515,7 @@ fn by_gh(root: &Path) -> Option<Result<Vec<EndedPr>, String>> {
 /// note. A run that waits for its merge waits no more once the answer is
 /// `closed`, or `merged` with its tip not proven to be in, unless the merge
 /// is one from before it started. Every look shares one network deadline.
-fn by_pr_state(root: &Path, config: &Config, line: &str, runs: &[Run]) -> Found {
+fn by_pr_state(root: &Path, config: &Config, reader: &Reader, runs: &[Run]) -> Found {
     let main = target_main(config);
     let end = Instant::now() + Duration::from_secs(deadline::get().network_git);
     let mut found = Found::default();
@@ -490,8 +524,7 @@ fn by_pr_state(root: &Path, config: &Config, line: &str, runs: &[Run]) -> Found 
         if !plain_branch(&run.branch) {
             continue;
         }
-        let command = ProjectCommand::new("land.pr_state", line, &[("{branch}", &run.branch)]);
-        match state(root, &command, end) {
+        match state(root, &config.land.main, reader, &run.branch, end) {
             PrState::Merged => {}
             PrState::Unknown(e) => {
                 found.failed.push(e);
@@ -518,10 +551,14 @@ fn by_pr_state(root: &Path, config: &Config, line: &str, runs: &[Run]) -> Found 
         }
     }
     if !unproven.is_empty() {
-        match by_gh(root) {
-            Some(Ok(prs)) => unproved(root, &main, unproven, &prs, &mut found),
-            Some(Err(e)) => found.failed.push(e),
-            None => unproved(root, &main, unproven, &[], &mut found),
+        let read = github::repo(root).map_or_else(Listed::default, |repo| {
+            let runs: Vec<Run> = unproven.iter().map(|(run, _)| run.clone()).collect();
+            by_github(root, &repo, &branches(&runs))
+        });
+        if read.failed.is_empty() {
+            unproved(root, &main, unproven, &read.ended, &mut found);
+        } else {
+            found.failed.extend(read.failed);
         }
     }
     found
@@ -570,17 +607,21 @@ fn unproved(
     found.merged.extend(merged);
 }
 
-/// What `command`, a `land.pr_state`, answers by `end`.
-fn state(root: &Path, command: &ProjectCommand, end: Instant) -> PrState {
-    let left = end.saturating_duration_since(Instant::now());
-    if left.is_zero() {
-        return PrState::Unknown(format!("no time was left to run {}", command.name()));
-    }
-    match command.output_in(root, None, left.as_secs().max(1)) {
+/// What `reader` answers of `branch` by `end`.
+fn state(root: &Path, main: &str, reader: &Reader, branch: &str, end: Instant) -> PrState {
+    let ask = |line: &str, branch: &str| {
+        let command = ProjectCommand::new("land.pr_state", line, &[("{branch}", branch)]);
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(format!("no time was left to run {}", command.name()));
+        }
+        command.output_in(root, None, left.as_secs().max(1))
+    };
+    match reader.said_of(root, main, branch, end, &ask) {
         Ok(out) => pr_word(&out).unwrap_or_else(|| {
             PrState::Unknown(format!(
                 "{} printed `{}`, not `open`, `merged`, `closed` or `none`",
-                command.name(),
+                reader.name(),
                 out.trim()
             ))
         }),
@@ -862,9 +903,9 @@ mod tests {
         } else {
             "sleep 60"
         };
-        let command = ProjectCommand::new("land.pr_state", slow, &[]);
+        let reader = Reader::Command(slow.to_owned());
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let why = |end| match state(root, &command, end) {
+        let why = |end| match state(root, "main", &reader, "a", end) {
             PrState::Unknown(why) => why,
             other => format!("{other:?}"),
         };

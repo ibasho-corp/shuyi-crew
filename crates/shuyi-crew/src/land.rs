@@ -38,6 +38,7 @@ use crate::git;
 use crate::need_cmd::Watched;
 use crate::patch;
 use crate::process;
+use crate::pull::Reader;
 use crate::ready::{self, Ready};
 use crate::refs::{self, NotCreated};
 use crate::refusal;
@@ -306,6 +307,7 @@ fn land(
     let target = TargetMain::read(root, config)?;
     shuyi_crew::deadline::set(target.config.deadlines.get());
     crate::share::set(root, &target.config);
+    crate::pull::check_merge(root, &target.config)?;
     if left.is_none() && merge::settled(root, &target.config, store, item, &branch, &before)? {
         return Ok(ExitCode::SUCCESS);
     }
@@ -1398,10 +1400,10 @@ impl Lander<'_> {
             ));
             line(format!(
                 "a closed pull request frees the lock at the next `land` that looks ({}), and nothing before one: the course's watcher frees it at a merge alone",
-                if self.config.land.pr_state.is_some() {
-                    "`land.pr_state` answers `closed`"
-                } else {
-                    "its branch gone from origin"
+                match Reader::of(self.root, &self.config) {
+                    Reader::Command(_) => "`land.pr_state` answers `closed`",
+                    Reader::GitHub(_) => "GitHub says it is closed",
+                    Reader::Nobody => "its branch gone from origin",
                 }
             ));
             match &holding.attempt {
@@ -1441,7 +1443,9 @@ impl Lander<'_> {
             // A new push of a branch `land.pr_state` can't be given would
             // be read by `origin` alone: refused before the lock. Its own
             // lock pushed before, taken over below, isn't.
-            if self.config.land.pr_state.is_some() && !branch_name(&self.branch) {
+            if matches!(Reader::of(self.root, &self.config), Reader::Command(_))
+                && !branch_name(&self.branch)
+            {
                 return Err(format!(
                     "`{}` can't be given to `land.pr_state`: a branch that lands by pull request is letters, digits, `.`, `_`, `-` and `/`, not all digits, and doesn't start with `-`",
                     self.branch
@@ -2682,6 +2686,12 @@ fn see(
             let fetched = fetch_main(root, main).is_ok();
             let on_main = fetched && merged(root, &on_origin, pushed);
             let (pr, head) = pr_state(root, config, record, deadline, say);
+            // One closed before this push was never the push's own.
+            let earlier = pr == PrState::Closed
+                && head
+                    .as_deref()
+                    .is_some_and(|head| brought(root, &pushed.head, head) != Brought::In);
+            let pr = if earlier { PrState::Unnamed } else { pr };
             // The project's command names a merge into its own main.
             let head = head.filter(|_| *main == config.land.main);
             // A later push of the branch merged brought the recorded one in,
@@ -2698,9 +2708,10 @@ fn see(
                 (PrState::Merged, None) if !later() => (
                     false,
                     Some(format!(
-                        "{}'s `{main}` doesn't have its recorded push ({}), and `land.pr_state` names no merged commit",
+                        "{}'s `{main}` doesn't have its recorded push ({}), and {} names no merged commit",
                         refs::REMOTE,
-                        pushed.head
+                        pushed.head,
+                        Reader::of(root, config).name()
                     )),
                 ),
                 (PrState::Merged, None) => (true, None),
@@ -2841,9 +2852,9 @@ fn later_push_on(root: &Path, main: &str, branch: &str, pushed: &Pushed) -> bool
     })
 }
 
-/// What the project's `land.pr_state` says of `record`'s pull request, and
-/// the commit that merged when it names one ([`pr_answer`]):
-/// [`PrState::Unnamed`] without it, or when it finds no pull request, and
+/// What the project's [`Reader`] says of `record`'s pull request, and
+/// the commit that ended when it names one ([`pr_answer`]):
+/// [`PrState::Unnamed`] without one, or when it finds no pull request, and
 /// [`PrState::Unread`], said once,
 /// when it fails, prints another word, or isn't done by `deadline` or
 /// within [`PR_STATE_TIME`] (it is stopped then).
@@ -2854,14 +2865,15 @@ fn pr_state(
     deadline: Option<Instant>,
     say: &mut dyn FnMut(String),
 ) -> (PrState, Option<String>) {
-    let Some(line) = &config.land.pr_state else {
+    let reader = Reader::of(root, config);
+    if !reader.reads() {
         return (PrState::Unnamed, None);
-    };
+    }
     // The branch comes from `origin`: one the shell would read as more
     // than a name never reaches it. Such a push (made before the
     // project named `pr_state`) is read as without it, by `origin`
     // alone, so it never holds the queue for good.
-    if !branch_name(&record.branch) {
+    if matches!(reader, Reader::Command(_)) && !branch_name(&record.branch) {
         say(format!(
             "`land.pr_state` isn't run for the branch `{}`, which isn't a plain branch name: its lock is read by {} alone",
             record.branch,
@@ -2871,11 +2883,12 @@ fn pr_state(
     }
     let limit = Instant::now() + PR_STATE_TIME;
     let limit = deadline.map_or(limit, |d| d.min(limit));
-    let answer = pr_said(root, line, &record.branch, limit).and_then(|out| {
+    let answer = pr_said(root, config, &record.branch, limit).and_then(|out| {
         let (word, head) = pr_answer(&out);
         let pr = pr_word(&word).ok_or_else(|| {
             format!(
-                "`land.pr_state` printed `{}`, not `open`, `draft`, `merged`, `closed` or `none`",
+                "{} printed `{}`, not `open`, `draft`, `merged`, `closed` or `none`",
+                reader.name(),
                 out.trim()
             )
         })?;
@@ -2899,9 +2912,21 @@ fn pr_state(
     }
 }
 
+/// What the project's [`Reader`] says of `branch` by `limit`: whole, or an
+/// error.
+fn pr_said(root: &Path, config: &Config, branch: &str, limit: Instant) -> Result<String, String> {
+    let ask = |line: &str, branch: &str| pr_printed(root, line, branch, limit);
+    let reader = Reader::of(root, config);
+    let said = reader.said_of(root, &config.land.main, branch, limit, &ask);
+    if STOPPED.load(Ordering::SeqCst) {
+        return Err(format!("{}: stopped", reader.name()));
+    }
+    said
+}
+
 /// What `line`, the project's `land.pr_state`, prints for `branch` by
 /// `limit`: whole, or an error.
-fn pr_said(root: &Path, line: &str, branch: &str, limit: Instant) -> Result<String, String> {
+fn pr_printed(root: &Path, line: &str, branch: &str, limit: Instant) -> Result<String, String> {
     let command = ProjectCommand::new("land.pr_state", line, &[("{branch}", branch)]);
     capture(root, &command, None, None, Some(limit)).and_then(|ran| {
         // An answer that came after its limit (its output read in the
@@ -3068,7 +3093,7 @@ pub fn free_landed(
 
 /// What `out`, a `land.pr_state`'s output, says: its word, in lower case,
 /// and the commit of the pull request when a second line `head <commit>`
-/// names it (ticket 0252). Any other output is a word none of its readers
+/// names it (tickets 0252 and 0254). Any other output is a word none of its readers
 /// know.
 fn pr_answer(out: &str) -> (String, Option<String>) {
     let said = out.trim().to_ascii_lowercase();

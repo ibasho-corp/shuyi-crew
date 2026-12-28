@@ -27,9 +27,9 @@ const PATH_BYTES: usize = 120;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tips {
     /// The tip of the base.
-    base: String,
+    pub base: String,
     /// The branch's pushed tip.
-    branch: String,
+    pub branch: String,
 }
 
 /// `branch` and `land.main` on `origin`, a commit that isn't here fetched
@@ -39,7 +39,17 @@ pub struct Tips {
 ///
 /// `origin` can't be read, has no such branch, or a commit can't be had.
 pub fn tips(root: &Path, land: &Land, branch: &str) -> Result<Tips, String> {
-    let names = [&land.main, branch].map(|b| format!("refs/heads/{b}"));
+    tips_of(root, &land.main, branch)
+}
+
+/// [`tips`], the base `base`: a pull request's own, whatever the project
+/// lands on.
+///
+/// # Errors
+///
+/// As [`tips`].
+pub fn tips_of(root: &Path, base: &str, branch: &str) -> Result<Tips, String> {
+    let names = [base, branch].map(|b| format!("refs/heads/{b}"));
     let args = ["ls-remote", refs::REMOTE, &names[0], &names[1]];
     let listed = git::text(root, &args)?;
     let of = |name: &str| {

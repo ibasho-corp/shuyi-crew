@@ -105,19 +105,22 @@ on standard error and exits 0, doing nothing, but those that need none:
         // The state of the pull request of the branch `{branch}`, one
         // word: `open`, `draft`, `merged` or `closed`, any case. A draft
         // is open to everything but `merge`. A lander that sees
-        // a pushed land lock runs it; without it, only origin is read
+        // a pushed land lock runs it. Left out, Shuyi Crew reads it itself
+        // where `origin` is on github.com (*Pull requests on GitHub*,
+        // below), and only origin's branches are read anywhere else
         // (docs/land.md, *The stale-lock rule*). Only by pull request.
         pr_state: Option<String>,
         // Whether the pull request of the branch `{branch}` can be merged
         // now (*The verdict of a pull request*, below; ticket 0185). Named,
         // the watcher, `step` and `status` answer for the course's open
-        // pull requests; left out, `shuyi-crew pr` never says `ready`.
+        // pull requests; left out, Shuyi Crew judges them itself on
+        // github.com, and `shuyi-crew pr` never says `ready` elsewhere.
         pr_ready: Option<String>,
         // Merges the pull request of the branch `{branch}` (`{item}`'s, at
         // the commit `{head}`) now, or fails: named, `land` merges it once it is ready
         // (*Having `land` merge*, below; ticket 0131). Left out, the
-        // default, the user merges. Only by pull request, and with
-        // `pr_state` and `pr_ready`.
+        // default, the user merges. Only by pull request, with
+        // `pr_ready`, and with `pr_state` unless on github.com.
         merge: Option<String>,
         // Starts a private preview of an item the user signs off
         // (*Having `land` show a change*, below; ticket 0166). Only by
@@ -223,7 +226,9 @@ What the program checks when it reads the file:
   `{item}`, and `context.item`, when given, `{id}`, `context.amend`
   `{event}`.
 - `land.pr_wait` goes with `to: PullRequest` and `land.pr_state`;
-  `land.merge` with those two and `land.pr_ready`, and it has `{head}` too;
+  `land.merge` with `to: PullRequest` and `land.pr_ready`, and it has
+  `{head}` too (that it has `land.pr_state` where `origin` isn't on
+  `github.com`, `checks` and `land` check);
   `land.preview` with `to: PullRequest` and `land.pr_ready`.
 - `items_none`, when given, isn't blank.
 - `ids`, when given, has at least one kind; each kind's `name` is
@@ -294,7 +299,7 @@ line (ticket 0018).
 | `shuyi-crew claim --check <path>...` | `resources` | as `claim` | whether a claim would be granted, claiming nothing ([`live-state.md`](live-state.md)) |
 | `shuyi-crew announce <item> --me <session> --sessions <file>\|- [--json]` | `footprint`, `{id}` the item; then `sessions` once for each repository with sessions in its worktrees, the sessions on its standard input as JSON, `sessions` v1 | `footprint`: JSON; `sessions`: JSON, `session-items` v1 ([`announce.md`](announce.md)) | the `[shuyi-intent]` message, the sessions to tell, each left out with why, and the `Coordinated:` lines; `--json`, [`schemas/announce.v1.json`](schemas/announce.v1.json) |
 | `shuyi-crew announce --step` | nothing | | the step a project's `work-ticket` follows to announce; needs no `shuyi-crew.ron` |
-| `shuyi-crew pr <item>` | `land.pr_ready`, `{branch}` the run's branch; nothing while its worker is at work | *The verdict of a pull request*, below | one line, at most 300 bytes: the item, its pull request, and `ready` (with the command's note), `waiting: <on what>` or `needs a fix: <what>` |
+| `shuyi-crew pr <item>` | `land.pr_state`, then `land.pr_ready`, `{branch}` the run's branch, the second not while its worker is at work; on `github.com`, `gh` for each one not named | *The verdict of a pull request*, below | one line, at most 300 bytes: the item, its pull request, and `ready` (with the command's note), `waiting: <on what>`, `needs a fix: <what>`, `merged` (with its commit) or `closed` |
 | `shuyi-crew checks` | each of `checks`, on this session's share of the machine (*A build's share of the machine*, below), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
 | `shuyi-crew run -- <command> [<argument>...]` | nothing | | runs the command on this session's share of the machine (*A build's share of the machine*, below), in the folder it is called in; its streams and its exit code are the command's own; needs no `shuyi-crew.ron` |
 | `shuyi-crew run --report` | nothing | | the commands `run` kept, by the CPU they took, biggest first (*What a command took*, below) |
@@ -349,6 +354,37 @@ in memory, and a conflict there is a fix while a clean merge is
 `settling`. Checks from before the base last moved count, with a note that
 says so.
 
+#### Pull requests on GitHub
+
+Where `origin` is on `github.com` (by its URL's host, never by a folder or
+a longer name that has it), Shuyi Crew reads the course's pull requests
+itself, through `gh` with the sign-in it has, in one question for all of
+them (ticket 0254). A project names nothing for it. Each of `land.pr_state`
+and `land.pr_ready` that is named is asked in place of that reading; a
+project on another host names both, else nobody reads its pull requests,
+and Crew says so once.
+
+Before a verdict, `shuyi-crew pr` reads where the pull request stands, so
+one that ended is `merged` with its commit, or `closed`, and never `ready`.
+One that can't be read is `waiting: couldn't read it (<why>)`. For an open
+one, the first of these that holds is the answer:
+
+| Verdict | When |
+|---|---|
+| `waiting` | it is a draft |
+| `needs a fix` | it conflicts with the base as it is now, a check failed, or a review asks for changes |
+| `waiting` | a check is still running, or the checks can't all be read |
+| `waiting` | no check has reported on its newest commit, for the first two minutes after the push |
+| `waiting` | it needs a review, or GitHub's rules for the branch hold it back |
+| `waiting` | the host hasn't worked out yet whether it merges |
+| `ready` | none of these; the note says when no check ran on it |
+
+Checks count only for the commit that is the head now, and GitHub's word on
+a conflict only where it tested that head on the base's tip; for any other,
+git merges the two in memory. What a project asks beyond this (a review by
+a tool, comments answered) is for its own `land.pr_ready`, and `land.merge`
+always needs one.
+
 #### What merged since
 
 With `land.host_checks`, a `ready` whose checks ran before the base moved
@@ -394,8 +430,9 @@ after it, whatever its exit. A command that exits 0 with the pull request
 still open failed; one that fails with it merged merged it.
 It runs under `command_secs`.
 
-`land` merges on two answers, both the project's: `land.pr_state` says
-`open`, never `draft`, and `land.pr_ready` says `ready`. It asks right
+`land` merges on two answers: `land.pr_state` says `open`, never `draft`,
+and `land.pr_ready` says `ready`. The first may be Shuyi Crew's own reading
+on `github.com`; the second is always the project's. It asks right
 after its push, so `pr_ready` must answer `pending` while the host has not
 started the checks of the newest commit; "no check failed" isn't enough.
 What `land` never merges, and what it says and journals, is in
@@ -430,7 +467,7 @@ minutes to print one, or `checks_secs` if that is less. When it is shown, and wh
 
 ### Hearing a merge
 
-With `land.pr_state` named, `watch --until-event` hears a pull request of
+With `land.pr_state` named, or on `github.com`, `watch --until-event` hears a pull request of
 the course merge or close by itself (ticket 0134;
 [`live-state.md`](live-state.md#a-merge-heard-by-the-watcher)). Its answer
 is one word, `open`, `draft` (read as open), `merged`, `closed` or `none`. After `merged`, a second

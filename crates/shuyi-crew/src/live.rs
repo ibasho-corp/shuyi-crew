@@ -1062,7 +1062,7 @@ fn tell(root: &Path, config: &Config, store: &Store, live: &Live, n: u64) -> Res
     }
     let stepping = Stepping {
         given: step.as_ref(),
-        kept: config.land.pr_state.is_some(),
+        kept: crate::pull::Reader::of(root, config).reads(),
         prose: *prose,
     };
     let next = |_| watch::next_watcher(&new);

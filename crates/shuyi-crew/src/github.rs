@@ -1,0 +1,858 @@
+//! Pull requests as GitHub has them, read through `gh` (ticket 0254): one
+//! call for every branch asked for. `gh` signs in by itself; Shuyi Crew
+//! never sees a token and changes no setting of it.
+//!
+//! A pull request's head commit and that commit's checks come from the same
+//! answer and stay together in [`Head`], so no caller can put one commit's
+//! checks on another. What can't be read, or isn't whole, is an error or a
+//! wait, never `open` and never ready.
+//!
+//! GitHub works out in the background whether a pull request merges, and
+//! for a while after its base moved still answers for the base before. Its
+//! test merge commit says which: the answer counts only where that commit's
+//! parents are the base's tip on `origin`, read after it, and the head
+//! (ticket 0185's rule). For any other, git merges the two in memory: a
+//! conflict it finds is one, a clean merge only means that GitHub hasn't
+//! caught up.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde_json::Value;
+
+use crate::merged::seconds;
+use crate::prose::short;
+use crate::{git, others, refs, rerun};
+
+/// The one host read here. GitHub Enterprise Server and GHE.com aren't:
+/// `gh`'s events are for `github.com` alone.
+pub const HOST: &str = "github.com";
+
+/// Its other name, for ssh over the https port.
+const SSH_HOST: &str = "ssh.github.com";
+
+/// The pull requests of one branch name read, the newest first.
+const NEWEST: usize = 5;
+
+/// The rows read of a commit's checks; past them, not every one is known.
+const ROWS: usize = 100;
+
+/// The branches of one call.
+const BRANCHES: usize = 100;
+
+/// How long after a push a commit without checks may still get some.
+const NO_CHECK_YET: Duration = Duration::from_secs(120);
+
+/// The most names of checks in a reason.
+const NAMES: usize = 3;
+
+/// What is read of each pull request.
+const FIELDS: &str = "fragment f on PullRequestConnection{totalCount nodes{\
+number url state isDraft mergeable mergeStateStatus reviewDecision createdAt mergedAt closedAt \
+baseRefName headRefName headRefOid headRepository{name} headRepositoryOwner{login} \
+mergeCommit{oid} potentialMergeCommit{parents(first:2){nodes{oid}}} \
+commits(last:1){nodes{commit{oid \
+checkSuites(first:100){totalCount nodes{status workflowRun{event workflow{name}}}} \
+statusCheckRollup{contexts(first:100){totalCount nodes{__typename \
+... on CheckRun{name status conclusion startedAt checkSuite{workflowRun{event workflow{name}}}} \
+... on StatusContext{context state createdAt}}}}}}}}}";
+
+/// The host a remote's URL names, in lower case: of `https://`, `ssh://` and
+/// their like the authority without its user and port, of an scp-like one
+/// (`git@github.com:o/r.git`) what is before the first `:`. `None` for a
+/// path, whatever its folders are called.
+pub fn host_of(url: &str) -> Option<String> {
+    let url = url.trim();
+    let authority = match url.split_once("://") {
+        Some((scheme, _)) if scheme.eq_ignore_ascii_case("file") => return None,
+        Some((_, rest)) => rest.split(['/', '?', '#']).next().unwrap_or_default(),
+        // `C:\…` is a Windows drive, not an scp-like host.
+        None => match url.split_once(':') {
+            Some((host, _)) if host.len() > 1 && !host.contains(['/', '\\']) => host,
+            _ => return None,
+        },
+    };
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    let host = host.split(':').next().unwrap_or_default();
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
+/// The `<owner>/<repo>` of `origin`, where it is on `github.com`.
+pub fn repo(root: &Path) -> Option<String> {
+    let url = git::text(root, &["remote", "get-url", refs::REMOTE]).ok()?;
+    let host = host_of(&url)?;
+    (host == HOST || host == SSH_HOST).then(|| shuyi_crew::ids::repo_of(&url))
+}
+
+/// Where a pull request stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Open,
+    Merged,
+    Closed,
+}
+
+/// One check of a commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ended {
+    Passed,
+    Failed,
+    /// Not ended, or a word not known here.
+    Not,
+}
+
+/// A commit's checks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Checks {
+    /// Those that failed.
+    failed: Vec<String>,
+    /// Those that haven't ended.
+    running: Vec<String>,
+    /// How many there are.
+    count: usize,
+    /// Why not all of them are known, if so.
+    unread: Option<String>,
+}
+
+/// A pull request's head: its commit, and the checks of that commit alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Head {
+    commit: String,
+    checks: Checks,
+}
+
+impl Head {
+    /// The commit.
+    pub fn commit(&self) -> &str {
+        &self.commit
+    }
+}
+
+/// A pull request, as one answer of GitHub's had it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pr {
+    pub number: u64,
+    pub url: String,
+    pub state: State,
+    pub draft: bool,
+    pub branch: String,
+    /// The branch it merges into.
+    pub base: String,
+    pub head: Head,
+    /// When it was opened, merged and ended, in seconds since the epoch.
+    opened: Option<u64>,
+    pub merged_at: Option<u64>,
+    pub ended_at: Option<u64>,
+    /// The commit it merged as.
+    pub commit: Option<String>,
+    /// The base and the head of GitHub's own test merge.
+    tested: Option<(String, String)>,
+    mergeable: String,
+    merge_state: String,
+    review: String,
+}
+
+impl Pr {
+    /// What a project's `land.pr_state` would print of it
+    /// (`docs/shuyi-crew-ron.md`): `head <commit>` only for one merged into
+    /// `main`, as another's push isn't there, and for a closed one, as a
+    /// push after it closed isn't its.
+    pub fn answer(&self, main: &str) -> String {
+        match self.state {
+            State::Open if self.draft => "draft".to_owned(),
+            State::Open => "open".to_owned(),
+            State::Merged if self.base == main => format!("merged\nhead {}", self.head.commit),
+            State::Merged => "merged".to_owned(),
+            State::Closed => format!("closed\nhead {}", self.head.commit),
+        }
+    }
+}
+
+/// The one of `prs`, newest first, that stands for their branch: the open
+/// one, else the newest.
+pub fn current(prs: &[Pr]) -> Option<&Pr> {
+    prs.iter()
+        .find(|pr| pr.state == State::Open)
+        .or_else(|| prs.first())
+}
+
+/// What was read of each branch asked for: its pull requests, newest first
+/// and never a fork's, or why they aren't known.
+pub type Read = BTreeMap<String, Result<Vec<Pr>, String>>;
+
+/// The pull requests of `branches` in `repo`, by `end`, in one `gh` call
+/// (one more for each hundred branches).
+pub fn read(root: &Path, repo: &str, branches: &[&str], end: Instant) -> Read {
+    let mut found = Read::new();
+    for some in branches.chunks(BRANCHES) {
+        let part = asked(root, repo, some, end).and_then(|text| parse(&text, repo, some));
+        match part {
+            Ok(part) => found.extend(part),
+            Err(why) => {
+                found.extend(some.iter().map(|b| ((*b).to_owned(), Err(why.clone()))));
+            }
+        }
+    }
+    found
+}
+
+/// The pull requests of `branch` alone.
+pub fn of_branch(root: &Path, repo: &str, branch: &str, end: Instant) -> Result<Vec<Pr>, String> {
+    read(root, repo, &[branch], end)
+        .remove(branch)
+        .unwrap_or_else(|| Err("GitHub's answer leaves it out".to_owned()))
+}
+
+/// The whole seconds left until `end`; an error with none.
+fn left(end: Instant) -> Result<u64, String> {
+    let left = end.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err("no time was left to ask GitHub".to_owned());
+    }
+    Ok(left.as_secs().max(1))
+}
+
+fn asked(root: &Path, repo: &str, branches: &[&str], end: Instant) -> Result<String, String> {
+    let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
+    let mut args: Vec<String> = ["api", "graphql", "--hostname", HOST]
+        .map(str::to_owned)
+        .into();
+    // Raw fields: a branch's name is a string, whatever is in it.
+    let mut field =
+        |key: &str, value: &str| args.extend(["-f".to_owned(), format!("{key}={value}")]);
+    field("owner", owner);
+    field("name", name);
+    for (n, branch) in branches.iter().enumerate() {
+        field(&format!("h{n}"), branch);
+    }
+    field("query", &query(branches.len()));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    others::gh(root, &args, left(end)?, "`gh api graphql`")
+}
+
+/// The query for `count` branches, each a variable `h<n>` and its answer
+/// under `b<n>`.
+fn query(count: usize) -> String {
+    use std::fmt::Write as _;
+    let (mut head, mut body) = (String::new(), String::new());
+    for n in 0..count {
+        let _ = write!(head, ",$h{n}:String!");
+        let _ = write!(
+            body,
+            "b{n}:pullRequests(headRefName:$h{n},first:{NEWEST},\
+             orderBy:{{field:CREATED_AT,direction:DESC}}){{...f}} "
+        );
+    }
+    format!(
+        "query($owner:String!,$name:String!{head}){{\
+         repository(owner:$owner,name:$name){{{body}}}}} {FIELDS}"
+    )
+}
+
+/// GitHub's answer for `branches`, asked in this order.
+fn parse(text: &str, repo: &str, branches: &[&str]) -> Result<Read, String> {
+    let value: Value =
+        serde_json::from_str(text.trim()).map_err(|e| format!("GitHub answered no JSON: {e}"))?;
+    let all = &value["data"]["repository"];
+    if !all.is_object() {
+        return Err(format!("GitHub shows no repository `{repo}`"));
+    }
+    Ok(branches
+        .iter()
+        .enumerate()
+        .map(|(n, branch)| {
+            let own = of_answer(&all[format!("b{n}")], repo, branch);
+            ((*branch).to_owned(), own)
+        })
+        .collect())
+}
+
+/// The pull requests of `branch` in its part of the answer.
+fn of_answer(part: &Value, repo: &str, branch: &str) -> Result<Vec<Pr>, String> {
+    let unread = || "GitHub's answer can't be read".to_owned();
+    let nodes = part["nodes"].as_array().ok_or_else(unread)?;
+    let mut own = Vec::new();
+    for node in nodes {
+        let (Some(owner), Some(name)) = (
+            node["headRepositoryOwner"]["login"].as_str(),
+            node["headRepository"]["name"].as_str(),
+        ) else {
+            // Its fork is gone: none of this repository's.
+            continue;
+        };
+        if format!("{owner}/{name}").eq_ignore_ascii_case(repo)
+            && node["headRefName"].as_str() == Some(branch)
+        {
+            own.push(pr(node).ok_or_else(unread)?);
+        }
+    }
+    let count = part["totalCount"].as_u64().ok_or_else(unread)?;
+    if own.is_empty() && count > nodes.len() as u64 {
+        return Err(format!(
+            "{count} pull requests have its branch's name, and the {} read are forks'",
+            nodes.len()
+        ));
+    }
+    Ok(own)
+}
+
+/// One pull request; `None` when a field every one has isn't there.
+fn pr(node: &Value) -> Option<Pr> {
+    let text = |field: &str| node[field].as_str().unwrap_or_default().to_owned();
+    let commit = node["headRefOid"].as_str()?.to_owned();
+    let last = &node["commits"]["nodes"][0]["commit"];
+    let checks = if last["oid"].as_str() == Some(commit.as_str()) {
+        checks(last)
+    } else {
+        Checks {
+            unread: Some("GitHub gave no checks of its last commit".to_owned()),
+            ..Checks::default()
+        }
+    };
+    let parents = &node["potentialMergeCommit"]["parents"]["nodes"];
+    let parent = |n: usize| parents[n]["oid"].as_str().map(str::to_owned);
+    Some(Pr {
+        number: node["number"].as_u64()?,
+        url: node["url"].as_str()?.to_owned(),
+        state: match node["state"].as_str()? {
+            "OPEN" => State::Open,
+            "MERGED" => State::Merged,
+            "CLOSED" => State::Closed,
+            _ => return None,
+        },
+        // Not known to be none is a draft: nothing is called ready on it.
+        draft: node["isDraft"].as_bool().unwrap_or(true),
+        branch: text("headRefName"),
+        base: text("baseRefName"),
+        head: Head { commit, checks },
+        opened: seconds(&node["createdAt"]),
+        merged_at: seconds(&node["mergedAt"]),
+        ended_at: seconds(&node["mergedAt"]).or_else(|| seconds(&node["closedAt"])),
+        commit: node["mergeCommit"]["oid"].as_str().map(str::to_owned),
+        tested: parent(0).zip(parent(1)),
+        mergeable: text("mergeable"),
+        merge_state: text("mergeStateStatus"),
+        review: text("reviewDecision"),
+    })
+}
+
+/// The checks of `commit`: each check run and commit status, of several
+/// runs of one check the last, and each workflow at work that has no run to
+/// show yet.
+fn checks(commit: &Value) -> Checks {
+    let mut checks = Checks::default();
+    let suites = &commit["checkSuites"];
+    let contexts = &commit["statusCheckRollup"]["contexts"];
+    let rows = |list: &Value| list["nodes"].as_array().cloned().unwrap_or_default();
+    let whole = |list: &Value| {
+        list["totalCount"]
+            .as_u64()
+            .is_some_and(|n| n <= ROWS as u64)
+    };
+    // A commit without checks has no rollup.
+    if !whole(suites) || !(commit["statusCheckRollup"].is_null() || whole(contexts)) {
+        checks.unread = Some(format!(
+            "not every check was read: GitHub gives {ROWS} at once"
+        ));
+    }
+    // A check is one name in one workflow for one event; `~` sorts one not
+    // begun after every time.
+    let mut last: BTreeMap<(String, String, String), (String, Ended)> = BTreeMap::new();
+    for row in rows(contexts) {
+        let run = &row["checkSuite"]["workflowRun"];
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+        let (name, at, ended) = if row["__typename"] == "StatusContext" {
+            (&row["context"], &row["createdAt"], status(&row["state"]))
+        } else {
+            (&row["name"], &row["startedAt"], ran(&row))
+        };
+        let key = (
+            text(name),
+            text(&run["workflow"]["name"]),
+            text(&run["event"]),
+        );
+        let at = at.as_str().unwrap_or("~").to_owned();
+        let row = (at, ended);
+        match last.get(&key) {
+            // Of two of the same moment, the worse stands.
+            Some((was, how)) if *was > row.0 || (*was == row.0 && *how != Ended::Passed) => {}
+            _ => {
+                last.insert(key, row);
+            }
+        }
+    }
+    checks.count = last.len();
+    for ((name, ..), (_, ended)) in last {
+        match ended {
+            Ended::Passed => {}
+            Ended::Failed => checks.failed.push(name),
+            Ended::Not => checks.running.push(name),
+        }
+    }
+    // An app that never checks here keeps a suite queued for good, so only
+    // a workflow's says something.
+    for suite in rows(suites) {
+        if !suite["workflowRun"].is_null() && suite["status"] != "COMPLETED" {
+            checks.count += 1;
+            if checks.running.is_empty() {
+                let name = suite["workflowRun"]["workflow"]["name"].as_str();
+                checks.running.push(name.unwrap_or("a workflow").to_owned());
+            }
+        }
+    }
+    checks
+}
+
+fn ran(row: &Value) -> Ended {
+    if row["status"] != "COMPLETED" {
+        return Ended::Not;
+    }
+    match row["conclusion"].as_str().unwrap_or_default() {
+        "SUCCESS" | "NEUTRAL" | "SKIPPED" => Ended::Passed,
+        "FAILURE" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED" | "STARTUP_FAILURE" | "STALE" => {
+            Ended::Failed
+        }
+        _ => Ended::Not,
+    }
+}
+
+fn status(state: &Value) -> Ended {
+    match state.as_str().unwrap_or_default() {
+        "SUCCESS" => Ended::Passed,
+        "FAILURE" | "ERROR" => Ended::Failed,
+        _ => Ended::Not,
+    }
+}
+
+// ---- The verdict ----------------------------------------------------------
+
+/// Whether an open pull request can be merged now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// It can; a note, or nothing.
+    Ready(String),
+    /// It waits: for what.
+    Waiting(String),
+    /// It waits on nothing but GitHub, which hasn't caught up.
+    Unsettled,
+    /// It needs a fix: which.
+    Fix(String),
+    /// It needs the base taken in.
+    Behind(String),
+}
+
+/// Whether a pull request merges into its base as that is now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Merges {
+    /// GitHub's answer, for this very base and head.
+    Yes,
+    Conflict,
+    /// GitHub hasn't worked it out yet.
+    Unsettled,
+    /// It couldn't be told: why.
+    Unread(String),
+}
+
+/// The verdict of the open `pr` of `repo`, where the project names no
+/// `land.pr_ready`, by `end`.
+pub fn verdict(root: &Path, repo: &str, pr: &Pr, end: Instant) -> Verdict {
+    judge(pr, &|| merges(root, pr), &|| quiet_for(root, repo, pr, end))
+}
+
+/// The rule. `merges` and `quiet`, how long ago the head was pushed, are
+/// asked only where they decide.
+fn judge(
+    pr: &Pr,
+    merges: &dyn Fn() -> Merges,
+    quiet: &dyn Fn() -> Result<Duration, String>,
+) -> Verdict {
+    let waits = |why: &str| Verdict::Waiting(why.to_owned());
+    if pr.draft {
+        return waits("it is a draft");
+    }
+    let checks = &pr.head.checks;
+    if !checks.failed.is_empty() {
+        return Verdict::Fix(format!("{} failed", named(&checks.failed)));
+    }
+    let merges = merges();
+    if merges == Merges::Conflict {
+        return Verdict::Fix(format!("it conflicts with `{}`", pr.base));
+    }
+    if pr.review == "CHANGES_REQUESTED" {
+        return Verdict::Fix("a review asks for changes".to_owned());
+    }
+    if let Some(why) = &checks.unread {
+        return waits(why);
+    }
+    if !checks.running.is_empty() {
+        return Verdict::Waiting(format!("{} still running", named(&checks.running)));
+    }
+    let mut note = String::new();
+    if checks.count == 0 {
+        match quiet() {
+            Err(why) => {
+                return Verdict::Waiting(format!(
+                    "no check has reported yet, and when it was pushed can't be read: {why}"
+                ));
+            }
+            Ok(since) if since < NO_CHECK_YET => return waits("no check has reported yet"),
+            Ok(_) => "no check ran on it".clone_into(&mut note),
+        }
+    }
+    match &pr.review[..] {
+        "" | "APPROVED" => {}
+        _ => return waits("it needs a review"),
+    }
+    match merges {
+        Merges::Yes => {}
+        Merges::Unread(why) => {
+            return Verdict::Waiting(format!("whether it merges can't be told: {why}"));
+        }
+        Merges::Unsettled | Merges::Conflict => return Verdict::Unsettled,
+    }
+    // GitHub's own word on this base and head, as `merges` said so.
+    match &pr.merge_state[..] {
+        // Unstable: a check that isn't required, whose last run is above.
+        "CLEAN" | "HAS_HOOKS" | "UNSTABLE" => Verdict::Ready(note),
+        "BEHIND" => Verdict::Behind(format!(
+            "take in the base: GitHub wants `{}` in it before it merges",
+            pr.base
+        )),
+        "BLOCKED" => waits("GitHub's rules for the branch hold it back"),
+        _ => Verdict::Unsettled,
+    }
+}
+
+/// `names` as a reason has them, a few of many.
+fn named(names: &[String]) -> String {
+    let some: Vec<String> = names.iter().take(NAMES).map(|n| short(n, 60)).collect();
+    let more = match names.len().saturating_sub(NAMES) {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    format!("{}{more}", some.join(", "))
+}
+
+/// Whether `pr` merges, against the tips `origin` has now, read after it.
+fn merges(root: &Path, pr: &Pr) -> Merges {
+    let tips = match rerun::tips_of(root, &pr.base, &pr.branch) {
+        Ok(tips) => tips,
+        Err(why) => return Merges::Unread(why),
+    };
+    if tips.branch != pr.head.commit {
+        // Pushed again since: what was read is an old commit's.
+        return Merges::Unsettled;
+    }
+    let tested = pr.tested.as_ref();
+    let fresh = tested.is_some_and(|(base, head)| *base == tips.base && *head == tips.branch);
+    match &pr.mergeable[..] {
+        "MERGEABLE" if fresh => Merges::Yes,
+        "CONFLICTING" if fresh => Merges::Conflict,
+        _ if rerun::conflicts(root, &tips) => Merges::Conflict,
+        _ => Merges::Unsettled,
+    }
+}
+
+/// How long ago `pr` last could have been given checks: since its head was
+/// pushed, or since it was opened if that is later.
+fn quiet_for(root: &Path, repo: &str, pr: &Pr, end: Instant) -> Result<Duration, String> {
+    let path = format!("repos/{repo}/activity");
+    let branch = format!("ref=refs/heads/{}", pr.branch);
+    let args = [
+        "api",
+        &path,
+        "--hostname",
+        HOST,
+        "--method",
+        "GET",
+        "-f",
+        &branch,
+        "-f",
+        "per_page=1",
+    ];
+    let text = others::gh(root, &args, left(end)?, "`gh api activity`")?;
+    let rows: Value =
+        serde_json::from_str(text.trim()).map_err(|e| format!("GitHub answered no JSON: {e}"))?;
+    let last = &rows[0];
+    if last["after"].as_str() != Some(pr.head.commit()) {
+        return Err("GitHub's last push of its branch is another commit".to_owned());
+    }
+    let pushed = seconds(&last["timestamp"]).ok_or("GitHub gave no time")?;
+    let from = pushed.max(pr.opened.unwrap_or(u64::MAX));
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    Ok(Duration::from_secs(now.saturating_sub(from)))
+}
+
+/// A pull request of `branch` into `main`, green and merging, for tests.
+#[cfg(test)]
+pub fn example(branch: &str, state: State, merged_at: Option<u64>) -> Pr {
+    Pr {
+        number: 7,
+        url: "https://github.com/o/r/pull/7".to_owned(),
+        state,
+        draft: false,
+        branch: branch.to_owned(),
+        base: "main".to_owned(),
+        head: Head {
+            commit: "c7".to_owned(),
+            checks: Checks {
+                count: 1,
+                ..Checks::default()
+            },
+        },
+        opened: Some(0),
+        merged_at,
+        ended_at: merged_at,
+        commit: None,
+        tested: Some(("b1".to_owned(), "c7".to_owned())),
+        mergeable: "MERGEABLE".to_owned(),
+        merge_state: "CLEAN".to_owned(),
+        review: String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn the_host_is_read_from_the_url_and_never_from_a_part_of_its_text() {
+        for url in [
+            "https://github.com/o/r.git",
+            "https://GitHub.com/o/r",
+            "https://user:x@github.com/o/r.git",
+            "https://github.com:443/o/r.git",
+            "ssh://git@github.com/o/r.git",
+            "git@github.com:o/r.git",
+            "github.com:o/r.git",
+            "git://github.com/o/r.git",
+        ] {
+            assert_eq!(host_of(url).as_deref(), Some(HOST), "{url}");
+        }
+        let ssh = host_of("ssh://git@ssh.github.com:443/o/r.git");
+        assert_eq!(ssh.as_deref(), Some(SSH_HOST));
+        for url in [
+            "https://github.com.example.org/o/r.git",
+            "https://github.com@example.org/o/r.git",
+            "https://example.org/github.com/r.git",
+            "https://notgithub.com/o/r.git",
+            "git@example.org:github.com/r.git",
+            "https://acme.ghe.com/o/r.git",
+            "/srv/github.com/o/r.git",
+            "../github.com/r.git",
+            "C:\\src\\github.com\\r.git",
+            "C:/src/github.com/r.git",
+            "file:///srv/github.com/r.git",
+            "file://github.com/o/r.git",
+            "",
+        ] {
+            let host = host_of(url);
+            assert!(
+                host.as_deref() != Some(HOST) && host.as_deref() != Some(SSH_HOST),
+                "{url}: {host:?}"
+            );
+        }
+    }
+
+    /// A row of GitHub's, its head `c7` with the check rows `contexts` and
+    /// the check suites `suites`.
+    fn row(contexts: &Value, suites: &Value) -> Value {
+        let count = |rows: &Value| rows.as_array().map_or(0, Vec::len);
+        let rollup = (count(contexts) > 0)
+            .then(|| json!({"contexts": {"totalCount": count(contexts), "nodes": contexts}}));
+        json!({"number": 7, "url": "https://github.com/o/r/pull/7", "state": "OPEN",
+            "isDraft": false, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+            "reviewDecision": null, "createdAt": "2026-12-24T03:50:12Z", "mergedAt": null,
+            "closedAt": null, "baseRefName": "main", "headRefName": "t1", "headRefOid": "c7",
+            "headRepository": {"name": "r"}, "headRepositoryOwner": {"login": "O"},
+            "mergeCommit": null,
+            "potentialMergeCommit": {"parents": {"nodes": [{"oid": "b1"}, {"oid": "c7"}]}},
+            "commits": {"nodes": [{"commit": {"oid": "c7",
+                "checkSuites": {"totalCount": count(suites), "nodes": suites},
+                "statusCheckRollup": rollup}}]}})
+    }
+
+    fn answer(count: u64, rows: &[Value]) -> String {
+        json!({"data": {"repository": {"b0": {"totalCount": count, "nodes": rows}}}}).to_string()
+    }
+
+    /// What is read of the branch `t1` in `answer`.
+    fn own(answer: &str) -> Result<Vec<Pr>, String> {
+        parse(answer, "o/r", &["t1"])?
+            .remove("t1")
+            .unwrap_or_else(|| Err("left out".to_owned()))
+    }
+
+    fn only(row: Value) -> Pr {
+        let mut prs = own(&answer(1, &[row])).unwrap_or_else(|e| panic!("{e}"));
+        prs.pop().unwrap_or_else(|| panic!("none"))
+    }
+
+    fn run(name: &str, conclusion: Option<&str>, at: Option<&str>) -> Value {
+        let status = conclusion.map_or("IN_PROGRESS", |_| "COMPLETED");
+        json!({"__typename": "CheckRun", "name": name, "status": status,
+               "conclusion": conclusion, "startedAt": at,
+               "checkSuite": {"workflowRun": {"event": "push", "workflow": {"name": "CI"}}}})
+    }
+
+    #[test]
+    fn a_forks_pull_request_of_the_name_is_never_the_branchs() {
+        let mut fork = row(&json!([]), &json!([]));
+        fork["headRepositoryOwner"]["login"] = json!("someone");
+        let gone = json!({"headRepository": null, "headRepositoryOwner": null});
+        let rows = [fork.clone(), gone];
+        assert_eq!(own(&answer(2, &rows)), Ok(Vec::new()));
+        // More of them than are read: its own may be past them.
+        let hidden = own(&answer(9, &rows));
+        assert!(hidden.is_err_and(|e| e.contains("forks'")));
+        let own = own(&answer(9, &[fork, row(&json!([]), &json!([]))]));
+        assert_eq!(own.map(|prs| prs.len()), Ok(1));
+    }
+
+    #[test]
+    fn an_answer_that_isnt_whole_is_an_error_and_never_open() {
+        for text in [
+            "",
+            "{}",
+            r#"{"data": {"repository": null}}"#,
+            r#"{"data": {"repository": {}}}"#,
+            r#"{"data": {"repository": {"b0": {"nodes": []}}}}"#,
+        ] {
+            assert!(own(text).is_err(), "{text}");
+        }
+        let mut odd = row(&json!([]), &json!([]));
+        odd["state"] = json!("HALF_OPEN");
+        assert!(own(&answer(1, &[odd])).is_err());
+    }
+
+    #[test]
+    fn one_commits_checks_are_never_anothers() {
+        let mut pushed = row(
+            &json!([run("lint", Some("SUCCESS"), Some("1"))]),
+            &json!([]),
+        );
+        assert_eq!(only(pushed.clone()).head.checks.count, 1);
+        // The head moved, and the answer still has the commit before.
+        pushed["headRefOid"] = json!("c8");
+        let pr = only(pushed);
+        assert_eq!(pr.head.commit(), "c8");
+        assert_eq!(pr.head.checks.count, 0);
+        assert!(pr.head.checks.unread.is_some());
+    }
+
+    #[test]
+    fn of_two_runs_of_a_check_the_last_counts() {
+        let checks = |rows: Value, suites: Value| only(row(&rows, &suites)).head.checks;
+        let (fail, pass) = (Some("FAILURE"), Some("SUCCESS"));
+        let again = checks(
+            json!([run("lint", pass, Some("2")), run("lint", fail, Some("1"))]),
+            json!([]),
+        );
+        assert!(again.failed.is_empty() && again.count == 1, "{again:?}");
+        // One queued again hasn't begun.
+        let queued = checks(
+            json!([run("lint", None, None), run("lint", pass, Some("1"))]),
+            json!([]),
+        );
+        assert_eq!(queued.running, ["lint"]);
+        let status = |state: &str| {
+            json!([{"__typename": "StatusContext", "context": "ci/x",
+                                           "state": state, "createdAt": "1"}])
+        };
+        assert_eq!(checks(status("ERROR"), json!([])).failed, ["ci/x"]);
+        assert_eq!(checks(status("EXPECTED"), json!([])).running, ["ci/x"]);
+        assert_eq!(checks(status("NEW_WORD"), json!([])).running, ["ci/x"]);
+        // A workflow between two of its jobs, and an app that never checks.
+        let at_work = json!([{"status": "IN_PROGRESS",
+                              "workflowRun": {"event": "push", "workflow": {"name": "CI"}}},
+                             {"status": "QUEUED", "workflowRun": null}]);
+        let suites = checks(json!([run("lint", pass, Some("1"))]), at_work);
+        assert_eq!(suites.running, ["CI"]);
+        let idle = json!([{"status": "QUEUED", "workflowRun": null}]);
+        assert_eq!(checks(json!([]), idle).count, 0);
+        // More than were read.
+        let mut many = row(&json!([run("lint", pass, Some("1"))]), &json!([]));
+        many["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["totalCount"] =
+            json!(101);
+        assert!(only(many).head.checks.unread.is_some());
+    }
+
+    fn judged(pr: &Pr, merges: &Merges, quiet: u64) -> Verdict {
+        judge(pr, &|| merges.clone(), &|| Ok(Duration::from_secs(quiet)))
+    }
+
+    #[test]
+    fn only_a_pull_request_nothing_holds_is_ready() {
+        let green = example("t1", State::Open, None);
+        let yes = |pr: &Pr| judged(pr, &Merges::Yes, 0);
+        let waits = |why: &str| Verdict::Waiting(why.to_owned());
+        assert_eq!(yes(&green), Verdict::Ready(String::new()));
+        let with = |change: &dyn Fn(&mut Pr)| {
+            let mut pr = green.clone();
+            change(&mut pr);
+            pr
+        };
+        let draft = with(&|pr| pr.draft = true);
+        assert_eq!(yes(&draft), waits("it is a draft"));
+        let failed = with(&|pr| {
+            pr.head.checks.failed = ["a", "b", "c", "d"].map(str::to_owned).into();
+            pr.head.checks.running = vec!["e".to_owned()];
+        });
+        let fix = |why: &str| Verdict::Fix(why.to_owned());
+        assert_eq!(yes(&failed), fix("a, b, c and 1 more failed"));
+        let running = with(&|pr| pr.head.checks.running = vec!["test".to_owned()]);
+        assert_eq!(yes(&running), waits("test still running"));
+        let conflict = judged(&running, &Merges::Conflict, 0);
+        assert_eq!(conflict, fix("it conflicts with `main`"));
+        assert_eq!(judged(&green, &Merges::Unsettled, 0), Verdict::Unsettled);
+        // While a check runs, GitHub's own work isn't all it waits for.
+        let both = judged(&running, &Merges::Unsettled, 0);
+        assert_eq!(both, waits("test still running"));
+        let unread = judged(&green, &Merges::Unread("offline".to_owned()), 0);
+        assert!(matches!(unread, Verdict::Waiting(why) if why.contains("offline")));
+        for (review, want) in [
+            ("APPROVED", Verdict::Ready(String::new())),
+            ("REVIEW_REQUIRED", waits("it needs a review")),
+            ("NEW_WORD", waits("it needs a review")),
+            ("CHANGES_REQUESTED", fix("a review asks for changes")),
+        ] {
+            assert_eq!(yes(&with(&|pr| review.clone_into(&mut pr.review))), want);
+        }
+        let state = |word: &str| yes(&with(&|pr| word.clone_into(&mut pr.merge_state)));
+        assert!(matches!(state("BLOCKED"), Verdict::Waiting(_)));
+        assert!(matches!(state("BEHIND"), Verdict::Behind(_)));
+        assert_eq!(state("UNSTABLE"), Verdict::Ready(String::new()));
+        assert_eq!(state("UNKNOWN"), Verdict::Unsettled);
+        assert_eq!(state("NEW_WORD"), Verdict::Unsettled);
+    }
+
+    #[test]
+    fn no_check_waits_two_minutes_and_is_then_said() {
+        let mut pr = example("t1", State::Open, None);
+        pr.head.checks.count = 0;
+        let waits = Verdict::Waiting("no check has reported yet".to_owned());
+        assert_eq!(judged(&pr, &Merges::Yes, 119), waits);
+        let ready = Verdict::Ready("no check ran on it".to_owned());
+        assert_eq!(judged(&pr, &Merges::Yes, 120), ready);
+        let unread = judge(&pr, &|| Merges::Yes, &|| Err("offline".to_owned()));
+        assert!(matches!(unread, Verdict::Waiting(why) if why.contains("offline")));
+    }
+
+    #[test]
+    fn the_answer_is_what_a_projects_command_would_print() {
+        let mut pr = example("t1", State::Merged, Some(1));
+        assert_eq!(pr.answer("main"), "merged\nhead c7");
+        assert_eq!(pr.answer("trunk"), "merged");
+        pr.state = State::Closed;
+        assert_eq!(pr.answer("main"), "closed\nhead c7");
+        pr.state = State::Open;
+        assert_eq!(pr.answer("main"), "open");
+        pr.draft = true;
+        assert_eq!(pr.answer("main"), "draft");
+    }
+}

@@ -6,15 +6,15 @@
 //!
 //! A pull request's state is read by the project's `land.pr_state` when
 //! its `shuyi-crew.ron` names one, else by `gh` when `origin` is on
-//! GitHub; a clone with no remote has none. Each claim and release is
+//! GitHub ([`crate::pull`]); a clone with no remote has none. Each claim and release is
 //! journaled once its ref is written, as a `fix` event the live runs read
 //! (ticket 0168): the lock is taken for that append alone, so no network
 //! call runs under it.
 
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::process::{Command, ExitCode, Stdio};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::process::ExitCode;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use shuyi_crew::fix::{
     self, Claim, Facts, FixClaim, FixWhoV1, NotWritten, PrState, Refs, Seen, Standing,
@@ -22,7 +22,9 @@ use shuyi_crew::fix::{
 use shuyi_crew::{deadline, git, refs, secret};
 
 use crate::config::Config;
+use crate::github::{self, Pr, State};
 use crate::merged::{CameIn, came_in};
+use crate::pull::Reader;
 use crate::refusal;
 use crate::run::ProjectCommand;
 use crate::store::{self, Kind, Store, Writer, open_starts};
@@ -306,7 +308,7 @@ struct Ctx<'a> {
     root: &'a Path,
     refs: Refs,
     main: String,
-    pr_state: Option<String>,
+    reader: Reader,
 }
 
 impl<'a> Ctx<'a> {
@@ -315,7 +317,7 @@ impl<'a> Ctx<'a> {
             root,
             refs: Refs::new(root)?,
             main: config.land.main.clone(),
-            pr_state: config.land.pr_state.clone(),
+            reader: Reader::any(root, config),
         })
     }
 
@@ -389,46 +391,52 @@ impl<'a> Ctx<'a> {
     /// run started at, when known.
     fn pr_since(&self, branch: &str, since: u64, tip: Option<&str>, from: Option<&str>) -> PrState {
         match self.pr(branch, Some(since)) {
-            // `gh`'s answer is dated already.
-            PrState::Merged if self.pr_state.is_some() && self.merged_before(since, tip, from) => {
+            // GitHub's answer is dated already.
+            PrState::Merged
+                if matches!(self.reader, Reader::Command(_))
+                    && self.merged_before(since, tip, from) =>
+            {
                 PrState::Missing
             }
             state => state,
         }
     }
 
-    /// Where the pull request of `branch` stands. `gh` leaves out one that
-    /// merged before `since`; `land.pr_state` gives no time.
+    /// Where the pull request of `branch` stands. GitHub's answer leaves out
+    /// one that merged before `since`; `land.pr_state` gives no time.
     fn pr(&self, branch: &str, since: Option<u64>) -> PrState {
-        if let Some(line) = &self.pr_state {
+        let end = Instant::now() + Duration::from_secs(deadline::get().network_git);
+        match &self.reader {
+            Reader::GitHub(repo) => {
+                return match github::of_branch(self.root, repo, branch, end) {
+                    Ok(prs) => stands(&prs, since),
+                    Err(why) => PrState::Unknown(why),
+                };
+            }
+            Reader::Nobody if !self.refs.remote => return PrState::Missing,
+            Reader::Nobody | Reader::Command(_) => {}
+        }
+        let ask = |line: &str, branch: &str| {
             if !plain_branch(branch) {
-                return PrState::Unknown(format!(
+                return Err(format!(
                     "`{branch}` isn't a plain branch name, so `land.pr_state` isn't run"
                 ));
             }
-            let command = ProjectCommand::new("land.pr_state", line, &[("{branch}", branch)]);
-            return match command.output(self.root) {
-                Ok(out) => fix::pr_word(&out).unwrap_or_else(|| {
-                    PrState::Unknown(format!(
-                        "{} printed `{}`, not `open`, `merged`, `closed` or `none`",
-                        command.name(),
-                        out.trim()
-                    ))
-                }),
-                Err(e) => PrState::Unknown(e),
-            };
+            ProjectCommand::new("land.pr_state", line, &[("{branch}", branch)]).output(self.root)
+        };
+        match self
+            .reader
+            .said_of(self.root, &self.main, branch, end, &ask)
+        {
+            Ok(out) => fix::pr_word(&out).unwrap_or_else(|| {
+                PrState::Unknown(format!(
+                    "{} printed `{}`, not `open`, `merged`, `closed` or `none`",
+                    self.reader.name(),
+                    out.trim()
+                ))
+            }),
+            Err(e) => PrState::Unknown(e),
         }
-        if !self.refs.remote {
-            return PrState::Missing;
-        }
-        let on_github = git::text(self.root, &["remote", "get-url", refs::REMOTE])
-            .is_ok_and(|url| url.contains("github.com"));
-        if !on_github {
-            return PrState::Unknown(
-                "no `land.pr_state` in shuyi-crew.ron, and origin isn't on GitHub".to_owned(),
-            );
-        }
-        gh_pr(self.root, branch, since)
     }
 
     /// The claim `name` points at, `commit`, as `who` shows it: `None` when
@@ -814,68 +822,27 @@ pub(crate) fn plain_branch(branch: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'))
 }
 
-/// The pull requests of `branch` on GitHub, by `gh`, those that merged
-/// before `since` left out: merged when one merged, open when one is, closed when all closed, missing when none.
-fn gh_pr(root: &Path, branch: &str, since: Option<u64>) -> PrState {
-    let name = "`gh pr list`";
-    let mut command = Command::new("gh");
-    command
-        .args([
-            "pr",
-            "list",
-            "--head",
-            branch,
-            "--state",
-            "all",
-            "--limit",
-            "50",
-            "--json",
-            "state,mergedAt",
-        ])
-        .current_dir(root)
-        .env("GH_PROMPT_DISABLED", "1")
-        .stdin(Stdio::null());
-    let out = match deadline::output(&mut command, deadline::get().network_git, name) {
-        Ok(out) => out,
-        Err(e) => return PrState::Unknown(e),
-    };
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let line = err.lines().map(str::trim).find(|l| !l.is_empty());
-        return PrState::Unknown(format!(
-            "{name} failed: {}",
-            line.unwrap_or("no reason given")
-        ));
-    }
-    gh_states(&String::from_utf8_lossy(&out.stdout), since)
-        .unwrap_or_else(|e| PrState::Unknown(format!("{name} {e}")))
-}
-
-/// `gh pr list --json state,mergedAt`'s answer read, those that merged
-/// before `since` left out.
-fn gh_states(text: &str, since: Option<u64>) -> Result<PrState, String> {
-    let value: serde_json::Value =
-        serde_json::from_str(text.trim()).map_err(|e| format!("answered no JSON: {e}"))?;
-    let states: Vec<String> = value
-        .as_array()
-        .ok_or("answered no list")?
+/// Where `prs`, a branch's, stand, those that merged before `since` left
+/// out.
+fn stands(prs: &[Pr], since: Option<u64>) -> PrState {
+    let states: Vec<State> = prs
         .iter()
         .filter(|pr| {
-            let merged = pr.get("mergedAt").and_then(crate::merged::seconds);
-            merged.zip(since).is_none_or(|(at, since)| at >= since)
+            pr.merged_at
+                .zip(since)
+                .is_none_or(|(at, since)| at >= since)
         })
-        .filter_map(|pr| pr.get("state").and_then(serde_json::Value::as_str))
-        .map(str::to_ascii_uppercase)
+        .map(|pr| pr.state)
         .collect();
-    Ok(if states.iter().any(|s| s == "MERGED") {
+    if states.contains(&State::Merged) {
         PrState::Merged
-    } else if states.iter().any(|s| s == "OPEN") {
+    } else if states.contains(&State::Open) {
         PrState::Open
     } else if states.is_empty() {
         PrState::Missing
     } else {
         PrState::Closed
-    })
+    }
 }
 
 #[cfg(test)]
@@ -948,27 +915,23 @@ mod tests {
     }
 
     #[test]
-    fn gh_states_read_merged_first_then_open() {
-        let s = |t: &str| gh_states(t, None).unwrap_or_else(PrState::Unknown);
-        assert_eq!(
-            s(r#"[{"state":"CLOSED"},{"state":"MERGED"}]"#),
-            PrState::Merged
-        );
-        assert_eq!(s(r#"[{"state":"CLOSED"},{"state":"OPEN"}]"#), PrState::Open);
-        assert_eq!(s(r#"[{"state":"CLOSED"}]"#), PrState::Closed);
-        assert_eq!(s("[]"), PrState::Missing);
-        assert!(matches!(s("nope"), PrState::Unknown(_)));
+    fn a_branchs_pull_requests_stand_merged_first_then_open() {
+        let pr = |state, merged_at| github::example("t0084-x", state, merged_at);
+        let (open, closed) = (pr(State::Open, None), pr(State::Closed, None));
+        let old = pr(State::Merged, Some(1_798_084_212));
+        let own = pr(State::Merged, Some(1_798_084_213));
+        let all =
+            |prs: &[&Pr], since| stands(&prs.iter().map(|&p| p.clone()).collect::<Vec<_>>(), since);
+        assert_eq!(all(&[&closed, &own], None), PrState::Merged);
+        assert_eq!(all(&[&closed, &open], None), PrState::Open);
+        assert_eq!(all(&[&closed], None), PrState::Closed);
+        assert_eq!(all(&[], None), PrState::Missing);
         // Ticket 0215: a merge before the run started isn't its own.
-        let since = |t: &str| gh_states(t, Some(1_798_084_213)).unwrap_or_else(PrState::Unknown);
-        let old = r#"{"state":"MERGED","mergedAt":"2026-12-24T03:50:12Z"}"#;
-        let own = r#"{"state":"MERGED","mergedAt":"2026-12-24T03:50:13Z"}"#;
-        assert_eq!(since(&format!("[{old}]")), PrState::Missing);
-        assert_eq!(
-            since(&format!(r#"[{old},{{"state":"OPEN","mergedAt":null}}]"#)),
-            PrState::Open
-        );
-        assert_eq!(since(&format!("[{old},{own}]")), PrState::Merged);
-        assert_eq!(s(&format!("[{old}]")), PrState::Merged);
+        let since = Some(1_798_084_213);
+        assert_eq!(all(&[&old], since), PrState::Missing);
+        assert_eq!(all(&[&old, &open], since), PrState::Open);
+        assert_eq!(all(&[&old, &own], since), PrState::Merged);
+        assert_eq!(all(&[&old], None), PrState::Merged);
         assert!(plain_branch("t0084-a/b.c_d"));
         assert!(!plain_branch("-x") && !plain_branch("123") && !plain_branch("a b"));
     }
