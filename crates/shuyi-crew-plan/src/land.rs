@@ -231,7 +231,8 @@ pub enum LockHeld {
     },
     /// Its branch pushed for its pull request.
     Pushed {
-        /// `origin`'s `main` has the pushed commit's tree, or the commit.
+        /// `origin`'s `main` has the pushed commit, its tree or a later
+        /// push's, or the pull request merged at a commit that has it.
         merged: bool,
         /// `origin` no longer has the branch, and it isn't merged.
         closed: bool,
@@ -247,7 +248,8 @@ pub enum LockHeld {
 /// pull request (ticket 0011).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PrState {
-    /// The project names no `land.pr_state`: `origin` alone is read.
+    /// The project names no `land.pr_state`, or it printed `none`:
+    /// `origin` alone is read.
     Unnamed,
     /// It printed `open`.
     Open,
@@ -313,8 +315,8 @@ pub enum LockVerdict {
 ///   Merged or closed is `origin`'s word ([`PrState::Unnamed`]: the
 ///   pushed commit, or its tree, on `main`; the branch gone), or the
 ///   project's `land.pr_state`'s when it names one: `closed` frees it;
-///   `merged` frees it only when `main` has the push too (else the pull
-///   request merged an earlier push); `open` frees it never, even with
+///   `merged` frees it only when what merged has the push too (else the
+///   pull request merged an earlier push); `open` frees it never, even with
 ///   its branch gone. An answer it doesn't read keeps it: everyone
 ///   waits, its own item too.
 /// - Taken: only a lander on its holder's machine can tell its holder is

@@ -156,7 +156,7 @@ pub fn holds(root: &Path, name: &str, commit: &str) -> Result<bool, String> {
 
 /// Whether `old` is an ancestor of `new`, as far as this clone's history
 /// goes; `None` when it lacks one of them.
-fn is_ancestor(root: &Path, old: &str, new: &str) -> Result<Option<bool>, String> {
+pub fn is_ancestor(root: &Path, old: &str, new: &str) -> Result<Option<bool>, String> {
     let out = git::run(root, &["merge-base", "--is-ancestor", old, new])?;
     Ok(match out.status.code() {
         Some(0) => Some(true),

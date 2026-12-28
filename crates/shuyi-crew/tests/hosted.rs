@@ -786,6 +786,39 @@ fn a_merge_frees_the_land_lock_its_push_held() {
     c.let_go("0001");
 }
 
+/// Side by side too, where a landing takes the lock only to merge: one a push
+/// has held since before the project named `land.host_checks` goes when its
+/// item lands (ticket 0252).
+#[test]
+fn a_merge_side_by_side_frees_the_lock_an_old_push_held() {
+    let c = Course::new(
+        "lock-old",
+        1,
+        "1",
+        &format!("host_checks: true, {}", hears()),
+    );
+    c.work("0001");
+    let name = branch("0001");
+    let rev = |rev: &str| git(&c.dir, &["rev-parse", rev]);
+    let message = format!(
+        "Land refs/shuyi-crew/land\n\nItem: 0001\nBranch: {name}\nMain: main\nHost: h\nPid: 1\n\
+         Started: 1\nState: pushed\nBase: {}\nHead: {}\nTree: {}\n",
+        rev("origin/main"),
+        rev(&name),
+        rev(&format!("{name}^{{tree}}")),
+    );
+    let commit = git(&c.dir, &["commit-tree", "HEAD^{tree}", "-m", &message]);
+    let to = format!("{commit}:refs/shuyi-crew/land");
+    git(&c.dir, &["push", "--quiet", "origin", &to]);
+    c.hand_back("0001");
+    c.squash("0001");
+    c.pr("0001", "merged");
+    c.watch("600").ended();
+    let lock = git(&c.dir, &["ls-remote", "origin", "refs/shuyi-crew/land"]);
+    assert_eq!(lock, "");
+    c.let_go("0001");
+}
+
 /// Merged while no watcher ran: seen by the first look, no event needed.
 #[test]
 fn a_merge_before_the_watcher_started_is_handled_at_its_start() {
