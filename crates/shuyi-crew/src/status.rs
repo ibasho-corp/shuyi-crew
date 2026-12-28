@@ -215,6 +215,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         mode: crate::course::attention_word(crate::course::attention(&events)).to_owned(),
         groups: Vec::new(),
         lines: Vec::new(),
+        regroup: Vec::new(),
         prs: pr_rows(root, config, &events),
         inbox: inbox_line(root, config, &events),
         owed: crate::owed::rows(&events, over),
@@ -336,8 +337,10 @@ fn problems_in(events: &[Event]) -> Vec<ProblemIn> {
 
 /// `input` with the conductor's groups and lines in force (ticket 0045).
 fn with_groups(input: StatusInput, events: &[Event]) -> StatusInput {
+    let regroup = crate::groups::regroup(events);
     let grouping = crate::groups::in_force(events);
     StatusInput {
+        regroup,
         groups: grouping
             .groups
             .into_iter()

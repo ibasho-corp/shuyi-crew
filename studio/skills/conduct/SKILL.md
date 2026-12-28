@@ -288,7 +288,12 @@ degrades to the CLI's own check, never to no check.
    R<n>`, a group's line for what its items wait on together, an item's
    for its own. When the work shows a group is wrong, revise it: `--group
    "<name>=<ids>"` replaces its items (an item named moves), and
-   `"<name>="` removes it. Names and lines carry no ticket id, branch,
+   `"<name>="` removes it. **An item that joins** goes, in this order
+   (ticket 0152): in a group already chosen; else in one you widen or
+   rename to hold its items and the new one (the new name with all the
+   ids, the old name removed); in a new group only when neither fits.
+   After any `course` or `groups` call, regroup until the answer has no
+   `regroup:` line (`status`'s `regroup` keeps what is left). Names and lines carry no ticket id, branch,
    file path or hold code: the call refuses one, naming it.
 2. **Plan.** `step` plans (step 3); `shuyi-crew plan --json` only in a
    sub-agent off the thread, to see why an item is held. It starts each item of `run` (and of
