@@ -705,7 +705,7 @@ When may a lock whose holder crashed be taken, and by whom (ticket
   closed with its branch kept holds the lock until the branch is
   deleted.
 A freeing that fails (offline) leaves the lock as it was: the next `land`
-that needs the lock looks again and frees it, whoever's item it is.
+that needs the lock looks again and frees it, whichever item held it.
 Each freeing with the item not on `main` (`closed`, `holder-gone`,
 `broken`) is a `land-released`; a merge's is a `land-lock` `release`
 (`merged`).
