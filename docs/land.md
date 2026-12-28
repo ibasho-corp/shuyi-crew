@@ -523,8 +523,13 @@ After its push, `land` checks, in this order:
 4. The branch doesn't change `shuyi-crew.ron`.
 5. `land.pr_state` says `open`. A draft waits for its `Waits on:` line or
    for the user; so does a branch with no pull request yet.
-6. `land.pr_ready` says `ready`, and `origin` still has the branch at the
-   commit this landing pushed.
+6. `origin` still has the branch at the commit this landing pushed.
+7. `land.pr_ready` says `ready`, asked last, right before the merge. A host
+   takes a condition on the commit but none on comments, so feedback written
+   in the seconds between that answer and the merge isn't seen. What counts as open feedback is the
+   project's to say there. Here, a change to how Studio looks is always a
+   sign-off, and a person's unanswered comment is no `ready`
+   ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#this-repositorys-own-profile)).
 
 Side by side, it checks the pause and `land.pr_state` again once it has the lock. Then it
 runs `land.merge`, once, with the commit it judged as `{head}`, so a branch that moved merges nothing, and reads `land.pr_state` again, a few

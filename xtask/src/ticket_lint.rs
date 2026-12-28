@@ -646,6 +646,41 @@ pub fn landing(tickets: &Path, base: &[String]) -> Vec<String> {
     errors
 }
 
+/// The tickets a branch works, against the paths of its base's tree
+/// (`base`, as [`landing`]'s): those in `done/` here and not there, and
+/// those in progress whose file is among `changed`, the paths it changes.
+///
+/// # Errors
+///
+/// A ticket can't be read: which.
+pub(crate) fn worked(
+    tickets: &Path,
+    base: &[String],
+    changed: &[String],
+) -> Result<Vec<Ticket>, String> {
+    let mut unread = Vec::new();
+    let read = read_tickets(tickets, &mut unread);
+    if let Some(first) = unread.into_iter().next() {
+        return Err(first);
+    }
+    let was_done = |id: &str| {
+        base.iter()
+            .filter_map(|p| p.strip_prefix("tickets/done/"))
+            .any(|file| file_number(file) == Some(id))
+    };
+    Ok(read
+        .into_iter()
+        .filter(|t| {
+            let id = t.file_number.as_deref().unwrap_or_default();
+            if t.done {
+                return !was_done(id);
+            }
+            t.fields.get("status").is_some_and(|s| s == "in-progress")
+                && changed.iter().any(|p| *p == format!("tickets/{}", t.name))
+        })
+        .collect())
+}
+
 /// Whether the body's `## Context` section has a line starting `prefix`
 /// (after any list marker).
 fn context_has(body: &str, prefix: &str) -> bool {

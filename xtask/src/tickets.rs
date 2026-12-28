@@ -34,9 +34,11 @@ use serde_json::{Value, json};
 use crate::ticket::Hold;
 use crate::ticket_lint::{self, Ticket};
 
+pub mod feedback;
 pub mod hosted;
 pub mod ready;
 pub mod sessions;
+mod shipping;
 pub mod wait;
 
 /// The line `tickets ready` prints when no ticket is ready: the
@@ -271,12 +273,29 @@ pub fn graph(
     tickets: &Path,
     engine: &dyn EngineDone,
     held: &BTreeMap<String, Hold>,
+    on_main: &Result<Vec<String>, String>,
 ) -> Result<Answer<Value>, String> {
     let all = read_all(tickets)?;
+    let mut finished = BTreeSet::new();
+    for (id, _) in all
+        .iter()
+        .filter(|(_, t)| t.done && t.fields.get("nick_input").is_some_and(|n| n == "sign-off"))
+    {
+        // Never told by a guess: a sign-off would be skipped.
+        let on_main = on_main.as_ref().map_err(|e| {
+            format!("whether {id}, a sign-off ticket, is on `main` can't be read: {e}")
+        })?;
+        if !on_main.contains(id) {
+            finished.insert(id);
+        }
+    }
     let mut warnings = Vec::new();
     let mut engine = EngineCache::new(engine);
     let mut items = Vec::new();
-    for (id, ticket) in all.iter().filter(|(_, t)| !t.done) {
+    for (id, ticket) in all
+        .iter()
+        .filter(|(id, t)| !t.done || finished.contains(id))
+    {
         let field = |key: &str| ticket.fields.get(key).map_or("", String::as_str);
         let title = title_of(ticket);
         let mut item = serde_json::Map::new();
@@ -321,6 +340,7 @@ pub fn graph(
             .find_map(|b| ticket_lint::placeholder(b))
             .map(|slug| format!("waits on {slug}, not yet a ticket"));
         let reason = match (held.get(id), field("status")) {
+            _ if ticket.done => Some("done here, not on `main` yet".to_owned()),
             (Some(taken), _) if !parked => Some(taken.reason()),
             (_, "in-progress") => Some("in progress".to_owned()),
             (_, "blocked") if !parked => Some("status: blocked".to_owned()),

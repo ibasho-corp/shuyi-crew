@@ -54,6 +54,11 @@ fn pr_state_is_the_open_ones_else_the_newest_and_never_a_forks() {
     let state = |prs| pr_state(Path::new("."), "t0134-x", &Fake::new(prs, ran(0, "", "")));
     assert_eq!(state(OPEN_AFTER_CLOSED), Ok("open"));
     assert_eq!(state("[]"), Ok("none"));
+    // `land` merges no draft (ticket 0132).
+    assert_eq!(
+        state(r#"[{"url":"u","state":"OPEN","isDraft":true,"isCrossRepository":false}]"#),
+        Ok("draft")
+    );
     assert_eq!(
         state(
             r#"[{"url":"u","state":"OPEN","isCrossRepository":true},{"url":"v","state":"MERGED","isCrossRepository":false},{"url":"w","state":"CLOSED","isCrossRepository":false}]"#
