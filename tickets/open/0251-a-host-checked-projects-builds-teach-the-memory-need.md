@@ -23,6 +23,8 @@ repository and Shuyi Engine are two) learns only where a worker runs
 `shuyi-crew checks` itself, and otherwise stays at 4 GiB unless its file
 says a number.
 
+**Ready on landing:** it needs only what 0189 lands with.
+
 Its workers do build here, through `shuyi-crew run -- <command>` (0229).
 
 ## Nick input
