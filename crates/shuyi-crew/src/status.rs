@@ -17,8 +17,8 @@ use serde::Serialize;
 use serde_json::Value;
 use shuyi_crew::cap::{Bound, Cap};
 use shuyi_crew_plan::{
-    BUDGET, CapLine, CheckIn, CourseLine, GroupLine, InboxLine, ItemLine, PaneInput, PaneItem,
-    PrRow, ProblemIn, RunningIn, Signals, Status, StatusInput, WakeRow,
+    BUDGET, CapLine, CheckIn, CourseLine, GroupLine, InboxLine, ItemLine, MemoryLine, PaneInput,
+    PaneItem, PrRow, ProblemIn, RunningIn, Signals, Status, StatusInput, WakeRow,
 };
 
 use crate::charter;
@@ -433,6 +433,11 @@ fn cap_line(c: Cap) -> CapLine {
             Bound::Usage(_) => "usage".to_owned(),
         },
         sessions_bound: c.fit.bound.name().to_owned(),
+        memory: c.memory.map(|m| MemoryLine {
+            mib: m.mib,
+            from: m.source.name().to_owned(),
+            runs: m.runs,
+        }),
     }
 }
 
@@ -914,7 +919,7 @@ fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
     let cap = match plan::pane_cap(
         &shuyi_crew::machine::ThisMachine,
         root,
-        config.session_need().unwrap_or_default(),
+        crate::need_cmd::here(root, Some(config)),
         agents,
         args.usage.as_deref(),
         (&store, &events),
@@ -926,7 +931,12 @@ fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
         }
     };
     let note = cap.as_ref().and_then(|c| UsageNote::of(c, false));
-    let snapshot = pane_snapshot(root, cap.map(cap_line))?;
+    // The studio's line doesn't say what a worker takes (ticket 0189).
+    let cap = cap.map(|cap| CapLine {
+        memory: None,
+        ..cap_line(cap)
+    });
+    let snapshot = pane_snapshot(root, cap)?;
     if !args.json {
         let why = note.as_ref().map(|n| n.why.as_str());
         let has_course = crate::course::now(&events).is_some();

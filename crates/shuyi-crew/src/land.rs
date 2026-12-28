@@ -35,6 +35,7 @@ use crate::claim;
 use crate::config::{self, Config};
 use crate::course;
 use crate::git;
+use crate::need_cmd::Watched;
 use crate::patch;
 use crate::process;
 use crate::ready::{self, Ready};
@@ -2085,6 +2086,16 @@ impl Lander<'_> {
         let log = self.logs.join(format!("{name}.log"));
         fs::write(&log, "").map_err(|e| format!("{}: {e}", log.display()))?;
         let slot = self.slot()?;
+        // What the project's checks hold is learned from (ticket 0189);
+        // `land.checks` where the host runs the real ones says too little.
+        let all = match command {
+            Command::ProjectChecks => true,
+            Command::Checks => !self.config.land.host_checks,
+            _ => false,
+        };
+        let watched = (all && !lines.is_empty())
+            .then(|| Watched::start(self.root, self.store, &self.branch, Some(self.item)))
+            .flatten();
         let mut code = None;
         for (field, line) in &lines {
             // Made as it starts: its share is read then (ticket 0229).
@@ -2101,6 +2112,9 @@ impl Lander<'_> {
                     queued: false,
                 });
             }
+        }
+        if let Some(watched) = watched {
+            watched.passed();
         }
         drop(slot);
         let commit = if command.commits() {

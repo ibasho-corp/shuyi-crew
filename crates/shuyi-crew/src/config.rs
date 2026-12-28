@@ -252,6 +252,13 @@ impl Config {
     pub fn session_need(&self) -> Option<SessionNeed> {
         self.session.as_ref().and_then(|s| s.need().ok())
     }
+
+    /// Whether the file itself says what memory a session needs.
+    pub fn sets_memory(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|s| s.memory_mib.is_some())
+    }
 }
 
 /// `session`: what one building session needs. A field left out is
@@ -262,9 +269,10 @@ pub struct Session {
     /// Logical cores, at least 1.
     #[serde(default = "default_cores")]
     pub cores: u32,
-    /// Memory, in MiB, at least 1.
-    #[serde(default = "default_memory_mib")]
-    pub memory_mib: u64,
+    /// Memory, in MiB, at least 1; `None` when the file doesn't set it, and
+    /// what was learned here stands before the default (ticket 0189).
+    #[serde(default, deserialize_with = "set")]
+    pub memory_mib: Option<u64>,
     /// Disk for a worktree and its build, in MiB, at least 1.
     #[serde(default = "default_disk_mib")]
     pub disk_mib: u64,
@@ -295,7 +303,8 @@ pub enum Priority {
 impl Session {
     /// The need it says, or which field is 0.
     fn need(&self) -> Result<SessionNeed, shuyi_crew::cap::ZeroNeed> {
-        SessionNeed::new(self.cores, self.memory_mib, self.disk_mib, self.commit_mib)
+        let memory_mib = self.memory_mib.unwrap_or(SessionNeed::DEFAULT.memory_mib);
+        SessionNeed::new(self.cores, memory_mib, self.disk_mib, self.commit_mib)
     }
 }
 
@@ -303,8 +312,9 @@ fn default_cores() -> u32 {
     SessionNeed::DEFAULT.cores
 }
 
-fn default_memory_mib() -> u64 {
-    SessionNeed::DEFAULT.memory_mib
+/// A field the file has, written as its plain value.
+fn set<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u64>, D::Error> {
+    u64::deserialize(from).map(Some)
 }
 
 fn default_disk_mib() -> u64 {
@@ -1087,6 +1097,27 @@ mod tests {
             let config = parse(&with_session(session)).unwrap_or_else(|e| panic!("{e}"));
             assert_eq!(config.session_need(), expected, "{session}");
         }
+    }
+
+    /// Only `memory_mib` itself says the memory (ticket 0189).
+    #[test]
+    fn each_session_field_set_alone_leaves_the_memory_unset_but_its_own() {
+        for (field, sets) in [
+            ("cores: 4", false),
+            ("memory_mib: 4096", true),
+            ("disk_mib: 20480", false),
+            ("commit_mib: Some(12288)", false),
+            ("jobs_env: [\"JOBS\"]", false),
+            ("priority: Normal", false),
+        ] {
+            let config =
+                parse(&with_session(&format!("Some(({field}))"))).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(config.sets_memory(), sets, "{field}");
+            let need = config.session_need().unwrap_or_else(|| panic!("no need"));
+            assert_eq!(need.memory_mib, 4096, "{field}");
+        }
+        let none = parse(GOOD).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!none.sets_memory());
     }
 
     #[test]
