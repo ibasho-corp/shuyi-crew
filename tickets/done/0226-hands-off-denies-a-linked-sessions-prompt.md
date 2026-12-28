@@ -5,10 +5,10 @@ type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: ["0097"]
 nick_input: none
-completed:
+completed: 2026-12-28
 ---
 
 # 0226 — Hands-off denies a linked session's prompt
@@ -33,7 +33,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/tests/hook.rs`, `crates/shuyi-crew/tests/unattended.rs`, `studio/skills/conduct/SKILL.md`, `changelog/0226.md`
+**Touches:** `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/src/now.rs`, `crates/shuyi-crew/src/scope.rs`, `crates/shuyi-crew/src/stophook.rs`, `crates/shuyi-crew/tests/unattended.rs`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/chats.md`, `docs/course.md`, `docs/studio-hooks.md`, `changelog/0226.md`
 
 **In:**
 - A `PermissionRequest` with no `agent_id`, from a session whose `cwd` is
@@ -54,11 +54,11 @@ None.
 
 ## Acceptance criteria
 
-- [ ] Hands-off, a linked session's request in its item's worktree is
+- [x] Hands-off, a linked session's request in its item's worktree is
       denied and one `denied` event is journaled.
-- [ ] The conductor's request, a user-started session's and any request
+- [x] The conductor's request, a user-started session's and any request
       while the user attends are left to the harness.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -66,4 +66,23 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+**Done:**
+- With no `agent_id`, the hook goes by the worktree the request's `cwd`
+  is in: an open start made there that a conductor's chat works. A chat
+  whose handle the conductor hasn't recorded yet counts too, once it took
+  its start.
+- The conductor's own session is told apart by the id `step` and `journal
+  sessions` note for `scope amend`, so its request is the user's even
+  when it has stepped into a worker's folder.
+- A session the user opens in a sub-agent worker's worktree keeps its
+  prompt.
+- The conduct skill, `references/chats.md` and `docs/course.md` start
+  chats while hands-off too.
+- The tests are in `tests/unattended.rs`, beside 0142's own of this hook
+  and the helpers they need, not in `tests/hook.rs`.
+
+Unverified: no live run in the desktop app; the tests feed the hook its
+input.
+
+Follow-ups: 0253 (a helper that a worker started still waits at its
+prompt)

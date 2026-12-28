@@ -26,7 +26,7 @@ floor before a `git push`) and 0050's (Codex's usage window).
 | `claude-code`, `codex` | `PreToolUse` on `Agent`/`Task` (Codex: `spawn_agent`) | before a sub-agent is spawned | the sub-agent ceiling (0042, *Compaction and the ceiling*) |
 | `claude-code` | `PreCompact` | before a compaction | writes the handoff (`journal --handoff`) |
 | `claude-code`, `codex` | `SessionStart` | a session starts | on `source: "compact"`: journals the compaction and re-injects the handoff; any other source: nothing |
-| `claude-code` | `PermissionRequest` | a call is about to ask for permission | a conductor's worker's, while the mode is hands-off: denied, not left waiting (0142, *A worker's permission request*). No plugin registers it: it is in the allowlist proposal the user installs |
+| `claude-code` | `PermissionRequest` | a call is about to ask for permission | a conductor's worker's, while the mode is hands-off: denied, not left waiting (0142, 0226, *A worker's permission request*). No plugin registers it: it is in the allowlist proposal the user installs |
 | `claude-code` | `UserPromptSubmit` | a prompt is submitted: the user's, and also another session's message, a sub-agent's report, a scheduled task | while an item runs, records the prompt's digests and no text, for `scope amend` (0158, [`scope.md`](scope.md)); it prints nothing, and a failure is one line on standard error |
 | `claude-code` | `SubagentStart` | a sub-agent starts | binds the spawn it was let through as to its id |
 | `claude-code`, `codex` | `SubagentStop` | a sub-agent stops | its record goes |
@@ -170,9 +170,12 @@ plugin's hooks file never names `PermissionRequest` (0046's rule, which
 its test and CI keep): the entry reaches a machine only by the user's
 own hand.
 
-The hook answers one case: the input's `agent_id` is the recorded
-handle of an open start (a conductor's worker), and the mode in force
-is hands-off, so nobody answers a prompt. It then denies the call
+The hook answers one case: a conductor's worker asks, and the mode in
+force is hands-off, so nobody answers a prompt. The worker is the
+sub-agent whose `agent_id` is the recorded handle of an open start; or,
+with no `agent_id`, the session whose `cwd` is in the worktree of an open
+start its conductor launched as a chat (0226). A session noted as the
+conductor's is never one, nor is a run the user started. It then denies the call
 (`hookSpecificOutput.decision.behavior: "deny"`), the message saying it
 was denied, not paused, to go on without it, and to report a blocking
 `tool` problem if the work can't; and it journals a `denied` event (the
