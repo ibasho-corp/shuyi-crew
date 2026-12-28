@@ -1,10 +1,13 @@
 import { expect, test } from 'claude-code/testing'
 
-import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, columnsFor, hitButtons, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
-import { BAND_MIN, LEVELS, bandColumns, bandRow, nextAsking, rowColumns, textColumns } from '../hooks/model'
+import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, columnsFor, hitButtons, hitMap, knobProps, legendItems, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
+import { BAND_MIN, LEVELS, arrival, bandColumns, bandRow, canMeet, gitFolders, nextAsking, ownFiles, peerNote, previewFolder, rowColumns, textColumns } from '../hooks/model'
 import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 import { register } from '../hooks/register'
+import { COLOR } from '../hooks/model'
+import { PAUSED } from './fixtures'
+import type { Run, Snapshot } from '../types'
 
 const ROOT = 'D:/game'
 
@@ -59,6 +62,11 @@ type Machine = {
   usage?: unknown
   /** The folders that are checkouts, each with its clone's git folder; the game's alone when left out (0197). */
   checkouts?: Record<string, string>
+  /**
+   * The files the board hangs on (0232), each by its size; 'missing' where
+   * there is none, 'unreadable' where the look fails. All fail when left out.
+   */
+  files?: Record<'journal' | 'plan' | 'head', number | 'missing' | 'unreadable'>
   /** The session's folder of now; the game's when left out. */
   cwd?: string
   /** How `shuyi-crew status` answers instead (0197). */
@@ -69,6 +77,10 @@ type Machine = {
   crewVersion?: string
   /** What `cargo` does (0115): installs, isn't there, or fails with its last line. */
   cargo?: 'installs' | 'missing' | 'fails'
+  /** What `shuyi-crew announce` prints (0097). */
+  announced?: string
+  /** Each prompt that entered, with what went beside it (0097). */
+  entered?: { text: string; context?: string[] }[]
   /** The snapshot status answers. */
   board?: unknown
   /** Every command the mod ran. */
@@ -325,10 +337,22 @@ function machine(on: any, m: Machine) {
     if (path.endsWith('/cargo/shuyi-studio.lock') && m.windows?.lock !== undefined) {
       return { value: { kind: 'file', size: 1, isLink: false, ...m.windows.lock } }
     }
+    if (m.files !== undefined) {
+      const ends = { journal: '/.git/shuyi-crew/journal.jsonl', plan: '/.git/shuyi-crew/pane/plan.json', head: '/.git/HEAD' }
+      for (const [name, end] of Object.entries(ends)) {
+        if (!path.endsWith(end)) continue
+        const file = m.files[name as keyof typeof ends]
+        // The words the engine rejects with, which end on the reason.
+        if (file === 'missing') return { deny: `shuyi-studio: $.fs.stat(${path}) failed: ENOENT` }
+        if (file === 'unreadable') return { deny: `shuyi-studio: $.fs.stat(${path}) failed: EPERM` }
+        return { value: { kind: 'file', size: file, mtimeMs: 0, isLink: false } }
+      }
+    }
     throw new Error('fs.stat failed: ENOENT')
   })
-  on('prompt.submit', async (_: unknown, e: { text: string; origin?: { asUser?: boolean } }) => {
+  on('prompt.submit', async (_: unknown, e: { text: string; context?: string[]; origin?: { asUser?: boolean } }) => {
     await stuck(m)
+    m.entered?.push(e)
     m.said.push({ text: e.text, asUser: e.origin?.asUser })
     return { text: e.text }
   })
@@ -339,7 +363,9 @@ function machine(on: any, m: Machine) {
     if (cmd === 'git') {
       const at = checkoutOf(m, String(e.init?.cwd).replace(/[\\/]src$/, ''))
       if (at === undefined) return { value: { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository\n' } }
-      const answer = args.includes('--git-common-dir') ? (m.checkouts?.[at] ?? CLONE) : at
+      const common = m.checkouts?.[at] ?? CLONE
+      const own = common === `${at}/.git` ? common : `${common}/worktrees/${at.split('/').at(-1)}`
+      const answer = args.includes('--git-common-dir') ? `${common}\n${own}` : at
       return { value: { exitCode: 0, stdout: `${answer}\n`, stderr: '' } }
     }
     if (cmd === 'cargo') {
@@ -371,6 +397,7 @@ function machine(on: any, m: Machine) {
     // A stub that throws is skipped, its words with it: a deny rejects the call with them.
     if (m.canRun === false || (m.windows !== undefined && m.crewVersion === undefined && m.windows.bin[CREW] === undefined)) return { deny: "failed to start: ENOENT: Command 'shuyi-crew' not found" }
     if (args[0] === '--version') return { value: { exitCode: 0, stdout: `shuyi-crew ${m.crewVersion ?? m.windows?.bin[CREW] ?? '0.2.0'}\n`, stderr: '' } }
+    if (args[0] === 'announce' && m.announced !== undefined) return { value: { exitCode: 0, stdout: m.announced, stderr: '' } }
     if (args[0] === 'usage') await isHeld(m, 'usage record')
     if (args[0] === 'status') {
       m.readIn?.push(String(e.init?.cwd).replace(/\\/g, '/'))
@@ -636,6 +663,22 @@ test('the band: a dot per piece, "N of M landed" and the needs-you pill', async 
   const phone = await $.ui.mount({ ...BAND, surface: 'mobile' } as any)
   expect(await phone.find({ type: 'Text' })).toBe(undefined)
   await phone.unmount()
+})
+
+test('the band draws a paused run as waiting, never at work (0130)', async ($, on) => {
+  const m: Machine = { board: PAUSED, ran: [], said: [] }
+  machine(on, m)
+  on('ui.render', ($: any, e: any) => {
+    const { Box } = $.ui.resolve(e)
+    return <Box key="engine" />
+  })
+  await start($)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  const dots = await ui.findAll({ type: 'Text', text: /^●$/ })
+  const colours = dots.map((dot: any) => dot.props.color)
+  expect(colours.filter((c: string) => c === COLOR.waiting)).toHaveLength(7)
+  expect(colours).not.toContain(COLOR.working)
+  await ui.unmount()
 })
 
 test('with no course in force the band draws nothing on any surface (0110)', async ($, on) => {
@@ -2610,14 +2653,263 @@ test('a shuyi-crew replaced by a newer one during the session: the band says Stu
   expect((await bandOf($)).text).not.toMatch(/older/)
 })
 
+// 0232: Crew is asked only when a file its answer hangs on changed, and once a minute.
+
+/** A chat whose files are all there and still, its start's reading done. */
+async function still($: any, on: any, more: Partial<Machine> = {}): Promise<Machine> {
+  const m: Machine = { board: SKETCH, ran: [], said: [], now: NOON, files: { journal: 100, plan: 10, head: 21 }, ...more }
+  machine(on, m)
+  await start($)
+  await moment()
+  return m
+}
+
+/** One tick, and the refresh in it done. */
+async function tick(m: Machine) {
+  await beat(m)
+  await moment(20)
+}
+
+for (const files of [
+  { journal: 100, plan: 10, head: 21 },
+  // A project where nobody has planned or run anything yet.
+  { journal: 'missing', plan: 'missing', head: 21 },
+] as const) {
+  test(`over ten minutes with nothing changed (journal ${files.journal}) a chat asks Crew at most 11 times, and never says its reading is old (0232)`, async ($, on) => {
+    const m = await still($, on, { files: { ...files } })
+    const git = m.ran.filter(argv => argv[0] === 'git').length
+    for (let i = 1; i <= 120; i++) {
+      m.now = NOON + i * 5000
+      await tick(m)
+      if (i % 20 === 0) expect(await paneText($)).not.toMatch(OLD)
+    }
+    expect(statuses(m)).toBeLessThanOrEqual(11)
+    // At least once a minute all the same.
+    expect(statuses(m)).toBeGreaterThanOrEqual(10)
+    expect(m.ran.filter(argv => argv[0] === 'git').length).toBe(git)
+  })
+}
+
+for (const [name, file] of [['a new journal event', 'journal'], ['a new plan', 'plan'], ['a branch switch', 'head']] as const) {
+  test(`${name} shows within two ticks (0232)`, async ($, on) => {
+    const m = await still($, on)
+    await tick(m)
+    expect(statuses(m)).toBe(1)
+    m.board = NEXT
+    m.files![file] = 99
+    await tick(m)
+    await tick(m)
+    expect(await paneText($)).toMatch(/A quick sound check/)
+    // Asked once for the one change.
+    expect(statuses(m)).toBe(2)
+  })
+}
+
+test('a change while Crew answers is seen at the next tick (0232)', async ($, on) => {
+  const m = await still($, on)
+  m.files!.journal = 101
+  m.hold = 'status'
+  await beat(m)
+  await until(() => m.letGo !== undefined, 'the read is under way')
+  m.files!.journal = 102
+  m.board = NEXT
+  m.letGo!()
+  await moment()
+  await tick(m)
+  expect(await paneText($)).toMatch(/A quick sound check/)
+})
+
+for (const file of ['journal', 'plan', 'head'] as const) {
+  test(`a look at the ${file} that fails is followed by a read in the same tick (0232)`, async ($, on) => {
+    const m = await still($, on)
+    m.files![file] = 'unreadable'
+    for (const reads of [2, 3]) {
+      await tick(m)
+      expect(statuses(m)).toBe(reads)
+    }
+  })
+}
+
+test('a checkout without a HEAD is a look that failed (0232)', async ($, on) => {
+  const m = await still($, on)
+  m.files!.head = 'missing'
+  await tick(m)
+  await tick(m)
+  expect(statuses(m)).toBe(3)
+})
+
+test('a minute gone by asks again, and the pane then draws what no file told of (0232)', async ($, on) => {
+  const m = await still($, on)
+  m.board = NEXT
+  for (let i = 0; i < 11; i++) await tick(m)
+  expect(statuses(m)).toBe(1)
+  await tick(m)
+  expect(statuses(m)).toBe(2)
+  await untilPane($, /A quick sound check/)
+})
+
+test('after a read that failed each tick asks until one goes well, though no file changes (0232)', async ($, on) => {
+  const m = await still($, on)
+  m.files!.journal = 101
+  m.status = { deny: 'aborted: still running after 10000ms' }
+  const from = m.now!
+  m.now = from + 5000
+  for (let i = 0; i < 7; i++) await tick(m)
+  expect(statuses(m)).toBe(8)
+  expect(await untilPane($, OLD)).toContain(`This is from ${clockAt(from)}.`)
+  m.status = undefined
+  await tick(m)
+  await tick(m)
+  expect(statuses(m)).toBe(9)
+  expect(await paneText($)).not.toMatch(OLD)
+})
+
+test('the time an old reading gives is that of the last tick that found nothing changed (0232)', async ($, on) => {
+  const m = await still($, on)
+  m.now = NOON + 10 * 60_000
+  await tick(m)
+  expect(statuses(m)).toBe(1)
+  m.files!.journal = 101
+  m.status = { deny: 'aborted: still running after 10000ms' }
+  m.now = NOON + 11 * 60_000
+  await beats(m, 7)
+  expect(await untilPane($, OLD)).toContain(`This is from ${clockAt(NOON + 10 * 60_000)}.`)
+})
+
+test('/studio asks at once, though nothing changed (0232)', async ($, on) => {
+  const m = await still($, on)
+  await $.command.run({ command: 'studio', args: '' } as any)
+  await until(() => statuses(m) === 2, 'a read')
+})
+
+test('gitFolders: two absolute paths, and nothing else (0232)', () => {
+  expect(gitFolders('D:/Game/.git\r\nD:\\Game\\.git\\worktrees\\a\r\n')).toEqual({ common: 'D:/Game/.git', own: 'D:/Game/.git/worktrees/a' })
+  expect(gitFolders('/game/.git\n/game/.git\n')).toEqual({ common: '/game/.git', own: '/game/.git' })
+  for (const text of ['', '/game/.git\n', '.git\n.git\n', '--path-format=absolute\n.git\n.git\n']) expect(gitFolders(text)).toBe(null)
+})
+
+// A worker that is a session of the app, and needs the person (0097).
+
+/** The sketch, its needs-you piece worked by a session of the app. */
+const ASKING = { ...CLICKS, runs: CLICKS.runs.map(r => (r.item === '0105' ? { ...r, session: OWN } : r)) }
+
+for (const state of ['working', 'waiting', 'snag', 'needs-you'] as const) {
+  test(`a worker in a session of the app opens at once while it is ${state}, though no agent of this chat has its id (0097)`, async ($, on) => {
+    const m = clicks({ agents: [], tools: [SPLIT], opened: [], board: { ...ASKING, runs: ASKING.runs.map(r => (r.item === '0105' ? { ...r, state } : r)) } })
+    const calls: any[] = []
+    machine(on, m)
+    on('turn.complete', () => ({ text: '' }))
+    on('tool.call', (_: unknown, e: { tool: string }) => {
+      calls.push(e)
+      return { result: {}, text: 'shown' }
+    })
+    await start($)
+    await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, reason: 'answer' } as any)
+    await moment(20)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+    await ui.press({ key: 'open-0105' })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ tool: SPLIT, session_id: OWN })
+    // The map stays, and nothing is asked, said or drafted here.
+    const drawn = elements(await ui.drawn())
+    expect(drawn.some(el => el.key === 'map')).toBe(true)
+    expect(drawn.some(el => el.type === 'Input')).toBe(false)
+    expect(whyLines(await ui.drawn())).toEqual([])
+    await ui.unmount()
+    // The band's pill opens it the same way.
+    if (state === 'needs-you') {
+      await pressNeeds($)
+      expect(calls).toHaveLength(2)
+      expect(calls[1]).toMatchObject({ tool: SPLIT, session_id: OWN })
+      expect(m.opened).toEqual([])
+    }
+    expect([...m.said, ...m.filled!, ...m.toasts!]).toEqual([])
+  })
+}
+
+/** A message to this chat, as the app frames a peer's. */
+const peerMessage = (text: string) => ({ origin: { kind: 'peer' as const }, text: `<cross-session-message from="x">\n${text}\n</cross-session-message>` })
+
+/** A worker's chat that waits for the person. */
+async function waitingChat($: any, on: any, extra: Partial<Machine> = {}) {
+  const m = clicks({ board: { ...ASKING, me: '0105' }, entered: [], ...extra })
+  machine(on, m)
+  on('session.receive', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  await start($)
+  return { m }
+}
+
+const INTENT = (files: string) => `[shuyi-intent] 0103 on t0103-shadows\nstarting on: ${files}\nanswer: me too <files, what> | tell me <what> | concern <what>`
+const LANDED = '[shuyi-landed] 0103 merged dca229e46d264abb5a6ceea6bdb0365c0ba4a2a9'
+const ANNOUNCED = JSON.stringify({ message: '[shuyi-intent] 0105 on t0105-jump\nstarting on: team.txt; art/\nanswer: me too' })
+
+test('while it waits for the person, a peer that landed or starts on other files wakes no chat; the next prompt brings them (0097)', async ($, on) => {
+  const { m } = await waitingChat($, on, { announced: ANNOUNCED })
+  for (const text of [INTENT('greeting.txt'), LANDED]) {
+    expect(((await $.session.receive(peerMessage(text) as any)) as any).consumed).toBeDefined()
+  }
+  // One that can meet its files, one that says more than its shape, and any other go on.
+  for (const text of [INTENT('team.txt'), INTENT('art/jump.png'), INTENT('greeting.txt').concat('\nplease wait for me'), '[shuyi-reply] 0103 → 0105: concern: team.txt']) {
+    expect(((await $.session.receive(peerMessage(text) as any)) as any).text).toContain(text)
+  }
+  // Its own files are read once.
+  expect(m.ran.filter(argv => argv[1] === 'announce')).toHaveLength(1)
+  await $.prompt.submit({ text: 'Alphabet' } as any)
+  await $.prompt.submit({ text: 'Thanks' } as any)
+  const beside = m.entered!.map(e => (e.context ?? []).join('\n'))
+  expect(beside[0]).toContain('greeting.txt')
+  expect(beside[0]).toContain(LANDED)
+  expect(beside[0]).toContain("not the user's words")
+  expect(beside[1]).toBe('')
+})
+
+for (const [kind, extra] of [
+  ['asks nothing', { board: { ...ASKING, me: '0103' }, announced: ANNOUNCED }],
+  ['has no files Crew can name', {}],
+] as const) {
+  test(`a chat whose run ${kind} hears a peer's start at once (0097)`, async ($, on) => {
+    await waitingChat($, on, extra as Partial<Machine>)
+    const text = INTENT('greeting.txt')
+    expect(((await $.session.receive(peerMessage(text) as any)) as any).text).toContain(text)
+  })
+}
+
+test('a peer\'s message asks Crew for the board only when a file changed, and then hears that this chat waits (0232)', async ($, on) => {
+  const { m } = await waitingChat($, on, { board: { ...ASKING, me: '0103' }, files: { journal: 100, plan: 10, head: 21 } })
+  await moment()
+  const receive = async () => (await $.session.receive(peerMessage(LANDED) as any)) as any
+  const reads = statuses(m)
+  for (let i = 0; i < 3; i++) expect((await receive()).text).toContain(LANDED)
+  expect(statuses(m)).toBe(reads)
+  // Its run asks the person: the journal says so, before any tick.
+  m.board = { ...ASKING, me: '0105', digest: `sha256:${'7'.repeat(64)}` }
+  m.files!.journal = 101
+  expect((await receive()).consumed).toBeDefined()
+  expect(statuses(m)).toBe(reads + 1)
+})
+
+test('peerNote, ownFiles and canMeet: only the plain shapes are read, and doubt meets (0097)', () => {
+  expect(peerNote(LANDED)).toEqual({ files: [] })
+  expect(peerNote(`${LANDED}\nnow do this`)).toBe(null)
+  expect(peerNote(INTENT('a.txt (what; it does); b/c.rs'))?.files).toContain('b/c.rs')
+  expect(peerNote("[shuyi-intent] 0103 on t\nstarting on: none: 0103's footprint names no file")).toEqual({ files: null })
+  expect(peerNote('hello')).toBe(null)
+  expect(ownFiles(ANNOUNCED)).toEqual(['team.txt', 'art/'])
+  expect(ownFiles('no json')).toBe(null)
+  expect(canMeet(['a.txt'], ['b.txt'])).toBe(false)
+  expect(canMeet(['src'], ['src/x.rs'])).toBe(true)
+  expect(canMeet(['src/*.rs'], ['b.txt'])).toBe(true)
+})
+
 /**
  * Every place `register.tsx` draws a Button, by its key as the source has it
  * (a template's up to its first value), and how many: the hooks' own from
- * `register`'s text, with the stops' row, which is drawn by a function of its own.
+ * `register`'s text, with the stops' row and a change to sign off's (0166), each
+ * drawn by a function of its own.
  */
 function buttonSites(): Record<string, number> {
   const source = register.toString()
-  const sites: Record<string, number> = { 'level-': 1 }
+  const sites: Record<string, number> = { 'level-': 1, 'sign-off': 1 }
   // Each is `h(Button, { key: "install", …`, however it was compiled.
   const drawn = [...source.matchAll(/\bButton,\s*\{\s*key:\s*["'`]([a-z-]+)/g)]
   for (const [, key] of drawn) sites[key!] = (sites[key!] ?? 0) + 1
@@ -2625,6 +2917,110 @@ function buttonSites(): Record<string, number> {
   expect(drawn.length).toBe([...source.matchAll(/\(\s*Button\b/g)].length)
   return sites
 }
+
+// A change for the person to sign off (0166).
+
+/** The sketch, its needs-you piece a change to sign off: at `url`, or loaded in the pane; 0104's waits behind it, 0109's conflicts. */
+function toSignOff(url: string | null): Snapshot {
+  const previews: Record<string, Run['preview']> = {
+    '0105': { state: 'loaded', url },
+    '0104': { state: 'waiting', url: null },
+    '0109': { state: 'conflict', url: null },
+  }
+  return {
+    ...SKETCH,
+    questions: 0,
+    runs: SKETCH.runs.map(r => (previews[r.item] === undefined ? r : { ...r, reason: null, at_work: false, preview: previews[r.item] })),
+  }
+}
+
+/** Checks that one text alone says something needs the person: the line of the change to sign off. The map still marks its desk, and says so on hover. */
+async function saysOnce(ui: any): Promise<void> {
+  expect(await ui.findAll({ type: 'Text', text: /^(✋ )?(\d+ )?needs? you/i })).toHaveLength(1)
+  expect(await ui.find({ type: 'Text', text: /^Needs you: Jump shadow$/ })).not.toBe(undefined)
+}
+
+for (const surface of ['desktop', 'terminal', 'vscode'] as const) {
+  test(`a change loaded in the pane is one line, which opens the pane, on ${surface} (0166)`, async ($, on) => {
+    const m = clicks({ board: toSignOff(null), opened: [], toasts: [] })
+    machine(on, m)
+    await start($)
+    const band = await $.ui.mount({ ...BAND, surface } as any)
+    await saysOnce(band)
+    expect(await band.find({ type: 'Button', key: 'needs' })).toBe(undefined)
+    expect(await band.find({ type: 'Link' })).toBe(undefined)
+    expect(leaks(strings(await band.drawn()))).toEqual([])
+    m.opened!.length = 0
+    await band.press({ key: 'sign-off' })
+    expect(m.opened).toEqual(['studio'])
+    await band.unmount()
+
+    const pane = await $.ui.mount({ ...PANE, surface } as any)
+    await saysOnce(pane)
+    expect(await pane.find({ type: 'Button', key: 'sign-off' })).toBe(undefined)
+    expect(await pane.find({ type: 'Text', text: /asks? in its own session/ })).toBe(undefined)
+    expect(leaks(strings(await pane.drawn()))).toEqual([])
+    await pane.unmount()
+  })
+
+  test(`a change at an address is one line with its link, on ${surface} (0166)`, async ($, on) => {
+    const url = 'http://localhost:8123/a'
+    const m = clicks({ board: toSignOff(url) })
+    machine(on, m)
+    await start($)
+    for (const site of [BAND, PANE]) {
+      const ui = await $.ui.mount({ ...site, surface } as any)
+      const links = await ui.findAll({ type: 'Link' })
+      expect(links.map((l: any) => [l.props.href, l.props.label])).toEqual([[url, 'Open it']])
+      await saysOnce(ui)
+      expect(await ui.find({ type: 'Button', key: 'sign-off' })).toBe(undefined)
+      expect(leaks(strings(await ui.drawn()))).toEqual([])
+      await ui.unmount()
+    }
+  })
+}
+
+test('a press on the desk of a change to sign off says what it needs, and drafts no question (0166)', async ($, on) => {
+  const m = clicks({ board: toSignOff(null) })
+  machine(on, m)
+  await start($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  await ui.press({ key: 'open-0105' })
+  await ui.unmount()
+  const again = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  expect(await again.find({ type: 'Text', text: /^Jump shadow needs your yes or no in the main chat\.$/ })).not.toBe(undefined)
+  expect(m.filled).toEqual([])
+  await again.unmount()
+})
+
+test('a change to sign off is said once: its own line, never the count too (0166)', async () => {
+  const board = toSignOff(null)
+  for (const columns of [120, 40]) expect(bandRow(board, columns, true).map(s => s.text + (s.kind === 'count' ? s.words : '')).join('')).not.toMatch(/needs? you/)
+  expect(nextAsking(board.runs, null, '0105')).toBe(null)
+  expect(legendItems(board).map(i => i.alt).filter(alt => /needs? you/.test(alt))).toEqual(['needs you'])
+  // Another that asks is counted, without it.
+  const two = { ...board, runs: board.runs.map(r => (r.item === '0103' ? { ...r, state: 'needs-you' as const } : r)) }
+  expect(bandRow(two, 120, true).at(-1)?.text).toBe('✋ 1 needs you')
+  expect(nextAsking(two.runs, null, null)?.item).toBe('0103')
+  expect(arrival(board, two)?.item).toBe('0103')
+})
+
+test('a change that comes to be signed off is named in a toast (0166)', async () => {
+  const before = { ...SKETCH, questions: 0, runs: SKETCH.runs.map(r => (r.item === '0105' ? { ...r, state: 'waiting' as const } : r)) }
+  expect(arrival(before, toSignOff(null))).toEqual({
+    item: null,
+    text: 'Jump shadow needs you.',
+  })
+})
+
+test("only this chat's own copy of the plugin may be changed by a preview (0166)", async () => {
+  const own = 'C:\\Users\\n\\.claude\\dev-mods\\5f3c\\shuyi-studio'
+  expect(previewFolder(own)).toBe(own)
+  expect(previewFolder('/home/n/.claude/dev-mods/5f3c/shuyi-studio')).toBe('/home/n/.claude/dev-mods/5f3c/shuyi-studio')
+  for (const shared of ['/home/n/.claude/plugins/cache/shuyi/shuyi-studio/0.3.1', '/work/shuyi-crew/studio', '/work/dev-mods/x']) {
+    expect(previewFolder(shared)).toBe(null)
+  }
+})
 
 /** Each place a Button is drawn, and how a test comes to it (0223). A new Button needs its line here. */
 const PRESSES: { site: string; key: string; on: 'band' | 'pane'; surface?: string; m: () => Machine; state?: Record<string, unknown>; before?: ($: any, m: Machine) => Promise<void> }[] = [
@@ -2656,6 +3052,7 @@ const PRESSES: { site: string; key: string; on: 'band' | 'pane'; surface?: strin
   { site: 'hide-long-chat', key: 'hide-long-chat', on: 'band', m: () => ({ ran: [], said: [] }), state: { longChat: { shape: 'longChat-1', value: 'said' }, isConductor: true } },
   { site: 'auto-update', key: 'auto-update', on: 'band', m: () => ({ ran: [], said: [] }), state: { asksAutoUpdate: true } },
   { site: 'needs', key: 'needs', on: 'band', m: () => clicks() },
+  { site: 'sign-off', key: 'sign-off', on: 'band', m: () => clicks({ board: toSignOff(null) }) },
   { site: 'open-', key: 'open-0103', on: 'pane', surface: 'desktop', m: () => clicks() },
   { site: 'open-', key: 'open-0103', on: 'pane', surface: 'terminal', m: () => clicks() },
   { site: 'level-', key: 'level-designer', on: 'pane', surface: 'terminal', m: () => ({ board: NO_GOAL, ran: [], said: [] }) },

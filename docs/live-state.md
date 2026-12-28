@@ -24,6 +24,9 @@ tracks and `cargo clean` doesn't touch:
 | `reports/<branch>.json` | the report the worker on `<branch>` wrote for `shuyi-crew report`, which reads it there without `--file`; its brief names the path (ticket 0137). Lost without harm once `report` has journaled it |
 | `clone-id` | this clone's id, written once at its first use: a landing's attempt is `<clone>-<folder>`, so two clones' attempts never share a name (ticket 0031) |
 | `stderr/<run>/<field>.log` | what a project command wrote to standard error, each call under a `== <line>` header, `<run>` one call of `shuyi-crew` ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#standard-error)) |
+| `sizes.json` | the worktrees' sizes read in the last ten minutes, by worktree and by what asked, each with when: `status`, `plan`, `step` and `cap` walk none again before (ticket 0234) |
+| `effort.json` | what the last commands under `shuyi-crew run` took: the last 20 of each command line, of the 200 command lines run last ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#what-a-command-took), ticket 0230) |
+| `session-need.json`, `session-need.lock` | the memory each run's checks held at most on this machine, which the cap learns a session's need from, and the lock held while it is changed ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#the-memory-a-session-needs), ticket 0189); deleting it starts over |
 | `usage-window.json` | the harness's last usage-window reading, written whole by `shuyi-crew usage record`, read by the cap ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#the-usage-window)) |
 
 A file here can be lost without harm to the repository: the journal is
@@ -82,6 +85,12 @@ shuyi-crew journal usage <item> --harness <h> --role <r> --effort <e> --file <js
 shuyi-crew journal rework <item> --caused-by <id> <item> is redone because of <id>
 shuyi-crew journal ask <item>                     this run's worker asks the user in its own session
 shuyi-crew journal answered <item>                ... and has the answer (ticket 0089)
+shuyi-crew journal pause <item> [--why <text>]   <item>'s run is paused, its start open (ticket 0130)
+shuyi-crew journal resume <item>                  ... and goes on
+shuyi-crew journal owe --what <text> --to <user or item> --due <when>
+                                                  something is owed: a promise made for later (ticket 0136)
+shuyi-crew journal owe --kept E<n>                ... and was done
+shuyi-crew journal owe --dropped E<n> --why <text> ... or the user no longer wants it
 shuyi-crew journal --compacted [--as <worker>]   <worker>'s chat was compacted (charter.md)
 ```
 
@@ -93,13 +102,20 @@ Each line is a JSON object, its schema
 ```
 
 - `id` is `E<n>`, one more than the line before: unique and rising.
+- A start in a course of chats (`course --chats`, ticket 0097) names no
+  worktree, and a branch no git has, `shuyi-crew-awaits-a-chat/<item>`. Its
+  chat's `journal start <item>`, run in the worktree the app made, writes
+  an `adopted` event; every reader then takes the start as made in that
+  worktree, on that branch.
 - `at` is seconds since the Unix epoch; `branch` and `head` are the
   branch and the commit the writer's worktree was at.
 - `kind` is one of `start`, `finish`, `outcome-unknown`, `claim`,
   `release`, `refused` (below, ticket 0016), `share` (below, ticket
   0151), `rework`, `conflict`, `cleared`,
   `overlap` and `overlap-cleared` (the watcher's, ticket 0126), and `land-lock`,
-  `land-queued`, `land-released` (ticket 0031), `land-step`, `floor`
+  `land-queued`, `land-released` (ticket 0031), `land-step`,
+  `merge-held`, `merge-done`, `merge-refused` and `merge-unknown`
+  (ticket 0131), `preview` (ticket 0166), `floor`
   and `push-main`, a landing's
   ([`land.md`](land.md)), and `charter-read`, `ack` and `compacted`,
   the charter's read ids' ([`charter.md`](charter.md)), and `session`,
@@ -112,13 +128,23 @@ Each line is a JSON object, its schema
   conductor's groups and lines (below, ticket 0045), and `ask` and
   `answered`, a worker's question to the user in its own session (ticket
   0089: its run reads needs-you on the pane from an `ask` until an
-  `answered`, a `session` or a `finish` of its start), and `denied`, a
+  `answered`, a `session` or a `finish` of its start), and `paused` and
+  `resumed`, a run the conductor paused on the user's word (ticket 0130,
+  below), and `owed`, `owed-kept` and `owed-dropped`, a promise made for
+  later and its close (ticket 0136, below), and `denied`, a
   conductor's worker's call denied while nobody answers a prompt
-  ([`studio-hooks.md`](studio-hooks.md)), and `detached-start` and
+  ([`studio-hooks.md`](studio-hooks.md)), and `scope-amended`,
+  `scope-accepted` and `scope-declined`, the user's scope change to a
+  running item ([`scope.md`](scope.md), ticket 0158), and `detached-start` and
   `detached-finish`, a landing started with `land --detach`
   ([`land.md`](land.md); ticket 0142), and `intent`, `reply`, `choice`,
   `agree` and `note`, what runs say to each other while they work
-  ([`messages.md`](messages.md), ticket 3730), and `pull-requests`, the
+  ([`messages.md`](messages.md), ticket 3730), and `fix`, who fixes a
+  check that fails on `main` ([`fix.md`](fix.md), ticket 0168), and
+  `waits`, `landed` and `woke`, a run's wait on an item, its landing and
+  the push that wakes the waiter ([`messages.md`](messages.md), ticket
+  3752), and
+  `pull-requests`, the
   watcher's answer for the course's open pull requests (below, *The
   course's open pull requests*, ticket 0185), each with its own fields
   (the schema).
@@ -285,6 +311,45 @@ Each line is a JSON object, its schema
   own defect. Shuyi Engine's `engine#3716` isn't done yet: when it is,
   this event takes the shape its grader's fixture defines.
 
+**A paused run** (ticket 0130): `journal pause <item>` writes a `paused`
+event on the item's open start, `journal resume <item>` a `resumed` one.
+Both quote `--ack R<n>`, are called from any worktree of the clone (with
+two open runs of the item, from the one that is meant), and are safe to
+repeat: a pause of a paused run journals nothing unless it gives a new
+`--why`, nor does a resume of one that isn't paused. In between, the
+start stays open and the run keeps its claims and its worker slot; the
+pane reads it `waiting` ([`status.md`](status.md)); `step` launches
+nothing for it, new, resumed or never launched, and names it in its
+notes; it takes no turn at the land lock; `announce` leaves it out; and
+the end report counts it as paused. Nothing else ends a pause, neither a
+handle recorded again nor its session's end. Resumed, the run is as it
+was: one whose session ended meanwhile is offered again by the next
+step.
+
+**What is owed** (ticket 0136). A chat that promises something for later
+writes it down in the turn that promises it: `journal owe` journals an
+`owed` event with `what` (one line, at most 300 bytes), `to` (`user`, or
+an item's id for its worker) and `due`. It is open until an `owed-kept` or
+an `owed-dropped` names it, whatever a chat, a note or a summary says.
+Whether an open line is due is computed from the journal at each reading:
+
+| `due` | It has come |
+|---|---|
+| `after-compaction` | at the first `compacted` after it of the checkout it was written in (its branch) |
+| `after:<item>` | at the item's `finish landed`; at once when it had landed already and wasn't started again |
+| `course-end` | once nothing is left to run (`step` and `status`, which plan: nothing admitted, no open run), at a `course-ended`, or when another course replaces this one, whatever its items came to |
+| `next-message` | at once |
+
+`status` prints every open line, the due ones first; `step` prints the
+due ones, and every open one once nothing is left to run; the end report
+has them under a heading of their own; and the compaction hook adds those
+of its own branch ([`studio-hooks.md`](studio-hooks.md)). `watch
+--until-event` and `watch --now` count the one `compacted` that made a
+line of the conductor's due, and no other compaction, so a reminder never
+wakes a chat with nothing to say. The hook on a turn's end never holds a
+turn for one. Any session may write and close a line; neither quotes a
+read id.
+
 **Versions.** Two builds of `shuyi-crew` may share one journal (a
 pinned one and a newer one), so it changes only in a way an older build
 reads (ticket 0040):
@@ -350,6 +415,33 @@ state-changing call ([`charter.md`](charter.md)):
   has no line (`unworded`), so a compacted chat reads them back and sees
   what it hasn't worded; `status --pane --json` counts each group's
   items ([`status.md`](status.md#the-panes-snapshot)).
+
+#### Groups out of balance
+
+Which item goes where is the conductor's; whether the result is balanced
+is arithmetic, so Shuyi Crew reports it (ticket 0152), and moves,
+renames and refuses nothing. `course`, `course --add` and `groups` answer
+with one `regroup:` line per thing to settle, each saying what to do, and
+`status` has the same as `regroup`; balanced groups print nothing.
+
+```text
+regroup: 0131 is in no group: put it in one of lighting (4), shadows (3)
+```
+
+Only the course's items that haven't landed count: `n` of them, in `g`
+groups that hold at least one. The four rules:
+
+- `ungrouped`: an item in no group, once any group is named (the pane
+  draws it in "Other"): one added with no `--group`, or a blocker the
+  goal's unfolding pulled in.
+- `alone`: a group of one item, when `n` is 2 or more. A group whose
+  other items landed isn't alone.
+- `crowded`: a group of more than twice the mean (`count * g > 2 * n`),
+  or of more than 8 items and more than a sixth of `n`, rounded up.
+- `many`: more than 6 groups.
+
+At most six groups of even size report nothing, so the conductor can
+always regroup until the report is empty.
 
 ## Claims that grow on first write
 
@@ -822,7 +914,11 @@ teammate) on `origin`, read-only:
   each claim commit's `Branch:` line, and the heads of its open pull
   requests where `gh` can list them (`gh pr list --state open`; a pull
   request counts only when its head's repository is `origin`'s, since a
-  fork's branch isn't on `origin`);
+  fork's branch isn't on `origin`). A claim commit whose `Item:` the
+  project's `commands.done` names finds no run (ticket 0147: a branch
+  pushed with no pull request, whose item landed another way); an open
+  pull request still does. Without the command, or when it fails (a
+  note), each claim ref counts;
 - of those, the ones that are branches on `origin` (`git ls-remote`), are
   not `<main>`, have no pull request merged or closed at the tip `origin`
   has (`gh pr list --state closed`) and none open (ticket 0121: a claim
@@ -848,7 +944,8 @@ A pass whose reads and fetch all succeed writes `cleared`, with `why`
 run it no longer finds, when it knows the run is gone: its branch is no
 longer on `origin`, or it is but has no claim ref and no open pull
 request, every one read, or its pull request is merged or closed at its
-tip (ticket 0121). A pass that can't read the merged and closed pull
+tip (ticket 0121). A done item's claim ref counts as none here (ticket
+0147). A pass that can't read the merged and closed pull
 requests says so in a note, and takes none of their branches for
 finished. A pass that can't list `origin`'s refs, or
 fetch the claim refs or the branches, merges no other clone's run and
@@ -1021,6 +1118,36 @@ happened while none ran, and `--after` prints a report that was journaled
 and never read. One with no line (the first look, or a merge with no
 other pull request open) wakes nobody. `step` and `status` say every line
 again at each call, but for the step a watcher runs after such an event.
+
+### One look: `watch --now`
+
+`shuyi-crew watch --now [--after E<n>] [--fetch] [--prose]` (ticket 0097)
+is for a conductor with no watcher, whose workers are chats of the
+desktop app ([`course.md`](course.md), *Where workers are chats of their
+own*). It makes one pass (the branches, the host's `land.pr_state` for
+each run, the open pull requests' verdicts), keeps no listener, and
+prints what `--until-event` prints: every event the conduct skill acts on
+since the last one handled, then the step's answer. It keeps that last
+event itself (`handled`), up to the first one it didn't print, so a call
+needs no number; `--after E<n>` prints them again.
+
+With nothing new it is one line and starts nothing. A step still runs
+then when it may have something to do: a start with no handle (a launch
+the app refused), a run to offer again, a course nobody is at work on, or
+a project by pull request that names no `land.pr_state`.
+
+A step that fails leaves the events unhandled, so the next call says them
+again and tries it again. A pull request the host calls merged, whose merge
+can't be proven yet, is looked at four times more, 5 s apart, as nothing
+else would look again.
+
+It waits for no event, but after a merge it gives the host the same time
+to settle the other pull requests as the watcher does (90 s, at most 300).
+
+`shuyi-crew pr <item> --wait` is the worker's half: it blocks until the
+item's pull request merged or closed, by `land.pr_state` and
+`land.pr_wait`, prints which, and journals nothing. The next look does
+the landing, on proof.
 
 ### A merge heard by the watcher
 

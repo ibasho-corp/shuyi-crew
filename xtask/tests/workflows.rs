@@ -208,3 +208,49 @@ concurrency:
 ";
     assert_eq!(check(pr), None);
 }
+
+/// The `debug` value under the table `header` of a `Cargo.toml`, read as
+/// text as the workflows are.
+fn debug_of<'a>(text: &'a str, header: &str) -> Option<&'a str> {
+    let mut inside = false;
+    for line in text.lines().map(|l| strip_comment(l).trim()) {
+        if line.starts_with('[') {
+            inside = line == header;
+        } else if inside
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "debug"
+        {
+            return Some(value.trim());
+        }
+    }
+    None
+}
+
+/// Every worktree links a program for each test file and one for each
+/// binary; with full debug information they are nearly three times the
+/// size (ticket 0233). Less than line tables would take the file and line
+/// from a backtrace.
+#[test]
+fn a_dev_build_keeps_its_own_line_tables_and_no_more() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml");
+    let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    for (header, debug) in [
+        ("[profile.dev]", "\"line-tables-only\""),
+        ("[profile.dev.package.\"*\"]", "false"),
+    ] {
+        assert_eq!(
+            debug_of(&text, header),
+            Some(debug),
+            "`debug` under `{header}` in {}",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn a_debug_setting_of_another_profile_is_not_the_dev_one() {
+    let dev = |text| debug_of(text, "[profile.dev]");
+    assert_eq!(dev("[profile.dev]\nopt-level = 0\n"), None);
+    assert_eq!(dev("[profile.release]\ndebug = 1\n"), None);
+    assert_eq!(dev("[profile.dev]\ndebug = 1 # why\n[lib]\n"), Some("1"));
+}

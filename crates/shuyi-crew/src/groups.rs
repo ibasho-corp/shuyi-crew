@@ -20,7 +20,7 @@ use std::process::ExitCode;
 
 use shuyi_crew::secret;
 use shuyi_crew_plan::plain::{Known, check};
-use shuyi_crew_plan::{Change, Grouping, LineFor, merge};
+use shuyi_crew_plan::{Change, Grouping, LineFor, RegroupRow, merge};
 
 use crate::run::check_id;
 use crate::store::{Event, Group, Kind, Store, Wording, Writer};
@@ -37,7 +37,9 @@ pub const HELP: &str = "\
                                   `<target>=` clears it. Names and lines are
                                   the user's words: no item id, branch, path
                                   or hold code, never a secret value or a
-                                  file's contents (refused, naming it)
+                                  file's contents (refused, naming it).
+                                  A `regroup:` line says what is out of
+                                  balance (ticket 0152)
 ";
 
 /// The most bytes of a group's name.
@@ -191,6 +193,28 @@ pub fn in_force(events: &[Event]) -> Grouping {
     merge(&start, &changes)
 }
 
+/// What is out of balance in the groups in force in `events` (ticket
+/// 0152): nothing with no course, or once its items landed.
+pub fn regroup(events: &[Event]) -> Vec<RegroupRow> {
+    let Some(course) = crate::course::now(events) else {
+        return Vec::new();
+    };
+    let landed = crate::grown::landed(events);
+    shuyi_crew_plan::regroup(&course.items, &in_force(events).groups, |i| {
+        landed.contains(i)
+    })
+}
+
+/// What starts each line of [`regroup_lines`].
+pub const REGROUP: &str = "regroup: ";
+
+/// A `regroup:` line per row of [`regroup`], onto `out`.
+pub fn regroup_lines(out: &mut String, events: &[Event]) {
+    for row in regroup(events) {
+        let _ = writeln!(out, "{REGROUP}{}", row.line);
+    }
+}
+
 /// A `groups` event as the planner's change.
 fn change(groups: &[Group], lines: &[Wording]) -> Change {
     Change {
@@ -228,6 +252,7 @@ pub fn known(events: &[Event], planned: &[String]) -> (Vec<String>, Vec<String>)
             Kind::Course { items, .. } | Kind::CourseAdded { items, .. } => {
                 ids.extend(items.iter().cloned());
             }
+            Kind::CourseGrown { added, .. } => ids.extend(added.iter().map(|a| a.item.clone())),
             _ => {}
         }
     }
@@ -250,7 +275,7 @@ pub fn run(root: &Path, args: &Args) -> Result<ExitCode, String> {
     let store = Store::open(root)?;
     let writer = Writer::here(root);
     let lock = store.lock()?;
-    let events = lock.events()?;
+    let mut events = lock.events()?;
     let planned = crate::plan::last_plan(&store)
         .map_or_else(Vec::new, |p| p.items.into_iter().map(|r| r.id).collect());
     let (ids, branches) = known(&events, &planned);
@@ -311,7 +336,10 @@ pub fn run(root: &Path, args: &Args) -> Result<ExitCode, String> {
         &writer,
     )?;
     after.apply(&change(&groups, &lines));
-    print!("{}", text(&event.id, &after));
+    let mut said = text(&event.id, &after);
+    events.push(event);
+    regroup_lines(&mut said, &events);
+    print!("{said}");
     Ok(ExitCode::SUCCESS)
 }
 
@@ -420,6 +448,8 @@ mod tests {
             worktree: None,
             agents: None,
             harness: None,
+            chats: false,
+            milestones: None,
         }
     }
 

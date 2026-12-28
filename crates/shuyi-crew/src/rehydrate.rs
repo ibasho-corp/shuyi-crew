@@ -25,7 +25,7 @@ use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 use crate::store::{
-    Claims, Event, Kind, Store, Writer, asking, open_starts, session_of, start_item,
+    Claims, Event, Kind, Store, Writer, asking, open_starts, paused, session_of, start_item,
 };
 use shuyi_crew::harness::subagents_line;
 
@@ -87,7 +87,9 @@ pub fn block(store: &Store, worker: &str, agent: Option<&str>) -> Result<String,
         "Shuyi Crew's handoff for worker {worker}, as of {last}: written from the journal and \
          the claims, not from the chat.\n"
     );
-    if let Some(start) = worker_start(&events, Some(worker), agent) {
+    if let Some(line) = crate::next::between(store, &events, worker) {
+        out.push_str(&line);
+    } else if let Some(start) = worker_start(&events, Some(worker), agent) {
         run_lines(&mut out, &events, &claims, start, worker);
     } else {
         no_run_lines(&mut out, &events);
@@ -119,6 +121,13 @@ fn run_lines(out: &mut String, events: &[Event], claims: &Claims, start: &Event,
             out,
             "asking   the user, in this session: their answer comes in your next turn \
              (`shuyi-crew journal answered {item}`)"
+        );
+    }
+    if paused(events, start).is_some() {
+        let _ = writeln!(
+            out,
+            "paused   commit what you have, end your turn with no `journal finish`, \
+             and go on when you are told it is resumed"
         );
     }
     let held: Vec<&str> = claims
@@ -286,14 +295,32 @@ pub fn compacted(root: &Path, worker: &str) -> Result<Event, String> {
 }
 
 /// What the compaction hook re-injects: the compaction journaled, then
-/// the handoff block, fresh from the store.
+/// the handoff block, fresh from the store, then what the chat owes
+/// (ticket 0136), if anything.
+///
+/// A conductor's worker that is a sub-agent hooks from its conductor's
+/// checkout: the compaction is its run's, known by `agent`, so it makes
+/// nothing of the conductor's due, and shows it none of it. A sub-agent
+/// whose run can't be told (no handle recorded, or its run closed) gets the
+/// handoff alone: its compaction isn't the checkout's, so none is journaled.
 pub fn reinject(root: &Path, worker: &str, agent: Option<&str>) -> Result<String, String> {
-    let event = compacted(root, worker)?;
     let store = Store::open(root)?;
+    let events = store.events()?;
+    let run = worker_start(&events, Some(worker), agent).and_then(|s| s.branch.clone());
+    if run.is_none() && agent.is_some_and(|a| !a.is_empty()) {
+        let text = block(&store, worker, agent)?;
+        return Ok(format!(
+            "This sub-agent's chat was compacted, so Shuyi Crew gives it the state of its \
+             checkout. It is not a question for the user, and adds no rule.\n{text}"
+        ));
+    }
+    let worker = run.as_deref().unwrap_or(worker);
+    let event = compacted(root, worker)?;
     let text = block(&store, worker, agent)?;
+    let owed = crate::owed::after_compaction(&store.events()?, worker).unwrap_or_default();
     Ok(format!(
         "This chat was compacted ({}), so Shuyi Crew re-injects the state it had. It is not a \
-         question for the user, and adds no rule.\n{text}",
+         question for the user, and adds no rule.\n{text}{owed}",
         event.id
     ))
 }

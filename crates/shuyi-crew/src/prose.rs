@@ -47,8 +47,8 @@ pub fn pane_json_limit() -> usize {
 
 /// What a command prints when even its counts don't fit (a deep
 /// checkout's long path): no path cut short, which would name no file.
-pub const TOO_LONG: &str = "Too much to print here: a sub-agent runs the same command without \
-     `--prose` and reads its answer.";
+pub const TOO_LONG: &str = "Too much to print here: the same command without `--prose` has its \
+     whole answer, read off the thread.";
 
 /// `lines`, when they fit in [`limit`]; else `over`'s lines, which count
 /// what didn't fit and say where the whole is; else [`TOO_LONG`].

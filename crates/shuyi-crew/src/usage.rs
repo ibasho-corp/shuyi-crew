@@ -175,7 +175,7 @@ pub fn epoch_seconds(text: &str) -> Option<u64> {
 
 /// `2026-12-15T10:00:00Z`, `…T10:00:00.5+01:00` as seconds since the Unix
 /// epoch.
-fn rfc3339(s: &str) -> Option<u64> {
+pub fn rfc3339(s: &str) -> Option<u64> {
     let bytes = s.as_bytes();
     let num = |from: usize, len: usize| -> Option<i64> {
         let part = s.get(from..from + len)?;

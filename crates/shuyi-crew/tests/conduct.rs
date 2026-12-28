@@ -47,6 +47,7 @@ fn each_reference_file_the_skill_names_exists_and_it_states_its_stop_condition()
         })
         .collect();
     for want in [
+        "references/chats.md",
         "references/journal-events.md",
         "references/worker-brief.md",
         "references/course.md",
@@ -172,6 +173,34 @@ fn the_table_pauses_only_on_a_path_that_isnt_mechanical() {
             "| `conflict` between two live branches whose every path is in its `mechanical` | Nothing is paused"
         ),
         "no row for a conflict that is only mechanical"
+    );
+}
+
+/// Ticket 0130: the skill pauses and resumes a run through the journal's
+/// own calls, never a `finish` that stands in for a pause.
+#[test]
+fn the_skill_pauses_and_resumes_with_no_stand_in() {
+    let steps = flat(&read(&skill().join("SKILL.md")));
+    assert!(
+        steps.contains("references/pause.md"),
+        "the loop names no pause"
+    );
+    let page = flat(&read(&skill().join("references/pause.md")));
+    let pausing = page
+        .split("## Pausing")
+        .nth(1)
+        .and_then(|p| p.split("## Resuming").next())
+        .unwrap_or_default();
+    assert!(pausing.contains("shuyi-crew journal pause <item>"));
+    assert!(
+        !pausing.contains("ended-unfinished"),
+        "a pause is no `finish`"
+    );
+    assert!(page.contains("`shuyi-crew journal resume <item> --ack R<n>`"));
+    let table = flat(&read(&skill().join("references/journal-events.md")));
+    assert!(
+        table.contains("| `paused`, `resumed`"),
+        "no row for a pause"
     );
 }
 
@@ -495,6 +524,7 @@ fn exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill() {
                 given: None,
                 pull_request,
                 side_by_side,
+                merges: false,
             },
             &launch,
         ))
@@ -514,7 +544,12 @@ fn exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill() {
     for want in [
         "Exit 0 here is a push, not a landing",
         "`land` opens no pull request: if none is open from your branch, open it",
-        "stay until it is pushed and its checks are green, never until its merge",
+        "stay until it is pushed and its checks are green, or until you hand it back (a \
+         sub-agent never stays until its merge; a chat of its own does, the next line)",
+        // Its conductor hears a merge only by its ended turn (ticket 0097).
+        "In a chat of your own you wait for the merge too",
+        "start `shuyi-crew pr 0007 --wait` in your background and end the turn on your \
+         hand-back",
         "`shuyi-crew journal finish 0007 ended-unfinished --branch t0007-x --waits merge --why \
          \"pushed for pull request #<its number>, checks green: waits on its pull request's \
          merge\"`, and end",
@@ -643,6 +678,7 @@ fn no_worker_is_told_to_leave_an_uncommitted_file_in_its_worktree() {
                     given: None,
                     pull_request,
                     side_by_side: false,
+                    merges: false,
                 },
                 &launch,
             );
@@ -693,7 +729,8 @@ fn the_skill_reads_exit_0_as_the_brief_says_for_each_landing_kind() {
     }
     for want in [
         "exit 0 is a push, not a landing",
-        "never until its merge",
+        "a sub-agent never stays until its merge",
+        "shuyi-crew pr <item> --wait",
         WAITS_ON_MERGE,
         "--waits merge",
         "never journals the run `landed`",
@@ -1040,5 +1077,99 @@ mod a_step_starts_the_half_its_harness_runs {
             line.is_some_and(|l| l.ends_with(&format!("landed at {at}"))),
             "{said}"
         );
+    }
+
+    /// Ticket 0212: a run that waits for its merge is offered again when
+    /// what merged sends its pull request round, or on a conflict, with its
+    /// line as the reason; not one whose old checks count, nor one that
+    /// failed for another reason.
+    #[test]
+    fn a_waiting_run_is_offered_again_only_to_take_the_base_in() {
+        let pair = "opus-5.5 / gpt-6.1-sol";
+        let dir = project("round-again", [pair, pair]);
+        let ron = fs::read_to_string(dir.join("shuyi-crew.ron")).unwrap_or_default();
+        let land = "    land: (to: PullRequest, host_checks: true, rerun_on: [\"lock\"], \
+                    pr_ready: Some(\"git config --file prs.cfg ready.{branch}\")),\n    session:";
+        let ron = ron.replacen("    session:", land, 1);
+        let commit = |at: &Path, file: &str, text: &str, subject: &str| {
+            fs::write(at.join(file), text).unwrap_or_else(|e| panic!("{e}"));
+            git(at, &["add", file]);
+            git(at, &["commit", "--quiet", "-m", subject]);
+        };
+        commit(&dir, "shuyi-crew.ron", &ron, "land");
+        let origin = dir.with_file_name("origin.git");
+        let origin = origin.to_string_lossy().into_owned();
+        git(
+            &dir,
+            &[
+                "init",
+                "--quiet",
+                "--bare",
+                "--initial-branch=main",
+                &origin,
+            ],
+        );
+        git(&dir, &["remote", "add", "origin", &origin]);
+        git(&dir, &["push", "--quiet", "origin", "main"]);
+
+        let first = first_step(&dir);
+        let tree = |item: &str| {
+            let at = launch_of(&first, item)["worktree"].clone();
+            PathBuf::from(at.as_str().unwrap_or_default())
+        };
+        let trees = [tree("0001"), tree("0002")];
+        let handles = ["--handle", "0001=a1", "--handle", "0002=a2"];
+        ok(&dir, &[&["journal", "sessions"], &handles[..]].concat());
+        let says = |item: &str, what: &str| {
+            let key = format!("ready.t{item}-x");
+            git(&dir, &["config", "--file", "prs.cfg", &key, what]);
+        };
+        for (at, item) in trees.iter().zip(["0001", "0002"]) {
+            commit(at, item, "mine\n", item);
+            git(at, &["push", "--quiet", "origin", "HEAD"]);
+            let end = ["journal", "finish", item, "ended-unfinished"];
+            ok(at, &[&end[..], &["--waits", "merge"]].concat());
+            says(item, "ready");
+        }
+        // What `step` offers again, each with why.
+        let step = || -> Vec<(String, String)> {
+            let said = ok(&dir, &["step", "--harness", "claude-code", "--agents", "2"]);
+            let answer: Value =
+                serde_json::from_str(said.trim()).unwrap_or_else(|e| panic!("{e}: {said}"));
+            let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+            let rows = answer["resume"].as_array().into_iter().flatten();
+            rows.map(|r| (text(&r["item"]), text(&r["ended"])))
+                .collect()
+        };
+        let merged = |file: &str, subject: &str| {
+            commit(&dir, file, "theirs\n", subject);
+            git(&dir, &["push", "--quiet", "origin", "main"]);
+        };
+        assert_eq!(step(), []);
+
+        // A failed check is no reason to take the base in.
+        says("0002", "not-ready failed: test");
+        assert_eq!(step(), []);
+        says("0002", "ready");
+
+        merged("0001", "Theirs (#161)");
+        let rows = step();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].0, "0001");
+        let why = "0001: needs a fix: take in the base: #161 changed 0001";
+        assert!(rows[0].1.starts_with(why), "{rows:?}");
+        assert!(rows[0].1.contains("`shuyi-crew land 0001`"), "{rows:?}");
+
+        // The host sees the conflict the two make.
+        says("0001", "not-ready conflict with main in 0001");
+        let rows = step();
+        let why = "0001: needs a fix: conflict with main in 0001";
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].1.starts_with(why), "{rows:?}");
+
+        // Both, side by side, for a path every check rests on.
+        merged("lock", "Bump (#162)");
+        let items: Vec<String> = step().into_iter().map(|(item, _)| item).collect();
+        assert_eq!(items, ["0001", "0002"]);
     }
 }

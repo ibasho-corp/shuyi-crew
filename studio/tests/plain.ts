@@ -21,6 +21,7 @@ const CODES = [
   'parked',
   'failed',
   'off-course',
+  'follow-up-depth',
 ]
 
 /** A file's extensions a word ending in reads as a path (plain.rs). */

@@ -51,7 +51,11 @@ quotes a fresh read id like every state-changing call
   "shadows"), each with its items, which must be on the course. They
   are recorded in the event, so a compacted or restarted chat reads them
   back from `status`, and the pane shows the title as today's goal
-  (0045, 0046).
+  (0045, 0046). Groups out of balance are reported, never refused: the
+  answer has a `regroup:` line for each item in no group (a blocker the
+  unfolding pulled in, say), each group of one, each crowded group, and
+  more than six groups ([`live-state.md`](live-state.md#groups-out-of-balance),
+  ticket 0152).
 - **Its answer** lists the whole course, not only what runs: each item
   with its wave and what the plan does with it now (runs, or held with
   its code and why), the ids outside the listing, and the parked items.
@@ -119,7 +123,9 @@ shuyi-crew course --branch <item>=<branch> [--pr <item>=<n>] ... --ack R<n>
   the course, or nothing new to write (a changed `--agents` is
   something to write).
 - **Its answer** names the event, what it added and how many items the
-  course holds now, the groups, each added item's wave and what the
+  course holds now, the groups with their counts, a `regroup:` line for
+  what is out of balance in them (an item added with no `--group`, or
+  alone in a new one; ticket 0152), each added item's wave and what the
   plan does with it, and each branch given. With `--harness` it runs
   `step` and prints its answer as the last line, as `course` does, so
   the added item's launch is in that call.
@@ -150,6 +156,68 @@ shuyi-crew course --branch <item>=<branch> [--pr <item>=<n>] ... --ack R<n>
   doesn't list the item, is said on standard error and the item is not
   planned.
 
+### Follow-ups join it
+
+A worker that finds work outside its Scope writes a ticket and names it
+in its report's `proposed`, the ticket's id first (ticket 0055). Once
+the worker's own item is on `main`, those tickets join the course, so
+nobody closes them out by hand:
+
+- **When.** The first call that plans (`plan`, `status`, `step`, the end
+  report) after the item's `landed` ([`messages.md`](messages.md), ticket
+  3752) reads its last report and writes one `course-grown`: the parent,
+  the items added, the ones held as they joined, and the entries that
+  name no item. The journal's lock keeps it to one for a course and a
+  parent, whoever calls. It takes no read id: it follows from a course
+  the user set, and a landing and a report already in the journal.
+- **Not before the landing**, as the ticket's file is on the worker's
+  branch until then. While the project's `graph` still lists the landed
+  item as open, the checkout it reads is behind, and the next call looks
+  again. So it does when a report names an id `graph` doesn't list and
+  the checkout lacks the landing's commit, and when the report can't be
+  read or the event can't be written. Meanwhile the course isn't over:
+  what was owed at its end isn't due, and the end report and `status`
+  name the landed item.
+- **Whose report.** The last one of the run that landed, when two runs
+  worked the item.
+- **What joins.** Each entry whose first word is an id `graph` lists,
+  with every open item it waits on, unfolded as a goal is. They are
+  planned as any item of the course, with or without `--fill`. An entry
+  that names none is an idea nobody ticketed: nothing runs for it, and
+  the end report says so.
+- **What stays off** (ticket 0248): a follow-up whose `milestone` in
+  `graph` is none of the course's, which are the ones of the items the
+  goal itself names, recorded on the `course` event as it is set. What
+  the goal only unfolds to, and what `--add` puts on it, adds none.
+  Milestones are compared whole, in any case; Crew reads no order in
+  them. A follow-up with no milestone joins, so does every one where the
+  goal's items have none, and so does an open item that something on the
+  course, or a follow-up that joins, waits for. `course-grown` names each
+  one left out with its milestone, and `status` and the end report say
+  it; it doesn't keep the course from being over. `shuyi-crew course
+  --add <id> --ack R<n>` takes it in, at generation 0.
+- **What comes off.** An item that joined on a landing and that this rule
+  would leave out (the course grew before the rule, or the item was
+  planned anew since) leaves the course by the next call that plans,
+  written as one more `course-grown` of its parent with nothing `added`.
+  One that a run works stays, and so does one that something on the
+  course waits for or that the user added.
+- **A course set before 0248** has no milestones recorded: they are read
+  from its `course` event's items that `graph` still lists, and with none
+  left every follow-up joins.
+- **Held as any item:** a parked one with code `parked`, one that needs
+  the user with `hands-off` while they are away (attended, it runs and
+  its worker asks), one past its bound with `failed`.
+- **Generations.** A follow-up of an item the goal unfolded to is
+  generation 1, a follow-up's own follow-up one more, and what joins
+  because one waits on it has the same. Past
+  `course.follow_up_generations` in `shuyi-crew.ron` (2 by default) an
+  item is held with code `follow-up-depth`, so work that writes work
+  can't feed itself without end. Naming it frees it, with what it waits
+  on: `shuyi-crew course --add <id> --ack R<n>` puts it at generation 0.
+
+A session that works a ticket outside any course grows nothing.
+
 ## What needs the user
 
 The project says what each item needs of the user, in its `graph`
@@ -161,9 +229,11 @@ Attended, a `decision`, a `setup` or a `sign-off` item isn't held: it
 runs as any other, and its worker asks the user in its own session
 (`journal ask`, then `journal answered`), which the studio map draws
 needs-you and opens with a click (ticket 0089). The conductor only
-starts tracks; it asks no item's question. A sign-off item's worker
-records the user's word there (`shuyi-crew sign-off`) before it lands,
-keeping its slot while it waits. Hands-off, nothing is asked, and each
+starts tracks; it asks no item's question. A sign-off is not asked there
+where `land` can show the change itself
+([`land.md`](land.md#the-users-look), ticket 0166): the user looks at it
+and says yes or no in the conductor's chat, which records it (`shuyi-crew
+sign-off`, or `preview --decline`). Hands-off, nothing is asked, and each
 is held:
 
 | Need | Held, hands-off | Code | Freed by |
@@ -185,10 +255,10 @@ plan writes now.
 user's sign-off for its patch now (`docs/decisions.md`, 2026-12-03),
 whatever it lands on. An item whose diff changes `shuyi-crew.ron`,
 landing on a local `main`, is a sign-off item too: 0031 held it with no
-answer that unlocks it, and the sign-off is that unlock. Under
-`land.to: PullRequest`, 0054 later makes `land` push a sign-off item for
-its pull request and hold only the merge; until then the refusal stands
-as written.
+answer that unlocks it, and the sign-off is that unlock. By pull
+request, where the project names `land.pr_ready`, `land` pushes a
+sign-off item and holds only what comes after its checks
+([`land.md`](land.md#the-users-look), ticket 0166).
 
 The patch's identity is the SHA-256 of `git diff --no-color
 --no-ext-diff -U0 --binary` from the branch's merge base with the main
@@ -284,19 +354,21 @@ parameters. `shuyi-crew-plan` (pure, `no_std`, `AGENTS.md` rule 7) adds:
 
 - on an `Item`: `human: Option<Human>` (`Decision`, `Setup`, `SignOff`)
   and `parked`;
-- in `Params`: the `course` (its items, and `fill`), the user's
+- in `Params`: the `course` (its items, `fill`, its follow-ups'
+  `generations` and the last that runs), the user's
   `attention` (`Attended`, `HandsOff`), the items past their bound
   (`failed`, each with its last failing event and its attempts), the
   sign-off items `worked` and those `signed_off` at their patch now, and
   the items the project says `not_ready` for a reason the graph doesn't
   hold;
-- the codes `hands-off`, `parked`, `failed` and `off-course` (and
+- the codes `hands-off`, `parked`, `failed`, `off-course` and
+  `follow-up-depth` (and
   `human`, read in a plan written before ticket 0089, written by none),
   pure data in plan/v1 ([`schemas/plan.v1.json`](schemas/plan.v1.json));
 - `unfold`, the course's closure, which refuses a cycle.
 
 The program reads the journal for these (the last `course` or
-`course-ended` and each `course-added` after it, the last `mode`, the
+`course-ended` and each `course-added` and `course-grown` after it, the last `mode`, the
 failures, `retry`,
 `failed-cleared` and `sign-off` events) and the project's `graph`
 answer, and adds the course's items that aren't ready to the graph, each
@@ -321,6 +393,73 @@ Code), the watcher's exit starts the next turn, and the `Stop` hook
 below continues none. Nothing is missed: a `finish` that frees a slot is
 an event `--until-event` ends on, so the item `plan` then admits starts
 at that wake.
+
+### Where workers are chats of their own (0097)
+
+In the Claude desktop app a worker is a session linked to the
+conductor's. The app lets a chat start others only on a turn the user's
+own message opened, or on one its notice that such a chat ended a turn
+opened, right after one of those; it refuses on any other (seen in the
+app 2026-12-25: three notices in a row could start chats, the turn a
+finished background command opened could not). So a conductor of chats
+runs no watcher and nothing else in its background, nor a sub-agent:
+
+- the course is set, and its first wave started, in the foreground of the
+  user's own turn;
+- the app's notice opens each later turn, and `shuyi-crew watch --now
+  --prose` is its one call ([`live-state.md`](live-state.md), *One look*):
+  every end, merge and piece of news since the last call, then the step,
+  so a wave starts there with no click;
+- each worker's chat waits for its own checks and its own merge
+  (`shuyi-crew pr <item> --wait`, in its own background), and its ending
+  turn is that notice;
+- a start the app refuses is said to the user in one line, whose one word
+  restores the chain: the next call offers it again;
+- a chat that handed in takes the next item itself where its place would
+  stay empty, below.
+
+`watch --until-event` is refused (exit 3) while a chat the conductor
+started works an item of the course. The skill's `references/chats.md`
+is the loop; hands-off, and on every other harness, workers are
+sub-agents and the watcher stays.
+
+### A chat takes its next item itself (0238)
+
+The app's notice comes once no chat the conductor started is at work. A
+chat that finishes beside a long one would leave its place empty until
+then, where a course of sub-agents refills it at once. So its last call is
+`shuyi-crew next <item>`, `<item>` the one it handed in:
+
+- **The same answer as a step's**, under the step's lock: its plan, planned
+  from the conductor's worktree, its cap, order and holds. So two chats that
+  ask at once, or a chat beside `watch --now`, never get one item twice.
+- **Only for a place that would stay empty**: another chat of the course is
+  at work, not asking, paused or waiting for a landing (`wait-for`).
+  Otherwise it says `None`, the chat ends its turn, and the conductor
+  starts fresh ones.
+- **Not** while a run of that chat is at work, asks, is paused or was handed
+  back undone; and never an item of another model or effort than the chat's
+  own (a start's `model` and `effort`), which it looks past. An item whose
+  change the user looks at (0166) holds no chat: they answer in the
+  conductor's, which sends the chat back to it, as a failed check would.
+- **A pull request that needs the base taken in comes first** (0212): one of
+  the chat's own is named instead of an item, and another chat's takes its
+  place in the course's count, as in a step.
+- It makes the worktree beside the app's, `.claude/worktrees/crew-<item>` of
+  the clone's checkout, since Claude Code lets a session in a worktree
+  switch only to one of those. Crew removes it after the landing, once the
+  chat has taken another item or the course is over: another is set, or this
+  one is ended (0246 is to let a chat's last folder go sooner).
+
+**Between the two items the chat is compacted.** It ends its turn on the
+answer. Shuyi Studio's hook, with the pane open or closed, then asks Crew
+once (`next <item> --go-on`) for what the summary keeps and drops and for
+the words to go on with, runs `/compact` with the first and submits the
+second as the plugin's own message, which says it is the plugin and not the
+user. A compaction that fails keeps no item waiting. After the person's
+Stop it waits for the end of a later turn. A chat that hasn't gone on ten
+minutes later is a line of the conductor's `watch --now`; one whose hook
+never asked is so after 30 seconds, as Studio isn't at work in that chat.
 
 ### The bookkeeping runs off the turn (0102)
 
@@ -390,7 +529,8 @@ item is never started twice. `watch --until-event --harness <h>` runs
 the step before it exits and prints its answer after the events, as its
 last line, so the session wakes with the launches ready; `course
 --harness <h>`, run in the background, runs it and answers with its
-plan, so the start is that call and the launches. A step that fails
+plan, so the start is that call and the launches (in the foreground of
+the user's own turn where workers are chats, below). A step that fails
 there is a line with `error`, never a silence.
 
 `shuyi-crew journal sessions` is the one call the turn makes itself,
@@ -426,7 +566,8 @@ with the next action only when:
   lives in the workflow script, and no text promises a notification); or
 - the journal has an event the conduct skill's table acts on after the
   conductor's last handled one: the `--after E<n>` it last gave `watch
-  --until-event`, which the store keeps (`handled`).
+  --until-event`, or the last `watch --now` told it of, which the store
+  keeps (`handled`).
 
 A user's interrupt runs no `Stop` hook (Claude Code runs `Interrupt`
 instead), and `stop_hook_active` says only that a stop hook already
@@ -439,7 +580,13 @@ conductor doesn't act on then ends the turn instead of looping, and two
 such reasons can't take turns; Claude Code's cap of eight continuations
 in a row is a backstop, not the guard.
 
-It acts only while a course is set, and only on the chat of the
+One turn it does continue in Claude Code (0097): a worker's own chat that
+ends a turn on anything but its waiting line while its question to the
+user is open. The app quotes a chat's last message in the conductor's,
+which holds no more of a question than its card. It is held once a turn, and only where
+the conductor started that chat.
+
+For the conductor it acts only while a course is set, and only on the chat of the
 conductor that set it (the course event's `worktree`). It fails open
 (`AGENTS.md` rule 6): without a `shuyi-crew.ron`, or on any error, it
 prints nothing and exits 0, and the turn ends. A harness with no `Stop`
@@ -518,19 +665,22 @@ and wants no technical question (`AGENTS.md`). Its form:
    the one that frees the most items first: a decision to answer, a
    setup checklist to follow, a result to look at and sign off, a parked
    item to start or not, a failed item whose cause to fix before it is
-   cleared.
-3. **The problems** the runs reported, not yet resolved (every open
+   cleared, a follow-up too far from the goal to add or not.
+3. **The follow-ups** (ticket 0055): the ones taken on, each with the
+   item it came from and where it stands; the ones held, each with why
+   and what frees it; the ones left for another milestone, each with how
+   to take it in; the ideas proposed and not ticketed. `status`
+   prints the same lines.
+4. **The problems** the runs reported, not yet resolved (every open
    one, not only those on failed items), and the items redone because
    other work changed under them, beside their failed attempts.
-4. **What was assumed or turned on,** each with how to turn it off:
+5. **What was assumed or turned on,** each with how to turn it off:
    hands-off, `--fill`, the retry bound, work waiting outside the
    listing.
-5. **Where the details are:** `status` and the journal.
+6. **Where the details are:** `status` and the journal.
 
 No hold code or ref appears without a plain clause saying what it
-means: a journal event is "journal event E12, the record of …". 0055
-adds a block after what the user must do, for the follow-ups the course
-took.
+means: a journal event is "journal event E12, the record of …".
 
 ## The events
 
@@ -538,11 +688,13 @@ Each in [`../crates/shuyi-crew/schemas/journal-event.v1.json`](../crates/shuyi-c
 
 | Kind | Written by | Says |
 |---|---|---|
-| `course` | `course` | the goal, its items, `fill`, the title, the groups, `outside`, the conductor's worktree |
+| `course` | `course` | the goal, its items, `fill`, the title, the groups, `outside`, the conductor's worktree, the `milestones` of the items the goal names |
 | `course-added` | `course --add`, `course --branch` | the items added to the course in force, the groups it names, `outside`, each item's given branch with its pull request, and `agents`, the user's limit when given (alone, from `step` or `watch`: ticket 0193) |
+| `course-grown` | the first call that plans after a course item's `landed` | the `course` event, the landed item (`from`), the items `added` (each with its `generation`, and `blocks`, the follow-up that waits on it when it joined only for that), those `held` with their code, the `unknown` entries that name no item, `outside`, and those `left_out` with their milestone |
 | `course-ended` | `course --end` | no course now |
 | `mode` | `mode` | `attended` or `hands-off` |
 | `sign-off` | `sign-off` | the item and its patch's identity, `sha256:<hex>` |
+| `preview` | `land`, `preview`, `plan`, the watcher | what became of showing a sign-off item to the user ([`land.md`](land.md#the-users-look)) |
 | `retry` | `retry` | the item, which fix attempt, the failing event it answers |
 | `failed-cleared` | `clear-failed` | the item and its last failing event |
 | `done-refused` | 3714's `done` | a refused `done`: a failure the bound counts |

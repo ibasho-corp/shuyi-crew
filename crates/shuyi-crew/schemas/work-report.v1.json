@@ -28,7 +28,7 @@
       }
     },
     "questions": { "type": "array", "items": { "type": "string" } },
-    "proposed": { "type": "array", "items": { "type": "string" }, "description": "Items proposed, never started." },
+    "proposed": { "type": "array", "items": { "type": "string" }, "description": "Items proposed, never started: each ticket the worker wrote, its id first, which joins the course once the worker's item lands (ticket 0055); any other text is an idea nobody ticketed." },
     "footprint": { "type": "array", "items": { "type": "string" }, "description": "The paths the worker says it changed: kept apart from the computed list." },
     "subagents": {
       "type": "object",

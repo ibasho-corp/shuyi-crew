@@ -1425,3 +1425,53 @@ fn a_commit_made_during_a_pass_is_the_head_of_the_events_it_writes() {
         assert_eq!(e["head"], after.as_str(), "{e:#?}");
     }
 }
+
+/// Ticket 0136: `journal owe` writes one `owed` line and closes it once;
+/// what is outside its sets is refused, naming them, and journals nothing.
+#[test]
+fn owe_journals_a_promise_and_only_a_line_closes_it() {
+    let main = folder("owe").join("repo");
+    fs::create_dir_all(&main).unwrap_or_else(|e| panic!("{e}"));
+    repo(&main);
+    let owe = |what: &str, to: &str, due: &str| {
+        let args = ["--what", what, "--to", to, "--due", due];
+        crew(&main, &[&["journal", "owe"][..], &args].concat())
+    };
+    let refused = |out: &Output, says: &str| {
+        assert!(!out.status.success(), "{out:?}");
+        assert!(stderr(out).contains(says), "{says}: {out:?}");
+    };
+    let set = "`after-compaction`, `after:<item>`, `course-end` or `next-message`";
+    refused(&owe("a report", "user", "tomorrow"), set);
+    refused(&owe("a report", "user", "after:0009"), set);
+    refused(&owe(" ", "user", "course-end"), set);
+    refused(&owe("a report", "0009", "course-end"), "`0009` is neither");
+    assert_eq!(of_kind(&events(&main), "owed").len(), 0);
+
+    let ids: Vec<String> = ["after-compaction", "next-message"]
+        .iter()
+        .map(|due| {
+            let out = owe("a report", "user", due);
+            assert!(out.status.success(), "{out:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        })
+        .collect();
+    let journal = events(&main);
+    let owed = of_kind(&journal, "owed");
+    assert_eq!(owed.len(), 2);
+    assert_eq!(owed[0]["id"], ids[0].as_str());
+    assert_eq!(owed[0]["what"], "a report");
+    assert_eq!(owed[0]["branch"], "main");
+
+    let close = |args: &[&str]| crew(&main, &[&["journal", "owe"][..], args].concat());
+    refused(&close(&["--dropped", &ids[1]]), "needs `--why");
+    refused(&close(&["--kept", "E99"]), "E99 is no open `owed` line");
+    assert!(close(&["--kept", &ids[0]]).status.success());
+    refused(
+        &close(&["--kept", &ids[0]]),
+        &format!("the open ones are {}", ids[1]),
+    );
+    let why = ["--dropped", &ids[1], "--why", "no longer wanted"];
+    assert!(close(&why).status.success());
+    refused(&close(&why), "nothing is owed");
+}

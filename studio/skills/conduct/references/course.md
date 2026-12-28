@@ -8,6 +8,10 @@ ready, asking the user only what their level says to
 The data line of [`worker-brief.md`](worker-brief.md) goes in every
 brief a course writes.
 
+**Where workers are chats of their own** (the desktop app, ticket 0097),
+[`chats.md`](chats.md) says how a course is set, runs and grows: nothing
+below that says background, watcher or sub-agent holds there.
+
 ## Setting it
 
 - **You pick its tickets.** A goal the user says ("let's work on 3D
@@ -17,7 +21,12 @@ brief a course writes.
   Shuyi Crew matches words to tickets.
 - **Write a title and a few groups**, in the user's terms: a short,
   accurate title ("3D rendering") and groups ("lighting", "shadows",
-  "materials", "tests"), each with its share of the course's items.
+  "materials", "tests"), each with its share of the course's items: at
+  most six, of about even size. Each `regroup:` line of the answer
+  (ticket 0152) names an item in no group (a blocker the goal pulled in),
+  a group of one, a crowded one or too many groups: regroup with
+  `shuyi-crew groups --group "<name>=<ids>" ... --ack R<n>` until the
+  answer has no `regroup:` line.
 - `shuyi-crew course <ids or milestone> --title "<words>" --group
   "<name>=<id>,<id>" ... --harness <h> --ack R<n>`, in the background
   (ticket 0102): the user can talk to you while it runs. It unfolds the goal
@@ -58,11 +67,26 @@ brief a course writes.
   own session, which the map draws needs-you and opens with a click: a
   decision in `ask-nick`'s shape; a setup as a checklist run in order,
   each step with what it produces and how to confirm it (the worker
-  never runs it); a sign-off as the thing to look at (its branch, what
-  changed), the worker recording the user's word there with
-  `shuyi-crew sign-off` before it lands. You ask none of them here. A
+  never runs it). You ask none of these here. A
   parked ticket (code `parked`) isn't started: the end report names it,
   and unparking is the user's.
+- **What the user looks at** (a sign-off item; ticket 0166): once its
+  pull request is green, `land` shows them the change itself, one item
+  at a time: a change of the studio is loaded in your chat's own pane,
+  any other is a private link. The `preview` event wakes you, and the
+  pane has its line. Say one line, "Needs you: <its title>", with the
+  link where there is one, and nothing else: no checklist, no pull request,
+  no list of what changed. The answer is what they type in this chat:
+  - **yes**: `shuyi-crew sign-off <item> --ack R<n>`, which puts the pane
+    back; then its worker lands it (continue its session with "<item>
+    is signed off: land it", as a chat may be on its next item, or start a fresh one on the item). Where `land`
+    merges, never ask them to merge it.
+  - **no**: `shuyi-crew preview --decline <item> --why <their words>`,
+    which puts the pane back and holds the item until it changes; then
+    its worker gets their words and changes it.
+
+  The next one that waits is shown by itself. Never copy a branch's files
+  into the mod's folder by hand.
 - **A failure** (a landing step that failed, a refused `done`) is its
   worker's, which fixes it in its own session and lands again. Only when
   its session has ended (the run idle): `shuyi-crew retry <item> --ack
@@ -75,6 +99,19 @@ brief a course writes.
 - **The course grows by `--add`** (*Adding to it*, below), never by
   setting it again: a new `course` replaces it, with its groups, lines
   and given branches, and `course --end` ends it.
+
+- **It also grows on each landing** (ticket 0055): the tickets a landed
+  item's worker wrote join by themselves, the first call that plans
+  after it writing `course-grown`, and a later wave runs them. You
+  neither add nor drop one by hand, and put each in a group as any item
+  that joins (`status`'s `regroup` names it). One held `follow-up-depth` is too
+  far from the goal to run unasked: the end report names it, and on the
+  user's word you add it (`shuyi-crew course --add <id> --ack R<n>`). One
+  planned for another milestone than the goal's items stays off, unless
+  something on the course waits for it, and comes off if it had joined
+  (ticket 0248): the end report names it, and the same call takes it in
+  on the user's word. An
+  idea with no ticket is only reported: ticket it if the user asks.
 
 ## Adding to it
 
@@ -100,7 +137,12 @@ The user asks for a ticket to be worked now, while the course runs
      stay as they are: restate none of them.
    - **`--group`** puts the item in a group, beside the items the group
      holds; a new name makes a group. Every added item goes in one, the
-     ones it brought with it too (the answer lists them).
+     ones it brought with it too (the answer lists them). In this order
+     (ticket 0152): a group already chosen that it fits; else one you
+     widen or rename so it holds its items and the new one, `shuyi-crew
+     groups --group "<new name>=<all the ids>" --group "<old name>="
+     --ack R<n>`; a new group only when neither fits. Then regroup until
+     the answer has no `regroup:` line.
    - **`--branch`** names the branch that carries the ticket. The call
      makes the item's worktree there, never a new branch from `main`,
      and reads the item from it when your checkout doesn't have the

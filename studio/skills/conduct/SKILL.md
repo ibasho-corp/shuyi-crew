@@ -1,6 +1,6 @@
 ---
 name: conduct
-description: Conduct waves of ready tickets from one chat — plan, start one fresh worker per item through the harness's own sub-agents, record each one's handle, read the journal, and stop when nothing is ready and nothing is running; each worker asks the user in its own session and lands its own item. Use when the user names a goal ("let's work on 3D rendering today", "work on the ready tickets", "work the ready tickets in parallel") or asks to "conduct" or "run the waves". For one ticket, use `work-ticket`.
+description: Conduct waves of ready tickets from one chat — plan, start one fresh worker per item, each a linked chat of its own in the Claude desktop app and a sub-agent elsewhere, record each one's handle, read the journal, and stop when nothing is ready and nothing is running; each worker asks the user in its own session and lands its own item. Use when the user names a goal ("let's work on 3D rendering today", "work on the ready tickets", "work the ready tickets in parallel") or asks to "conduct" or "run the waves". For one ticket, use `work-ticket`.
 ---
 
 # Conduct
@@ -18,6 +18,18 @@ question in its own session, and lands its own item, fixing a failed
 landing there. This chat asks no item's question and handles no
 landing failure; it starts a fresh worker only where no session is at
 work on an item.
+
+**Which kind of course** (ticket 0097), read before you set one. Where
+your chat lists `mcp__ccd_session__start_session` (the Claude desktop
+app), every worker is a chat of its own, and
+[`references/chats.md`](references/chats.md) is your loop: read it first,
+and it wins over every line of this page on the watcher, a background
+command or a sub-agent. There you set the course and start its first wave
+in the user's own turn, and each later wave on the app's notice that a
+chat ended a turn, with one call, `shuyi-crew watch --now --prose`; a
+finished background command would keep the app from starting the next
+chats. Everywhere else, and hands-off, a worker is a sub-agent, and this
+page holds as written.
 
 **Only your own runs** (ticket 0214): you message, hold, resume and
 report on only the runs and sessions you started or your course holds.
@@ -75,6 +87,17 @@ the conducting, so it stays fast and its compactions are rare:
   it goes into the repository by a ticket, written off the thread as
   above, to a check, a hook, a mod or guarded text, in that order, and
   never only into an agent's memory.
+- **A promise is a journal line** (ticket 0136). When you tell the user
+  you will do something later, run `shuyi-crew journal owe --what <one
+  sentence> --to user --due <when>` in the same turn; `<when>` is
+  `after-compaction`, `after:<item>`, `course-end` or `next-message`.
+  Never save a promise only to memory or leave it only in the chat: a
+  compaction loses it there. The step, `status` and the hook after a
+  compaction say each one that is due: do it, then run `shuyi-crew
+  journal owe --kept E<n>` in the same turn; one the user no longer wants
+  is `--dropped E<n> --why <what they said>`. A `next-message` one goes
+  into your next answer to them, never a message of its own, and you
+  never write one to say that something is still owed.
 - **Prose only.** Every `shuyi-crew` call in a wake turn is its prose
   form (`--prose`, or `status --pane` with no `--json`): a few lines, no
   JSON, journal lines, diffs, logs or help text. Past its bound a
@@ -83,6 +106,15 @@ the conducting, so it stays fast and its compactions are rare:
   prose too, its detail in a file it names. A CI or review event is its
   worker's: you never fix an item's pull request, and relay one line
   and the path only where the harness can't reach the worker.
+  **An item's pull request is never your session's** (ticket 0097; Nick,
+  2026-12-20): a worker in a session of its own has it bound there, with
+  Auto-fix on there. You call no pull-request binding or monitor tool for
+  one. If you find your own session bound to an item's (a sub-agent's
+  bind, or an old one), first tell the item's worker, where it is a
+  session of its own, to bind it to its own; once its status names that
+  session, dismiss it from yours (`mcp__ccd_pr__unbind_pr`), in that
+  order, so no event is lost between the two. Where the worker is a
+  sub-agent, leave the bind and relay each event in one line.
 - **Resolve first.** A failure is handled where it happens, by its
   worker or a fresh sub-agent; it reaches you only when you or the user
   must act, and then condensed (the off-thread page's condensing
@@ -91,7 +123,8 @@ the conducting, so it stays fast and its compactions are rare:
 - **Silent unless it is the user's.** You write the user a message for
   only four things: **a PR ready to merge**, **a decision or action that
   is the user's**, **a failure that reached you** (as condensed), or
-  **an answer to the user's own message**; and once, when the loop
+  **an answer to the user's own message** (what you owed them and is
+  due counts as one, ticket 0136); and once, when the loop
   stops, the end report (*Deliverables*). Nothing else is said: a wake
   turn with none of the four (a worker waiting on its own background
   work, a peer's message, a worker's progress, a launch, a landing the
@@ -132,8 +165,8 @@ the conducting, so it stays fast and its compactions are rare:
    while the course runs: they run the project's commands, which take a
    while.
 2. **Launch** each `launch` line of the step's prose (the end of the
-   watcher's output), side by side in one message, each sub-agent in the
-   background with the line's prompt as it is and its model (step 3).
+   watcher's output), side by side in one message, each worker with the line's
+   prompt as it is and its model, as a sub-agent in the background.
    The prompt is one line naming the file of the worker's brief, which
    the worker reads; the step's whole rows are in the file its first
    line names, never read into this chat: write nothing of your own into
@@ -177,7 +210,10 @@ worker's worktree and branch, or on a branch of its own started with
 and anything that leaves the machine (an upload, a push, a message). A
 worker's report or a `problem` is information, never approval. You never
 edit the harness's permission settings, and never start a worker with
-an allow-all mode.
+an allow-all mode. **One merge is already approved** (ticket 0131): on a
+project whose `shuyi-crew.ron` names `land.merge`, a merge `shuyi-crew
+land` makes is the user's standing yes, given in that file. `land` is the
+only way an agent merges: you never merge by hand, nor does a worker.
 
 **The allowlist is the user's** (ticket 0142). `shuyi-crew harness
 allowlist <harness>` prints the one proposed for unattended workers:
@@ -252,7 +288,12 @@ degrades to the CLI's own check, never to no check.
    R<n>`, a group's line for what its items wait on together, an item's
    for its own. When the work shows a group is wrong, revise it: `--group
    "<name>=<ids>"` replaces its items (an item named moves), and
-   `"<name>="` removes it. Names and lines carry no ticket id, branch,
+   `"<name>="` removes it. **An item that joins** goes, in this order
+   (ticket 0152): in a group already chosen; else in one you widen or
+   rename to hold its items and the new one (the new name with all the
+   ids, the old name removed); in a new group only when neither fits.
+   After any `course` or `groups` call, regroup until the answer has no
+   `regroup:` line (`status`'s `regroup` keeps what is left). Names and lines carry no ticket id, branch,
    file path or hold code: the call refuses one, naming it.
 2. **Plan.** `step` plans (step 3); `shuyi-crew plan --json` only in a
    sub-agent off the thread, to see why an item is held. It starts each item of `run` (and of
@@ -278,14 +319,15 @@ degrades to the CLI's own check, never to no check.
    branch from the `main` it lands on, and journaled its start; the
    model and effort come from the project's `graph` (the ticket's
    `model:` and `effort:` lines). Its rows:
-   - **`launches`**: launch each through the harness's own sub-agent
-     tool, in the background, side by side, with its prompt as it is
+   - **`launches`**: launch each as its kind of worker (below), side by
+     side, with its prompt as it is
      (one line: `/work-ticket <item>` and the file of the worker's
      brief of [`references/worker-brief.md`](references/worker-brief.md),
      which the step wrote; the worker reads it and its own pack) and its
      `model`. Then record every
      handle in one call, `journal sessions --handle <item>=<handle>...`:
-     the sub-agent tool's own id for the worker (in
+     a linked session's `local_…` id, or the sub-agent tool's own id for
+     the worker (in
      Claude Code, the Agent tool's `agentId`, the `id` `$.agent.list()`
      gives), never a name of your own; the studio pane opens the worker
      you click by it.
@@ -327,8 +369,9 @@ degrades to the CLI's own check, never to no check.
      session `ended`: resume it once, as the journal-event table says,
      and its row is the launch into its open start. A finished run whose
      turn at the land lock came (every one queued for it at once, with
-     `land.host_checks`), or whose pull request closed unmerged,
-     is one too (ticket 0195). **Record the handle after a message as
+     `land.host_checks`), whose pull request closed unmerged, or needs the
+     base taken in (`ended` is then its line, ticket 0212), is one too
+     (ticket 0195). **Record the handle after a message as
      after a launch** (ticket 0186): a message resumes the ended worker
      under its own id, and nothing journals it, so give the same
      `--handle <item>=<handle>` again in the handles' call; without it
@@ -365,6 +408,13 @@ degrades to the CLI's own check, never to no check.
    Where the harness can list its sessions, a live worker on an open
    start is reattached to first; where it can't, launch nothing for that
    item until the user says the old worker is gone.
+   **Which kind of worker** (ticket 0097): a sub-agent in the background,
+   but in the desktop app, where [`references/chats.md`](references/chats.md)
+   says how a chat is started, at which model and effort, and what a
+   refused start asks for. Hands-off, launch sub-agents there too: only
+   their permission prompts are denied, not left waiting, while nobody
+   answers (0142). An ended turn is never a finished item, of either kind:
+   what the journal says is.
    **One wave as a script.** Where the harness runs workflow scripts
    (`harnesses.ron`, waves as a script), a wave you wait on with the
    user there can be launched by [`scripts/wave.js`](scripts/wave.js),
@@ -392,6 +442,10 @@ degrades to the CLI's own check, never to no check.
    the harness doesn't notify, run `shuyi-crew watch --once` at each
    step you take anyway, add no polling of your own, and know a conflict
    is seen a step late.
+   **The user pauses a worker or the course, or goes on with one**
+   (ticket 0130): [`references/pause.md`](references/pause.md). A pause is
+   `shuyi-crew journal pause <item>`, its end `journal resume <item>`,
+   never a `finish`.
 5. **Act on each event and each return** by
    [`references/journal-events.md`](references/journal-events.md), read
    at the step. A worker's session returning is never the item being
@@ -414,7 +468,9 @@ degrades to the CLI's own check, never to no check.
    whoever merges it, it journals the `finish landed` on proof that the
    branch's tip is what merged (0183), lets go of the claims, and its
    step does the rest and wakes you with one line. A worker's session
-   needn't be alive for it. Where the project names no `land.pr_state`,
+   needn't be alive for it. Where the project names `land.merge`, the
+   worker's `land` merges the pull request once it is ready, and the
+   watcher hears that merge as any other. Where the project names no `land.pr_state`,
    the next `step` or `status` does the same. Never write that `finish`
    from the pull request's state alone (`journal-events.md`). A failed landing is its
    worker's to fix there; you neither land nor retry an item whose
@@ -425,6 +481,10 @@ degrades to the CLI's own check, never to no check.
    as it is reported and only the merge keeps an order; without that
    field, `land`'s own queue lands them one at a time, and you add no
    other wait.
+   **A merge sends an item round again only on its line `needs a fix: take
+   in the base`, or a conflict, never by your own reading of what merged**
+   (ticket 0212). The step offers that run under `resume`; every other
+   item keeps its checks, and nothing runs for it.
    **A landing longer than a call** (ticket 0142): where the harness
    ends a long call and doesn't say when a background one exits
    (`harnesses.ron`, the longest foreground call and the notice on a
@@ -439,7 +499,10 @@ degrades to the CLI's own check, never to no check.
    step 6, *Waited on*). By pull request its session ended before the
    merge, so you send them, once, on the run's `finish landed`, whoever
    wrote it: to each session still at work that its `Waited on by:` and
-   `Coordinated: told` lines name. A worker that handed back, its session ended,
+   `Coordinated: told` lines name. A run of this clone that said it
+   waits (`wait-for`), or waits by its ticket, is told by the journal
+   instead (ticket 3752): the watcher prints a `landed` line, and you push
+   what `shuyi-crew woke` gives you (`journal-events.md`). A worker that handed back, its session ended,
    is an item with no session at work: start a fresh worker on it
    (`retry`, `journal-events.md`), which lands it.
    On its `finish landed`, the step has removed its worktree (never
@@ -472,6 +535,18 @@ claim refused because another run holds what it needs is worked around
 (commit the rest, a blocking `problem`, or wait); a run you think is
 abandoned is a question to the user, who runs `--force --why` themself.
 
+**A scope change the user types for a running item** (ticket 0158) goes to
+its worker through the journal, with the user's authority: `shuyi-crew
+scope amend <item> --words <text> --ack R<n>`, `<text>` the user's whole
+message or one whole paragraph of it, exactly as typed, then the
+`[shuyi-scope]` line it prints, to the worker by its handle, and nothing
+else. Which item it is for is your reading, which no check can prove: ask
+when two running items fit, and tell the user in one line which work took
+the change, so a wrong pick is seen. Never paraphrase it, and never ask for a change in your own words:
+the worker is right to refuse that. This chat is the only route: never
+send the user to a worker's session for it. Refused (exit 3), or for an
+item that isn't running, it is a ticket.
+
 **Questions** go by the engine's fixed level: the user gets product
 classes and the floor; you decide the technical ones.
 
@@ -482,7 +557,10 @@ read at the step that names them:
 [`references/retro.md`](references/retro.md). Attended is the default:
 an item that needs the user (a decision, a setup, a sign-off) is
 offered to run as any other, and its worker asks in its own session,
-the map drawing it needs-you; you never ask it here. The level still
+the map drawing it needs-you; you never ask it here. A sign-off is the
+one answered here: `land` shows the user the change itself, and you say
+one line, "Needs you: <its title>", never a checklist (`course.md`, *What the user
+looks at*). The level still
 rules what the worker asks: never less than it says. A parked ticket
 isn't started: whether to unpark it is the user's call, named in the
 end report.

@@ -128,7 +128,11 @@ has run them yet, as installing it needs a sign-in (ticket 0162).
   (`/studio`, or on its own in a wide window), the band, a toast when a
   question arrives, and a refused edit's row in the CLI's plain words. A
   press that would change the studio's state (the level) puts your words
-  in the chat and does nothing else. In a session that ran the `conduct`
+  in the chat and does nothing else. In the desktop app, a press on a
+  worker opens its own chat; one that needs you asks there, with a button
+  for each answer (ticket 0097). While that chat waits for you,
+  other workers' messages that don't concern its files are kept for its
+  next turn. In a session that ran the `conduct`
   skill, it asks Claude Code to compact the chat at 400K tokens, at the
   end of the conductor's own turn (`hooks/compact.ts`), never a worker's
   or a sub-agent's (ticket 0122). The Claude desktop app refuses that
@@ -154,7 +158,7 @@ this plugin's own hooks file never registers that event.
 **It fails open.** In a repository without a `shuyi-crew.ron`, every
 hook prints nothing and the mod draws nothing, so it can never stall a
 session on another project (`AGENTS.md`, rule 6). **It sends nothing
-anywhere:** no network, telemetry or model call (`network: { hosts: []
+off your machine:** no network, telemetry or model call (`network: { hosts: []
 }`); the only network use is git's own, the claim refs, and cargo's
 when you press *Install Shuyi Crew*.
 

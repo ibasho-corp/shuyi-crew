@@ -7,7 +7,7 @@ release: "0.4.0"
 model: sonnet-5.6 / gpt-6.1-terra
 effort: medium
 status: todo
-blocked_by: ["0074", "0097", "0130", "0131", "0132", "0136", "0147", "0151", "0152", "0158", "0166", "0167", "0168", "0189", "0212", "0220", "0223", "0224", "0227"]
+blocked_by: ["0074", "0097", "0130", "0131", "0132", "0136", "0147", "0151", "0152", "0158", "0166", "0167", "0168", "0189", "0212", "0220", "0223", "0224", "0227", "0229", "0230", "0238", "0248", "0252"]
 nick_input: setup
 completed:
 ---
@@ -22,9 +22,10 @@ this release (0216, 0217, 0218) moved to 0.4.1, the patch after it: a minor
 waits on no fix (`tickets/README.md`, *Releases*).
 
 `blocked_by` holds every open ticket whose milestone is `"0.4.0"` on
-2026-12-24. Two of them repair something the release can't ship without, so
-they say `change: feature`: 0223 (the update button, by which people get
-this very release) and 0224 (the test that hung CI). A ticket that joins
+2026-12-24. Three of them repair something the release can't ship without,
+so they say `change: feature`: 0223 (the update button, by which people get
+this very release), 0224 (the test that hung CI) and 0252 (a merged pull
+request that never frees the land lock, so `land` merges nothing). A ticket that joins
 the milestone later joins `blocked_by`; one that leaves it leaves both.
 
 Three things to know when planning towards it:

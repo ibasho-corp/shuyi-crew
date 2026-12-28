@@ -25,7 +25,7 @@
       "required": ["item", "code", "why", "last", "age"],
       "properties": {
         "item": { "type": "string" },
-        "code": { "enum": ["blocked", "exclusive", "lift", "score", "cap", "question", "discovered", "cycle", "problem", "no-footprint", "human", "hands-off", "parked", "failed", "off-course"] },
+        "code": { "enum": ["blocked", "exclusive", "lift", "score", "cap", "question", "discovered", "cycle", "problem", "no-footprint", "human", "hands-off", "parked", "failed", "off-course", "follow-up-depth"] },
         "why": { "type": "string", "maxLength": 160 },
         "last": { "$ref": "#/$defs/last" },
         "age": { "$ref": "#/$defs/age" }
@@ -170,7 +170,7 @@
     "answer": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema", "digest", "brief", "course", "mode", "groups", "lines", "unworded", "charter", "cap", "running", "next_wave", "blocked", "checks", "playtest", "questions", "problems", "next_action", "limits", "clock"],
+      "required": ["schema", "digest", "brief", "course", "mode", "groups", "lines", "unworded", "regroup", "charter", "cap", "running", "next_wave", "blocked", "checks", "playtest", "questions", "problems", "next_action", "limits", "clock"],
       "properties": {
         "schema": { "const": "shuyi-crew/status/v1" },
         "digest": { "$ref": "#/$defs/digest" },
@@ -232,6 +232,22 @@
           "type": "array",
           "items": { "type": "string" }
         },
+        "regroup": {
+          "description": "What is out of balance in the course's groups (ticket 0152), empty when nothing is. Only items that haven't landed count: n of them, in g groups holding at least one. Four rules: ungrouped, each item in no group once any group is named; alone, each group of one item when n is 2 or more (not one whose other items landed); crowded, each group whose count is more than twice the mean (count * g > 2 * n) or more than max(8, ceil(n / 6)); many, the number of groups when g is more than 6. Cut after the unworded items.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "line"],
+            "properties": {
+              "kind": { "enum": ["ungrouped", "alone", "crowded", "many"] },
+              "item": { "type": "string", "description": "The item in no group, or alone in its group." },
+              "group": { "type": "string", "description": "The group that is alone or crowded." },
+              "count": { "type": "integer", "minimum": 1, "description": "The items the crowded group holds, or how many groups there are." },
+              "line": { "type": "string", "description": "What is wrong and what to do about it: the text's `regroup:` line." }
+            }
+          }
+        },
         "charter": {
           "description": "The charter's digest and its rules' ids; never a read id: `shuyi-crew charter` prints the rules and issues one.",
           "type": "object",
@@ -257,6 +273,17 @@
                 "sessions": { "type": "integer", "minimum": 0 },
                 "bound": { "enum": ["agents", "machine", "usage"] },
                 "sessions_bound": { "enum": ["cores", "memory", "disk", "commit"] },
+                "memory": {
+                  "description": "The memory a building session needs (ticket 0189), which the cap divides by; with less than a learned need free, one session still builds where the default would let it. `from` says whose number it is, the project's own `session.memory_mib` (`file`), what was learned from the last `runs` runs whose checks passed here (`learned`), or the default until 5 of them are in (`default`).",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["mib", "from", "runs"],
+                  "properties": {
+                    "mib": { "type": "integer", "minimum": 1 },
+                    "from": { "enum": ["file", "learned", "default"] },
+                    "runs": { "type": "integer", "minimum": 0, "maximum": 20 }
+                  }
+                },
                 "usage": {
                   "description": "The harness's usage windows in force (ticket 0050): present only when a reading counts. Outside the digest, like the clock.",
                   "type": "array",
@@ -295,6 +322,37 @@
             }
           }
         },
+        "owed": {
+          "description": "What is owed and not closed, the due ones first (ticket 0136, docs/live-state.md); left out when there is none.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "what", "to", "due", "is_due"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^E[1-9][0-9]*$", "description": "Its `owed` event: `shuyi-crew journal owe --kept <id>` closes it." },
+              "what": { "type": "string", "maxLength": 300 },
+              "to": { "type": "string", "description": "`user`, or an item's id for its worker." },
+              "due": { "type": "string", "pattern": "^(after-compaction|after:.+|course-end|next-message)$" },
+              "is_due": { "type": "boolean", "description": "Whether that moment has come." }
+            }
+          }
+        },
+        "follow_ups": {
+          "description": "What became of the follow-ups of the course in force (ticket 0055, docs/course.md): the ones taken, the ones held for the user, the ones left out as planned for another milestone (ticket 0248), the ideas nobody ticketed; left out when there is none.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "from", "line"],
+            "properties": {
+              "kind": { "enum": ["pending", "taken", "held", "left-out", "idea"] },
+              "item": { "type": "string", "description": "The item; left out for `idea` and `pending`." },
+              "from": { "type": "string", "description": "The landed item whose worker proposed it." },
+              "line": { "type": "string", "description": "What became of it, in the user's words." }
+            }
+          }
+        },
         "inbox": {
           "description": "The unread messages of the run `status` runs in (ticket 0167), as `shuyi-crew inbox` reads them; left out when there is none.",
           "type": "object",
@@ -317,6 +375,22 @@
                   "unread": { "type": "integer", "minimum": 1 }
                 }
               }
+            }
+          }
+        },
+        "wakes": {
+          "description": "The runs that wait on an item that landed and haven't heard (ticket 3752): `address` is the session's handle to push to (`shuyi-crew woke`), `null` for a waiter no push reaches, which reads it at its own next call. Left out when there is none.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ref", "landed", "item", "run", "address"],
+            "properties": {
+              "ref": { "$ref": "#/$defs/ref" },
+              "landed": { "type": "string" },
+              "item": { "type": "string" },
+              "run": { "type": "string" },
+              "address": { "type": ["string", "null"] }
             }
           }
         },

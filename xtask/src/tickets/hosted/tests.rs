@@ -52,17 +52,36 @@ const OPEN_AFTER_CLOSED: &str = r#"[{"url":"https://github.com/o/r/pull/9","stat
 #[test]
 fn pr_state_is_the_open_ones_else_the_newest_and_never_a_forks() {
     let state = |prs| pr_state(Path::new("."), "t0134-x", &Fake::new(prs, ran(0, "", "")));
-    assert_eq!(state(OPEN_AFTER_CLOSED), Ok("open"));
-    assert_eq!(state("[]"), Ok("none"));
+    let says = |word: &str| Ok(word.to_owned());
+    assert_eq!(state(OPEN_AFTER_CLOSED), says("open"));
+    assert_eq!(state("[]"), says("none"));
+    // `land` merges no draft (ticket 0132).
+    assert_eq!(
+        state(r#"[{"url":"u","state":"OPEN","isDraft":true,"isCrossRepository":false}]"#),
+        says("draft")
+    );
     assert_eq!(
         state(
             r#"[{"url":"u","state":"OPEN","isCrossRepository":true},{"url":"v","state":"MERGED","isCrossRepository":false},{"url":"w","state":"CLOSED","isCrossRepository":false}]"#
         ),
-        Ok("merged")
+        says("merged")
+    );
+    // The commit that merged, on `main` only (ticket 0252).
+    assert_eq!(
+        state(
+            r#"[{"url":"v","state":"MERGED","isCrossRepository":false,"baseRefName":"main","headRefOid":"c0"}]"#
+        ),
+        says("merged\nhead c0")
+    );
+    assert_eq!(
+        state(
+            r#"[{"url":"v","state":"MERGED","isCrossRepository":false,"baseRefName":"t1-x","headRefOid":"c0"}]"#
+        ),
+        says("merged")
     );
     assert_eq!(
         state(r#"[{"url":"w","state":"CLOSED","isCrossRepository":false}]"#),
-        Ok("closed")
+        says("closed")
     );
     assert!(state("no json").is_err());
 }

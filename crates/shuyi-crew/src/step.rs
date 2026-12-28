@@ -34,8 +34,9 @@ use crate::plan;
 use crate::report;
 use crate::run::check_id;
 use crate::store::{
-    Event, GivenBranch, Kind, Locked, Outcome, Reported, ScoredAgainst, StartWith, Store, Writer,
-    claimed_while_idle, open_starts, session_of, start_item, takes, unlaunched,
+    Event, GivenBranch, Kind, Locked, Outcome, Reported, ScoredAgainst, StartWith, Store, Waits,
+    Writer, claimed_while_idle, open_starts, paused, session_of, start_item, takes, unlaunched,
+    waits,
 };
 use crate::waiting::Waiting;
 
@@ -266,6 +267,10 @@ pub struct StepV1 {
     /// watcher's own event has just said it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub prs: Vec<crate::store::PrLine>,
+    /// What is owed and due (ticket 0136); once nothing is left to run,
+    /// all that is owed. Left out when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub owed: Vec<shuyi_crew_plan::OwedRow>,
     /// What else it found, in a line each.
     pub notes: Vec<String>,
     /// Why the step failed, when it did: run by `watch` or `course`, a
@@ -362,6 +367,41 @@ pub struct NotStarted {
     pub why: String,
 }
 
+/// How a worker's chat is started (ticket 0097): in a worktree the app
+/// makes, as it starts none by itself in a folder it never opened. It names
+/// no folder, ever.
+#[derive(Debug, Clone, Serialize)]
+pub struct Chat {
+    pub use_worktree: bool,
+    /// The app adds its own prefix and suffix.
+    pub branch_name: String,
+}
+
+impl Chat {
+    /// `item`'s, its branch named after `branch`, the project's name for it,
+    /// and `start`: a chat whose handle was lost is known by its branch.
+    fn of(item: &str, branch: &str, start: &str) -> Self {
+        let word = |c: char| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        };
+        let name = if branch.contains(item) { branch } else { item };
+        let slug: String = name.chars().map(word).take(32).collect();
+        Self {
+            use_worktree: true,
+            branch_name: format!("{}-{}", slug.trim_matches('-'), start.to_lowercase()),
+        }
+    }
+
+    /// The prose's words for it.
+    fn words(&self) -> String {
+        format!(" in a chat, branch_name `{}`,", self.branch_name)
+    }
+}
+
 /// One worker to launch, ready to send.
 #[derive(Debug, Clone, Serialize)]
 pub struct LaunchRow {
@@ -387,8 +427,13 @@ pub struct LaunchRow {
     pub prompt: String,
     /// The file the worker's brief is in, in the store.
     pub brief: String,
+    /// In a course of chats, what the app's `start_session` takes beside
+    /// `prompt`, `model` and `effort`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<Chat>,
     /// For a run to resume, how its last session ended (`E<n> <outcome>:
-    /// <why>`).
+    /// <why>`), or, for one whose pull request needs the base taken in,
+    /// that pull request's line (ticket 0212).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended: Option<String>,
     /// What to do before sending `prompt`, on an `unlaunched` row: its
@@ -404,6 +449,8 @@ pub struct LaunchRow {
 /// Runs `step` or `journal sessions` in the conductor's checkout `root`,
 /// printing its answer.
 pub fn run(root: &Path, config: &Config, parsed: &Parsed) -> Result<ExitCode, String> {
+    // Only its session journals the user's scope change (ticket 0158).
+    crate::scope::note_conductor(&Store::open(root)?);
     match parsed {
         Parsed::Step(args) => {
             let (answer, _) = step(root, config, args)?;
@@ -492,8 +539,11 @@ pub fn rows_file(store: &Store, answer: &StepV1) -> Result<String, String> {
     ))
 }
 
+/// The room the count of what is owed always has in the step's prose.
+const OWED_COUNT_BYTES: usize = 120;
+
 /// The step's prose (ticket 0122): where its whole answer is, then a line
-/// for each launch (its model and its one-line prompt, to send as it is),
+/// for each launch (its model, its effort and its one-line prompt, to send as it is),
 /// each run to resume or launch again, and each other row; past the prose
 /// bound, a count per row and the file. No JSON, journal line or help.
 pub fn prose(answer: &StepV1, rows: &str) -> String {
@@ -509,10 +559,25 @@ pub fn prose(answer: &StepV1, rows: &str) -> String {
             crate::prose::short(&items.join(", "), 1000)
         )]
     });
-    [rows_prose(answer, rows), landed, prs].concat().join("\n")
+    let mut lines = [rows_prose(answer, rows), landed, prs].concat();
+    // What is owed (ticket 0136) takes the room they leave, or is a count.
+    let used: usize = lines.iter().map(|l| l.len() + 1).sum();
+    let left = crate::prose::limit()
+        .saturating_sub(used)
+        .max(OWED_COUNT_BYTES);
+    let owed = answer.owed.iter().map(crate::owed::line).collect();
+    lines.extend(crate::prose::bounded_in(owed, left, || {
+        vec![format!(
+            "{} promises are open, {} of them due: `shuyi-crew status` has each",
+            answer.owed.len(),
+            answer.owed.iter().filter(|o| o.is_due).count()
+        )]
+    }));
+    lines.join("\n")
 }
 
-/// [`prose`]'s lines but the landings' and the pull requests'.
+/// [`prose`]'s lines but the landings', the pull requests' and what is
+/// owed.
 fn rows_prose(answer: &StepV1, rows: &str) -> Vec<String> {
     if let Some(e) = &answer.error {
         return vec![format!(
@@ -522,35 +587,37 @@ fn rows_prose(answer: &StepV1, rows: &str) -> Vec<String> {
         )];
     }
     let mut lines = vec![format!("The step's whole answer is in `{rows}`.")];
+    if answer
+        .launches
+        .iter()
+        .chain(&answer.unlaunched)
+        .any(|r| r.chat.is_some())
+    {
+        lines.push("Each launch in a chat takes use_worktree true and no cwd.".to_owned());
+    }
     for r in &answer.launches {
         lines.push(format!(
-            "launch {}{} with model `{}`, prompt: {}",
+            "launch {}{}{} with model `{}`, effort {}, prompt: {}",
             r.item,
             if r.speculative { " (speculative)" } else { "" },
+            chat_words(r),
             r.model,
+            r.effort,
             r.prompt
         ));
     }
     for r in &answer.resume {
         lines.push(format!(
-            "resume {} once, with model `{}` (its last session: {}), prompt: {}",
+            "resume {} once, with model `{}`, effort {} (its last session: {}), prompt: {}",
             r.item,
             r.model,
+            r.effort,
             r.ended.as_deref().unwrap_or("ended"),
             r.prompt
         ));
     }
     lines.extend(waiting_line(&answer.waiting));
-    for r in &answer.unlaunched {
-        let before = r.before.as_deref().map_or(String::new(), |b| {
-            format!(" First: {}", crate::prose::short(b, 300))
-        });
-        lines.push(format!(
-            "unlaunched {}: launch it only if you hold no handle for it, with model `{}`, \
-             prompt: {}{before}",
-            r.item, r.model, r.prompt
-        ));
-    }
+    lines.extend(unlaunched_lines(&answer.unlaunched));
     for a in &answer.ask {
         lines.push(format!(
             "ask about {}: {}",
@@ -574,7 +641,7 @@ fn rows_prose(answer: &StepV1, rows: &str) -> Vec<String> {
             crate::prose::short(&n.why, 200)
         ));
     }
-    lines.extend(answer.kept.iter().map(kept_line));
+    lines.extend(kept_lines(&answer.kept));
     for n in &answer.notes {
         lines.push(format!("note: {}", crate::prose::short(n, 200)));
     }
@@ -599,14 +666,68 @@ fn rows_prose(answer: &StepV1, rows: &str) -> Vec<String> {
             }
         }
         vec![format!(
-            "The step has more than fits here ({}): its rows are in `{rows}`. A sub-agent \
-             reads them and hands back each row's line in batches of five, launches first \
+            "The step has more than fits here ({}): its rows are in `{rows}`. They are \
+             read off the thread, and each row's line taken in batches of five, launches first \
              (the off-thread page, *A step past its bound*).",
             crate::prose::counted(&counts)
         )]
     };
     crate::prose::bounded(lines, over)
 }
+
+/// The prose's lines on the starts whose worker was never launched, and
+/// once for them all, what to check first.
+fn unlaunched_lines(rows: &[LaunchRow]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for r in rows {
+        lines.push(format!(
+            "unlaunched {}:{} with model `{}`, effort {}, prompt: {}",
+            r.item,
+            chat_words(r),
+            r.model,
+            r.effort,
+            r.prompt
+        ));
+    }
+    // Once for them all: said on each row, two rows were past the bound
+    // (ticket 0097). The rows' file has each `before`.
+    if rows.iter().any(|r| r.before.is_some()) {
+        lines.push(
+            "Before an unlaunched one: launch it only if you hold no handle for it and no session \
+             of the harness works on it (a chat's branch holds its branch_name); one that does \
+             is its worker, so record that handle (`shuyi-crew journal sessions --handle <item>=<handle>`) and launch nothing."
+                .to_owned(),
+        );
+    }
+    lines
+}
+
+fn chat_words(r: &LaunchRow) -> String {
+    r.chat.as_ref().map_or_else(String::new, Chat::words)
+}
+
+/// The prose's lines on what was kept: one for all the worktrees a process
+/// runs in, which an open chat's own does until it is archived (ticket
+/// 0097), and one for each other.
+fn kept_lines(kept: &[Kept]) -> Vec<String> {
+    let (busy, other): (Vec<&Kept>, Vec<&Kept>) = kept
+        .iter()
+        .partition(|k| k.branch.is_none() && k.why.starts_with(RUNS_IN_IT));
+    if busy.len() < 2 {
+        return kept.iter().map(kept_line).collect();
+    }
+    let items: Vec<&str> = busy.iter().map(|k| k.item.as_str()).collect();
+    let mut lines = vec![format!(
+        "kept the worktrees of {}: a process runs in each (its open chat, say), and a later step \
+         removes them once it has ended",
+        crate::prose::short(&items.join(", "), 200)
+    )];
+    lines.extend(other.into_iter().map(kept_line));
+    lines
+}
+
+/// How the reason opens for a worktree kept as a process runs in it.
+const RUNS_IN_IT: &str = "the process ";
 
 /// The prose's line on a worktree or a branch kept.
 fn kept_line(k: &Kept) -> String {
@@ -731,9 +852,14 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
     let since = args
         .since
         .unwrap_or(store.events()?.last().map_or(0, landing::number));
-    let (landings, over) = finish_landings(root, config, &store, since, &mut answer)?;
+    let (landings, mut over) = finish_landings(root, config, &store, since, &mut answer)?;
 
-    let planned = plan::wave(root, config, args.agents, None, Some(&over))?;
+    // Read before the plan: a run whose pull request needs the base taken
+    // in has work again (ticket 0212).
+    let again = pull_requests(root, config, &store.events()?, args.answered, &mut answer);
+    over.extend(again.keys().cloned());
+
+    let planned = plan::wave_again(root, config, args.agents, None, Some(&over), &again)?;
     answer.notes.extend(planned.notes.iter().cloned());
     answer.waiting.clone_from(&planned.waiting);
     plan::write_pane(root, &planned);
@@ -745,13 +871,10 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
         matrix: &matrix,
         harness: &name,
         listing: listing.as_ref(),
+        chat: None,
+        again: &again,
     };
-    let admitted = planned
-        .plan
-        .run
-        .iter()
-        .map(|i| (i.0.clone(), false))
-        .chain(planned.plan.speculative.iter().map(|i| (i.0.clone(), true)));
+    let admitted = admitted(&planned);
     let mut made = BTreeSet::new();
     for (item, speculative) in admitted {
         let scored = planned.scored.get(&item).map_or(&[][..], Vec::as_slice);
@@ -776,7 +899,9 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
         }
     }
     let events = store.events()?;
-    for start in open_starts(&events) {
+    let (open, note) = unpaused(&events);
+    answer.notes.extend(note);
+    for start in open {
         if let Some(note) = resumed_note(&events, start) {
             answer.notes.push(note);
         }
@@ -816,13 +941,183 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
             )),
         }
     }
-    if !args.answered {
-        answer.prs = crate::ready::lines(root, config, &events);
-    }
-    answer.detached = detached(&events, config.land.to == Target::PullRequest);
+    still_open(root, &mut answer, config, &planned, &events);
     let next: Vec<&str> = answer.launches.iter().map(|l| l.item.as_str()).collect();
     answer.landed = landing::rows(&landings, since, &next);
     Ok((answer, planned))
+}
+
+/// The items `planned` admits, in its order, and whether each is
+/// speculative.
+fn admitted(planned: &plan::Planned) -> Vec<(String, bool)> {
+    let run = planned.plan.run.iter().map(|i| (i.0.clone(), false));
+    let speculative = planned.plan.speculative.iter();
+    run.chain(speculative.map(|i| (i.0.clone(), true)))
+        .collect()
+}
+
+/// The chat that asks for its next item (ticket 0238).
+pub struct Asker {
+    /// Its handle.
+    pub session: String,
+    /// The model argument and the effort it runs at.
+    pub model: String,
+    pub effort: String,
+}
+
+/// What [`one`] gave.
+pub enum One {
+    /// The item it started for the chat.
+    Row(Box<LaunchRow>),
+    /// Nothing yet: a pull request of the chat's own needs the base taken in
+    /// (ticket 0212). Its item and its line.
+    Again(String, String),
+    /// Nothing, and why.
+    None(String),
+}
+
+/// Starts the one item the chat `asker` works next (ticket 0238), as a
+/// step would and under its lock, so no item is given out twice: from the
+/// same plan, within the same cap and holds, in the same order. `held` says
+/// why the chat takes none, read once no other step runs. An item of
+/// another model or effort, and a run to resume, stay for the conductor.
+pub fn one(
+    root: &Path,
+    config: &Config,
+    asker: &Asker,
+    held: &dyn Fn(&[Event]) -> Option<String>,
+) -> Result<One, String> {
+    let matrix = harness::load()?;
+    let store = Store::open(root)?;
+    let name = course::harness(root, &store, None)?;
+    let fetched = fetch(root, config);
+    let _held = StepLock::take(&store)?;
+    let events = store.events()?;
+    if let Some(why) = held(&events) {
+        return Ok(One::None(why));
+    }
+    let since = events.last().map_or(0, landing::number);
+    let mut answer = StepV1::default();
+    let (_, mut over) = finish_landings(root, config, &store, since, &mut answer)?;
+    // As the step has it: a run whose pull request needs the base taken in
+    // has work again, and a place (ticket 0212). The chat's own comes first.
+    let events = store.events()?;
+    let again = pull_requests(root, config, &events, true, &mut answer);
+    let own = open_starts(&events).into_iter().find_map(|s| {
+        let line = again.get(&s.id)?;
+        (session_of(&events, s).as_ref() == Some(&asker.session))
+            .then(|| (start_item(s).cloned().unwrap_or_default(), line.clone()))
+    });
+    if let Some((item, line)) = own {
+        return Ok(One::Again(item, line));
+    }
+    over.extend(again.keys().cloned());
+    let mut planned = plan::wave_again(root, config, None, None, Some(&over), &again)?;
+    plan::write_pane(root, &planned);
+    for note in fetched.iter().chain(&planned.notes) {
+        eprintln!("shuyi-crew: {note}");
+    }
+    let listing = course::listing(root, config)?;
+    let starter = Starter {
+        root,
+        config,
+        store: &store,
+        matrix: &matrix,
+        harness: &name,
+        listing: listing.as_ref(),
+        chat: Some(&asker.session),
+        again: &again,
+    };
+    let events = store.events()?;
+    let open = open_starts(&events);
+    let agents = course::now(&events).and_then(|c| c.agents);
+    let mut left: Vec<String> = Vec::new();
+    loop {
+        let before = left.len();
+        for (item, speculative) in admitted(&planned) {
+            if left.contains(&item) || open.iter().any(|s| start_item(s) == Some(&item)) {
+                continue;
+            }
+            let launch = starter.launch_of(&item, &events);
+            if !launch.is_ok_and(|l| l.model == asker.model && l.effort == asker.effort) {
+                left.push(item);
+                continue;
+            }
+            let scored = planned.scored.get(&item).map_or(&[][..], Vec::as_slice);
+            match starter.start(&item, None, speculative, scored) {
+                Ok(Started::New(row)) => return Ok(One::Row(row)),
+                Ok(Started::Resume(_)) => {}
+                Err(why) => eprintln!("shuyi-crew: {item} isn't started: {why}"),
+            }
+        }
+        // The free place went to an item of another model or effort: look
+        // past it for one this chat can run. One item starts at most, in
+        // that same place, so the user's count holds.
+        let (Some(agents), true) = (agents, left.len() > before) else {
+            break;
+        };
+        let past = agents.saturating_add(u32::try_from(left.len()).unwrap_or(u32::MAX));
+        planned = plan::wave_again(root, config, Some(past), None, Some(&over), &again)?;
+    }
+    Ok(One::None(if left.is_empty() {
+        "no item is ready for it".to_owned()
+    } else {
+        format!(
+            "what is ready ({}) needs another model or effort than this chat's",
+            left.join(", ")
+        )
+    }))
+}
+
+/// Adds what is still open to `answer`: the detached steps among `events`,
+/// and what is owed and due (ticket 0136), or all of it once nothing is left
+/// to run, read from the journal `planned` was made of.
+fn still_open(
+    root: &Path,
+    answer: &mut StepV1,
+    config: &Config,
+    planned: &plan::Planned,
+    events: &[Event],
+) {
+    answer.detached = detached(events, &config.land);
+    let over = crate::owed::nothing_left(root, &planned.plan, &planned.events);
+    answer.owed = crate::owed::rows(&planned.events, over);
+    answer.owed.retain(|o| over || o.is_due);
+}
+
+/// The line of each open pull request, in `answer` unless the caller said
+/// them (`answered`): the runs that wait for their merge and need the base
+/// taken in, each start with its line. Read all the same where items land
+/// side by side, as those are offered again.
+fn pull_requests(
+    root: &Path,
+    config: &Config,
+    events: &[Event],
+    answered: bool,
+    answer: &mut StepV1,
+) -> BTreeMap<String, String> {
+    let merging: Vec<&Event> = open_starts(events)
+        .into_iter()
+        .filter(|s| waits(events, s) == Some(Waits::Merge))
+        .collect();
+    if answered && (merging.is_empty() || !config.land.side_by_side()) {
+        return BTreeMap::new();
+    }
+    let prs = crate::ready::lines(root, config, events);
+    let again = prs
+        .iter()
+        .filter(|pr| pr.again)
+        .filter_map(|pr| {
+            let start = merging
+                .iter()
+                .find(|s| s.branch.as_deref() == Some(pr.branch.as_str()))?;
+            Some((start.id.clone(), pr.line.clone()))
+        })
+        .collect();
+    if !answered {
+        answer.prs = prs;
+    }
+    again
 }
 
 /// What `step` does of each landing before it plans, so the plan sees
@@ -864,6 +1159,27 @@ pub fn lists_sessions(matrix: &Harnesses, name: &str) -> bool {
     matrix
         .harness(harness::canonical(name))
         .is_ok_and(|h| h.has(harness::Row::ListAndStopSessions))
+}
+
+/// The open starts that aren't paused (ticket 0130), and the paused ones'
+/// items in one line, so a conductor whose chat was compacted still knows
+/// them; `None` with none.
+fn unpaused(events: &[Event]) -> (Vec<&Event>, Option<String>) {
+    let (held, open): (Vec<&Event>, Vec<&Event>) = open_starts(events)
+        .into_iter()
+        .partition(|s| paused(events, s).is_some());
+    let items: Vec<&str> = held
+        .into_iter()
+        .filter_map(|s| start_item(s).map(String::as_str))
+        .collect();
+    let note = (!items.is_empty()).then(|| {
+        format!(
+            "paused, each until `shuyi-crew journal resume <item>`, so \
+             nothing is started for it: {}",
+            items.join(", ")
+        )
+    });
+    (open, note)
 }
 
 /// The note on an idle run whose branch claimed since its last session
@@ -915,10 +1231,13 @@ fn ask_why(item: &str, start: &str, harness: &str) -> String {
 /// The detached steps of the open runs: the last of each item's, and only
 /// one its open run started (journaled after that run's start), never an
 /// earlier run's of the same item. Each in its owner state
-/// ([`crate::detach::State`], ticket 0175). `pull_request`: the project
-/// lands by pull request, where a landing's exit 0 is a push, not a merge.
-fn detached(events: &[Event], pull_request: bool) -> Vec<Detached> {
+/// ([`crate::detach::State`], ticket 0175). On a project whose `land` pushes
+/// for a pull request, a landing's exit 0 is a push, a merge only where it
+/// merges (ticket 0131).
+fn detached(events: &[Event], land: &crate::config::Land) -> Vec<Detached> {
     use crate::detach::State;
+    let pull_request = land.to == Target::PullRequest;
+    let merges = pull_request && land.merge.is_some();
     let now = crate::detach::now();
     let items: BTreeSet<&str> = open_starts(events)
         .into_iter()
@@ -941,6 +1260,11 @@ fn detached(events: &[Event], pull_request: bool) -> Vec<Detached> {
                                                      it. Never journal it `capped`."
                         .to_owned()
                 }
+                State::Finished(Some(0)) if merges => format!(
+                    "It pushed {item} for its pull request, and merged it if it was ready: \
+                     `shuyi-crew land --detached {item}` prints which. Never journal it \
+                     `landed`: the watcher, or the next step, does once it merged."
+                ),
                 State::Finished(Some(0)) if pull_request => format!(
                     "It pushed {item} for its pull request: nothing is merged yet, and the run \
                      waits on that merge. Never journal it `landed` before the pull request \
@@ -1327,6 +1651,16 @@ fn remove_landed(
         else {
             continue;
         };
+        // The app made its folder and removes it, once its chat is archived
+        // (ticket 0097).
+        if crate::adopt::is_the_apps(&events, &start.id) {
+            seen.insert(worktree.clone());
+            continue;
+        }
+        // The folder a chat of the course still sits in (ticket 0238).
+        if crate::next::sits_in(&events, start) {
+            continue;
+        }
         // One no `step` made is a session's own, never the main checkout.
         // While its session may be in it, it is told of once, then waited
         // for.
@@ -1461,7 +1795,7 @@ fn at_work(events: &[Event], worktree: &str) -> Option<String> {
         .filter(|dir| dir.is_dir())
         .find_map(|dir| match shuyi_crew::process::running_in(dir) {
             Ok(None) => None,
-            Ok(Some(pid)) => Some(format!("the process {pid} runs in it")),
+            Ok(Some(pid)) => Some(format!("{RUNS_IN_IT}{pid} runs in it")),
             Err(e) => Some(format!("{e}, so whether one runs in it isn't known")),
         })
 }
@@ -1530,6 +1864,12 @@ struct Starter<'a> {
     matrix: &'a Harnesses,
     harness: &'a str,
     listing: Option<&'a GraphV1>,
+    /// The chat that takes the item itself (ticket 0238), its handle: it
+    /// works in a folder Crew makes. `None` for the conductor's step.
+    chat: Option<&'a str>,
+    /// The starts whose pull request needs the base taken in, each with its
+    /// line: why their runs are resumed (ticket 0212).
+    again: &'a BTreeMap<String, String>,
 }
 
 impl Starter<'_> {
@@ -1550,7 +1890,10 @@ impl Starter<'_> {
             .filter(|s| start_item(s).map(String::as_str) == Some(item))
             .find(|s| turn.is_none_or(|turn| s.id == turn))
         {
-            let ended = last_end(&events, start);
+            let ended = match self.again.get(&start.id) {
+                Some(line) => Some(format!("{line}; `shuyi-crew land {item}` takes it in")),
+                None => last_end(&events, start),
+            };
             return self
                 .row_of(start, speculative, ended)
                 .map(|row| Started::Resume(Box::new(row)));
@@ -1566,28 +1909,62 @@ impl Starter<'_> {
             how.agents,
             Role::Worker,
         )?;
-        let worktree = worktree(self.root, self.config, item, &how.branch, given.is_some())?;
+        // A chat works in the folder the app makes for it (ticket 0097).
+        let chats = self.chat.is_none() && course::now(&events).is_some_and(|c| c.chats);
         let with = StartWith {
+            session: self.chat.map(str::to_owned),
             launch: Some((self.harness.to_owned(), launch.effort.to_owned())),
+            model: Some(launch.model.clone()),
             agents: Some(launch.slots),
             scored_against: scored.to_vec(),
             ..StartWith::default()
         };
-        let path = Path::new(&worktree);
-        let writer = Writer::here(path);
-        let (start, _) =
-            self.store
-                .lock()?
-                .start_with(item, git::toplevel(path)?, &with, &writer)?;
+        let (worktree, branch, writer) = if chats {
+            let branch = crate::adopt::awaited(item);
+            let writer = Writer {
+                branch: Some(branch.clone()),
+                ..Writer::here(self.root)
+            };
+            (String::new(), branch, writer)
+        } else {
+            let path = if self.chat.is_some() {
+                chats_worktree_path(self.root, item)?
+            } else {
+                worktree_path(self.root, item)?
+            };
+            let branch = &how.branch;
+            let made = worktree_at(self.root, self.config, item, &path, branch, given.is_some())?;
+            let writer = Writer::here(Path::new(&made));
+            (git::toplevel(Path::new(&made))?, how.branch.clone(), writer)
+        };
+        let (start, _) = self
+            .store
+            .lock()?
+            .start_with(item, worktree.clone(), &with, &writer)?;
         Ok(Started::New(Box::new(row(
             self,
             &start,
             &worktree,
-            (&how.branch, how.given),
+            (&branch, &how),
             speculative,
             &launch,
             None,
         )?)))
+    }
+
+    /// What `item` would be launched with.
+    fn launch_of(&self, item: &str, events: &[Event]) -> Result<harness::Launch, String> {
+        let given = course::now(events).and_then(|c| c.branch_of(item).cloned());
+        let how = self.how(item, given.as_ref())?;
+        harness::launch(
+            self.matrix,
+            self.harness,
+            item,
+            &how.model,
+            &how.effort,
+            how.agents,
+            Role::Worker,
+        )
     }
 
     /// The launch of `start`'s run, in its worktree and branch.
@@ -1603,7 +1980,7 @@ impl Starter<'_> {
         let branch = start.branch.clone().unwrap_or_default();
         let given = course::now(&self.store.events()?)
             .and_then(|c| c.branch_of(item).cloned())
-            .filter(|g| g.branch == branch);
+            .filter(|g| g.branch == branch || crate::adopt::awaits(&branch));
         let how = self.how(item, given.as_ref())?;
         let launch = harness::launch(
             self.matrix,
@@ -1618,7 +1995,7 @@ impl Starter<'_> {
             self,
             start,
             worktree,
-            (&branch, how.given),
+            (&branch, &how),
             speculative,
             &launch,
             ended,
@@ -1678,7 +2055,40 @@ pub fn worktree(
     branch: &str,
     given: bool,
 ) -> Result<String, String> {
-    let path = worktree_path(root, item)?;
+    worktree_at(
+        root,
+        config,
+        item,
+        &worktree_path(root, item)?,
+        branch,
+        given,
+    )
+}
+
+/// The folder of `item`'s worktree for a chat that takes it itself (ticket
+/// 0238): beside those the app makes, under the clone's own checkout, as
+/// the harness lets a session in a worktree switch only to one of those.
+fn chats_worktree_path(root: &Path, item: &str) -> Result<PathBuf, String> {
+    let common = git::common_dir(root)?;
+    let checkout = match common.parent() {
+        Some(parent) if common.ends_with(".git") => parent.to_path_buf(),
+        _ => PathBuf::from(git::toplevel(root)?),
+    };
+    Ok(checkout
+        .join(".claude")
+        .join("worktrees")
+        .join(format!("crew-{item}")))
+}
+
+/// [`worktree`], in the folder `path`.
+fn worktree_at(
+    root: &Path,
+    config: &Config,
+    item: &str,
+    path: &Path,
+    branch: &str,
+    given: bool,
+) -> Result<String, String> {
     let folder = path.parent().unwrap_or(root).to_path_buf();
     fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     // The folder ignores itself, so the checkout's `git status` stays
@@ -1689,8 +2099,8 @@ pub fn worktree(
     }
     let text = path.to_string_lossy().replace('\\', "/");
     if path.exists() {
-        let on = git::current_branch(&path).ok().flatten();
-        let top = git::toplevel(&path).ok().map(|t| t.replace('\\', "/"));
+        let on = git::current_branch(path).ok().flatten();
+        let top = git::toplevel(path).ok().map(|t| t.replace('\\', "/"));
         if on.as_deref() == Some(branch) && top.as_deref() == Some(text.as_str()) {
             return Ok(text);
         }
@@ -1752,7 +2162,7 @@ fn row(
     starter: &Starter<'_>,
     start: &Event,
     worktree: &str,
-    (branch, given): (&str, Option<conduct::Given>),
+    (branch, how): (&str, &How),
     speculative: bool,
     launch: &harness::Launch,
     ended: Option<String>,
@@ -1763,27 +2173,45 @@ fn row(
         _ => &[],
     };
     let store = starter.store;
-    let report = store.report_file(branch);
-    // Its folder, so the worker only writes the file (ticket 0137).
-    if let Some(folder) = report.parent() {
-        fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    }
-    let text = worker_brief(
+    // Not known until its chat says so (ticket 0097): its `journal start`
+    // writes them in.
+    let awaits = crate::adopt::awaits(branch);
+    let report = if awaits {
+        crate::adopt::REPORT.to_owned()
+    } else {
+        let report = store.report_file(branch);
+        // Its folder, so the worker only writes the file (ticket 0137).
+        if let Some(folder) = report.parent() {
+            fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        }
+        report.to_string_lossy().replace('\\', "/")
+    };
+    let pull_request = starter.config.land.to == Target::PullRequest;
+    let mut text = worker_brief(
         Place {
             item,
             start: &start.id,
-            worktree,
-            branch,
-            report: &report.to_string_lossy().replace('\\', "/"),
+            worktree: if awaits {
+                crate::adopt::FOLDER
+            } else {
+                worktree
+            },
+            branch: if awaits { crate::adopt::BRANCH } else { branch },
+            report: &report,
             scored_against,
             main: &report::target(starter.config),
             ended: ended.as_deref(),
-            given,
-            pull_request: starter.config.land.to == Target::PullRequest,
+            given: how.given,
+            pull_request,
             side_by_side: starter.config.land.side_by_side(),
+            merges: starter.config.land.merge.is_some(),
         },
         launch,
     );
+    if course::now(&store.events()?).is_some_and(|c| c.chats) {
+        text.push('\n');
+        text.push_str(&conduct::next_line(item, pull_request));
+    }
     // The brief in a file of the store, named by its start, so the launch
     // the conductor writes out is a few lines (ticket 0102).
     let folder = store.dir().join("briefs");
@@ -1791,7 +2219,11 @@ fn row(
     let path = folder.join(format!("{}.md", start.id));
     fs::write(&path, text + "\n").map_err(|e| format!("{}: {e}", path.display()))?;
     let brief = path.to_string_lossy().replace('\\', "/");
-    let prompt = worker_prompt(item, &brief);
+    let prompt = if awaits {
+        conduct::chat_prompt(item)
+    } else {
+        worker_prompt(item, &brief)
+    };
     Ok(LaunchRow {
         item: item.to_owned(),
         start: start.id.clone(),
@@ -1806,6 +2238,7 @@ fn row(
         slots: launch.slots,
         prompt,
         brief,
+        chat: awaits.then(|| Chat::of(item, &how.branch, &start.id)),
         ended,
         before: None,
         note: launch.note.clone(),
@@ -1867,6 +2300,68 @@ mod tests {
             "{said}"
         );
         assert!(!said.contains("nothing new"), "{said}");
+    }
+
+    /// Demo 2's step (ticket 0097), three kept and two unlaunched, was past
+    /// the bound: five rows in folders as deep as a real course's fit.
+    #[test]
+    fn five_rows_of_a_course_of_chats_fit_in_the_bound() {
+        let root = "D:/crew/.claude/worktrees/studio-as-mod-4058e4";
+        let row = |item: &str| {
+            let brief = format!("{root}/.git/shuyi-crew/briefs/E1234.md");
+            let worktree = format!("{root}/.worktrees/{item}");
+            LaunchRow {
+                item: item.to_owned(),
+                start: "E1234".to_owned(),
+                branch: format!("t{item}-x"),
+                speculative: false,
+                harness: "claude-code".to_owned(),
+                model: "claude-opus-5-6".to_owned(),
+                model_word: "opus-5.6".to_owned(),
+                effort: "low",
+                slots: 1,
+                prompt: shuyi_crew::conduct::chat_prompt(item),
+                brief,
+                chat: Some(Chat::of(
+                    item,
+                    &format!("t{item}-a-ticket-with-a-long-name"),
+                    "E4065",
+                )),
+                ended: None,
+                before: Some(before_line(item, &worktree)),
+                note: None,
+                worktree,
+            }
+        };
+        let kept = |item: &str| Kept {
+            item: item.to_owned(),
+            worktree: format!("{root}/.worktrees/{item}"),
+            branch: None,
+            why: format!("{RUNS_IN_IT}84224 runs in it"),
+        };
+        // A wave of five launches is there whole too.
+        let wave = StepV1 {
+            launches: ["0101", "0102", "0103", "0104", "0105"].map(row).to_vec(),
+            ..StepV1::default()
+        };
+        let said = prose(&wave, &format!("{root}/.git/shuyi-crew/steps/E1234-1.json"));
+        assert!(said.len() <= crate::prose::PROSE_BYTES, "{}", said.len());
+        assert_eq!(said.matches("launch 010").count(), 5, "{said}");
+        let answer = StepV1 {
+            unlaunched: vec![row("0101"), row("0102")],
+            kept: vec![kept("0103"), kept("0104"), kept("0105")],
+            ..StepV1::default()
+        };
+        let said = prose(
+            &answer,
+            &format!("{root}/.git/shuyi-crew/steps/E1234-1.json"),
+        );
+        assert!(said.len() <= crate::prose::PROSE_BYTES, "{}", said.len());
+        for item in ["0101", "0102"] {
+            assert!(said.contains(&format!("unlaunched {item}: ")), "{said}");
+        }
+        assert!(said.contains("the worktrees of 0103, 0104, 0105"), "{said}");
+        assert_eq!(said.matches("no handle for it").count(), 1, "{said}");
     }
 
     fn sessions(words: &[&str]) -> Result<Sessions, String> {
@@ -1951,5 +2446,36 @@ mod tests {
         assert_eq!(parse(&["step"]), Some(Ok(Parsed::Step(Args::default()))));
         assert!(parse(&["plan"]).is_none());
         assert!(parse(&["journal", "start", "0001"]).is_none());
+    }
+
+    /// Ticket 0136: what is owed takes the room the other lines leave; past
+    /// it, one line counts it, and says how much of it is due.
+    #[test]
+    fn what_is_owed_shares_the_proses_bound_and_is_counted_past_it() {
+        let owed = |n: usize| StepV1 {
+            schema: SCHEMA,
+            owed: (0..n)
+                .map(|i| shuyi_crew_plan::OwedRow {
+                    id: format!("E{}", i + 1),
+                    what: "x".repeat(270),
+                    to: "user".to_owned(),
+                    due: "after-compaction".to_owned(),
+                    is_due: i == 0,
+                })
+                .collect(),
+            ..StepV1::default()
+        };
+        let rows = "/tmp/project/.git/shuyi-crew/steps/E4-1.json";
+        let few = prose(&owed(2), rows);
+        assert_eq!(few.matches("owe --kept E").count(), 2, "{few}");
+        for n in 3..8 {
+            let said = prose(&owed(n), rows);
+            assert!(said.len() <= crate::prose::limit(), "{n}: {}", said.len());
+        }
+        let many = prose(&owed(7), rows);
+        assert!(
+            many.contains("7 promises are open, 1 of them due"),
+            "{many}"
+        );
     }
 }

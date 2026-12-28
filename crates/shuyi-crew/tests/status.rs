@@ -1430,6 +1430,11 @@ fn a_worker_that_asks_or_fixes_its_landing_is_a_session_at_work() {
     assert_eq!(out.status.code(), Some(3), "{out:?}");
     let out = crew(&t1, &["journal", "ask", "0001", "--why", "x"]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
+    // A wrong flag is one line, never the whole help (ticket 0097).
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(said.lines().count(), 1, "{said}");
+    assert!(said.contains("`--why`"), "{said}");
+    assert!(said.contains("`shuyi-crew --help`"), "{said}");
 
     // Its landing's checks failed, its worker fixing them: snag, at work.
     append(
@@ -1544,6 +1549,60 @@ fn a_run_is_at_work_only_with_a_live_worker_and_a_resumed_one_is_again() {
     assert_eq!(said(), json!(["working", true, "a1", 1, 2, 0]));
     assert!(record().contains("on it already"));
     assert_eq!(events(), before + 1);
+}
+
+/// Ticket 0130: a paused run waits on the board, its start open and its
+/// slot kept, whatever its session does meanwhile; resumed, it works again.
+/// Both calls quote a read id and are safe to repeat.
+#[test]
+fn a_paused_run_waits_until_it_is_resumed() {
+    let dir = folder("pane-paused");
+    project(&dir, 2);
+    apart(&dir, 2);
+    course(&dir, &["0001", "0002"]);
+    append(
+        &dir,
+        "t0001-a",
+        &json!({"kind": "start", "item": "0001", "worktree": "elsewhere", "session": "local_a1"}),
+    );
+    let run = || {
+        let (snapshot, _) = pane(&dir, &[]);
+        let run = run_of(&snapshot, "0001");
+        json!([run["state"], run["reason"], run["session"]])
+    };
+    let count = |kind: &str| {
+        let kind = format!("\"kind\":\"{kind}\"");
+        ok(&dir, &["journal"]).matches(&kind).count()
+    };
+    assert_eq!(run(), json!(["working", null, "local_a1"]));
+    // It is gated, and a run never started can't be paused.
+    let out = crew(&dir, &["journal", "pause", "0001"]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let out = acked(&dir, &["journal", "pause", "0002"]);
+    assert!(
+        text(&out.stderr).contains("no open start"),
+        "{}",
+        text(&out.stderr)
+    );
+
+    let pause = ["journal", "pause", "0001", "--why", "a fix goes first"];
+    let first = acked(&dir, &pause);
+    assert!(first.status.success(), "{}", text(&first.stderr));
+    let again = acked(&dir, &pause);
+    assert_eq!(text(&first.stdout), text(&again.stdout));
+    assert_eq!(count("paused"), 1);
+    let waits = json!(["waiting", "paused: a fix goes first", "local_a1"]);
+    assert_eq!(run(), waits);
+    assert_eq!(count("finish"), 0);
+    // Its slot is kept, and it isn't offered.
+    assert_eq!(ran(&plan_json(&dir, "1")), Vec::<String>::new());
+
+    for _ in 0..2 {
+        let out = acked(&dir, &["journal", "resume", "0001"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert_eq!(run(), json!(["working", null, "local_a1"]));
+    }
+    assert_eq!(count("resumed"), 1);
 }
 
 /// Ticket 0186: `journal start` takes the handle a run has again too, a
@@ -1811,7 +1870,8 @@ fn a_plan_from_idle_starts_a_new_landed_window_and_one_beside_a_run_keeps_it() {
     // A plan from idle that queues work starts a new stretch.
     ready(&["0002"]);
     ok(&dir, &["plan", "--agents", "1"]);
-    assert_eq!(window(&dir), 2);
+    // Past the landing and what tells its waiters of it (ticket 3752).
+    assert_eq!(window(&dir), 3);
     // One written while a run is open keeps it, after a plan that queued
     // nothing too.
     start(&dir, "0002", "t0002-a");
@@ -1819,7 +1879,7 @@ fn a_plan_from_idle_starts_a_new_landed_window_and_one_beside_a_run_keeps_it() {
     ok(&dir, &["plan", "--agents", "1"]);
     ready(&["0003"]);
     ok(&dir, &["plan", "--agents", "2"]);
-    assert_eq!(window(&dir), 2);
+    assert_eq!(window(&dir), 3);
 }
 
 /// `status.v1.json`'s hold codes: the `held` row's `code` enum.

@@ -65,7 +65,7 @@ pub fn number(event: &Event) -> u64 {
 }
 
 /// The start `finish` closed.
-fn start_of<'e>(events: &'e [Event], finish: &Event) -> Option<&'e Event> {
+pub fn start_of<'e>(events: &'e [Event], finish: &Event) -> Option<&'e Event> {
     let Kind::Finish { item, start, .. } = &finish.kind else {
         return None;
     };

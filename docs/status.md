@@ -20,10 +20,14 @@ In this order:
 | `course` | the course in force ([`course.md`](course.md), ticket 3732): its event as a ref, the conductor's title in the user's words, the goal, how many items, and whether it fills idle slots, so a restarted chat reads them back; `null` when none is |
 | `mode` | `attended` or `hands-off` (ticket 3732); the text shows it while a course is set or the user is away |
 | `groups`, `lines`, `unworded` | the conductor's groups in force, each with its items and its line; each item's own line; and each held item with no line, its own or its group's ([`live-state.md`](live-state.md#the-conductors-groups-and-lines), ticket 0045), so a compacted chat reads them back and sees what it hasn't worded |
+| `regroup` | what is out of balance in the groups ([`live-state.md`](live-state.md#groups-out-of-balance), ticket 0152), empty when nothing is: each row's `kind` (`ungrouped`, an item in no group once any is named; `alone`, a group of one item; `crowded`, a group far above the others; `many`, more than six groups), the `item`, the `group` and the `count` it is about, and its `line`, which the text prints after `regroup:` |
 | `charter` | the charter's digest and its rules' ids ([`charter.md`](charter.md)); never a read id |
-| `cap` | the run's cap, and what bound it (ticket 0003): `shuyi-crew cap`; `bound` is `agents`, `machine` or `usage` (the usage window, ticket 0050). With a usage reading in force, `usage` (each window's percentage, reset and the reading's age) and `why`, the bound in plain words |
-| `prs` | for each open pull request of the course, whether it can be merged, as `shuyi-crew pr` says it (ticket 0185): read afresh by each call, side by side under one deadline, one not read in time `waiting`. Left out when there is none, or when the project names no `land.pr_ready`; `--pane` never has it |
+| `cap` | the run's cap, and what bound it (ticket 0003): `shuyi-crew cap`; `bound` is `agents`, `machine` or `usage` (the usage window, ticket 0050). With a usage reading in force, `usage` (each window's percentage, reset and the reading's age) and `why`, the bound in plain words. `memory` is what a session needs of it, in MiB, and whose number that is: `from` is `file`, `learned` (from `runs` runs) or `default`; with less than a learned need free, one session still builds where the default would let it (ticket 0189) |
+| `prs` | for each open pull request of the course, whether it can be merged, as `shuyi-crew pr` says it (ticket 0185): read afresh by each call, side by side under one deadline, one not read in time `waiting`, and one whose checks depend on what merged since `needs a fix: take in the base` (ticket 0212). Left out when there is none, or when the project names no `land.pr_ready`; `--pane` never has it |
+| `owed` | what is owed and not closed ([`live-state.md`](live-state.md), ticket 0136), the due ones first: each `owed` event's `id`, `what`, `to`, `due` and `is_due`. Left out when there is none; in the digest, so `--since` says when a line comes due |
+| `follow_ups` | what became of the course's follow-ups ([`course.md`](course.md#follow-ups-join-it), ticket 0055), as the end report says it: each row's `kind` (`pending`, what a landed item left and no plan could take yet, `taken`, `held`, `left-out`, planned for another milestone, or `idea`), its `item` (left out for `pending` and `idea`), the landed item it came `from`, and its `line`. Left out when there is none |
 | `inbox` | the unread messages of the run of the worktree it runs in, as `shuyi-crew inbox` counts them ([`messages.md`](messages.md), ticket 0167): `unread`, the `oldest` ref, and each thread they are in: its `ref`, the other `run` (its branch, or `main`) with its `item`, and its `unread`. Left out when nothing is unread; `status` marks nothing read |
+| `wakes` | the runs that wait on an item that landed and haven't heard ([`messages.md`](messages.md), ticket 3752): the `landed` event's `ref`, the item that `landed`, the waiter's `item` and `run`, and its session's `address`, `null` for one no push reaches. Left out when there is none |
 | `running` | each live run: its item, its branch, the resources it holds |
 | `next_wave` | as `shuyi-crew plan`: the items to run, the speculative ones, and each held item with its why |
 | `blocked` | the held items whose why is a blocker not done |
@@ -33,7 +37,8 @@ In this order:
 | `next_action` | the one next step |
 | `limits` | the budget, and what was cut |
 
-Every row has `last`, its last journal event as a ref (`journal:E57`),
+Every row of `running`, `next_wave`, `blocked`, `checks` and `problems`
+has `last`, its last journal event as a ref (`journal:E57`),
 and `age`, the number of journal events written since that one (since
 the journal began, when the row has none). There is no clock in the
 answer: a stall shows as a number that grows.
@@ -54,14 +59,17 @@ their end, one row at a time, in this order:
 
 1. the charter's rule ids (`shuyi-crew charter` prints them all);
 2. the unworded items (`shuyi-crew plan` lists the held items);
-3. the inbox's threads, never its count (`shuyi-crew inbox`);
-4. the blocked rows (`shuyi-crew plan` lists them);
-5. the held rows;
-6. the open problems (`shuyi-crew journal` has each);
-7. the failing checks (`shuyi-crew journal` has each landing step);
-8. the running rows' claims;
-9. the brief, to its first line, then to 160 bytes;
-10. the pull requests' lines (`shuyi-crew pr <item>` says each).
+3. what to regroup (a larger `--budget` lists it all);
+4. the inbox's threads, never its count (`shuyi-crew inbox`);
+5. the follow-ups (`shuyi-crew course --report` says each);
+6. the blocked rows (`shuyi-crew plan` lists them);
+7. the held rows;
+8. the open problems (`shuyi-crew journal` has each);
+9. the failing checks (`shuyi-crew journal` has each landing step);
+10. the running rows' claims;
+11. the brief, to its first line, then to 160 bytes;
+12. what is owed (`shuyi-crew journal` has each `owed` line);
+13. the pull requests' lines (`shuyi-crew pr <item>` says each).
 
 `limits.cut` says, a line each, what was cut and where the whole is. The
 items to run and the running items are never cut: an answer that still
@@ -121,8 +129,11 @@ clock        backstop 0003: 412 of 500 tool calls
 - `kept`: the worktree of a start `step` made that no session works in
   now, and that still exists: an item that failed, was capped, is held
   by a blocking problem, or landed with a worktree git wouldn't remove.
-  Its disk use is counted on the spot (up to 200,000 entries; past
-  that the size reads `at least`), at most 6 rows, then a count of the
+  One the app made for a chat is the app's to remove, so it isn't listed
+  once it landed (0097).
+  Its disk use is counted (up to 200,000 entries; past that the size
+  reads `at least`) and stands for ten minutes, kept in the store's
+  `sizes.json` (0234), at most 6 rows, then a count of the
   rest. Nothing removes one but `step`, for a landed item, with `git
   worktree remove` and never `--force`.
 - `detached`: a landing started with `land --detach`
@@ -155,7 +166,7 @@ at their widest.
 (`shuyi-crew/status/v1`); a test checks real answers against it:
 
 ```json
-{"schema":"shuyi-crew/status/v1","digest":"sha256:…","brief":"One pane for a whole game.","course":null,"mode":"attended","groups":[],"lines":[],"unworded":[],"charter":{"digest":"sha256:…","rules":["D-2026-10-14.1"],"rule_count":1},"cap":{"cap":1,"agents":1,"sessions":8,"bound":"agents","sessions_bound":"cores"},"running":[{"item":"0001","branch":"t0001","claimed":["path:src/a.rs"],"last":"journal:E4","age":2}],"next_wave":{"run":[{"item":"0002","after":[],"last":null,"age":6}],"speculative":[],"held":[]},"blocked":[],"checks":[],"playtest":null,"questions":[],"problems":[],"next_action":"…","limits":{"budget_bytes":6144,"cut":[]},"clock":{"now":"2026-12-14T10:22:03Z","run":{"since":"journal:E1","seconds":620,"span":"10m20s"},"rows":[],"watch":null}}
+{"schema":"shuyi-crew/status/v1","digest":"sha256:…","brief":"One pane for a whole game.","course":null,"mode":"attended","groups":[],"lines":[],"unworded":[],"regroup":[],"charter":{"digest":"sha256:…","rules":["D-2026-10-14.1"],"rule_count":1},"cap":{"cap":1,"agents":1,"sessions":8,"bound":"agents","sessions_bound":"cores","memory":{"mib":4096,"from":"default","runs":3}},"running":[{"item":"0001","branch":"t0001","claimed":["path:src/a.rs"],"last":"journal:E4","age":2}],"next_wave":{"run":[{"item":"0002","after":[],"last":null,"age":6}],"speculative":[],"held":[]},"blocked":[],"checks":[],"playtest":null,"questions":[],"problems":[],"next_action":"…","limits":{"budget_bytes":6144,"cut":[]},"clock":{"now":"2026-12-14T10:22:03Z","run":{"since":"journal:E1","seconds":620,"span":"10m20s"},"rows":[],"watch":null}}
 ```
 
 Shuyi Studio's mod shows the status; `status --json` serves it to any
@@ -203,14 +214,14 @@ The answer, its schema
 
 | Field | What |
 |---|---|
-| `cap` | the run's cap and what bound it, as `status` gives it; with a usage reading in force, its `usage` and `why` (ticket 0050), outside the digest |
+| `cap` | the run's cap and what bound it, as `status` gives it, its `memory` too; with a usage reading in force, its `usage` and `why` (ticket 0050), outside the digest |
 | `goal` | the course's title in the user's words; `null` without a course or a title |
 | `level` | how much the user is asked (3710's `direction`): `null` until 3710 |
-| `runs` | each piece on the board (the course's items; none without a course, ticket 0110): its `item` (a key, never drawn), `title`, `group`, `state`, `reason`, `review`, `session` and `at_work` |
+| `runs` | each piece on the board (the course's items; none without a course, ticket 0110): its `item` (a key, never drawn), `title`, `group`, `state`, `reason`, `review`, `session` and `at_work`, and `preview` when it has one |
 | `threads` | each pair of live runs with unread messages between them (ticket 0167): `runs`, their two items in order, and `unread`, how many messages of one the other hasn't read, both ways; by the pairs' items, `[]` when nothing is unread. A run's footprint is the one a command last read ([`messages.md`](messages.md#the-piggyback)) |
 | `questions` | the questions waiting for the user (3751's posted waiting items, 0039's blocking questions): 0 until they land |
 | `reviews` | `{waiting, batch}`: the pull requests held for the user's sign-off and the landed changes in the course's end review (0054): `{0, 0}` until 0054, and each run's `review` `null` |
-| `groups` | one per group the conductor named, in its order, `{name, ready, running, waiting, landed, line}`: the course's items in it queued in the last plan, with a worker at work, held in the last plan or their open run with no worker at work, and landed since the course's event; the items in no group count under `name: null`. `[]` without a course |
+| `groups` | one per group the conductor named, in its order, `{name, ready, running, waiting, landed, line}`: the course's items in it queued in the last plan, with a worker at work, held in the last plan or their open run paused or with no worker at work, and landed since the course's event; the items in no group count under `name: null`. `[]` without a course |
 | `plan_age` | the journal events since the last plan was written; `null` when none was |
 | `me` | the `item` of the open run on the branch of the worktree the command runs in; `null` on `main`, on a detached `HEAD` or on a branch with no open run (ticket 0080). A key, never drawn |
 
@@ -220,8 +231,9 @@ item's open start: the one `journal start <item> --session <handle>` or
 and when ([`live-state.md`](live-state.md), the `work-ticket` skill's
 step 2):
 
-- **A conductor**, for each worker it launches: its sub-agent tool's own
-  id (in Claude Code the Agent tool's `agentId`, the `id`
+- **A conductor**, for each worker it launches: in the Claude desktop
+  app the `local_…` id of the linked session it started (ticket 0097),
+  else its sub-agent tool's own id (in Claude Code the Agent tool's `agentId`, the `id`
   `$.agent.list()` gives), with `--session`, in the worker's worktree,
   once it has launched it; again for each worker it relaunches on an
   idle run.
@@ -250,6 +262,13 @@ resume a cut-off turn. Every desk takes a press all the same, and one
 that opens nothing says why (0186, [`studio-plugins.md`](studio-plugins.md)). Like `item`, a key:
 never drawn, never in a user string, and in the digest.
 
+**A run's `preview`** (ticket 0166) is its change, shown to the user for
+their sign-off ([`land.md`](land.md#the-users-look)): `{state, url}`.
+`loaded` makes the run needs-you, its change at `url`, or in the pane itself
+where that is `null`; `waiting` (another's is before it) makes it waiting;
+`conflict` (with the main branch) a snag. A run without one has no such
+field.
+
 **A run's `at_work`** (tickets 0089, 0186) says whether a worker is at
 work on it: a run of it is open, not idle, and not **never launched**,
 a start `step` made (it names a `harness`) that no worker's handle is on
@@ -258,8 +277,10 @@ resumed is at work again once its handle is recorded again
 ([`live-state.md`](live-state.md)). It is the one fact the counts and
 the drawing read: `state` is `working` only where it is true (a worker
 that asks, waits or is in a snag sits at its desk in that state), and a
-group's `running` counts the runs where it is, so the number `working` is
-the number of people drawn at work. The map draws a piece with none as an empty desk with
+group's `running` counts the runs where it is, less the paused ones. A
+paused run (ticket 0130) whose worker's session hasn't ended keeps its
+`at_work` and its `session`, so it sits at its desk in the waiting pose
+and a press opens it. The map draws a piece with none as an empty desk with
 its state's mark, never a person, where it needs the user, and at no
 desk where it only waits (0173). It isn't `session === null`: a run
 whose start recorded no handle (a session the user started that passed
@@ -273,23 +294,27 @@ event, so that run's `state` stays `working`; the mod keeps the refusal's
 time itself and draws the `me` run's worker amber, in the waiting pose,
 while it is recent.
 
-**A run's state** is the first that holds of needs-you (its worker asks
+**A run's state** is `waiting` while its open run is paused (`journal
+pause` with no `resume` since, ticket 0130), whatever else it waits for;
+else it is the first that holds of needs-you (its worker asks
 the user in its own session, `journal ask` with no `answered`, `session`
 or `finish` of its start since, ticket 0089; a hold for the user,
-`question`, or `human` in a plan written before 0089; or a posted
-question), snag (a failing
-check, a blocking problem, a `failed` or `problem` hold), waiting (a
-refused claim still open, any other hold), working (`at_work`) and
+`question`, or `human` in a plan written before 0089; a posted
+question; or a `loaded` preview), snag (a failing
+check, a blocking problem, a `conflict` preview, a `failed` or `problem`
+hold), waiting (a refused claim still open, a `waiting` preview, any other
+hold), working (`at_work`) and
 queued (to run, or speculative, with no run open); an open run that is
 none of these waits. With a worker at work, a hold of the last plan
 isn't read, as the plan was written before the run was live again: that
 run's question, failed check, blocking problem and refused claim come
 from the journal (0186). An item landed since the course's event
-with no run open is landed. Its `reason` is the conductor's line for the item,
+with no run open is landed. Its `reason` is `paused`, or `paused: <why>`
+where the why is plain, for a paused run; else the conductor's line for the item,
 else its group's, else `null`.
 
 **Plain words only.** The CLI counts and copies; it adds no word of its
-own, and a hold code reaches no user string: a user reads the
+own but `paused`, and a hold code reaches no user string: a user reads the
 conductor's line, an item's title, or nothing. Every user string
 (`goal`, a run's `title`, `group` and `reason`, a group's `name` and
 `line`) passes `plain::check`, which refuses an item id (one the store

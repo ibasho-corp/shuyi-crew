@@ -66,7 +66,8 @@ and the conductor, on `main`, is `main`. `shuyi-crew context` (3706)
 issues one too, since its pack prints the rules
 ([`context.md`](context.md), *The read id*).
 
-A **state-changing call** takes `--ack R<n>`: `land <item>` and `claim
+A **state-changing call** takes `--ack R<n>`: `land <item>`, `journal
+pause <item>` and `journal resume <item>` (ticket 0130), and `claim
 <path>...`. `claim --staged` takes none: it is git's guard, run for any
 commit, a person's too. `claim --check <path>...` takes none, and an
 `--ack` given to it is bad usage: it claims nothing and journals nothing,

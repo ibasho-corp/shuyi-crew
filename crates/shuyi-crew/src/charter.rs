@@ -296,7 +296,8 @@ pub fn gated(words: &[&str]) -> bool {
         ["land" | "claim", rest @ ..] => !rest.is_empty(),
         // An agreement changes the plan's ownership (ticket 3730); `say`,
         // `reply` and `post` change no item, and quote none.
-        ["agree", ..] => true,
+        // A pause and its end are the user's word (ticket 0130).
+        ["agree", ..] | ["journal", "pause" | "resume", ..] => true,
         _ => false,
     }
 }
@@ -469,5 +470,8 @@ mod tests {
         assert!(!gated(&["land", "--break"]));
         assert!(!gated(&["land"]));
         assert!(!gated(&["plan", "--json"]));
+        assert!(gated(&["journal", "pause", "0001"]));
+        assert!(gated(&["journal", "resume", "0001"]));
+        assert!(!gated(&["journal", "ask", "0001"]));
     }
 }

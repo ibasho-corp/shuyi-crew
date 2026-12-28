@@ -6,9 +6,12 @@
 //!
 //! A pull request's state is read by the project's `land.pr_state` when
 //! its `shuyi-crew.ron` names one, else by `gh` when `origin` is on
-//! GitHub; a clone with no remote has none. No network call runs under the
-//! store's lock: none is taken here, and the journal is only read.
+//! GitHub; a clone with no remote has none. Each claim and release is
+//! journaled once its ref is written, as a `fix` event the live runs read
+//! (ticket 0168): the lock is taken for that append alone, so no network
+//! call runs under it.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -22,7 +25,7 @@ use crate::config::Config;
 use crate::merged::{CameIn, came_in};
 use crate::refusal;
 use crate::run::ProjectCommand;
-use crate::store::{self, Store, open_starts};
+use crate::store::{self, Kind, Store, Writer, open_starts};
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
@@ -271,6 +274,33 @@ pub fn claims(root: &Path, config: &Config) -> Result<Vec<FixClaim>, String> {
     ctx.all()
 }
 
+/// Of the `fix` events `claims`, the ids of those whose claim still stands,
+/// as `fix who` reads it: the check's ref is that owner's, neither stale nor
+/// landed (ticket 0168). Fetches `main` once.
+pub fn standing(
+    root: &Path,
+    config: &Config,
+    claims: &[&store::Event],
+) -> Result<BTreeSet<String>, String> {
+    let ctx = Ctx::new(root, config)?;
+    ctx.fetch_main()?;
+    let mut stand = BTreeSet::new();
+    for event in claims {
+        let Kind::Fix { check, owner, .. } = &event.kind else {
+            continue;
+        };
+        let Some(commit) = ctx.refs.get(&fix::ref_name(check)?)? else {
+            continue;
+        };
+        if ctx.view(&commit).is_some_and(|(claim, shown)| {
+            claim.branch == *owner && matches!(shown.standing, Standing::Open)
+        }) {
+            stand.insert(event.id.clone());
+        }
+    }
+    Ok(stand)
+}
+
 /// What every `fix` call reads with.
 struct Ctx<'a> {
     root: &'a Path,
@@ -486,6 +516,26 @@ impl<'a> Ctx<'a> {
             .any(|commit| came_in(self.root, commit, &main).before(since))
     }
 
+    /// Journals that `owner` took `check` or let it go (`state`), for the
+    /// runs' inboxes (ticket 0168). Its ref is written by now and is the
+    /// truth, so a journal that can't be written is a warning.
+    fn tell(&self, check: &str, owner: &str, state: &str) {
+        let write = || -> Result<(), String> {
+            let kind = Kind::Fix {
+                key: fix::key(check)?,
+                check: check.to_owned(),
+                owner: owner.to_owned(),
+                state: state.to_owned(),
+            };
+            let store = Store::open(self.root)?;
+            store.lock()?.append(kind, &Writer::here(self.root))?;
+            Ok(())
+        };
+        if let Err(e) = write() {
+            eprintln!("shuyi-crew: warning: the other runs aren't told of {check}: {e}");
+        }
+    }
+
     fn claim(
         &self,
         check: &str,
@@ -541,6 +591,7 @@ impl<'a> Ctx<'a> {
             return match self.refs.create(&name, &commit) {
                 Ok(()) => {
                     println!("claimed {check} for {}: {name}", mine.owner());
+                    self.tell(&check, &branch, "claimed");
                     println!("{}", after_claim(&mine));
                     Ok(ExitCode::SUCCESS)
                 }
@@ -572,6 +623,7 @@ impl<'a> Ctx<'a> {
                     }
                     None => println!("{verb} {check} for {}: {name}", mine.owner()),
                 }
+                self.tell(&check, &branch, "claimed");
                 println!("{}", after_claim(&mine));
                 Ok(ExitCode::SUCCESS)
             }
@@ -672,6 +724,7 @@ impl<'a> Ctx<'a> {
                         "gave up {check}: `fix who` and `fix wait` say it is stale, and the \
                          next `fix claim` takes it"
                     );
+                    self.tell(&check, &branch, "gave-up");
                     Ok(ExitCode::SUCCESS)
                 }
                 Err(NotWritten::Lost) => Err(self.taken(&check, &name)),
@@ -696,6 +749,7 @@ impl<'a> Ctx<'a> {
                     "released {check}: landed {}; `fix wait` returns 0 for its waiters",
                     fix::short(&landed)
                 );
+                self.tell(&check, &branch, "released");
                 Ok(ExitCode::SUCCESS)
             }
             Err(NotWritten::Lost) => Err(self.taken(&check, &name)),

@@ -27,6 +27,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+#[path = "land/preview.rs"]
+mod preview;
 mod trace;
 use trace::Trace;
 
@@ -294,7 +296,9 @@ fn acked(dir: &Path, args: &[&str]) -> Vec<String> {
         && !args.contains(&"--break")
         && !args.contains(&"--detached"))
         || args.first() == Some(&"sign-off")
-        || args.starts_with(&["claim", "--share"]);
+        || args.starts_with(&["claim", "--share"])
+        || args.starts_with(&["journal", "pause"])
+        || args.starts_with(&["journal", "resume"]);
     if gated {
         let out = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
             .arg("charter")
@@ -416,6 +420,11 @@ fn queued(dir: &Path, item: &str, flags: &[&str]) -> String {
     // Without `--wait`, it never waits: a `land` that waits for the lock
     // says so, and its refusal names its `--wait`. Read from what it says,
     // not a clock, which a loaded machine's slow git fails (ticket 0070).
+    // On a pull request, it names the field that ends the queue (0212).
+    let by_pull_request = read(dir, "shuyi-crew.ron").contains("to: PullRequest");
+    if err.contains("the land lock is held by") {
+        assert_eq!(err.contains("`land.host_checks: true`"), by_pull_request);
+    }
     if !flags.contains(&"--wait") {
         assert!(!err.contains("waiting for the land lock"), "{err}");
         assert!(!err.contains("its `--wait`"), "{err}");
@@ -980,8 +989,12 @@ fn versions_renumber_one_after_another_and_an_item_without_a_bump_keeps_it() {
         assert_eq!(journal[checks]["ok"], true, "{item}");
         let log = journal[checks]["log"].as_str().unwrap_or_default();
         assert!(Path::new(log).exists(), "{log}");
-        find(&journal, |e| is(e, "land-step", item, "step", "merge"));
+        let merge = find(&journal, |e| is(e, "land-step", item, "step", "merge"));
         find(&journal, |e| is(e, "land-lock", item, "why", "landed"));
+        // The runs that wait on it are told by one event (ticket 3752).
+        let told = find(&journal, |e| is(e, "landed", item, "item", item));
+        assert_eq!(journal[told]["commit"], journal[merge]["commit"]);
+        assert!(journal[told]["base"].is_string(), "{journal:#?}");
     }
     // 0002's renumber committed VERSION 3; 0003's had nothing to commit.
     let renumber = find(&journal, |e| is(e, "land-step", "0002", "step", "renumber"));
@@ -1975,9 +1988,15 @@ fn a_projects_pr_state_says_whether_a_pushed_lock_is_merged_or_closed() {
     // (A look begun just before `--wait` ends is stopped at it, and says
     // so: another error.)
     assert_eq!(said(&out, "exited with 1"), 1, "{out:?}");
+    answers.set("a", "waiting");
+    let out = kept_saying(&two, "0003", READ_WAIT, "printed `waiting`");
+    assert_eq!(said(&out, "printed `waiting`"), 1, "{out:?}");
+
+    // A draft is an open pull request (ticket 0131).
     answers.set("a", "draft");
-    let out = kept_saying(&two, "0003", READ_WAIT, "printed `draft`");
-    assert_eq!(said(&out, "printed `draft`"), 1, "{out:?}");
+    let out = crew(&two, &["land", "0003"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert_eq!(said(&out, "printed `draft`"), 0, "{out:?}");
 
     // Merged, but `main` hasn't its push: an earlier push merged. Kept,
     // and said why, once.
@@ -2018,6 +2037,151 @@ fn a_projects_pr_state_says_whether_a_pushed_lock_is_merged_or_closed() {
     let journal = events(&one);
     find(&journal, |e| is(e, "land-lock", "0003", "why", "merged"));
     find(&journal, |e| is(e, "land-lock", "0004", "action", "take"));
+}
+
+/// `one` landed 0001 on `a`, whose push the lock records, then pushed again
+/// with git, which writes no record; `two` has 0003 on `c` to land. The
+/// recorded push and the later one (ticket 0252).
+fn pushed_again(name: &str, pr_state: Option<&str>) -> (PathBuf, PathBuf, String, String) {
+    let (_origin, one, two) = clones_with(name, pr_state);
+    let note = |note| Change {
+        note: Some(note),
+        ..Change::default()
+    };
+    branch(&one, "a", &note("a"));
+    branch(&two, "c", &note("c"));
+    ok(&one, &["land", "0001"]);
+    let recorded = git(&one, &["rev-parse", "HEAD"]);
+    commit(&one, &note("fix"));
+    git(&one, &["push", "--quiet", "origin", "a"]);
+    let later = git(&one, &["rev-parse", "HEAD"]);
+    (one, two, recorded, later)
+}
+
+/// The host squash-merges the commit `head` into `main` on `origin`.
+fn squash(clone: &Path, head: &str) {
+    git(clone, &["fetch", "--quiet", "origin"]);
+    let tree = git(clone, &["merge-tree", "--write-tree", "origin/main", head]);
+    let args = ["commit-tree", &tree, "-p", "origin/main", "-m", "squashed"];
+    let merge = git(clone, &args);
+    let to = format!("{merge}:refs/heads/main");
+    git(clone, &["push", "--quiet", "--no-verify", "origin", &to]);
+}
+
+/// The [`PrAnswers`] state of a pull request merged at `head`: two lines.
+fn merged_at(head: &str) -> String {
+    format!("\"merged\\nhead {head}\"")
+}
+
+/// `clone`'s journal says 0001's lock was let go of, `why`.
+fn let_go_as(clone: &Path, why: &str) {
+    find(&events(clone), |e| {
+        (e["kind"] == "land-lock" || e["kind"] == "land-released")
+            && e["item"] == "0001"
+            && e["why"] == why
+    });
+}
+
+/// The guard of 2026-12-28: 0198's lock recorded a push, later pushes
+/// followed, and the last was squash-merged. `main` has moved, the branch is
+/// deleted, and the clone that looks has neither commit.
+#[test]
+fn a_squash_of_a_later_push_the_host_names_frees_the_lock() {
+    let answers = PrAnswers::new(&folder("later-named"));
+    let command = answers.command();
+    let (one, two, recorded, later) = pushed_again("later-named", Some(&command));
+    git(&one, &["switch", "--quiet", "-c", "other", "origin/main"]);
+    commit_file(&one, "other.txt", "other\n");
+    git(&one, &["push", "--quiet", "origin", "other:main"]);
+    squash(&one, &later);
+    git(&one, &["push", "--quiet", "origin", "--delete", "a"]);
+    answers.set("a", &merged_at(&later));
+    let has = |commit: &str| {
+        Command::new("git")
+            .args(["cat-file", "-e", commit])
+            .current_dir(&two)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    assert!(!has(&recorded) && !has(&later));
+    ok(&two, &["land", "0003"]);
+    let_go_as(&two, "merged");
+}
+
+/// With no commit named, `origin`'s branch shows the later push that `main`
+/// has squashed: by the word alone, and with no `land.pr_state`.
+#[test]
+fn a_squash_of_a_later_push_origin_shows_frees_the_lock() {
+    let answers = PrAnswers::new(&folder("later-word"));
+    let command = answers.command();
+    for (name, pr_state) in [("later-word", Some(command.as_str())), ("later-git", None)] {
+        let (one, two, _, later) = pushed_again(name, pr_state);
+        answers.set("a", "merged");
+        // Not merged yet, whatever the word says: kept.
+        kept(&two, "0003", "1");
+        squash(&one, &later);
+        ok(&two, &["land", "0003"]);
+        let_go_as(&two, "merged");
+    }
+}
+
+/// A later push that takes the branch back to an earlier one's tree isn't
+/// what merged when `main` has that tree: the earlier push is (ticket 0252).
+#[test]
+fn a_later_push_back_to_an_earlier_ones_tree_doesnt_free_the_lock() {
+    let (one, two, earlier, _) = pushed_again("later-back", None);
+    ok(&one, &["land", "0001"]);
+    squash(&one, &earlier);
+    git(&one, &["revert", "--no-edit", "HEAD"]);
+    git(&one, &["push", "--quiet", "origin", "a"]);
+    let tree = |rev: &str| git(&one, &["rev-parse", &format!("{rev}^{{tree}}")]);
+    assert_eq!(tree("HEAD"), tree(&earlier));
+    kept(&two, "0003", "1");
+}
+
+/// What can't be told, or is a real earlier push, keeps the lock, and says
+/// what frees it.
+#[test]
+fn a_merge_that_doesnt_show_the_recorded_push_keeps_the_lock_and_says_what_to_do() {
+    let answers = PrAnswers::new(&folder("earlier"));
+    let command = answers.command();
+    let (one, two, earlier, _) = pushed_again("earlier", Some(&command));
+    // The later push is the recorded one now; the earlier one merged.
+    answers.set("a", "open");
+    ok(&one, &["land", "0001"]);
+    squash(&one, &earlier);
+    let says = |head: &str, what: &str| {
+        answers.set("a", &merged_at(head));
+        let out = kept_saying(&two, "0003", READ_WAIT, what);
+        assert_eq!(said(&out, what), 1, "{out:?}");
+        assert!(
+            stderr(&out).contains("What frees it: `shuyi-crew land 0001` from `a`"),
+            "{out:?}"
+        );
+    };
+    says(&earlier, "an earlier push than the recorded one");
+    let elsewhere = git(&two, &["rev-parse", "c"]);
+    says(&elsewhere, "doesn't have the recorded push");
+    says(&"1".repeat(40), "can't be read");
+    // Its branch gone changes nothing.
+    git(&one, &["push", "--quiet", "origin", "--delete", "a"]);
+    says(&earlier, "an earlier push than the recorded one");
+}
+
+/// No pull request (`none`): the lock goes by `origin`, its own item lands
+/// again, and the branch gone frees it.
+#[test]
+fn a_push_with_no_pull_request_holds_the_lock_until_its_branch_is_gone() {
+    let answers = PrAnswers::new(&folder("no-pr"));
+    let command = answers.command();
+    let (one, two, _, _) = pushed_again("no-pr", Some(&command));
+    answers.set("a", "none");
+    let out = kept_saying(&two, "0003", READ_WAIT, "has no pull request");
+    assert_eq!(said(&out, "has no pull request"), 1, "{out:?}");
+    ok(&one, &["land", "0001"]);
+    git(&one, &["push", "--quiet", "origin", "--delete", "a"]);
+    ok(&two, &["land", "0003"]);
+    let_go_as(&two, "closed");
 }
 
 /// A `land.pr_state` running the shell script at `script`, by git's own
@@ -2095,8 +2259,8 @@ fn a_pr_state_too_slow_or_cut_short_keeps_the_lock() {
 
     // An answer slower than the first `--wait`: read on a rerun with a
     // wider one (the guard of ticket 0057).
-    fs::write(&script, "sleep 6; echo draft\n").unwrap_or_else(|e| panic!("{e}"));
-    let what = "printed `draft`";
+    fs::write(&script, "sleep 6; echo waiting\n").unwrap_or_else(|e| panic!("{e}"));
+    let what = "printed `waiting`";
     let out = kept_saying(&two, "0003", READ_WAIT, what);
     assert_eq!(said(&out, what), 1, "{out:?}");
 
@@ -4083,4 +4247,740 @@ fn an_item_landing_side_by_side_is_held_for_its_report_sign_off_and_claims() {
     git(&one, &["switch", "--quiet", "-c", "c", "origin/main"]);
     commit_file(&one, "rules.txt", "one, by c\n");
     held("0003", "c", "own:rules.txt (rules.txt) is held exclusively");
+}
+
+// ---- `land` merges the pull request (ticket 0131) -------------------------
+
+/// `land.to` of a project whose items land one after the other.
+const IN_TURN: &str = "PullRequest";
+
+/// A project's host, as the commands its `shuyi-crew.ron` names see it:
+/// one folder with what `land.pr_state` and `land.pr_ready` print, what
+/// `land.merge` does, and a line for each time it ran.
+struct Host(PathBuf);
+
+impl Host {
+    /// The `land` of a project landing `to` whose clones are in the
+    /// fixture folder `name`, with `merge` its `land.merge` named or not.
+    fn land(name: &str, to: &str, merge: bool) -> String {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join("land")
+            .join(name);
+        let command = |script: &str| {
+            format!(
+                "git -c \"alias.host=!sh '{}'\" host {{branch}}",
+                dir.join(script).to_string_lossy().replace('\\', "/")
+            )
+        };
+        let mut land = format!(
+            "{to}, pr_state: Some({:?}), pr_ready: Some({:?})",
+            command("state.sh"),
+            command("ready.sh")
+        );
+        if merge {
+            let merge = format!("{} {{head}}", command("merge.sh"));
+            land = format!("{land}, merge: Some({merge:?})");
+        }
+        land
+    }
+
+    /// The host of the clones in `root`: an open pull request, ready, which
+    /// its merge command merges.
+    fn new(root: &Path) -> Self {
+        let host = Self(root.to_owned());
+        let dir = root.to_string_lossy().replace('\\', "/");
+        for (script, text) in [
+            ("state.sh", format!("cat '{dir}/state'\n")),
+            ("ready.sh", format!("cat '{dir}/ready'\n")),
+            (
+                "merge.sh",
+                format!(
+                    "how=$(cat '{dir}/how')\n\
+                     echo \"$1 $2\" >> '{dir}/marker'\n\
+                     if [ $how = moved ]; then\n\
+                     late=$(git commit-tree \"$1^{{tree}}\" -p \"$1\" -m late) &&\n\
+                     git push --quiet --no-verify origin \"$late:refs/heads/$1\"\n\
+                     fi\n\
+                     case $(git ls-remote origin \"refs/heads/$1\") in\n\
+                     \"$2\"*) ;;\n\
+                     *) echo 'the branch moved'; exit 1 ;;\n\
+                     esac\n\
+                     case $how in\n\
+                     merge|late|lost)\n\
+                     new=$(git commit-tree \"$1^{{tree}}\" -p origin/main -m squashed) &&\n\
+                     git push --quiet --no-verify origin \"$new:refs/heads/main\" &&\n\
+                     echo merged > '{dir}/state'\n\
+                     if [ $how = lost ]; then rm '{dir}/state'; fi\n\
+                     if [ $how != merge ]; then echo 'cut off'; exit 1; fi ;;\n\
+                     arm) ;;\n\
+                     *) echo 'the host says no'; exit 1 ;;\n\
+                     esac\n"
+                ),
+            ),
+        ] {
+            fs::write(root.join(script), text).unwrap_or_else(|e| panic!("{e}"));
+        }
+        host.set("state", "open");
+        host.set("ready", "ready");
+        host.set("how", "merge");
+        host
+    }
+
+    fn set(&self, what: &str, says: &str) {
+        fs::write(self.0.join(what), format!("{says}\n")).unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    /// How many times the merge command ran.
+    fn merges(&self) -> usize {
+        fs::read_to_string(self.0.join("marker")).map_or(0, |t| t.lines().count())
+    }
+}
+
+/// A clone on branch `a`, a started and reported run of 0001 with a note
+/// of its own, in a project landing `to` that names `land.merge` or not,
+/// and its host.
+fn merging(name: &str, to: &str, merge: bool) -> (PathBuf, Host) {
+    let (_origin, one, _two) = clones_to(name, &Host::land(name, to, merge), None);
+    let host = Host::new(one.parent().unwrap_or_else(|| panic!("no parent")));
+    // `report` reads the item's footprint: a command that prints one.
+    let print = if cfg!(windows) { "type" } else { "cat" };
+    let print = format!("\"{print} footprint-{{id}}.json\",\n");
+    let ron = read(&one, "shuyi-crew.ron")
+        .replacen("\"x {id}\",\n", &print, 1)
+        .replacen(
+            "        checks:",
+            "        done: Some(\"git show origin/main:done.txt\"),\n        checks:",
+            1,
+        );
+    fs::write(one.join("done.txt"), "").unwrap_or_else(|e| panic!("{e}"));
+    for item in ["0001", "0003"] {
+        fs::write(
+            one.join(format!("footprint-{item}.json")),
+            r#"{"paths":[{"path":"notes/a","planned":false,"reasons":[]}],"resources":[]}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+    git(&one, &["add", "."]);
+    commit_file(&one, "shuyi-crew.ron", &ron);
+    git(&one, &["push", "--quiet", "origin", "main"]);
+    branch(
+        &one,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    started(&one, "0001");
+    (one, host)
+}
+
+/// Starts and reports a run of `item` in `clone`.
+fn started(clone: &Path, item: &str) {
+    ok(clone, &["journal", "start", item]);
+    let file = work_report(clone, item);
+    ok(clone, &["report", item, "--file", &file.to_string_lossy()]);
+}
+
+/// A merge command that fails while the pull request is merged at an earlier
+/// push merged nothing of this one (ticket 0252).
+#[test]
+fn a_merge_at_an_earlier_push_seen_after_the_merge_command_is_refused() {
+    for (name, named, kind, what) in [
+        ("merge/now", true, "merge-refused", "an earlier push"),
+        (
+            "merge/now-word",
+            false,
+            "merge-unknown",
+            "names no merged commit",
+        ),
+    ] {
+        let (one, host) = merging(name, SIDE_BY_SIDE, true);
+        let earlier = git(&one, &["rev-parse", "HEAD"]);
+        commit_file(&one, "notes/a", "fix\n");
+        let dir = host.0.to_string_lossy().replace('\\', "/");
+        let head = if named {
+            format!("head {earlier}")
+        } else {
+            String::new()
+        };
+        let script = format!("printf 'merged\\n{head}\\n' > '{dir}/state'\nexit 1\n");
+        fs::write(host.0.join("merge.sh"), script).unwrap_or_else(|e| panic!("{e}"));
+        let out = crew(&one, &["land", "0001"]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let events = merge_events(&one);
+        let (was, why) = events.last().unwrap_or_else(|| panic!("no merge event"));
+        assert_eq!(was, kind);
+        assert!(why.contains(what), "{why}");
+    }
+}
+
+/// The merge events of `clone`'s journal: each one's kind and `why`.
+fn merge_events(clone: &Path) -> Vec<(String, String)> {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    events(clone)
+        .iter()
+        .filter(|e| text(&e["kind"]).starts_with("merge-"))
+        .map(|e| (text(&e["kind"]), text(&e["why"])))
+        .collect()
+}
+
+/// `land <item>` in `clone` ends with `code`, its pull request held with a
+/// why that says `why`, and no merge command run.
+fn merge_held(clone: &Path, host: &Host, item: &str, code: i32, why: &str) -> Output {
+    let ran = host.merges();
+    let out = crew(clone, &["land", item]);
+    assert_eq!(out.status.code(), Some(code), "{out:?}");
+    assert_eq!(host.merges(), ran, "{out:?}");
+    let all = merge_events(clone);
+    let (kind, said) = all.last().unwrap_or_else(|| panic!("no merge event"));
+    assert_eq!(kind, "merge-held");
+    assert!(said.contains(why), "{said}");
+    out
+}
+
+#[test]
+fn without_land_merge_a_landing_pushes_and_merges_nothing() {
+    for (name, to, tail) in [
+        (
+            "merge/off",
+            IN_TURN,
+            "for its pull request; the land lock is held until it merges or closes\n",
+        ),
+        (
+            "merge/off-beside",
+            SIDE_BY_SIDE,
+            "for its pull request; its checks run on the host, beside the other items'\n",
+        ),
+    ] {
+        let (one, host) = merging(name, to, false);
+        let out = crew(&one, &["land", "0001"]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let head = git(&one, &["rev-parse", "HEAD"]);
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+            format!("pushed 0001 (a) at {head} {tail}")
+        );
+        assert!(!stderr(&out).contains("merge"), "{out:?}");
+        assert_eq!(host.merges(), 0);
+        assert_eq!(merge_events(&one), []);
+        assert_eq!(land_commit(&one).is_some(), to == IN_TURN);
+    }
+}
+
+#[test]
+fn a_ready_pull_request_is_merged_once_and_the_lock_let_go_of() {
+    for (name, to) in [("merge/on", IN_TURN), ("merge/on-beside", SIDE_BY_SIDE)] {
+        let (one, host) = merging(name, to, true);
+        let said = ok(&one, &["land", "0001"]);
+        git(&one, &["fetch", "--quiet", "origin"]);
+        let on_main = git(&one, &["rev-parse", "origin/main"]);
+        assert!(
+            said.ends_with(&format!("merged 0001 (a) into main at {on_main}\n")),
+            "{said}"
+        );
+        // Once, given the commit that was judged.
+        let head = git(&one, &["rev-parse", "HEAD"]);
+        assert_eq!(read(&host.0, "marker"), format!("a {head}\n"));
+        assert_eq!(git(&one, &["show", "origin/main:notes/a"]), "note");
+        assert_eq!(land_commit(&one), None);
+        let all = events(&one);
+        let done = find(&all, |e| {
+            is(e, "merge-done", "0001", "commit", &on_main) && e["item_branch"] == "a"
+        });
+        let freed = find(&all, |e| {
+            is(e, "land-lock", "0001", "action", "release") && e["why"] == "merged"
+        });
+        assert!(done < freed, "{all:#?}");
+    }
+}
+
+#[test]
+fn a_pull_request_whose_checks_run_is_merged_by_a_later_land() {
+    for (name, to) in [
+        ("merge/pending", IN_TURN),
+        ("merge/pending-beside", SIDE_BY_SIDE),
+    ] {
+        let (one, host) = merging(name, to, true);
+        host.set("ready", "pending 2 checks run");
+        let out = merge_held(&one, &host, "0001", 3, "2 checks run");
+        let last = "run `shuyi-crew land 0001` again when its pull request's checks have ended";
+        assert!(stderr(&out).trim_end().ends_with(last), "{out:?}");
+        // In turn, the pushed lock is held; side by side, nobody waits.
+        assert_eq!(land_commit(&one).is_some(), to == IN_TURN);
+        host.set("ready", "ready");
+        ok(&one, &["land", "0001"]);
+        assert_eq!(host.merges(), 1);
+        assert_eq!(land_commit(&one), None);
+    }
+}
+
+#[test]
+fn a_pull_request_that_is_not_ready_waits_and_the_landing_ends_well() {
+    let (one, host) = merging("merge/not-ready", IN_TURN, true);
+    host.set("ready", "not-ready the build failed");
+    merge_held(&one, &host, "0001", 0, "the build failed");
+    // An answer that is none of the three is no yes.
+    host.set("ready", "sure");
+    merge_held(&one, &host, "0001", 0, "printed `sure`");
+    assert!(land_commit(&one).is_some());
+    host.set("ready", "ready");
+    ok(&one, &["land", "0001"]);
+    assert_eq!(host.merges(), 1);
+}
+
+#[test]
+fn a_draft_or_no_pull_request_is_never_merged() {
+    let (one, host) = merging("merge/draft", IN_TURN, true);
+    host.set("state", "none");
+    merge_held(&one, &host, "0001", 0, "no open pull request");
+    host.set("state", "draft");
+    merge_held(&one, &host, "0001", 0, "is a draft");
+    // The lock reads as held by the draft: another item's landing queues.
+    let two = one.with_file_name("two");
+    branch(
+        &two,
+        "b",
+        &Change {
+            note: Some("b"),
+            ..Change::default()
+        },
+    );
+    queued(&two, "0002", &[]);
+    assert!(land_commit(&one).is_some());
+}
+
+#[test]
+fn a_merge_command_that_fails_or_merges_nothing_is_refused() {
+    let refused = |clone: &Path, why: &str| {
+        let out = crew(clone, &["land", "0001"]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let all = merge_events(clone);
+        let (kind, said) = all.last().unwrap_or_else(|| panic!("no merge event"));
+        assert_eq!(kind, "merge-refused");
+        assert!(said.contains(why), "{said}");
+        out
+    };
+    let (one, host) = merging("merge/refused", IN_TURN, true);
+    host.set("how", "fail");
+    let out = refused(&one, "exited with 1");
+    assert!(stderr(&out).contains("the host says no"), "{out:?}");
+    assert_eq!(host.merges(), 1, "never tried twice in one call");
+    // As a merge armed for later would: exit 0, still open.
+    host.set("how", "arm");
+    refused(&one, "the merge command returned without merging");
+    assert_eq!(host.merges(), 2);
+    assert!(land_commit(&one).is_some());
+
+    let (one, host) = merging("merge/refused-beside", SIDE_BY_SIDE, true);
+    host.set("how", "fail");
+    refused(&one, "exited with 1");
+    assert_eq!(land_commit(&one), None);
+    find(&events(&one), |e| {
+        is(e, "land-released", "0001", "why", "merge refused")
+    });
+}
+
+/// The branch moves between `land`'s check and the host's merge: the
+/// command was given the commit that was judged, so nothing merges.
+#[test]
+fn a_branch_that_moves_before_the_merge_is_not_merged() {
+    let (one, host) = merging("merge/moved", SIDE_BY_SIDE, true);
+    git(&one, &["fetch", "--quiet", "origin"]);
+    let on_main = git(&one, &["rev-parse", "origin/main"]);
+    host.set("how", "moved");
+    let out = crew(&one, &["land", "0001"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(stderr(&out).contains("the branch moved"), "{out:?}");
+    assert_eq!(merge_events(&one)[0].0, "merge-refused");
+    git(&one, &["fetch", "--quiet", "origin"]);
+    assert_eq!(git(&one, &["rev-parse", "origin/main"]), on_main);
+}
+
+/// A command that fails after the host merged is a merge, by the state
+/// read back; where that can't be read, it is unknown, never refused, and
+/// the next `land` that finds it merged says so and lands nothing again.
+#[test]
+fn a_merge_command_that_fails_after_it_merged_is_a_merge() {
+    let (one, host) = merging("merge/late", IN_TURN, true);
+    host.set("how", "late");
+    let out = crew(&one, &["land", "0001"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(merge_events(&one)[0].0, "merge-done");
+    assert_eq!(land_commit(&one), None);
+
+    for (name, to) in [("merge/lost", IN_TURN), ("merge/lost-beside", SIDE_BY_SIDE)] {
+        let (one, host) = merging(name, to, true);
+        host.set("how", "lost");
+        let out = crew(&one, &["land", "0001"]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let last = |dir: &Path| merge_events(dir).pop().map(|(kind, _)| kind);
+        assert_eq!(last(&one).as_deref(), Some("merge-unknown"));
+        let head = git(&one, &["rev-parse", "HEAD"]);
+        host.set("state", "merged");
+        let said = ok(&one, &["land", "0001"]);
+        assert!(said.starts_with("merged 0001 (a) into main at "), "{said}");
+        assert_eq!(last(&one).as_deref(), Some("merge-done"));
+        assert_eq!(host.merges(), 1);
+        assert_eq!(git(&one, &["rev-parse", "HEAD"]), head);
+        assert_eq!(land_commit(&one), None);
+    }
+}
+
+/// A pull request merged at an earlier push isn't the merge of the last
+/// one, which `land` looks for after a merge that failed (ticket 0252).
+#[test]
+fn a_merge_of_an_earlier_push_is_no_merge_of_the_last() {
+    for (name, named) in [("merge/earlier", true), ("merge/earlier-word", false)] {
+        let (one, host) = merging(name, SIDE_BY_SIDE, true);
+        host.set("how", "no");
+        let refused = || {
+            let out = crew(&one, &["land", "0001"]);
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            git(&one, &["rev-parse", "HEAD"])
+        };
+        let earlier = refused();
+        commit_file(&one, "notes/a", "fix\n");
+        assert_ne!(earlier, refused());
+        let said = if named {
+            format!("merged\nhead {earlier}")
+        } else {
+            "merged".to_owned()
+        };
+        host.set("state", &said);
+        let out = crew(&one, &["land", "0001"]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let events = merge_events(&one);
+        let (_, why) = events.last().unwrap_or_else(|| panic!("no merge event"));
+        assert!(why.contains("merged already"), "{events:?}");
+        assert!(
+            events.iter().all(|(kind, _)| kind != "merge-done"),
+            "{events:?}"
+        );
+    }
+}
+
+/// A run that waits on an item hears it landed from the `land` that merges
+/// it, and from the one that finds an earlier merge done and lands nothing
+/// again (tickets 0131 and 3752): one `landed` event, never a second.
+#[test]
+fn a_run_that_waits_hears_a_merge_land_made_or_found() {
+    for (name, how) in [("merge/heard", "merge"), ("merge/heard-late", "lost")] {
+        let (one, host) = merging(name, SIDE_BY_SIDE, true);
+        commit_file(&one, "done.txt", "0001\n");
+        git(&one, &["switch", "--quiet", "-c", "w", "origin/main"]);
+        ok(&one, &["journal", "start", "0003"]);
+        ok(&one, &["wait-for", "0001", "--why", "it needs its note"]);
+        git(&one, &["switch", "--quiet", "a"]);
+        host.set("how", how);
+        let landed = || -> Vec<Value> {
+            let all = events(&one);
+            all.into_iter().filter(|e| e["kind"] == "landed").collect()
+        };
+        if how == "lost" {
+            let out = crew(&one, &["land", "0001"]);
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            assert_eq!(landed(), Vec::<Value>::new());
+            host.set("state", "merged");
+        }
+        let said = ok(&one, &["land", "0001"]);
+        assert!(said.contains("merged 0001 (a) into main at "), "{said}");
+        assert_eq!(host.merges(), 1);
+        let told = landed();
+        assert_eq!(told.len(), 1, "{told:#?}");
+        assert_eq!(told[0]["item"], "0001");
+        assert_eq!(told[0]["to"][0]["run"], "w", "{told:#?}");
+        git(&one, &["switch", "--quiet", "w"]);
+        assert!(ok(&one, &["inbox"]).contains("landed 0001"));
+        assert_eq!(landed().len(), 1);
+    }
+}
+
+/// An item the user paused (ticket 0130) is pushed and not merged, until it
+/// is resumed.
+#[test]
+fn a_paused_item_is_not_merged() {
+    let (one, host) = merging("merge/paused", SIDE_BY_SIDE, true);
+    ok(&one, &["journal", "pause", "0001"]);
+    merge_held(&one, &host, "0001", 0, "it is paused");
+    ok(&one, &["journal", "resume", "0001"]);
+    ok(&one, &["land", "0001"]);
+    assert_eq!(host.merges(), 1);
+}
+
+#[test]
+fn only_a_runs_item_that_leaves_the_profile_alone_is_merged() {
+    let (one, host) = merging("merge/whose", SIDE_BY_SIDE, true);
+    let new = |name: &'static str| {
+        branch(
+            &one,
+            name,
+            &Change {
+                note: Some(name),
+                ..Change::default()
+            },
+        );
+    };
+    // A branch no run of Shuyi Crew's started, and 0001 on another branch
+    // than its run's.
+    new("b");
+    merge_held(&one, &host, "0002", 0, "no run of Shuyi Crew's");
+    merge_held(&one, &host, "0001", 0, "no run of Shuyi Crew's");
+    // A change to what every landing runs is the user's to merge.
+    new("c");
+    let ron = format!("{}// c\n", read(&one, "shuyi-crew.ron"));
+    commit_file(&one, "shuyi-crew.ron", &ron);
+    started(&one, "0003");
+    merge_held(&one, &host, "0003", 0, "changes `shuyi-crew.ron`");
+    assert!(git(&one, &["ls-remote", "origin", "refs/heads/c"]).contains("refs/heads/c"));
+}
+
+/// The target's profile decides: a branch can't opt itself in.
+#[test]
+fn a_branch_that_names_land_merge_itself_is_not_merged() {
+    let name = "merge/itself";
+    let (one, host) = merging(name, SIDE_BY_SIDE, false);
+    commit_file(
+        &one,
+        "shuyi-crew.ron",
+        &ron(&Host::land(name, SIDE_BY_SIDE, true)),
+    );
+    ok(&one, &["land", "0001"]);
+    assert_eq!(host.merges(), 0);
+    assert_eq!(merge_events(&one), []);
+}
+
+/// Until the user signs it off it is pushed for its checks and never merged;
+/// signed off, `land` merges it, and nobody asks the user to (ticket 0166).
+#[test]
+fn a_sign_off_item_is_merged_only_once_the_user_signed_it_off() {
+    let (one, host) = merging("merge/sign-off", SIDE_BY_SIDE, true);
+    let print = if cfg!(windows) { "type" } else { "cat" };
+    git(&one, &["switch", "--quiet", "main"]);
+    let ron = read(&one, "shuyi-crew.ron").replacen(
+        "        checks:",
+        &format!("        graph: Some(\"{print} graph.json\"),\n        checks:"),
+        1,
+    );
+    fs::write(
+        one.join("graph.json"),
+        r#"{"items":[{"id":"0001","human":"sign-off"}]}"#,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    git(&one, &["add", "graph.json"]);
+    commit_file(&one, "shuyi-crew.ron", &ron);
+    git(&one, &["push", "--quiet", "origin", "main"]);
+    git(&one, &["switch", "--quiet", "a"]);
+    git(&one, &["rebase", "--quiet", "origin/main"]);
+    merge_held(
+        &one,
+        &host,
+        "0001",
+        0,
+        "the user signs off its result first",
+    );
+    // Green, and still theirs to say yes to.
+    let out = crew(&one, &["land", "0001"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert_eq!(host.merges(), 0);
+    ok(&one, &["sign-off", "0001", "--branch", "a"]);
+    let said = ok(&one, &["land", "0001"]);
+    assert_eq!(host.merges(), 1, "{said}");
+    assert!(said.contains("merged"), "{said}");
+}
+
+/// Side by side, two landings never merge at once: the second is queued
+/// for the lock the first's merge holds.
+#[test]
+fn a_merge_side_by_side_waits_for_another_that_holds_the_lock() {
+    let (one, host) = merging("merge/queued", SIDE_BY_SIDE, true);
+    let lock = lock_of_another(&one);
+    host.set("state", "open");
+    let out = crew(&one, &["land", "0001"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(stderr(&out).contains("0001 is queued"), "{out:?}");
+    assert_eq!(host.merges(), 0);
+    assert_eq!(land_commit(&one).as_deref(), Some(lock.as_str()));
+}
+
+// ---- After a merge, and the slot for local work (ticket 0212) --------------
+
+/// `main` moves on `origin` by a commit named `subject` that writes `file`,
+/// with the branch's own text when it has one, so git merges the two, as a
+/// merge there moves it; `clone` stays on its branch.
+fn main_moves(clone: &Path, file: &str, subject: &str) {
+    let branch = git(clone, &["branch", "--show-current"]);
+    let text = fs::read_to_string(clone.join(file)).unwrap_or_else(|_| "a\n".to_owned());
+    git(clone, &["fetch", "--quiet", "origin"]);
+    git(clone, &["switch", "--quiet", "--detach", "origin/main"]);
+    let path = clone.join(file);
+    let folder = path.parent().unwrap_or(clone);
+    fs::create_dir_all(folder).unwrap_or_else(|e| panic!("{e}"));
+    commit_file(clone, file, &text);
+    git(
+        clone,
+        &["commit", "--quiet", "--amend", "--message", subject],
+    );
+    git(
+        clone,
+        &["push", "--quiet", "origin", "HEAD:refs/heads/main"],
+    );
+    git(clone, &["switch", "--quiet", &branch]);
+}
+
+/// Guard of ticket 0212: `land` run again on a green pull request after
+/// `main` moved leaves it as pushed, its checks kept, where they depend on
+/// nothing that changed; it takes `main` in, for new checks, in any doubt.
+#[test]
+fn a_green_pull_request_is_pushed_again_only_where_its_checks_depend_on_the_merge() {
+    let (one, host) = merging("rerun/again", SIDE_BY_SIDE, false);
+    let pushed = || {
+        let out = crew(&one, &["land", "0001"]);
+        assert!(out.status.success(), "{out:?}");
+        git(&one, &["fetch", "--quiet", "origin"]);
+        let head = git(&one, &["rev-parse", "origin/a"]);
+        assert_eq!(head, git(&one, &["rev-parse", "HEAD"]));
+        (head, stderr(&out))
+    };
+    let (first, _) = pushed();
+    main_moves(&one, "apart.txt", "apart (#7)");
+    let (head, said) = pushed();
+    assert_eq!(head, first, "{said}");
+    assert!(said.contains("it stays as pushed"), "{said}");
+
+    // Its checks still run, failed, or can't be read: `main` comes in.
+    for (n, says) in ["pending x", "not-ready x", "sure"].into_iter().enumerate() {
+        host.set("ready", says);
+        let before = git(&one, &["rev-parse", "HEAD"]);
+        main_moves(&one, &format!("apart-{n}.txt"), "apart");
+        let (head, said) = pushed();
+        assert_ne!(head, before, "{says}: {said}");
+        assert!(descends(&one, "origin/main", &head), "{says}");
+    }
+
+    // A file both changed, though git merges it.
+    host.set("ready", "ready");
+    let before = git(&one, &["rev-parse", "HEAD"]);
+    main_moves(&one, "notes/a", "theirs (#8)");
+    let (head, said) = pushed();
+    assert_ne!(head, before, "{said}");
+    assert!(descends(&one, "origin/main", &head));
+}
+
+/// A merge between `land`'s push and its own merge that changed a file the
+/// item changed: it isn't merged on those checks, and `land` run again
+/// takes it in and merges.
+#[test]
+fn land_never_merges_on_checks_a_merge_made_too_old() {
+    let (one, host) = merging("rerun/behind", SIDE_BY_SIDE, true);
+    let dir = host.0.to_string_lossy().replace('\\', "/");
+    let script = format!(
+        "if [ ! -e '{dir}/once' ]; then\n\
+         touch '{dir}/once'\n\
+         new=$(git commit-tree \"$1^{{tree}}\" -p origin/main -m 'theirs (#9)') &&\n\
+         git push --quiet --no-verify origin \"$new:refs/heads/main\"\n\
+         fi\n\
+         cat '{dir}/ready'\n"
+    );
+    fs::write(host.0.join("ready.sh"), script).unwrap_or_else(|e| panic!("{e}"));
+    let why = "take in the base: #9 changed notes/a, which its checks depend on";
+    let out = merge_held(&one, &host, "0001", 3, why);
+    let last = "run `shuyi-crew land 0001` again: it takes the base in, and its checks run again";
+    assert!(stderr(&out).trim_end().ends_with(last), "{out:?}");
+    assert_eq!(land_commit(&one), None);
+    ok(&one, &["land", "0001"]);
+    assert_eq!(host.merges(), 1);
+}
+
+/// A clone whose landings run `land.checks` alone, `slots` at once, with
+/// item 0001 on its branch `a`, and a worktree of it with 0002 on `b`.
+fn two_in_one_clone(name: &str, slots: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let to = format!(
+        "{SIDE_BY_SIDE}{slots}, checks: Some({:?})",
+        step("checks", "")
+    );
+    let (origin, one, _two) = clones_to(name, &to, None);
+    let kept: Vec<String> = read(&one, "shuyi-crew.ron")
+        .lines()
+        .filter(|l| !l.contains("renumber: ") && !l.contains("bless: "))
+        .map(str::to_owned)
+        .collect();
+    commit_file(&one, "shuyi-crew.ron", &(kept.join("\n") + "\n"));
+    git(&one, &["push", "--quiet", "origin", "main"]);
+    let b = worktree(&one, "b");
+    commit_file(&b, "b.txt", "b\n");
+    git(&one, &["switch", "--quiet", "-c", "a"]);
+    commit_file(&one, "a.txt", "a\n");
+    (origin, one, b)
+}
+
+/// Waits until `item` has the first slot of `clone`: its checks run.
+fn has_slot(clone: &Path, item: &str) {
+    let holder = clone.join(".git/shuyi-crew/land-slot-1.holder");
+    let end = Instant::now() + Duration::from_secs(120);
+    while !fs::read_to_string(&holder).is_ok_and(|t| t.contains(item)) {
+        assert!(Instant::now() < end, "{item} got no slot");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn landings_of_one_clone_run_its_commands_one_at_a_time() {
+    let (origin, one, b) = two_in_one_clone("slot/one", "");
+    let go = one.with_file_name("go");
+    let first = spawn(&one, &["land", "0001"], Some(&go));
+    has_slot(&one, "0001");
+
+    // Past its wait it is queued, and the branch is as it was.
+    let before = git(&b, &["rev-parse", "HEAD"]);
+    let out = crew(&b, &["land", "0002", "--wait", "1"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let err = stderr(&out);
+    assert!(err.contains("0002 is queued at checks"), "{err}");
+    assert!(err.contains("0001 (`a`)"), "{err}");
+    let last = err.trim_end().lines().last().unwrap_or_default();
+    assert!(last.contains("`shuyi-crew land 0002 --detach`"), "{err}");
+    assert_eq!(git(&b, &["rev-parse", "HEAD"]), before);
+    assert_eq!(git(&b, &["status", "--porcelain"]), "");
+    assert_eq!(git(&origin, &["branch", "--list", "b"]), "");
+
+    // Detached, it waits for its turn, and pushes.
+    let said = ok(&b, &["land", "0002", "--every", "1", "--detach"]);
+    assert!(said.starts_with("detached E"), "{said}");
+    wait_for(&one, |e| {
+        is(e, "land-step", "0002", "step", "rebase") && e["ok"] == true
+    });
+    assert_eq!(of_kind(&one, "detached-finish", "0002").len(), 0);
+    fs::write(&go, "").unwrap_or_else(|e| panic!("{e}"));
+    let out = finish(first);
+    assert!(out.status.success(), "{out:?}");
+    wait_for(&one, |e| e["kind"] == "detached-finish");
+    let finished = of_kind(&one, "detached-finish", "0002");
+    assert_eq!(finished[0]["code"], 0, "{finished:#?}");
+    for name in ["a", "b"] {
+        assert_ne!(git(&origin, &["branch", "--list", name]), "", "{name}");
+    }
+}
+
+#[test]
+fn two_slots_let_two_landings_work_and_a_killed_one_frees_its_own() {
+    let (origin, one, b) = two_in_one_clone("slot/two", ", local_at_once: 2");
+    let never = one.with_file_name("never");
+    let first = spawn(&one, &["land", "0001"], Some(&never));
+    has_slot(&one, "0001");
+    ok(&b, &["land", "0002", "--wait", "1"]);
+    assert_ne!(git(&origin, &["branch", "--list", "b"]), "");
+    fs::write(&never, "").unwrap_or_else(|e| panic!("{e}"));
+    assert!(finish(first).status.success());
+
+    let (origin, one, b) = two_in_one_clone("slot/killed", "");
+    let never = one.with_file_name("never");
+    let mut first = spawn(&one, &["land", "0001"], Some(&never));
+    has_slot(&one, "0001");
+    first.kill().unwrap_or_else(|e| panic!("{e}"));
+    first.wait().unwrap_or_else(|e| panic!("{e}"));
+    ok(&b, &["land", "0002", "--wait", "1"]);
+    assert_ne!(git(&origin, &["branch", "--list", "b"]), "");
+    // The step it left behind ends too.
+    fs::write(&never, "").unwrap_or_else(|e| panic!("{e}"));
 }

@@ -69,7 +69,9 @@
 //!   [`Attention`] is hands-off (attended, it runs and its worker asks in
 //!   its own session, ticket 0089), an item past its retry bound with
 //!   [`Code::Failed`], and, on a course that doesn't fill, an item off it
-//!   with [`Code::OffCourse`].
+//!   with [`Code::OffCourse`]. A follow-up past the generations the course
+//!   takes ([`Course::generations`], ticket 0055) it holds with
+//!   [`Code::FollowUpDepth`].
 //!
 //! # The pane (ticket 0045)
 //!
@@ -121,7 +123,8 @@ pub use pack::{
 };
 pub use pane::{
     Change, Group, GroupCount, Grouping, LastPlan, LineFor, Pane, PaneInput, PaneItem, PaneRun,
-    Reviews, Row, RunState, Signals, Tally, Thread, counts, merge, pane, run_state, tally, window,
+    Preview, PreviewState, Reviews, Row, RunState, Signals, Tally, Thread, counts, merge, pane,
+    run_state, tally, window,
 };
 pub use plain::check as check_plain;
 pub use plan::{WHY_BYTES, no_footprint, plan};
@@ -130,7 +133,8 @@ pub use score::{
     overlap as paths_overlap, pair, score,
 };
 pub use status::{
-    BUDGET, CapLine, Charter, CheckIn, CheckRow, CourseLine, GroupLine, HeldRow, InboxLine,
-    ItemLine, Limits, PrRow, ProblemIn, ProblemRow, RunningIn, RunningRow, Status, StatusInput,
-    ThreadRow, Wave, WaveRow, code_word, fit, status, text as status_text,
+    BUDGET, CapLine, Charter, CheckIn, CheckRow, CourseLine, FollowUpKind, FollowUpRow, GroupLine,
+    HeldRow, InboxLine, ItemLine, Limits, MemoryLine, OwedRow, PrRow, ProblemIn, ProblemRow,
+    RegroupKind, RegroupRow, RunningIn, RunningRow, Status, StatusInput, ThreadRow, WakeRow, Wave,
+    WaveRow, code_word, fit, regroup, status, text as status_text,
 };

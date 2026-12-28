@@ -261,7 +261,10 @@ fn cap_uses_the_projects_session_need_and_says_whose() {
     let out = crew(&dir, &["cap"]);
     let text = stdout(&out);
     assert!(
-        text.contains("session:  1 cores, 1 MiB memory, 1 MiB disk (shuyi-crew.ron's `session`)"),
+        text.contains(
+            "session:  1 cores, 1 MiB disk (shuyi-crew.ron's `session`)\n\
+             memory:   1 MiB, shuyi-crew.ron's; "
+        ),
         "{text}"
     );
     assert!(text.contains(" / 1 a session = "), "{text}");

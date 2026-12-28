@@ -5,7 +5,8 @@
 //! decides, with no I/O and no clock:
 //!
 //! - [`run_state`]: a run's state from what the store says of its item,
-//!   needs-you before snag before waiting before working before queued,
+//!   paused before needs-you before snag before waiting before working
+//!   before queued,
 //!   working only with a live worker, a landed item with no run open
 //!   landed;
 //! - [`merge`]: the conductor's groups and lines in force, from the
@@ -15,11 +16,12 @@
 //! - [`pane`]: the snapshot, every user string through
 //!   [`check`](crate::plain::check) or left out.
 //!
-//! It adds no word of its own: a user reads the conductor's line, an
-//! item's title, or nothing.
+//! It adds no word of its own but "paused" (ticket 0130): a user reads the
+//! conductor's line, an item's title, or nothing.
 
 use alloc::borrow::ToOwned;
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -59,6 +61,28 @@ pub enum Row {
     Held(Code),
 }
 
+/// How far the preview of a sign-off item is (ticket 0166).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PreviewState {
+    /// The user can look at it now.
+    Loaded,
+    /// It is green, and another item's preview is before it.
+    Waiting,
+    /// It conflicts with the main branch, so nothing is shown.
+    Conflict,
+}
+
+/// A sign-off item's preview, as the pane draws it (ticket 0166).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Preview {
+    /// How far it is.
+    pub state: PreviewState,
+    /// Where to look: `null` when it is loaded in the pane itself, or when
+    /// nothing is loaded.
+    pub url: Option<String>,
+}
+
 /// What the store says of one item, for [`run_state`] and [`tally`].
 #[expect(
     clippy::struct_excessive_bools,
@@ -86,14 +110,20 @@ pub struct Signals {
     /// the user in its own session (`journal ask`, ticket 0089), or one is
     /// posted for the user (3751's).
     pub question: bool,
+    /// The user paused its open run (ticket 0130).
+    pub paused: bool,
+    /// Its preview for the user's sign-off, if it has one (ticket 0166).
+    pub shown: Option<PreviewState>,
 }
 
 /// The state of the item `s` says, `None` when nothing places it.
 ///
-/// Landed when it landed in this stretch and no run of it is open; else
-/// the first of needs-you (a question, a hold for the user), snag (a
-/// failing check, a blocking problem, a `failed` or `problem` hold),
-/// waiting (a refused claim, any other hold), working (a live worker on
+/// Landed when it landed in this stretch and no run of it is open; waiting
+/// while its open run is paused, whatever else it waits for (ticket 0130),
+/// as the user said to leave it; else the first of needs-you (a question, a hold for the user, a loaded
+/// preview, ticket 0166), snag (a failing check, a blocking problem, a
+/// preview that conflicts, a `failed` or `problem` hold), waiting (a
+/// refused claim, a preview behind another's, any other hold), working (a live worker on
 /// its open run) and queued (to run, or to run as speculative, with no run
 /// open); with none of these, waiting. So an open run with no live worker
 /// waits, and a run is working only with one (ticket 0186). A hold is the
@@ -103,14 +133,21 @@ pub fn run_state(s: &Signals) -> Option<RunState> {
     if s.landed && !s.open {
         return Some(RunState::Landed);
     }
+    if is_paused(*s) {
+        return Some(RunState::Waiting);
+    }
     let held = match s.row {
         Some(Row::Held(code)) if !at_work(*s) => Some(code),
         _ => None,
     };
-    let needs_you = s.question || matches!(held, Some(Code::Human | Code::Question));
-    let snag =
-        s.failing_check || s.blocking_problem || matches!(held, Some(Code::Failed | Code::Problem));
-    let waiting = s.refused_claim || held.is_some();
+    let needs_you = s.question
+        || s.shown == Some(PreviewState::Loaded)
+        || matches!(held, Some(Code::Human | Code::Question));
+    let snag = s.failing_check
+        || s.blocking_problem
+        || s.shown == Some(PreviewState::Conflict)
+        || matches!(held, Some(Code::Failed | Code::Problem));
+    let waiting = s.refused_claim || s.shown == Some(PreviewState::Waiting) || held.is_some();
     let queued = !s.open && matches!(s.row, Some(Row::Run | Row::Speculative));
     [
         (needs_you, RunState::NeedsYou),
@@ -141,7 +178,8 @@ pub enum Tally {
 }
 
 /// Where the item `s` says counts: landed with no run open, running with a
-/// live worker, waiting on a run with none (ticket 0186), queued in the
+/// live worker, waiting on a run with none (ticket 0186) or on a paused one
+/// (ticket 0130), queued in the
 /// last plan, or held there; `None` when none. So a group's items are its
 /// workers at desks, what comes next (ready and waiting) and its landed.
 pub fn tally(s: &Signals) -> Option<Tally> {
@@ -149,7 +187,7 @@ pub fn tally(s: &Signals) -> Option<Tally> {
         return Some(Tally::Landed);
     }
     if s.open {
-        return Some(if s.live {
+        return Some(if s.live && !s.paused {
             Tally::Running
         } else {
             Tally::Waiting
@@ -290,7 +328,7 @@ pub struct GroupCount {
     /// Its items with a live worker.
     pub running: u32,
     /// Its items held in the last plan, or whose open run has no live
-    /// worker.
+    /// worker or is paused.
     pub waiting: u32,
     /// Its items landed in this stretch.
     pub landed: u32,
@@ -374,6 +412,11 @@ pub struct PaneItem {
     /// The handle the journal holds for its open start (ticket 0086): a
     /// successor's when one came, else the start's own; `None` without one.
     pub session: Option<String>,
+    /// Why its run is paused (ticket 0130), as the user put it; `None` for
+    /// one that isn't, or that didn't say.
+    pub paused_why: Option<String>,
+    /// Its preview for the user's sign-off, if it has one (ticket 0166).
+    pub preview: Option<Preview>,
 }
 
 /// What the program read, for [`pane`].
@@ -412,7 +455,9 @@ pub struct PaneRun {
     pub group: Option<String>,
     /// Its state.
     pub state: RunState,
-    /// The conductor's line for it, else its group's, else `null`.
+    /// "paused", with why when that is plain, while its run is paused
+    /// (ticket 0130); else the conductor's line for it, else its group's,
+    /// else `null`.
     pub reason: Option<String>,
     /// The review it waits for (0054's): `null` until 0054.
     pub review: Option<String>,
@@ -426,6 +471,10 @@ pub struct PaneRun {
     /// never `working`. Not `session` alone: a session the user started
     /// that passed no `--own` is at work with no handle.
     pub at_work: bool,
+    /// Its preview for the user's sign-off (ticket 0166); left out when it
+    /// has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<Preview>,
 }
 
 /// Two runs that talk, and the unread messages between them (tickets
@@ -479,6 +528,11 @@ const fn at_work(s: Signals) -> bool {
     s.open && s.live
 }
 
+/// Whether the item `s` says has its open run paused (ticket 0130).
+const fn is_paused(s: Signals) -> bool {
+    s.open && s.paused
+}
+
 /// The session a run's worker can be opened by (ticket 0086): its open
 /// start's handle, while a session is at work on it ([`at_work`]).
 fn session(item: &PaneItem) -> Option<String> {
@@ -509,10 +563,18 @@ pub fn pane(input: &PaneInput) -> Pane {
                 item: item.id.clone(),
                 title: plain(item.title.as_deref()),
                 group: plain(grouping.group_of(&item.id).map(|g| g.name.as_str())),
-                reason: plain(grouping.line_of(&item.id)),
+                reason: if is_paused(item.signals) {
+                    Some(
+                        plain(item.paused_why.as_deref())
+                            .map_or_else(|| "paused".to_owned(), |why| format!("paused: {why}")),
+                    )
+                } else {
+                    plain(grouping.line_of(&item.id))
+                },
                 review: None,
                 session: session(item),
                 at_work: at_work(item.signals),
+                preview: item.preview.clone(),
             })
         })
         .collect();
@@ -564,13 +626,16 @@ mod tests {
             blocking_problem: false,
             refused_claim: false,
             question: false,
+            paused: false,
+            shown: None,
         }
     }
 
     /// `row` and the facts `facts` names: `o` a run open with a live
     /// worker, `i` one open with none (idle, or never launched), `l` landed, `c` a
     /// failing check, `p` a blocking problem, `r` a refused claim, `q` a
-    /// posted question.
+    /// posted question, `z` a paused run, `L`, `W` and `C` a preview
+    /// loaded, waiting and in conflict.
     fn with(row: Option<Row>, facts: &str) -> Signals {
         Signals {
             row,
@@ -581,6 +646,14 @@ mod tests {
             blocking_problem: facts.contains('p'),
             refused_claim: facts.contains('r'),
             question: facts.contains('q'),
+            paused: facts.contains('z'),
+            shown: [
+                ('L', PreviewState::Loaded),
+                ('W', PreviewState::Waiting),
+                ('C', PreviewState::Conflict),
+            ]
+            .into_iter()
+            .find_map(|(c, state)| facts.contains(c).then_some(state)),
         }
     }
 
@@ -613,6 +686,16 @@ mod tests {
                 with(None, "oq"),
                 Some(NeedsYou),
             ),
+            ("a paused run", with(None, "oz"), Some(Waiting)),
+            (
+                "a paused run, whatever else it says",
+                with(None, "oqcpz"),
+                Some(Waiting),
+            ),
+            ("a loaded preview", with(None, "iL"), Some(NeedsYou)),
+            ("one behind another", with(None, "oW"), Some(Waiting)),
+            ("one in conflict", with(None, "oC"), Some(Snag)),
+            ("one of a landed item", with(None, "lL"), Some(Landed)),
             ("a failing check", with(None, "oc"), Some(Snag)),
             (
                 "a blocking problem",
@@ -1013,6 +1096,8 @@ mod tests {
             id: "0001".to_owned(),
             title: None,
             signals: with(row, facts),
+            paused_why: None,
+            preview: None,
             session: session.map(ToOwned::to_owned),
         };
         let session_of = |i: PaneItem| {
@@ -1040,6 +1125,45 @@ mod tests {
         assert_eq!(session_of(item("", Some(Row::Held(Code::Human)), s)), None);
     }
 
+    /// Ticket 0130: a paused run counts as waiting, and its reason says it
+    /// is paused, and why when that is plain, before the conductor's line.
+    #[test]
+    fn a_paused_run_says_so_and_why_and_counts_as_waiting() {
+        let said = |facts: &str, why: Option<&str>| {
+            let snapshot = pane(&PaneInput {
+                items: vec![PaneItem {
+                    id: "0001".to_owned(),
+                    title: None,
+                    signals: with(None, facts),
+                    session: None,
+                    paused_why: why.map(ToOwned::to_owned),
+                    preview: None,
+                }],
+                grouping: Grouping {
+                    groups: vec![],
+                    lines: [("0001".to_owned(), "the light pass".to_owned())].into(),
+                },
+                ids: vec!["0001".to_owned()],
+                ..PaneInput::default()
+            });
+            let group = &snapshot.groups[0];
+            (
+                snapshot.runs[0].reason.clone().unwrap_or_default(),
+                group.running,
+                group.waiting,
+            )
+        };
+        let first = "a fix goes first";
+        assert_eq!(
+            said("oz", Some(first)),
+            ("paused: a fix goes first".to_owned(), 0, 1)
+        );
+        assert_eq!(said("oz", None), ("paused".to_owned(), 0, 1));
+        // A why that names an id isn't drawn.
+        assert_eq!(said("oz", Some("0001 first")), ("paused".to_owned(), 0, 1));
+        assert_eq!(said("o", None), ("the light pass".to_owned(), 1, 0));
+    }
+
     /// Tickets 0089 and 0186: a run has a worker at work when a run of it
     /// is open with a live one, a handle recorded or not; a needs-you or a
     /// snag with none draws as an empty desk, as does a waiting one.
@@ -1052,6 +1176,8 @@ mod tests {
                     id: "0001".to_owned(),
                     title: None,
                     signals: with(row, facts),
+                    paused_why: None,
+                    preview: None,
                     session: session.map(ToOwned::to_owned),
                 }],
                 ..PaneInput::default()
@@ -1068,6 +1194,10 @@ mod tests {
         // A run whose start recorded no handle (a session that passed no
         // `--own`, ticket 0087) is at work all the same.
         assert_eq!(run("o", None, None), Some((Working, true, false)));
+        // Paused (ticket 0130): it waits, whatever else it says, and its
+        // worker's desk still opens its session.
+        assert_eq!(run("oqz", None, s), Some((Waiting, true, true)));
+        assert_eq!(run("iz", None, s), Some((Waiting, false, false)));
         // Its session ended, a successor due: no session at work.
         assert_eq!(run("ic", None, s), Some((Snag, false, false)));
         // The same with nothing stronger to say, and a start never

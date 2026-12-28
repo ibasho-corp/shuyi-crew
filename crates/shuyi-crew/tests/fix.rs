@@ -513,6 +513,82 @@ fn a_session_announcing_after_a_claim_lists_it_in_its_text_and_json() {
     assert!(text.contains(&format!("  {CHECK}: open")), "{text}");
 }
 
+/// A worktree of `w.one`'s clone on a new branch, its run started for
+/// `item`.
+fn start_run(w: &World, branch: &str, item: &str) -> PathBuf {
+    let dir = w.one.with_file_name(branch);
+    let path = dir.to_string_lossy().into_owned();
+    let args = ["worktree", "add", "--quiet", "-b", branch, &path, "main"];
+    git(&w.one, &args);
+    let started = crew(&dir, &["journal", "start", item]);
+    assert_eq!(code(&started), Some(0), "{started:?}");
+    dir
+}
+
+/// What `inbox` prints in `dir`, marking it read.
+fn inbox(dir: &Path) -> String {
+    let out = crew(dir, &["inbox"]);
+    assert_eq!(code(&out), Some(0), "{out:?}");
+    stdout(&out)
+}
+
+/// Ticket 0168: a run live when another claims a fix reads it, one that
+/// starts while it is open too, and one that starts once it is released
+/// doesn't.
+#[test]
+fn a_fix_claim_reaches_the_live_runs_and_those_that_start_while_it_is_open() {
+    let w = world("inbox");
+    let own = crew(&w.one, &["journal", "start", "0001"]);
+    assert_eq!(code(&own), Some(0), "{own:?}");
+    let live = start_run(&w, "t-live", "0002");
+    assert_eq!(code(&claim(&w.one, &["--pr", "7"])), Some(0));
+    let claimed = format!("fix claimed by 0001 (`t-a`): {CHECK}");
+    let text = inbox(&live);
+    assert!(text.contains(&claimed), "{text}");
+    assert!(!inbox(&live).contains(CHECK), "read once");
+    assert!(!inbox(&w.one).contains(CHECK), "never its own");
+
+    let later = start_run(&w, "t-later", "0003");
+    let status = stdout(&crew(&later, &["status", "--json"]));
+    assert!(status.contains("\"unread\":1"), "{status}");
+    let text = inbox(&later);
+    assert!(text.contains(&claimed), "{text}");
+
+    let head = main_of(&w.one);
+    let released = crew(&w.one, &["fix", "release", CHECK, "--landed", &head]);
+    assert_eq!(code(&released), Some(0), "{released:?}");
+    let last = start_run(&w, "t-last", "0004");
+    assert_eq!(inbox(&last).trim(), "nothing unread");
+    for dir in [&live, &later] {
+        let text = inbox(dir);
+        let want = format!("fix released by 0001 (`t-a`), landed: {CHECK}");
+        assert!(text.contains(&want), "{text}");
+    }
+}
+
+/// Ticket 0168: a claim gone stale with no release, or given up, reaches
+/// no run that starts afterwards.
+#[test]
+fn a_stale_fix_claim_reaches_no_run_that_starts_afterwards() {
+    let w = world("inbox-stale");
+    let live = start_run(&w, "t-live", "0002");
+    assert_eq!(code(&claim(&w.one, &["--pr", "7"])), Some(0));
+    w.prs.set(&[("t-a", "closed")]);
+    let later = start_run(&w, "t-later", "0003");
+    assert_eq!(inbox(&later).trim(), "nothing unread");
+    // Its standing is read at each delivery: open again, it is heard.
+    w.prs.set(&[("t-a", "open")]);
+    let text = inbox(&later);
+    assert!(text.contains("fix claimed by `t-a`"), "{text}");
+
+    let gave_up = crew(&w.one, &["fix", "release", CHECK, "--gave-up"]);
+    assert_eq!(code(&gave_up), Some(0), "{gave_up:?}");
+    let last = start_run(&w, "t-last", "0004");
+    assert_eq!(inbox(&last).trim(), "nothing unread");
+    let text = inbox(&live);
+    assert!(text.contains("fix given up by `t-a`"), "{text}");
+}
+
 #[test]
 fn a_clone_without_a_remote_claims_with_local_refs_its_worktrees_share() {
     let root = folder("local");

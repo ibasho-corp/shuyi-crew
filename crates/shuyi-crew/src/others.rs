@@ -6,6 +6,8 @@
 //! its branch) or by its open pull request, where `gh` can list them.
 //! A branch whose pull request is merged or closed, at the tip `origin`
 //! still has, is no run (ticket 0121), even with a claim ref left behind.
+//! Nor is a claim ref whose item the project's `commands.done` names
+//! (ticket 0147).
 //! Nothing is pushed, and nothing is written but those remote-tracking
 //! branches: the journal and messaging stay per clone.
 
@@ -15,6 +17,7 @@ use std::process::{Command, Stdio};
 
 use crate::git;
 use crate::refs::{self, REMOTE};
+use crate::run::ProjectCommand;
 use shuyi_crew::deadline;
 use shuyi_crew::ids::repo_of;
 
@@ -82,7 +85,11 @@ struct Pr {
 /// then merges no other clone's run and clears none. Open pull requests
 /// that can't be read are a note too, and the claim refs' branches are
 /// still found.
-pub fn discover(root: &Path, main: &str) -> (Option<Remote>, Vec<String>) {
+///
+/// `done` is the project's `commands.done` line (ticket 0147): a claim ref
+/// whose item it names finds no run. The branch's open pull request still
+/// does, as it is work whatever its item.
+pub fn discover(root: &Path, main: &str, done: Option<&str>) -> (Option<Remote>, Vec<String>) {
     let mut notes = Vec::new();
     // A clone without `origin` has said so in `--fetch`'s own note.
     if !git::has_remote(root, REMOTE).unwrap_or(false) {
@@ -116,14 +123,28 @@ pub fn discover(root: &Path, main: &str) -> (Option<Remote>, Vec<String>) {
             notes.push(unread(format!("the claim refs weren't fetched: {e}")));
             return (None, notes);
         }
+        let mut claimed = Vec::new();
         for (name, commit) in &claims {
             match refs::claim_here(root, commit) {
-                Some((branch, _)) => {
-                    runs.entry(branch).or_default();
-                }
+                Some(claim) => claimed.push(claim),
                 None => notes.push(format!(
                     "the claim ref {name} names no branch: its run isn't watched"
                 )),
+            }
+        }
+        // Asked only when a claim names an item it could answer for.
+        let done = done
+            .filter(|_| claimed.iter().any(|(_, item)| item.is_some()))
+            .map_or_else(|| Ok(BTreeSet::new()), |line| done_items(root, line))
+            .unwrap_or_else(|e| {
+                notes.push(format!(
+                    "{e}: a claim ref's branch is watched though its item may be done"
+                ));
+                BTreeSet::new()
+            });
+        for (branch, item) in claimed {
+            if !item.is_some_and(|item| done.contains(&item)) {
+                runs.entry(branch).or_default();
             }
         }
     }
@@ -188,6 +209,17 @@ pub fn discover(root: &Path, main: &str) -> (Option<Remote>, Vec<String>) {
         }),
         notes,
     )
+}
+
+/// The items the project's `commands.done`, `line`, names: the first word
+/// of each line it prints. None printed is none done.
+pub fn done_items(root: &Path, line: &str) -> Result<BTreeSet<String>, String> {
+    let printed = ProjectCommand::new("commands.done", line, &[]).output(root)?;
+    Ok(printed
+        .lines()
+        .filter_map(|l| l.split_whitespace().next())
+        .map(str::to_owned)
+        .collect())
 }
 
 /// The branches whose pull request in `closed` (merged or closed) has the
@@ -290,6 +322,47 @@ pub fn open_branches(root: &Path) -> Result<BTreeSet<String>, String> {
         ));
     }
     Ok(open.into_iter().map(|pr| pr.branch).collect())
+}
+
+/// Each open pull request's branch and body, where `origin` is on GitHub
+/// (ticket 3752): the waits a body names.
+pub fn open_bodies(root: &Path) -> Result<Vec<(String, String)>, String> {
+    if !git::text(root, &["remote", "get-url", REMOTE]).is_ok_and(|u| u.contains("github.com")) {
+        return Ok(Vec::new());
+    }
+    let limit = PR_LIMIT.to_string();
+    let args = [
+        "pr",
+        "list",
+        "--state",
+        "open",
+        "--limit",
+        &limit,
+        "--json",
+        "headRefName,body",
+    ];
+    let secs = deadline::get().network_git;
+    let text = gh(root, &args, secs, "`gh pr list --state open`")?;
+    let list: Vec<serde_json::Value> =
+        serde_json::from_str(text.trim()).map_err(|e| format!("`gh pr list` answered {e}"))?;
+    let word = |pr: &serde_json::Value, field: &str| pr[field].as_str().map(str::to_owned);
+    Ok(list
+        .iter()
+        .filter_map(|pr| Some((word(pr, "headRefName")?, word(pr, "body")?)))
+        .collect())
+}
+
+/// The branch and the title of the pull request `number` (ticket 3752).
+pub fn pr_named(root: &Path, number: &str) -> Result<(String, String), String> {
+    let args = ["pr", "view", number, "--json", "headRefName,title"];
+    let secs = deadline::get().network_git;
+    let text = gh(root, &args, secs, "`gh pr view`")?;
+    let pr: serde_json::Value =
+        serde_json::from_str(text.trim()).map_err(|e| format!("`gh pr view` answered {e}"))?;
+    match (pr["headRefName"].as_str(), pr["title"].as_str()) {
+        (Some(branch), Some(title)) => Ok((branch.to_owned(), title.to_owned())),
+        _ => Err(format!("`gh pr view {number}` names no branch and title")),
+    }
 }
 
 /// What `origin`'s host says of the base and its pull requests (ticket

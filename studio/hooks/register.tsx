@@ -6,11 +6,12 @@
 //   repository's root, and every other hook hands its event on untouched
 //   until it has found one (0108). Elsewhere it draws nothing, denies
 //   nothing and prints nothing.
-// - It refreshes on a 5 s timer and at each turn's end, each time calling
-//   the store-only `shuyi-crew status --pane --json`, never a project
-//   command. One that never ends is given up, a folder that is gone is
-//   found again in the same clone, and a reading that gets old says so
-//   with the reason (0197).
+// - It refreshes on a 5 s timer and at each turn's end: it looks at the
+//   files the board hangs on, and only where one changed, or a minute
+//   after it last asked (0232), calls the store-only `shuyi-crew status
+//   --pane --json`, never a project command. One that never ends is given
+//   up, a folder that is gone is found again in the same clone, and a
+//   reading that gets old says so with the reason (0197).
 // - Where shuyi-crew is missing, didn't answer or is older than this
 //   plugin, it looks again every 30 s until that is over (0191).
 // - A press that would change the studio's state (the level) puts the
@@ -74,6 +75,7 @@ import {
   BUILD_DIR,
   COLOR,
   CREW_FILE,
+  ASK_TICKS,
   EDIT_TOOLS,
   LEVELS,
   LOCK_FILE,
@@ -84,8 +86,11 @@ import {
   asideName,
   asideNames,
   asksAutoUpdate,
+  asksCrew,
+  asksHere,
   asksWords,
   atWork,
+  canMeet,
   bandColumns,
   bandRow,
   buildArgv,
@@ -97,11 +102,17 @@ import {
   emptyDeskDraft,
   errorWords,
   failedLooksText,
+  gitFolders,
   groupCounts,
   groupName,
   hasChanged,
   hasPieces,
   hasSession,
+  isShown,
+  signOffWords,
+  OPEN_LINK,
+  previewFolder,
+  heldWords,
   installArgv,
   isOlder,
   lastLine,
@@ -113,8 +124,10 @@ import {
   needsYou,
   nextAsking,
   oldLine,
+  ownFiles,
   ownsCrew,
   parseSnapshot,
+  peerNote,
   placeArgv,
   readFailureText,
   readingTime,
@@ -123,7 +136,7 @@ import {
   whyClosed,
 } from './model'
 import type { BandSegment } from './model'
-import { COMPACT_INSTRUCTIONS, LONG_CHAT_LINE, asksForCompact, compactsNow, isConductSkill } from './compact'
+import { COMPACT_INSTRUCTIONS, LONG_CHAT_LINE, SHELL_TOOLS, asksForCompact, asksForNext, compactsNow, goesOn, isConductSkill } from './compact'
 
 /** How long a toast about what needs the person stays (0208), in milliseconds: long enough to read a sentence. */
 const TOAST_MS = 8000
@@ -184,6 +197,7 @@ const refusal = atom({ plugin: 'shuyi-studio', key: 'refusal' } as const, null, 
 const unopened = atom({ plugin: 'shuyi-studio', key: 'unopened' } as const, null, { shape: 'unopened-1' })
 const agents = atom({ plugin: 'shuyi-studio', key: 'agents' } as const, [], { shape: 'agents-1' })
 const canSplit = atom({ plugin: 'shuyi-studio', key: 'canSplit' } as const, false)
+const heldPeers = atom({ plugin: 'shuyi-studio', key: 'heldPeers' } as const, [], { shape: 'heldPeers-1' })
 const isNoticeHidden = atom({ plugin: 'shuyi-studio', key: 'isNoticeHidden' } as const, false)
 const isKnobDown = atom({ plugin: 'shuyi-studio', key: 'isKnobDown' } as const, false)
 const isConductor = atom({ plugin: 'shuyi-studio', key: 'isConductor' } as const, false)
@@ -690,6 +704,10 @@ let lastFailure: Failure | null = null
 let lastRead: number | null = null
 /** The clone's git folder, noted at the start: a folder found again must be of this clone (0197). */
 let clone: string | null = null
+/** The last good read (0232): the tick its refresh started at, and what the files looked like before it. */
+let lastGood: { tick: number; look: string | null } | null = null
+/** The git folders of `root`, asked for once and at `tick`: again only for another root, or a minute later while a look fails (0232). */
+let places: { root: string; tick: number; folders: Promise<Folders | null> } | null = null
 
 /** One tick of the timer: gives up a refresh past its bound, reads again, and says so once the reading is old (0197). */
 function beat($: any): void {
@@ -749,14 +767,59 @@ async function sayOld($: any): Promise<void> {
   await update($, oldReading, kept => (failingSince === null ? kept : said))
 }
 
-/** The clone's common git folder as seen from `dir`, slashes forward; null where git can't say. */
-async function cloneOf($: any, dir: string): Promise<string | null> {
+/** A checkout's git folders: the clone's, and its own, where its `HEAD` is. */
+type Folders = { common: string; own: string }
+
+/** The git folders as seen from `dir`; null where git can't say. */
+async function foldersOf($: any, dir: string): Promise<Folders | null> {
   try {
-    const ran = await $.process.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: dir, timeoutMs: 5000 })
-    return ran.exitCode === 0 ? cloneDir(ran.stdout) : null
+    const ran = await $.process.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir', '--git-dir'], { cwd: dir, timeoutMs: 5000 })
+    return ran.exitCode === 0 ? gitFolders(ran.stdout) : null
   } catch {
     return null
   }
+}
+
+/** The git folders of the studio's own root, kept (0232). */
+function placesOf($: any, root: string): Promise<Folders | null> {
+  if (places === null || places.root !== root) places = { root, tick: ticks, folders: foldersOf($, root) }
+  return places.folders
+}
+
+/** The clone's common git folder as seen from `dir`, slashes forward; null where git can't say. */
+async function cloneOf($: any, dir: string): Promise<string | null> {
+  const folders = await foldersOf($, dir)
+  return folders === null ? null : cloneDir(folders.common)
+}
+
+/**
+ * What the files the pane's answer hangs on look like (0232): the journal,
+ * the last plan and the checkout's `HEAD`, each by its time and size, which
+ * starts no process. Null where one can't be looked at. A journal or a plan
+ * that isn't there yet is seen as such; a checkout always has a `HEAD`.
+ */
+async function lookAtFiles($: any, root: string): Promise<string | null> {
+  const folders = await placesOf($, root)
+  const stamp = async (path: string, canBeMissing: boolean): Promise<string | null> => {
+    try {
+      const file = await $.fs.stat(path)
+      return file.kind === 'file' ? `${file.mtimeMs} ${file.size}` : null
+    } catch (err) {
+      return canBeMissing && / failed: ENOENT$/.test(String((err as Error)?.message)) ? 'none' : null
+    }
+  }
+  const stamps =
+    folders === null
+      ? [null]
+      : await Promise.all([
+          stamp(`${folders.common}/shuyi-crew/journal.jsonl`, true),
+          stamp(`${folders.common}/shuyi-crew/pane/plan.json`, true),
+          stamp(`${folders.own}/HEAD`, false),
+        ])
+  if (!stamps.includes(null)) return [root, ...stamps].join('\n')
+  // Git may have been busy, or the checkout made again elsewhere: ask it anew, but not at every tick.
+  if (places !== null && ticks - places.tick >= ASK_TICKS) places = null
+  return null
 }
 
 /** Whether `root` is still a checkout: an emptied folder a removed worktree left behind is none. */
@@ -809,17 +872,20 @@ async function handUsage($: any, root: string): Promise<void> {
 }
 
 /**
- * Reads the snapshot again: first hands the session's usage window to the
- * cap (0050), then asks for the store-only snapshot. One runs at a time;
+ * Reads the snapshot again: looks whether a file it hangs on changed
+ * (0232), and only then, or once a minute, hands the session's usage window
+ * to the cap (0050) and asks for the store-only snapshot. One runs at a time;
  * one the person asked for (`/studio`) takes the place of any under way
- * (0197). A failed one leaves what the pane drew, and keeps its reason.
+ * (0197), and so does one whose caller waits for it (`takesOver`), which
+ * still looks first. A failed one leaves what the pane drew, and keeps its
+ * reason.
  */
-async function refresh($: any, isAsked = false): Promise<void> {
-  if (active === null || (reading !== null && !isAsked)) return
+async function refresh($: any, isAsked = false, takesOver = isAsked): Promise<void> {
+  if (active === null || (reading !== null && !takesOver)) return
   const mine: Reading = { id: ++refreshes, started: ticks, since: reading?.since ?? ticks, waitsOn: '' }
   reading = mine
   try {
-    const why = await readStudio($, mine, active)
+    const why = await readStudio($, mine, active, isAsked)
     if (why !== null) fail($, mine, why)
   } catch (err) {
     fail($, mine, { kind: 'unreadable', system: err instanceof Error ? err.message : String(err) })
@@ -829,7 +895,7 @@ async function refresh($: any, isAsked = false): Promise<void> {
 }
 
 /** The work of one refresh: null when it went well or is no longer the one under way, else why it failed. */
-async function readStudio($: any, mine: Reading, found: Cli): Promise<Failure | null> {
+async function readStudio($: any, mine: Reading, found: Cli, isAsked: boolean): Promise<Failure | null> {
   const isOver = () => reading !== mine
   mine.waitsOn = "the project's folder"
   let root = found.root
@@ -841,6 +907,16 @@ async function readStudio($: any, mine: Reading, found: Cli): Promise<Failure | 
     active = { ...(active ?? found), root }
     await update($, cli, () => active)
     if (isOver()) return null
+  }
+  // Looked at before the read: what changes during it is seen at the next tick.
+  mine.waitsOn = 'a look at the files'
+  const look = await lookAtFiles($, root)
+  if (isOver()) return null
+  const good = lastGood === null ? null : { look: lastGood.look, ticks: ticks - lastGood.tick }
+  if (!asksCrew(isAsked, failingSince !== null, look, good)) {
+    const now: number = await $.clock.now()
+    if (!isOver()) lastRead = now
+    return null
   }
   mine.waitsOn = 'the usage window'
   if (handing === null) {
@@ -873,6 +949,7 @@ async function readStudio($: any, mine: Reading, found: Cli): Promise<Failure | 
   if (answer !== 'unchanged') await update($, snapshot, (kept: Snapshot | null) => (isOver() ? kept : answer))
   if (isOver()) return null
   lastRead = at
+  lastGood = { tick: mine.started, look }
   failingSince = null
   if ((await read($, oldReading)) !== null && !isOver()) await update($, oldReading, () => null)
   if (answer === 'unchanged' || isOver()) return null
@@ -972,6 +1049,44 @@ async function open($: any, run: Run, surface: string): Promise<string | null> {
   return line
 }
 
+/** This run's own files, once Crew said them, by its `item`: read once, as they are its footprint. */
+let mineFiles: { item: string; files: string[] } | null = null
+
+/** This run's own files (0097); null where Crew names none. */
+async function filesHere($: any, item: string): Promise<string[] | null> {
+  if (mineFiles?.item === item) return mineFiles.files
+  if (active === null) return null
+  try {
+    const ran = await $.process.run(['shuyi-crew', 'announce', item, '--json'], { cwd: active.root, timeoutMs: FILES_MS })
+    const files = ran.exitCode === 0 ? ownFiles(ran.stdout) : null
+    if (files !== null) mineFiles = { item, files }
+    return files
+  } catch {
+    return null
+  }
+}
+
+/** The longest a peer's message waits for this run's files: under a hook's time. */
+const FILES_MS = 6000
+
+/**
+ * Whether a peer's message can wait for this chat's next turn (0097): its
+ * run waits for the person, and the message says only that a peer landed or
+ * started on files that aren't this run's. In doubt it goes on, and wakes
+ * the chat as before.
+ */
+async function canHold($: any, text: string): Promise<boolean> {
+  const note = peerNote(text)
+  if (note === null || note.files === null) return false
+  // Its question is in the journal, so a look at the files tells whether to ask Crew (0232).
+  if (!asksHere(await read($, snapshot))) await refresh($, false, true)
+  const now: Snapshot | null = await read($, snapshot)
+  if (!asksHere(now) || now?.me == null) return false
+  if (note.files.length === 0) return true
+  const ours = await filesHere($, now.me)
+  return ours !== null && !canMeet(note.files, ours)
+}
+
 /** Leaves the line under the map that says why the press on `run` opened nothing (0186), and with it the ring round its desk (0208); the line. */
 async function sayWhy($: any, run: Run): Promise<string> {
   const line = whyClosed(run)
@@ -1003,7 +1118,7 @@ async function press($: any, run: Run, surface: string, canOpen: (run: Run) => b
   await clearWhy($)
   if (canOpen(run)) return open($, run, surface)
   const line = await sayWhy($, run)
-  if (!atWork(run)) await $.prompt.fill({ text: emptyDeskDraft(run) })
+  if (!atWork(run) && !isShown(run)) await $.prompt.fill({ text: emptyDeskDraft(run) })
   return line
 }
 
@@ -1029,6 +1144,49 @@ async function pressNeeds($: any, board: Snapshot, surface: string, canOpen: (ru
   if (line === null) return
   $.ui.toast(line, { timeoutMs: TOAST_MS })
   await $.ui.open({ id: PANE, title: 'Shuyi Studio' })
+}
+
+/**
+ * The changes to sign off (0166), a line each: one at an address has its
+ * link; one loaded in the pane opens the pane when pressed in the band,
+ * and is plain text in the pane itself.
+ */
+function signOffRows(ui: { Box: any; Text: any; Button: any; Link: any }, $: any, runs: readonly Run[], inPane: boolean) {
+  const { Box, Text, Button, Link } = ui
+  return runs.filter(isShown).map(run => {
+    const url = run.preview?.url ?? null
+    const words = <Text color={COLOR['needs-you']}>{signOffWords(run)}</Text>
+    return (
+      <Box key={`sign-off-${run.item}`} flexDirection="row" flexWrap="wrap" columnGap={1}>
+        {url !== null || inPane ? (
+          words
+        ) : (
+          <Button key="sign-off" plain label={signOffWords(run)} onPress={() => answer($, () => $.ui.open({ id: PANE, title: 'Shuyi Studio' }))}>
+            {words}
+          </Button>
+        )}
+        {url !== null && <Link href={url} label={OPEN_LINK} />}
+      </Box>
+    )
+  })
+}
+
+/** How long Crew may take to load the change that waits for this folder. */
+const PREVIEW_MS = 120000
+
+/**
+ * Tells Crew the folder the conductor's chat loads this plugin from
+ * (0166), where a change of the pane is loaded for the person to look at.
+ * A Crew before it refuses the call, and nothing is loaded here.
+ */
+async function tellFolder($: any): Promise<void> {
+  try {
+    const folder = previewFolder(String($.plugin.root))
+    if (folder === null || active?.crew !== 'runs' || !(await read($, isConductor))) return
+    await $.process.run(['shuyi-crew', 'preview', '--mod', folder], { cwd: active.root, timeoutMs: PREVIEW_MS })
+  } catch {
+    // Not told: the change is said to have no place to be shown.
+  }
 }
 
 /** Takes the last press's line away (0186): a press of any kind in the pane does. */
@@ -1191,6 +1349,30 @@ async function compactConductor($: any, agentId: string | undefined): Promise<vo
   }
 }
 
+/** The item whose chat asked Crew for its next one in this turn (0238). */
+let askedAfter: string | null = null
+
+/**
+ * Takes a worker's chat on to the item it was given (0238), at the end of
+ * the turn it asked in: Crew says whether there is one, once, and what the
+ * compaction keeps. A compaction that fails keeps no item waiting.
+ */
+async function goOn($: any, root: string, item: string): Promise<void> {
+  try {
+    const ran = await $.process.run(['shuyi-crew', 'next', item, '--go-on'], { cwd: root, timeoutMs: READ_MS })
+    const next = ran.exitCode === 0 ? goesOn(ran.stdout) : null
+    if (next === null) return
+    try {
+      await $.command.run({ command: 'compact', args: next.compact })
+    } catch {
+      // Claude Code's own window still compacts a chat that grows long.
+    }
+    await $.prompt.submit({ text: next.prompt })
+  } catch {
+    // The conductor's next look says that this chat hasn't gone on.
+  }
+}
+
 /** Set as `session.start` finds the root, before its awaits, so a second start opens nothing twice. */
 let isStarting = false
 let hasOpenedPane = false
@@ -1220,12 +1402,13 @@ export const register: Register = on => {
     const root = await crewRoot($, e.cwd)
     if (root === null || isStarting) return started
     isStarting = true
-    void cloneOf($, root).then(dir => {
-      clone = dir
+    void placesOf($, root).then(folders => {
+      clone = folders === null ? null : cloneDir(folders.common)
     })
     // A load starts the knob afresh: a module that failed may load now.
     await update($, isKnobDown, () => false)
     await look($, root, await ownVersion($))
+    void tellFolder($)
     if (await asksForUpdates($)) await update($, asksUpdates, () => true)
     await $.command.register({ name: 'studio', description: 'Open the Shuyi Studio pane beside the chat; "/studio crew" says why Shuyi Crew was not found' })
     return started
@@ -1253,6 +1436,13 @@ export const register: Register = on => {
     // The conductor's own turn compacts it past its point (0122).
     void compactConductor($, e.agentId)
     if (active.crew !== 'runs') return done
+    // A chat that took its next item goes on to it (0238), but never past
+    // the person's Stop: their next turn's end does.
+    if (e.agentId === undefined && !e.isAborted && askedAfter !== null) {
+      const item = askedAfter
+      askedAfter = null
+      void goOn($, active.root, item)
+    }
     void refresh($)
     void refreshAgents($)
     return done
@@ -1274,7 +1464,10 @@ export const register: Register = on => {
   // The mark stays with the chat, so a resume brings it back (0190).
   on('skill.prompt', async ($, e, next) => {
     const prompted = await next(e)
-    if (active !== null && isConductSkill(e.skill)) await update($, isConductor, () => true, { lasts: 'transcript' })
+    if (active !== null && isConductSkill(e.skill)) {
+      await update($, isConductor, () => true, { lasts: 'transcript' })
+      void tellFolder($)
+    }
     return prompted
   })
 
@@ -1282,6 +1475,10 @@ export const register: Register = on => {
     const ran = await next(e)
     const found = active
     if (found?.crew !== 'runs') return ran
+    if (SHELL_TOOLS.includes(String(e.tool))) {
+      askedAfter = asksForNext((e as { command?: unknown }).command) ?? askedAfter
+      return ran
+    }
     if (!EDIT_TOOLS.includes(String(e.tool))) return ran
     const result = ran as { isError?: boolean; text?: string; deny?: string }
     const said = result.deny ?? result.text ?? ''
@@ -1316,7 +1513,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const state = await started($)
     if (state === null || e.surface === 'mobile' || e.props.hasSurvey === true) return next(e)
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const { Box, Text, Button, Link } = $.ui.resolve(e)
     const need = crewNeed(state.crew, state.crewVersion, state.pluginVersion)
     const target = state.pluginVersion
     const installing: Install | null = await read($, install)
@@ -1418,7 +1615,8 @@ export const register: Register = on => {
         </Text>
       </Box>
     ) : null
-    const notes = [longRow, crewRow, staleRow, askRow].filter((row): row is NonNullable<typeof row> => row != null)
+    const signOffs = now === null ? [] : signOffRows({ Box, Text, Button, Link }, $, now.runs, false)
+    const notes = [...signOffs, longRow, crewRow, staleRow, askRow].filter((row): row is NonNullable<typeof row> => row != null)
     // No course, no piece (0110): the band counts nothing, so draws only
     // its notes.
     if (now === null || !hasPieces(now)) {
@@ -1446,6 +1644,26 @@ export const register: Register = on => {
     )
     return notes.length === 0 ? dots : <Box flexDirection="column">{[dots, ...notes]}</Box>
   })
+
+  // A peer's message to a worker's chat that waits for the person (0097):
+  // one that asks nothing of it is kept for its next turn, so it takes no
+  // turn and the question stays the last thing in the chat.
+  on('session.receive', async ($, e, next) => {
+    if (active?.crew !== 'runs' || e.agentId !== undefined || e.origin?.kind !== 'peer') return next(e)
+    if (!(await canHold($, e.text))) return next(e)
+    await update($, heldPeers, (held: string[]) => [...held, e.text])
+    return { consumed: 'kept for the next turn, as this chat waits for its user' }
+  }).catch(($, e, next) => next(e))
+
+  // A prompt entered (0097): the messages kept go beside it.
+  on('prompt.submit', async ($, e, next) => {
+    // A command may never reach the model.
+    const held: string[] = active === null || e.command !== undefined ? [] : await read($, heldPeers)
+    if (held.length === 0) return next(e)
+    const done = await next({ ...e, context: [...(e.context ?? []), heldWords(held)] })
+    if (done.drop === undefined) await update($, heldPeers, (all: string[]) => all.slice(held.length))
+    return done
+  }).catch(($, e, next) => next(e))
 
   // The desktop knob's drop (0099): the stop it lands on, as the region
   // posts it. Plain data from code, so checked; a stop that isn't one, or
@@ -1477,7 +1695,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     const state = await started($)
     if (state === null) return next(e)
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const { Box, Text, Button, Link } = $.ui.resolve(e)
     if (e.surface === 'mobile') return <Box />
     const fresh: Snapshot | null = await read($, snapshot)
     const now = fresh !== null && (await read($, refusal)) !== null ? afterRefusal(fresh) : fresh
@@ -1506,6 +1724,7 @@ export const register: Register = on => {
       </Box>
     )
     const asks = needsYou(now)
+    const signOffs = signOffRows({ Box, Text, Button, Link }, $, now.runs, true)
     const canOpen = await openable($)
     // Why the last press on a desk opened nothing (0186), its desk marked (0208).
     const why: Unopened | null = await read($, unopened)
@@ -1514,6 +1733,7 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column">
           {head}
+          {signOffs}
           <Box flexDirection="row">
             {bandRow(now, bandColumns(e.props.bodyColumns, undefined), false).map((part, i) =>
               part.kind === 'dot' && atDesk(part.run) ? (
@@ -1557,6 +1777,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" gap={1}>
         {head}
+        {signOffs.length > 0 && <Box key="sign-offs" flexDirection="column">{signOffs}</Box>}
         <Box flexDirection="column">
           <Box key="map" alignSelf="flex-start" flexDirection="column">
             <Svg source={mapSvg(now, mapWidth, why?.item ?? null)} alt={mapAlt(now)} isInteractive width={mapWidth} height={mapHeight} />

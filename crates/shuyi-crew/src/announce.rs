@@ -163,6 +163,8 @@ pub enum Wait {
     Merge,
     /// The land lock, which another landing holds.
     Lock,
+    /// The end of its pause (ticket 0130).
+    Paused,
 }
 
 impl Wait {
@@ -170,6 +172,7 @@ impl Wait {
         match self {
             Self::Merge => "its pull request's merge",
             Self::Lock => "the land lock",
+            Self::Paused => "its pause to end",
         }
     }
 }

@@ -37,7 +37,8 @@ on standard error and exits 0, doing nothing, but those that need none:
         // standard input, one a line.
         resources: Option<String>,
         // The checks a branch passes before it lands; exit 0 is a pass.
-        // `{jobs}`, if present, is the cores this session's build may use.
+        // `{jobs}`, if present, is the cores this session's build may use
+        // (*A build's share of the machine*, below).
         checks: [String],
         // The standing rules, as text: `shuyi-crew charter` prints them
         // verbatim with a read id (docs/charter.md). Left out, the
@@ -56,16 +57,25 @@ on standard error and exits 0, doing nothing, but those that need none:
         // standard input (`sessions` v1). `announce` tells a session only
         // when its item is open (ticket 0066, docs/announce.md).
         sessions: Option<String>,
+        // The items done on the main branch, one a line, its id first.
+        // `watch --fetch` takes a claim ref on `origin` whose item it
+        // names for no live run (ticket 0147, docs/live-state.md).
+        done: Option<String>,
     ),
     // What one building session needs; the default when absent. A
     // field left out is its default.
     session: Option<(
         cores: u32,       // logical cores, default 2
-        memory_mib: u64,  // memory, default 4096
+        memory_mib: u64,  // memory; left out, learned here, or 4096
         disk_mib: u64,    // disk for a worktree and its build, default 10240
         // Committed memory, weighed against Windows' commit limit (ticket
         // 0220); left out, or on another system, that limit isn't weighed.
         commit_mib: Option<u64>,
+        // The environment variables a command that builds hears its share
+        // of the cores in, default none (ticket 0229).
+        jobs_env: [String, ...],
+        // Its priority, default `BelowNormal`.
+        priority: Normal | BelowNormal,
     )>,
     // How `shuyi-crew land` lands an item (docs/land.md); left out, or
     // any field left out, is its default. `land` reads `to` and `main`
@@ -93,7 +103,8 @@ on standard error and exits 0, doing nothing, but those that need none:
         // mechanical conflicts are the ones a landing resolves.
         mechanical: Option<String>,
         // The state of the pull request of the branch `{branch}`, one
-        // word: `open`, `merged` or `closed`, any case. A lander that sees
+        // word: `open`, `draft`, `merged` or `closed`, any case. A draft
+        // is open to everything but `merge`. A lander that sees
         // a pushed land lock runs it; without it, only origin is read
         // (docs/land.md, *The stale-lock rule*). Only by pull request.
         pr_state: Option<String>,
@@ -102,6 +113,16 @@ on standard error and exits 0, doing nothing, but those that need none:
         // the watcher, `step` and `status` answer for the course's open
         // pull requests; left out, `shuyi-crew pr` never says `ready`.
         pr_ready: Option<String>,
+        // Merges the pull request of the branch `{branch}` (`{item}`'s, at
+        // the commit `{head}`) now, or fails: named, `land` merges it once it is ready
+        // (*Having `land` merge*, below; ticket 0131). Left out, the
+        // default, the user merges. Only by pull request, and with
+        // `pr_state` and `pr_ready`.
+        merge: Option<String>,
+        // Starts a private preview of an item the user signs off
+        // (*Having `land` show a change*, below; ticket 0166). Only by
+        // pull request, and with `pr_ready`.
+        preview: Option<String>,
         // Blocks until something about the pull request of the branch
         // `{branch}` changes, or a time of its own runs out, then exits
         // (*Hearing a merge*, below; ticket 0134). Only by pull request,
@@ -117,6 +138,17 @@ on standard error and exits 0, doing nothing, but those that need none:
         // never `commands.checks` (docs/land.md, *Side by side*). Default
         // false; refused with `LocalMain`.
         host_checks: bool,
+        // Globs (`*` within a folder, `**` across) of what every check
+        // rests on, such as the toolchain or the lockfile: a merge that
+        // changed one sends each waiting pull request round again (*What
+        // merged since*, below; ticket 0212). Default none; refused
+        // without `host_checks`.
+        rerun_on: [String],
+        // How many landings of one clone run the project's commands, or a
+        // push's pre-push hook, at the same time, with `host_checks`
+        // (docs/land.md, *Side by side*; ticket 0212). Default 1; 0 is
+        // refused.
+        local_at_once: u32,
     ),
     // The ids the project numbers, each reserved before it is used
     // (docs/ids.md): `shuyi-crew id`, and `land`'s guard. Left out, the
@@ -145,6 +177,8 @@ on standard error and exits 0, doing nothing, but those that need none:
     // `{paths}`, each double-quoted; `{id}` is the item.
     context: Option<(
         item: Option<String>,       // the item and its acceptance, as JSON; has `{id}`
+        amend: Option<String>,      // writes the user's words, on its standard input,
+                                    // into the item's scope; has `{event}` (docs/scope.md)
         decisions: Option<String>,  // the decisions governing its paths, as text
         outlines: Option<String>,   // its files' outlines (items, line ranges), as text
         docs: Option<String>,       // the docs hits at the pinned revision, as text
@@ -164,6 +198,11 @@ on standard error and exits 0, doing nothing, but those that need none:
     retry: (
         bound: u32,             // fix attempts after its first run, default 2
     ),
+    // How far a course follows the tickets its own work leaves (ticket
+    // 0055, docs/course.md, *Follow-ups join it*); left out, the default.
+    course: (
+        follow_up_generations: u32, // past it they are held, default 2
+    ),
     // Only in a checkout of Shuyi Crew itself: its own build of
     // `shuyi-crew`, which the installed one hands each call to (below).
     crew: Option<(
@@ -179,10 +218,13 @@ What the program checks when it reads the file:
 - `version` is `1`; no other field than these, at any level.
 - Every command is a string that isn't blank; `checks` may be `[]`.
 - `footprint` has `{id}`, `conflicts` has `{ids}`; `new_id`, when
-  given, has `{block}`, `land.pr_state`, `land.pr_ready` and
+  given, has `{block}`, `land.pr_state`, `land.pr_ready`, `land.merge` and
   `land.pr_wait`, when given, `{branch}`, `land.landed`, when given,
-  `{item}`, and `context.item`, when given, `{id}`.
-- `land.pr_wait` goes with `to: PullRequest` and `land.pr_state`.
+  `{item}`, and `context.item`, when given, `{id}`, `context.amend`
+  `{event}`.
+- `land.pr_wait` goes with `to: PullRequest` and `land.pr_state`;
+  `land.merge` with those two and `land.pr_ready`, and it has `{head}` too;
+  `land.preview` with `to: PullRequest` and `land.pr_ready`.
 - `items_none`, when given, isn't blank.
 - `ids`, when given, has at least one kind; each kind's `name` is
   letters, digits, `_` and `-`, and given once; `digits` is 1 to 9; `from`
@@ -192,7 +234,7 @@ What the program checks when it reads the file:
 - No `read_id_uses`, at any level: a read id's uses are an eval arm's
   setting, never a project's ([`charter.md`](charter.md)).
 - `items_none`, `doubts`, `new_id`, `resources`, `charter`, `brief`,
-  `graph`, `sessions`,
+  `graph`, `sessions`, `done`,
   `session`, `ids` and `context` (and each of its commands)
   (and its `open`, and a kind's `below`) are written `Some(...)` or
   `None`, or left out: `session: Some((cores: 4,
@@ -235,7 +277,7 @@ line (ticket 0018).
 | `shuyi-crew footprint <id>` | `footprint`, `{id}` the id | JSON | the JSON, pretty |
 | `shuyi-crew conflicts <id>...` | `conflicts`, `{ids}` the ids | JSON | the JSON, pretty |
 | `shuyi-crew claim --staged`, `claim <path>... --ack R<n>` | `charter` (for `--ack`), then `resources`, the paths on its standard input, one a line | JSON: `{"resources": [{"id": "rules", "exclusive": true, "paths": ["rules.txt"], "label": "the rules table", "regenerated": false}]}`; `exclusive`, `paths`, `label` and `regenerated` may be left out (`false`, none, none, `false`); `label` is the resource's plain name in the user's text of a refusal; `regenerated` (v1.1, ticket 0019; an answer without it reads unchanged) says `land` rewrites the resource (`land.regenerate`), so the watcher marks a conflict in it mechanical, and `land.mechanical` prints its paths | `claimed  <resource>` for each new claim, or the refusal; [`live-state.md`](live-state.md) |
-| `shuyi-crew watch [--base <ref>] [--fetch] ...` | `resources`, the paths both sides of a conflicting pair changed on its standard input | the same JSON | the `conflict` and `cleared` events it journals; [`live-state.md`](live-state.md), *The watcher* |
+| `shuyi-crew watch [--base <ref>] [--fetch] ...` | `resources`, the paths both sides of a conflicting pair changed on its standard input; with `--fetch`, `done`, when a claim ref on `origin` names an item | `resources`: the same JSON; `done`: each line's first word, a done item's id, and no output is none done | the `conflict` and `cleared` events it journals; [`live-state.md`](live-state.md), *The watcher* |
 | `shuyi-crew plan [--agents <n>] [--usage <file>] [--json]` | `items`, then `footprint` for each item, then `conflicts` once for all of them (not with fewer than two); on a course without `--fill`, for the course's items and the running ones only | the footprint and conflicts JSON, v1 (below) | the items to run, the speculative ones, then each held item with its why; `--json`, the plan as JSON; `nothing is ready` when no item is; `nothing to start: N running (ids)` when every ready item is already running (`--json` prints its empty plan as before) |
 | `shuyi-crew land <item> --ack R<n>` | `charter` (for `--ack`), the target's `resources` on the branch's changed paths (its claim check, ticket 0044), then, as the target's `shuyi-crew.ron` names them (`origin/<main>`'s or `<main>`'s, never the item's), `land.renumber`, `land.regenerate`, `land.bless`, then `land.checks` or each of `commands.checks` (with `land.host_checks`, `land.checks` alone), each named one in turn; `land.mechanical` on a rebase's conflicts, the paths on its standard input | exit codes, and `mechanical`'s lines; each one's output is kept. While a pushed lock holds it, `land.pr_state` too, `{branch}` the lock's branch: one word, `open`, `merged` or `closed` | the steps as they run; `landed <item> on main at <commit>`, or `pushed <item> ...`; while another landing holds the lock (never with `land.host_checks`), exit 3, queued, and what frees it; [`land.md`](land.md) |
 | `shuyi-crew id new <kind> [--count <n>] [--dry-run]` | `ids.of` (the paths of `main`, its history, the checkout and the open changes on its standard input), `ids.open`; or `new_id` instead, when named | `of`: `<kind> <number> <path>` lines; `open`: JSON ([`ids.md`](ids.md)) | the next ids, one a line, each reserved for this branch; [`ids.md`](ids.md) |
@@ -253,7 +295,9 @@ line (ticket 0018).
 | `shuyi-crew announce <item> --me <session> --sessions <file>\|- [--json]` | `footprint`, `{id}` the item; then `sessions` once for each repository with sessions in its worktrees, the sessions on its standard input as JSON, `sessions` v1 | `footprint`: JSON; `sessions`: JSON, `session-items` v1 ([`announce.md`](announce.md)) | the `[shuyi-intent]` message, the sessions to tell, each left out with why, and the `Coordinated:` lines; `--json`, [`schemas/announce.v1.json`](schemas/announce.v1.json) |
 | `shuyi-crew announce --step` | nothing | | the step a project's `work-ticket` follows to announce; needs no `shuyi-crew.ron` |
 | `shuyi-crew pr <item>` | `land.pr_ready`, `{branch}` the run's branch; nothing while its worker is at work | *The verdict of a pull request*, below | one line, at most 300 bytes: the item, its pull request, and `ready` (with the command's note), `waiting: <on what>` or `needs a fix: <what>` |
-| `shuyi-crew checks` | each of `checks`, `{jobs}` the machine's cores (one session builds), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
+| `shuyi-crew checks` | each of `checks`, on this session's share of the machine (*A build's share of the machine*, below), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
+| `shuyi-crew run -- <command> [<argument>...]` | nothing | | runs the command on this session's share of the machine (*A build's share of the machine*, below), in the folder it is called in; its streams and its exit code are the command's own; needs no `shuyi-crew.ron` |
+| `shuyi-crew run --report` | nothing | | the commands `run` kept, by the CPU they took, biggest first (*What a command took*, below) |
 | `shuyi-crew init game` | nothing | | writes a game's `shuyi-crew.ron` naming Shuyi Crew's own game commands, and its `work/` and `decisions/` folders; needs no `shuyi-crew.ron`, and refuses (exit 1, writing nothing) when one is there ([`game-items.md`](game-items.md), ticket 0111) |
 
 Output that isn't JSON where JSON is read is an error naming the
@@ -293,8 +337,11 @@ failure's line has its last one.
 This repository's (`cargo xtask tickets pr-ready <branch>`) answers
 `ready` only with the pull request open and no draft, every check run and
 commit status passed or skipped and one of the code's own passed, the last
-`CodeRabbit` review asked for delivered or refused at its limit, no review
-thread unresolved, and no conflict **with the base as it is now**. GitHub
+`CodeRabbit` review asked for delivered or refused at its limit, one asked
+for where `AGENTS.md` rule 10 gives the change one (it counts the lines of
+shipping code, ticket 0132), no review
+thread unresolved, no feedback of a person open outside them (*Feedback
+outside the threads*, below), and no conflict **with the base as it is now**. GitHub
 works a merge out in the background, so its answer counts only when the
 pull request's test merge commit has the base's tip on `origin` as its
 first parent; for any other answer, `CONFLICTING` too, git merges the two
@@ -302,12 +349,95 @@ in memory, and a conflict there is a fix while a clean merge is
 `settling`. Checks from before the base last moved count, with a note that
 says so.
 
+#### What merged since
+
+With `land.host_checks`, a `ready` whose checks ran before the base moved
+is looked at once more (ticket 0212), from git's objects alone. What merged
+is the change from the merge base of the branch's pushed tip and the base,
+to the base's tip. The checks depend on it when it changed
+
+1. a path the branch changed too, even where git merges the two cleanly:
+   neither side's checks saw the file as it will be; or
+2. a path a glob of `land.rerun_on` names.
+
+Then the verdict is `needs a fix: take in the base: #161 changed <path>,
+which its checks depend on` (the first path, and how many more). Otherwise
+it is the command's `ready` and its note, word for word, and nothing runs
+again. A question git can't answer (a commit that can't be fetched, no
+shared history) is `waiting`, saying why, never `ready`.
+
+`step` offers the run under `resume`, with the line as the reason, for this
+and for a conflict; `shuyi-crew land <item>` takes the base in and pushes.
+What merged is then empty, and the new checks decide.
+
+Shuyi Crew knows no project's files, so a merge that breaks a branch it
+shares no path with is seen only by the checks on the base. Name in
+`rerun_on` what every check rests on.
+
+### Having `land` merge
+
+`land.merge` (ticket 0131) is the project's opt-in, off by default: it is
+the user's standing yes to one action, `land` merging the pull request of
+an item it pushed. For a project on GitHub:
+
+```ron
+merge: Some("gh pr merge {branch} --squash --match-head-commit {head}"),
+```
+
+`{head}`, which the command must have, is the commit `land` pushed and
+judged. The command must merge that commit or fail, even when somebody
+pushes to the branch at that moment: on GitHub, `--match-head-commit`.
+
+The command merges now, or fails. It must not arm a merge for later, such
+as GitHub's `--auto`: `land` decides when, and reads `land.pr_state` again
+after it, whatever its exit. A command that exits 0 with the pull request
+still open failed; one that fails with it merged merged it.
+It runs under `command_secs`.
+
+`land` merges on two answers, both the project's: `land.pr_state` says
+`open`, never `draft`, and `land.pr_ready` says `ready`. It asks right
+after its push, so `pr_ready` must answer `pending` while the host has not
+started the checks of the newest commit; "no check failed" isn't enough.
+What `land` never merges, and what it says and journals, is in
+[`land.md`](land.md#merging-a-green-pull-request). `land` reads the opt-in
+from the `main` it lands on, never from the item's branch.
+
+### Having `land` show a change
+
+`land.preview` (ticket 0166) starts a preview of an item the user signs
+off, for a project whose changes are seen in a page or a UI of its own. For
+a web project:
+
+```ron
+preview: Some("npm run dev -- --host localhost"),
+```
+
+It runs in a worktree of the item's branch merged with `main`, freshly
+checked out, so it installs what it needs itself; `{item}` and `{branch}`
+are filled in where it has them. The first line it prints that is an
+address, alone on the line, is where the user looks:
+
+- `http://localhost:<port>/...` (or `127.0.0.1`, `[::1]`): a server, which
+  goes on running until the user answered, three days at most. It must
+  listen on this machine alone.
+- `private https://claude.ai/...`: an artifact it built, which only the
+  user can open. The word `private` is the project's promise: the command
+  never shares or publishes it. It may end once it printed the address.
+
+Any other address is refused, and nothing is shown. It has ten
+minutes to print one, or `checks_secs` if that is less. When it is shown, and what the user's answer does, is in
+[`land.md`](land.md#the-users-look).
+
 ### Hearing a merge
 
 With `land.pr_state` named, `watch --until-event` hears a pull request of
 the course merge or close by itself (ticket 0134;
 [`live-state.md`](live-state.md#a-merge-heard-by-the-watcher)). Its answer
-is one word, `open`, `merged`, `closed` or `none`. `land.pr_wait` makes it
+is one word, `open`, `draft` (read as open), `merged`, `closed` or `none`. After `merged`, a second
+line `head <commit>` names the pull request's commit that merged, where it merged into
+the main branch: by it `land` lets go of a lock whose recorded push is older than what merged
+([`land.md`](land.md#the-stale-lock-rule)). The word alone still works: `land` then
+counts a merge only where `origin` shows it has the push, and keeps the lock where it doesn't. `land.pr_wait` makes it
 at once: the watcher keeps one running beside each open pull request, and
 its exit 0 says only "look now", whatever it heard and even when its own
 time ran out. Its output isn't read. A failure 3 times in a row leaves that
@@ -543,7 +673,9 @@ says, and nothing else is read of it.
 ```
 
 - `id` is the item as `items` and `footprint` name it; `title` and
-  `milestone` are optional, the milestone what a course's goal may name.
+  `milestone` are optional, the milestone what a course's goal may name, and what
+  keeps a follow-up planned for another one off a course
+  ([`course.md`](course.md#follow-ups-join-it)).
 - `waits_for` lists the ids it still waits for, not done, whatever
   repository they are in (`game#1300`); left out, none.
 - `human`, when given, is `decision` or `setup` (asked before its work
@@ -583,6 +715,8 @@ why, and whose need it used: the `shuyi-crew.ron` in the current
 folder's, or the default when there is no file or it sets no
 `session`).
 
+`session.memory_mib` left out is learned ([below](#the-memory-a-session-needs)).
+
 This repository's own `session.memory_mib` and `commit_mib` were measured
 once, phase by phase, alone and beside other workers:
 [`research/0187-worker-memory.md`](research/0187-worker-memory.md)
@@ -613,12 +747,45 @@ more adds only its need. What a run holds is:
   what the last plan kept for the same volume. On Unix a sparse file
   counts what is allocated to it and a file with several links counts
   once; on Windows a file counts its length, so linked build output may
-  count twice, never past the need.
+  count twice, never past the need. A size stands for ten minutes, kept
+  in the store's `sizes.json`. `plan`, `status` and `step` walk none
+  while the free disk alone fits more sessions than another resource
+  does, whatever the workers hold of that one: what they hold of the disk
+  then changes no cap (ticket 0234).
 
 A run that takes no slot adds nothing: an idle one, one that only waits
 for its merge or the land lock, one that waits for the user's sign-off
 with its slot freed. With no run, or when no process can be listed, the
 cap is what is free alone.
+
+### The memory a session needs
+
+The memory is the first of these (ticket 0189): `session.memory_mib`; what
+was learned here; 4096 MiB. A `session` that sets only other fields
+leaves it to the last two. `cap` says which it is:
+
+```text
+memory:   3584 MiB, learned from 7 runs here
+```
+
+While `land` or `shuyi-crew checks` runs all the project's checks, Shuyi
+Crew reads once a second what the worktree's processes hold resident, and
+keeps the peak; a pass of the watcher reads each run at work too, which
+only raises the peak its checks leave. A run counts once, when its checks
+all passed. From 5 on, the need is the highest peak of the last 20 and a
+quarter, rounded up to 256 MiB. One that finds less than itself free still
+lets one session build where 4096 MiB would.
+
+With `land.host_checks`, `land` runs only the quick checks, which say too
+little: a landing there isn't counted, and `shuyi-crew checks` run by a
+worker is.
+
+The peaks are kept in the store's `session-need.json`, for this clone on
+this machine: with another system, core count or memory it starts over,
+and deleting it forgets them. Where a run writes it in that same moment,
+its old peaks can come back: `cap` says how many runs are in, and deleting
+it again forgets them. A sample that fails is dropped, and changes
+nothing of the checks.
 
 ### The commit limit
 
@@ -684,12 +851,79 @@ window that counts on a `usage:` line, and the bound in plain words on
 its `cap:` line: `slowing down: 80% of this week's usage used, resets in
 2 days`, or at 0, `paused: this week's usage is used up, resets in
 4h10m`. `plan` says it on its standard error. With no reading, all three
-print what they did before. With more than
-one session building, each gets the machine's cores divided among them,
-as `{jobs}` in its `checks` commands: a Rust project writes `cargo build
---jobs {jobs}` so ten builds don't each claim every core. Until a run
-exists, `shuyi-crew checks` is one session's: `{jobs}` is all the
-cores. A command without `{jobs}` runs as written.
+print what they did before.
+
+### A build's share of the machine
+
+A command that builds (each of `checks`, `land`'s `renumber`,
+`regenerate`, `bless` and `checks`, and whatever `shuyi-crew run --`
+starts) takes this session's share of the machine (ticket 0229), so ten
+builds don't each claim every core:
+
+- **The cores** divided by the runs at work in the journal, this
+  worktree's own included, rounded down, never less than 2 (or the cores,
+  where there are fewer). A run at work is one that takes a slot of the
+  cap: not one whose session ended, or that waits for a merge or a
+  sign-off. With no other run at work, without a journal or outside a
+  project, all of them. The share is read when the command starts and
+  isn't changed after.
+- **How a tool hears it** is the project's to say: `{jobs}` in the
+  command (`cargo build --jobs {jobs}`), and each environment variable
+  `session.jobs_env` names. A variable already set where `shuyi-crew` is
+  called stays as it is. A command with neither runs as written.
+- **The priority** is `session.priority`: `BelowNormal` (the default) is
+  Windows' below-normal class, and `nice -n 5` elsewhere, and every
+  process the command starts inherits it; `Normal` leaves it at that of
+  the `shuyi-crew` that starts it. A project whose tests fail for their
+  time windows on a busy machine may need `Normal`.
+
+`shuyi-crew run -- <command>` takes a program and its arguments, not a
+shell line: for one, `shuyi-crew run -- sh -c '<line>'`. It has no
+deadline: whoever calls it stops it, and on Windows all it started ends
+with it, however it is stopped. Elsewhere `run` passes a hangup, an
+interrupt, a quit and a termination on to the command, and ends by the
+signal that ended it; a `run` that is killed outright (`kill -9`) leaves
+the command running. An interrupt or a quit sent to `run` alone while it
+is in its terminal's foreground isn't passed on: there a Ctrl-C reaches
+the command by itself, and a second one would cut its clean-up short. A
+termination reaches the command also where `run`'s caller ignores it. A
+command ended by a signal that `run`'s caller blocks gives exit code 1. The
+command may rebuild the `shuyi-crew` it runs from: on
+Windows `run` first makes the hard link `land` makes
+([`land.md`](land.md), *The program it runs from*). The project is the one of the folder it is called in, or of a
+folder above; a `shuyi-crew.ron` that doesn't read is an error, and the
+command doesn't run. Commands that answer a question (`items`,
+`land.pr_state`) take no share: someone waits on them.
+
+### What a command took
+
+After each command under `shuyi-crew run`, one row goes to the store's
+`effort.json` (ticket 0230): the command, the CPU it and all it
+started used, its wall time, its share and the other runs at work. Only
+in a project whose clone has a journal; the last 20 rows of each command
+line stay, for the 200 command lines run last. Of the command line a row
+keeps the program's name, the names of its flags, a short hash that tells
+it from the others, and after a few build tools (`cargo`, `npm`, `make` and
+their like) the subcommand. Every other argument is a `…`, as it may be a
+password: `cargo test -p …`, `curl --user …`.
+
+One line on standard error says so when a command looks odd, and nothing
+otherwise:
+
+- it took more than twice the median of its earlier rows, from the fifth
+  row on, and more than 60 s of CPU; or
+- over its whole time it used more than half of the machine, for more
+  than a minute, while other runs were at work.
+
+It never stops a command or changes its exit code, and a row that can't
+be written or read is passed over in silence. `shuyi-crew run --report`
+prints the 40 biggest rows, and where the rest are.
+
+The CPU is the system's own count, processes that ended included: a job
+object's on Windows, the children's usage (`getrusage`) elsewhere. There a
+process that leaves its parent, or whose parent doesn't wait for it, isn't
+counted. Where the system gives no count, the row has none, and the report
+says how many it left out.
 
 ## Deadlines
 
@@ -706,7 +940,7 @@ timed out after 600s: `commands.items` (`cargo xtask tickets ready`)
 |---|---|
 | A network git call: every `push`, `fetch` and `ls-remote` Shuyi Crew runs (a claim's ref, a release, `land`'s fetches, `id`'s reservations), but the next row's | `network_git_secs` |
 | A push that runs the project's pre-push hook: `land`'s and `push-main`'s, in a clone where git finds one (`core.hooksPath` counts). With no such hook they are the row above's, as is every push with `--no-verify` (ticket 0198) | `push_secs` |
-| A project command that answers a question: `items`, `footprint`, `conflicts`, `resources`, `new_id`, `charter`, `brief`, `sessions`, `ids.*`, `context.*`, `land.mechanical`, `land.pr_ready` (all of a course's at once, one deadline) | `command_secs` |
+| A project command that answers a question: `items`, `footprint`, `conflicts`, `resources`, `new_id`, `charter`, `brief`, `sessions`, `done`, `ids.*`, `context.*`, `land.mechanical`, `land.pr_ready` (all of a course's at once, one deadline) | `command_secs` |
 | A project command that builds: each of `checks`, and `land.renumber`, `land.regenerate`, `land.bless` and `land.checks` | `checks_secs` |
 | The wait for the store's lock ([`live-state.md`](live-state.md)) | `lock_wait_secs` |
 
@@ -805,6 +1039,69 @@ commands and `AGENTS.md` rule 9's checks, and lands by pull request, side
 by side (`host_checks`, ticket 0211): `land` runs the format check and the
 ticket lint, and CI the rest.
 
+It names `land.merge` (ticket 0132), so `land` merges a run's pull request
+once `tickets pr-state` says `open` and `tickets pr-ready` says `ready`:
+Nick merged each one only to close out its follow-ups, and those join the
+course by themselves now (ticket 0055). The merge is a plain one that `land`
+decides on, never GitHub's auto-merge. A change to `shuyi-crew.ron` and a
+sign-off ticket stay his, as everywhere ([`land.md`](land.md#merging-a-green-pull-request)).
+
+**A change to how Studio looks is always a sign-off** (ticket 0132). The
+ticket lint, run by `land` and by CI, fails a branch that changes one of
+Studio's files the user sees something of while a ticket it works isn't
+`nick_input: sign-off`, or while it works none. Every file under `studio/`
+counts, a new one too, but for `skills/`, `tests/`, `types/`, `README.md`
+and `hooks/rail.sh`; a `.json` file counts only when a text a harness
+shows of it changes (a name, a description, a `statusMessage`), so a
+release's version doesn't. A refactor has no way out: Nick is shown it like
+any other. Words the pane takes from `shuyi-crew`'s own answers aren't seen
+by this rule.
+
+### Feedback outside the threads
+
+`tickets pr-ready` answers `not-ready`, naming the first, while on the pull
+request (ticket 0132)
+
+- a person's last review asks for changes: only their approval, or its
+  dismissal, ends that;
+- a review is begun and not sent;
+- a person's comment in the conversation, or the text of a person's
+  review, isn't answered.
+
+A comment is **answered** by a later one of an agent's with a line that
+links it (its address, `…#issuecomment-…` or `…#pullrequestreview-…`) and
+says in three words or more what was done. A quoted line doesn't count, and
+a comment edited after its answer is open again. What GitHub calls a bot,
+and a comment that only asks CodeRabbit for a review, hold nothing.
+
+**Nick's comments and the agents' come from one account**, and GitHub shows
+no difference between them. So an agent ends each comment it writes with
+this line, which GitHub doesn't display:
+
+```text
+<!-- shuyi-crew: agent -->
+```
+
+A comment without it is a person's, and so is one from another account than
+the pull request's, or one edited since: a forgotten mark holds the merge
+and never lets one through. An answer of GitHub's that can't be read, or
+that has more than 100 of any of these, is never `ready`.
+
+### The harness's own check
+
+Claude Code's auto mode refuses an agent's own merge of a pull request no
+person approved. It let the one `land` runs through on 2026-12-27, in a
+repository made for the test, without a pull request to merge. If it ever
+refuses `shuyi-crew land` itself, the rule that allows it is one line under
+`permissions.allow` in this repository's `.claude/settings.json`, which only
+Nick adds:
+
+```json
+"Bash(shuyi-crew land *)"
+```
+
+### Its commands
+
 - `tickets ready` lists the ready tickets by `tickets/README.md`'s
   *Blockers*, or `No ticket is ready.`, leaving out a ticket another
   session has taken (ticket 0078): origin has a branch `t<NNNN>-*` (as
@@ -819,6 +1116,9 @@ ticket lint, and CI the rest.
   top of its Scope: the files, folders and globs it expects to change),
   each path mapped through the resources below. A ticket without the
   line has an empty footprint, with a warning, and `plan`'s note.
+- `tickets amend <id> <event>` is `context.amend` (ticket 0158): the
+  words on its standard input, quoted under an `**Amended (E<n>):**` line
+  at the end of the ticket's Scope, once per event.
 - `tickets item <id>` is `context.item` (ticket 0150): the ticket in the
   worktree it runs in as item v1
   ([`schemas/item.v1.json`](schemas/item.v1.json)), its Context, Scope,
@@ -835,7 +1135,9 @@ ticket lint, and CI the rest.
   ordinary.
 - `tickets conflicts` answers no pair: each is planned on its
   footprints alone, with `plan`'s warning saying so.
-- `tickets graph` is every open ticket as graph v1 (ticket 0075), from
+- `tickets graph` is every open ticket as graph v1 (ticket 0075), and each
+  sign-off ticket done here and not on `origin/main` yet, so `land` hears
+  of a sign-off the branch itself wrote (ticket 0132), from
   its frontmatter: `waits_for` is its `blocked_by` ids not done, read as
   `tickets ready` reads them (an `engine#` id stays as written until
   Shuyi Engine's `main` has it done; one that can't be checked waits,
@@ -853,6 +1155,9 @@ ticket lint, and CI the rest.
   an id in its title; done when it is in `tickets/done/` on
   `origin/main` or its pull requests are all merged or closed
   ([`announce.md`](announce.md)).
+- `tickets done` is the id of each ticket in `tickets/done/` on
+  `origin/main`, as last fetched (ticket 0147), which `watch --fetch` has
+  just done. A branch that archived its own ticket isn't done by that.
 
 ### Its own build: `crew`
 

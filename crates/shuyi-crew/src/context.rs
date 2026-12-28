@@ -378,6 +378,14 @@ fn read_item(root: &Path, item: &str, config: &Config) -> Result<Read, String> {
     if !scored.is_empty() {
         read.text = format!("{}\n\n{scored}", read.text.trim_end_matches('\n'));
     }
+    // The user's scope change its worker hasn't answered (ticket 0158).
+    let amended = match Store::open(root) {
+        Ok(store) => crate::scope::open_block(&store.events()?, item),
+        Err(_) => String::new(),
+    };
+    if !amended.is_empty() {
+        read.text = format!("{}\n\n{amended}", read.text.trim_end_matches('\n'));
+    }
     Ok(read)
 }
 
@@ -800,6 +808,24 @@ impl<'a> On<'a> {
                 };
                 Some(format!("{id}  land step {step} {how}"))
             }
+            Kind::MergeHeld { item, why, .. } if mine(item) => {
+                Some(format!("{id}  pull request not merged yet ({why})"))
+            }
+            Kind::MergeDone { item, .. } if mine(item) => {
+                Some(format!("{id}  pull request merged by land"))
+            }
+            Kind::MergeRefused { item, why, .. } if mine(item) => {
+                Some(format!("{id}  merge refused ({why})"))
+            }
+            Kind::MergeUnknown { item, why, .. } if mine(item) => {
+                Some(format!("{id}  merge not known ({why})"))
+            }
+            Kind::Preview {
+                item, action, why, ..
+            } if mine(item) => Some(match why {
+                Some(why) => format!("{id}  preview {action} ({why})"),
+                None => format!("{id}  preview {action}"),
+            }),
             Kind::Claim { resources } if resources.iter().any(|r| self.resource(r)) => {
                 Some(format!("{id}  claim by {branch}: {}", resources.join(", ")))
             }
@@ -917,6 +943,7 @@ mod tests {
             parent: None,
             harness: None,
             effort: None,
+            model: None,
             agents: None,
             scored_against: Vec::new(),
         }

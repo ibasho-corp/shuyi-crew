@@ -22,6 +22,22 @@
         }
       }
     },
+    "owed": {
+      "description": "What is owed and due (ticket 0136, docs/live-state.md); once nothing is left to run, all that is owed. Left out when there is none.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "what", "to", "due", "is_due"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^E[1-9][0-9]*$", "description": "Its `owed` event: `shuyi-crew journal owe --kept <id>` closes it." },
+          "what": { "type": "string", "maxLength": 300 },
+          "to": { "type": "string", "description": "`user`, or an item's id for its worker." },
+          "due": { "type": "string", "pattern": "^(after-compaction|after:.+|course-end|next-message)$" },
+          "is_due": { "type": "boolean", "description": "Whether that moment has come." }
+        }
+      }
+    },
     "branches": {
       "description": "The landed items' local branches deleted (ticket 0134): the worktree is gone, and the tip was on `origin`, merged by the pull request or on main. Left out when there is none.",
       "type": "array",
@@ -139,7 +155,8 @@
           "pr": { "type": "string", "description": "`#<n>`, when the host listed it." },
           "verdict": { "enum": ["ready", "waiting", "needs a fix"] },
           "line": { "type": "string", "maxLength": 300 },
-          "settling": { "type": "boolean", "description": "It waits only for the host to work out whether it merges." }
+          "settling": { "type": "boolean", "description": "It waits only for the host to work out whether it merges." },
+          "again": { "type": "boolean", "description": "It needs the base taken in and its checks run again (ticket 0212): its run is offered under `resume`." }
         }
       }
     },
@@ -174,6 +191,16 @@
         "slots": { "type": "integer", "minimum": 1, "description": "The slots the item reserves, its worker counted in them." },
         "prompt": { "type": "string", "description": "The worker's launch prompt: `/work-ticket <item>`, the data line, and the file of its brief. Short on purpose; sent as it is." },
         "brief": { "type": "string", "description": "The file in the store that holds the worker's brief, named by its start." },
+        "chat": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["use_worktree", "branch_name"],
+          "description": "In a course of chats (ticket 0097), what the app's `start_session` takes beside `prompt`, `model` and `effort`: the app makes the worktree. `branch_name` holds the start's id, and the app keeps it in the branch it makes, so a chat's branch says which start it was launched for.",
+          "properties": {
+            "use_worktree": { "const": true },
+            "branch_name": { "type": "string" }
+          }
+        },
         "ended": { "type": "string", "description": "For a run to resume: how its last session ended, `E<n> <outcome>[: <why>]`." },
         "before": { "type": "string", "description": "On an `unlaunched` row: what to do before sending `prompt` (list the harness's sessions; a live one in this worktree is this start's worker)." }
       }

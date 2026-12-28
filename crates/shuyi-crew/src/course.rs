@@ -42,7 +42,7 @@ use crate::store::{Event, GivenBranch, Group, Kind, Store, Writer, open_starts, 
 /// The help lines of these subcommands.
 pub const HELP: &str = "\
 \x20 shuyi-crew course <goal>... [--fill] [--title <words>]
-            [--group <name>=<id>,<id>...]... [--harness <h>] [--agents <n>] --ack R<n>
+            [--group <name>=<id>,<id>...]... [--harness <h>] [--agents <n>] [--chats] --ack R<n>
                                   set the course: <goal> is a milestone, an
                                   id, ids `a,b`, or a range `a-b` of the
                                   project's `graph` command, unfolded with
@@ -118,6 +118,8 @@ pub enum Args {
         agents: Option<u32>,
         /// The conductor's prose in place of the step's JSON (ticket 0122).
         prose: bool,
+        /// Its workers are chats of their own (ticket 0097).
+        chats: bool,
     },
     /// End it.
     End,
@@ -225,8 +227,7 @@ pub fn parse(words: &[&str]) -> Option<Result<Args, String>> {
 }
 
 fn course_flags(words: &[&str]) -> Result<Args, String> {
-    let prose = words.contains(&"--prose");
-    let kept: Vec<&str> = words.iter().copied().filter(|w| *w != "--prose").collect();
+    let (prose, chats, kept) = word_flags(words);
     let mut words = &kept[..];
     let (mut goal, mut fill, mut title, mut groups) = (Vec::new(), false, None, Vec::new());
     let (mut harness, mut agents) = (None, None);
@@ -291,9 +292,10 @@ fn course_flags(words: &[&str]) -> Result<Args, String> {
         given.pr = Some(pr);
     }
     if add || (!branches.is_empty() && goal.is_empty()) {
-        if fill || title.is_some() {
+        if fill || title.is_some() || chats {
             return Err(
-                "`--add` keeps the course's title and --fill: set a new course to change them"
+                "`--add` keeps the course's title, --fill and --chats: set a new course to \
+                 change them"
                     .to_owned(),
             );
         }
@@ -323,13 +325,40 @@ fn course_flags(words: &[&str]) -> Result<Args, String> {
         harness,
         agents,
         prose,
+        chats,
     })
+}
+
+/// Refuses a group of `groups` that names an item not among `items`.
+fn on_the_course(groups: &[Group], items: &[String]) -> Result<(), String> {
+    for g in groups {
+        if let Some(id) = g.items.iter().find(|id| !items.contains(id)) {
+            return Err(format!(
+                "group `{}` names {id}, which isn't on the course",
+                g.name
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The word flags `course` takes anywhere, and `words` without them.
+fn word_flags<'a>(words: &[&'a str]) -> (bool, bool, Vec<&'a str>) {
+    let rest = words.iter().copied();
+    let rest = rest.filter(|w| !["--prose", "--chats"].contains(w));
+    (
+        words.contains(&"--prose"),
+        words.contains(&"--chats"),
+        rest.collect(),
+    )
 }
 
 /// A course's answer `text`, as the conductor's prose when `prose`
 /// (ticket 0122): its lines when they fit what the prose bound leaves
 /// beside the `step` prose printed after it, else its head line and a
-/// count of the rest, which `shuyi-crew status` gives whole.
+/// count of the rest, which `shuyi-crew status` gives whole, and of its
+/// `regroup:` lines (ticket 0152), so what is out of balance is never cut
+/// unsaid.
 fn bounded(text: String, prose: bool, step: Option<&str>) -> String {
     if !prose {
         return text;
@@ -340,11 +369,22 @@ fn bounded(text: String, prose: bool, step: Option<&str>) -> String {
         lines.first().cloned().unwrap_or_default(),
         lines.len().saturating_sub(1),
     );
+    let regroup = lines
+        .iter()
+        .filter(|l| l.starts_with(crate::groups::REGROUP))
+        .count();
     let mut said = crate::prose::bounded_in(lines, left, || {
-        vec![
-            crate::prose::short(&head, 300),
-            format!("and {rest} lines more, too many to print here: `shuyi-crew status` gives them whole"),
-        ]
+        let mut over = vec![crate::prose::short(&head, 300)];
+        if regroup > 0 {
+            over.push(format!(
+                "{}{regroup} to settle: `shuyi-crew status` lists them",
+                crate::groups::REGROUP
+            ));
+        }
+        over.push(format!(
+            "and {rest} lines more, too many to print here: `shuyi-crew status` gives them whole"
+        ));
+        over
     })
     .join("\n");
     said.push('\n');
@@ -451,6 +491,7 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
             harness,
             agents,
             prose,
+            chats,
         } => {
             let listing = listing(root, config)?.ok_or_else(|| {
                 format!(
@@ -462,14 +503,7 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
             let opens: Vec<Open> = listing.items.iter().map(open_of).collect();
             let unfolded = unfold(&opens, &ids).map_err(|e| format!("no course: {e}"))?;
             let items: Vec<String> = unfolded.items().iter().map(|i| i.0.clone()).collect();
-            for g in &groups {
-                if let Some(id) = g.items.iter().find(|id| !items.contains(id)) {
-                    return Err(format!(
-                        "group `{}` names {id}, which isn't on the course",
-                        g.name
-                    ));
-                }
-            }
+            on_the_course(&groups, &items)?;
             let worktree = git::toplevel(root).ok();
             let event = store.lock()?.append(
                 Kind::Course {
@@ -482,6 +516,10 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
                     worktree,
                     agents,
                     harness: harness.as_deref().map(canonical),
+                    chats,
+                    milestones: Some(milestones(&listing, |id| {
+                        ids.iter().any(|i| i.as_str() == id)
+                    })),
                 },
                 &writer,
             )?;
@@ -689,7 +727,9 @@ fn give(
 type Joining = (Vec<String>, Vec<(ItemId, u32)>, Vec<String>);
 
 /// What `ids` add to `course`: each with every open item it waits on,
-/// unfolded as a goal is, less what the course holds already.
+/// unfolded as a goal is, less what the course holds already. A follow-up
+/// it took on a landing is added again, as an item the user named (ticket
+/// 0055).
 fn joining(course: &Now, listing: &GraphV1, ids: &[String]) -> Result<Joining, String> {
     if ids.is_empty() {
         return Ok((Vec::new(), Vec::new(), Vec::new()));
@@ -701,7 +741,7 @@ fn joining(course: &Now, listing: &GraphV1, ids: &[String]) -> Result<Joining, S
         .items()
         .iter()
         .map(|i| i.0.clone())
-        .filter(|i| !course.items.contains(i))
+        .filter(|i| !course.items.contains(i) || course.generation(i) > 0)
         .collect();
     let waves: Vec<(ItemId, u32)> = unfolded
         .waves
@@ -785,6 +825,7 @@ fn added_answer(
         .map(|g| (g.name.as_str(), g.items.len()))
         .collect();
     groups_line(&mut out, &counts);
+    crate::groups::regroup_lines(&mut out, &planned.events);
     item_lines(&mut out, waves, planned, listing);
     for b in branches {
         let pr =
@@ -880,6 +921,12 @@ fn sign_off(
     };
     let main = target_main(config);
     let patch = patch::identity(root, &main, &format!("refs/heads/{branch}"))?;
+    // The yes is to what was shown, never to a later commit (ticket 0166).
+    if crate::preview::seen(store, item)?.is_some_and(|seen| seen != patch) {
+        return Err(crate::refusal::text(&format!(
+            "{item} changed since it was shown to the user: their yes was to another result.\nland it again, which shows it as it is now: `shuyi-crew land {item} --ack R<n>`"
+        )));
+    }
     let event = lock.append(
         Kind::SignOff {
             item: item.to_owned(),
@@ -891,7 +938,8 @@ fn sign_off(
         "{}: {item} signed off at {patch} (branch `{branch}` against `{main}`); `land` lands it while its patch is unchanged, and a change to it makes this sign-off stale",
         event.id
     );
-    Ok(())
+    drop(lock);
+    crate::preview::signed(root, store, item)
 }
 
 /// The main a patch is taken against: `origin/<main>` for a project that
@@ -904,7 +952,7 @@ pub fn target_main(config: &Config) -> String {
 }
 
 /// The branch of `item`'s open start, if one is open.
-fn open_branch(events: &[Event], item: &str) -> Option<String> {
+pub fn open_branch(events: &[Event], item: &str) -> Option<String> {
     open_starts(events)
         .into_iter()
         .rev()
@@ -983,6 +1031,52 @@ fn listing_given(
     Ok((Some(listing), elsewhere))
 }
 
+/// Whether the user signs `item` off, by the project's `graph` in `root`,
+/// the item's own worktree. A finished item's branch may list it no more (a
+/// ticket moved to its done folder), so then the worktree the course was set
+/// in says it, or else the clone's first: the first of them that lists it
+/// (ticket 0166). An error where none does and one can't be asked, as a
+/// sign-off is never skipped on a guess.
+pub fn signs_off(root: &Path, config: &Config, item: &str) -> Result<bool, String> {
+    let says = |l: &GraphV1| {
+        let found = l.items.iter().find(|i| i.id == item)?;
+        Some(found.human == Some(HumanV1::SignOff))
+    };
+    let Some(own) = listing(root, config)? else {
+        return Ok(false);
+    };
+    if let Some(is) = says(&own) {
+        return Ok(is);
+    }
+    let conducts = now(&Store::open(root)?.events()?).and_then(|c| c.worktree);
+    let trees = git::text(root, &["worktree", "list", "--porcelain"])?;
+    let first = trees.lines().find_map(|l| l.strip_prefix("worktree "));
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    let mut asked = vec![real(root)];
+    let mut failed = None;
+    for dir in conducts.iter().map(String::as_str).chain(first) {
+        let dir = Path::new(dir);
+        let at = real(dir);
+        if at.is_none() || asked.contains(&at) {
+            continue;
+        }
+        asked.push(at);
+        match graph_in(dir, config) {
+            Ok(l) => {
+                if let Some(is) = l.as_ref().and_then(says) {
+                    return Ok(is);
+                }
+            }
+            Err(e) => failed = Some(format!("{}: {e}", dir.display())),
+        }
+    }
+    failed.map_or(Ok(false), |e| {
+        Err(format!(
+            "whether the user signs {item} off can't be told, as its own branch lists it no more: {e}"
+        ))
+    })
+}
+
 /// The project's `graph` answer, run in `dir`.
 fn graph_in(dir: &Path, config: &Config) -> Result<Option<GraphV1>, String> {
     let Some(template) = &config.commands.graph else {
@@ -1058,6 +1152,23 @@ fn goal_ids(listing: &GraphV1, goal: &[String]) -> Result<Vec<ItemId>, String> {
     Ok(ids)
 }
 
+/// The milestones `listing` gives the items `of` says yes to, each once,
+/// any case.
+pub fn milestones(listing: &GraphV1, of: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for m in listing
+        .items
+        .iter()
+        .filter(|i| of(&i.id))
+        .filter_map(|i| i.milestone.as_ref())
+    {
+        if !found.iter().any(|f| f.eq_ignore_ascii_case(m)) {
+            found.push(m.clone());
+        }
+    }
+    found
+}
+
 fn is_number(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
@@ -1091,6 +1202,14 @@ pub struct Now {
     /// The harness its workers are launched in, the last given (ticket
     /// 0134).
     pub harness: Option<String>,
+    /// Its workers are chats of their own (ticket 0097).
+    pub chats: bool,
+    /// The generation of each item that joined it on a landing (ticket
+    /// 0055), none once the user names it.
+    pub generations: BTreeMap<String, u32>,
+    /// The milestones of the items its goal names (ticket 0248); `None`
+    /// for a course set before they were recorded.
+    pub milestones: Option<Vec<String>>,
 }
 
 impl Now {
@@ -1098,11 +1217,17 @@ impl Now {
     pub fn branch_of(&self, item: &str) -> Option<&GivenBranch> {
         self.branches.iter().find(|b| b.item == item)
     }
+
+    /// How far `item` is from the goal: 0 for one the user's goal, or a
+    /// call of theirs, put on the course.
+    pub fn generation(&self, item: &str) -> u32 {
+        self.generations.get(item).copied().unwrap_or(0)
+    }
 }
 
 /// The course in force: the last `course`, unless a `course-ended` came
-/// after it, with each `course-added` after it folded in (ticket 0120):
-/// its items, its `outside`, its branches and the user's limit. The groups in force are
+/// after it, with each `course-grown` (ticket 0055) and `course-added`
+/// after it folded in (ticket 0120): its items, its `outside`, its branches and the user's limit. The groups in force are
 /// `groups::in_force`'s, which reads the additions' groups too.
 pub fn now(events: &[Event]) -> Option<Now> {
     let at = events
@@ -1110,6 +1235,31 @@ pub fn now(events: &[Event]) -> Option<Now> {
         .rposition(|e| matches!(e.kind, Kind::Course { .. } | Kind::CourseEnded {}))?;
     let mut now = set(&events[at])?;
     for e in &events[at + 1..] {
+        if let Kind::CourseGrown {
+            added,
+            outside,
+            left_out,
+            ..
+        } = &e.kind
+        {
+            for l in left_out {
+                now.items.retain(|i| *i != l.item);
+                now.generations.remove(&l.item);
+            }
+            for a in added {
+                if !now.items.contains(&a.item) {
+                    now.items.push(a.item.clone());
+                    now.generations.insert(a.item.clone(), a.generation);
+                } else if let Some(n) = now.generations.get_mut(&a.item) {
+                    *n = a.generation.min(*n);
+                }
+            }
+            for id in outside {
+                if !now.outside.contains(id) {
+                    now.outside.push(id.clone());
+                }
+            }
+        }
         let Kind::CourseAdded {
             items,
             outside,
@@ -1124,6 +1274,7 @@ pub fn now(events: &[Event]) -> Option<Now> {
         now.agents = agents.or(now.agents);
         now.harness = harness.clone().or(now.harness);
         for id in items {
+            now.generations.remove(id);
             if !now.items.contains(id) {
                 now.items.push(id.clone());
             }
@@ -1227,6 +1378,8 @@ fn set(last: &Event) -> Option<Now> {
             worktree,
             agents,
             harness,
+            chats,
+            milestones,
         } => Some(Now {
             id: last.id.clone(),
             goal: goal.clone(),
@@ -1239,6 +1392,9 @@ fn set(last: &Event) -> Option<Now> {
             branches: Vec::new(),
             agents: *agents,
             harness: harness.clone(),
+            chats: *chats,
+            generations: BTreeMap::new(),
+            milestones: milestones.clone(),
         }),
         _ => None,
     }
@@ -1368,6 +1524,8 @@ pub struct Planning {
     pub awaiting: Vec<String>,
     /// The sign-off items signed off at their patch now.
     pub signed: Vec<String>,
+    /// The last generation of follow-ups that runs (ticket 0055).
+    pub generations: u32,
 }
 
 impl Planning {
@@ -1403,6 +1561,7 @@ impl Planning {
             failed: failed(events, config.retry.bound),
             awaiting,
             signed,
+            generations: config.course.follow_up_generations,
         }
     }
 
@@ -1495,6 +1654,13 @@ impl Planning {
             .with_course(self.course.as_ref().map(|c| {
                 Course::new(c.items.iter().map(|i| ItemId::new(i.as_str())).collect())
                     .with_fill(c.fill)
+                    .with_generations(
+                        c.generations
+                            .iter()
+                            .map(|(i, n)| (ItemId::new(i.as_str()), *n))
+                            .collect(),
+                        self.generations,
+                    )
             }))
             .with_attention(self.attention)
             .with_failed(self.failed.clone())
@@ -1551,6 +1717,7 @@ fn answer(
         .map(|g| (g.name.as_str(), g.items.len()))
         .collect();
     groups_line(&mut out, &counts);
+    crate::groups::regroup_lines(&mut out, &planned.events);
     item_lines(&mut out, waves, planned, listing);
     if !outside.is_empty() {
         let _ = writeln!(
@@ -1851,6 +2018,8 @@ mod tests {
                     worktree: None,
                     agents: None,
                     harness: None,
+                    chats: false,
+                    milestones: None,
                 },
             )
         };
@@ -1950,6 +2119,18 @@ mod tests {
         assert_eq!(limit(&[set], Some(5)), Some(5));
     }
 
+    /// Ticket 0152: prose too long to print whole still says there is
+    /// something to regroup.
+    #[test]
+    fn prose_cut_short_still_says_what_to_regroup() {
+        let long = "wave 1  0001  a title  runs now\n".repeat(2_000);
+        let text = format!("course E1: 3D\nregroup: one\nregroup: two\n{long}");
+        let said = bounded(text.clone(), true, None);
+        assert!(said.contains("\nregroup: 2 to settle: "), "{said}");
+        assert_eq!(bounded(text, false, None).matches("regroup: ").count(), 2);
+        assert!(!bounded(long, true, None).contains("regroup"));
+    }
+
     #[test]
     fn a_goal_is_ids_a_range_or_a_milestone() {
         let item = |id: &str, m: &str| GraphItem {
@@ -2009,6 +2190,7 @@ mod tests {
                     items: vec!["0040".to_owned(), "0041".to_owned()],
                 }],
                 harness: None,
+                chats: false,
                 agents: None,
                 prose: false,
             }))

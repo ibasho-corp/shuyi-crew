@@ -230,12 +230,13 @@ pub enum PrState {
 }
 
 /// A project's `land.pr_state` answer, or a `gh`-built one, read: one word
-/// on a line of its own, `open`, `merged`, `closed` or `none` (any case).
+/// on a line of its own, `open`, `merged`, `closed` or `none` (any case);
+/// `draft` is an open one (ticket 0131).
 /// Lines around it are let be, so a test runner's own lines are no answer.
 pub fn pr_word(out: &str) -> Option<PrState> {
     out.lines()
         .find_map(|l| match l.trim().to_ascii_lowercase().as_str() {
-            "open" => Some(PrState::Open),
+            "open" | "draft" => Some(PrState::Open),
             "merged" => Some(PrState::Merged),
             "closed" => Some(PrState::Closed),
             "none" => Some(PrState::Missing),
@@ -921,6 +922,7 @@ mod tests {
             Some(PrState::Closed)
         );
         assert_eq!(pr_word("none"), Some(PrState::Missing));
+        assert_eq!(pr_word("Draft\n"), Some(PrState::Open));
         assert_eq!(pr_word("open now"), None);
     }
 

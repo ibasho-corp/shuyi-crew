@@ -30,6 +30,11 @@
     { "$ref": "#/$defs/land-queued" },
     { "$ref": "#/$defs/land-released" },
     { "$ref": "#/$defs/land-step" },
+    { "$ref": "#/$defs/merge-held" },
+    { "$ref": "#/$defs/merge-done" },
+    { "$ref": "#/$defs/merge-refused" },
+    { "$ref": "#/$defs/merge-unknown" },
+    { "$ref": "#/$defs/preview" },
     { "$ref": "#/$defs/floor" },
     { "$ref": "#/$defs/push-main" },
     { "$ref": "#/$defs/charter-read" },
@@ -38,8 +43,17 @@
     { "$ref": "#/$defs/session" },
     { "$ref": "#/$defs/ask" },
     { "$ref": "#/$defs/answered" },
+    { "$ref": "#/$defs/paused" },
+    { "$ref": "#/$defs/resumed" },
+    { "$ref": "#/$defs/owed" },
+    { "$ref": "#/$defs/owed-kept" },
+    { "$ref": "#/$defs/owed-dropped" },
     { "$ref": "#/$defs/own-session" },
     { "$ref": "#/$defs/denied" },
+    { "$ref": "#/$defs/scope-amended" },
+    { "$ref": "#/$defs/scope-accepted" },
+    { "$ref": "#/$defs/scope-declined" },
+    { "$ref": "#/$defs/fix" },
     { "$ref": "#/$defs/detached-start" },
     { "$ref": "#/$defs/detached-finish" },
     { "$ref": "#/$defs/pull-requests" },
@@ -52,6 +66,7 @@
     { "$ref": "#/$defs/groups" },
     { "$ref": "#/$defs/course-ended" },
     { "$ref": "#/$defs/course-added" },
+    { "$ref": "#/$defs/course-grown" },
     { "$ref": "#/$defs/mode" },
     { "$ref": "#/$defs/sign-off" },
     { "$ref": "#/$defs/retry" },
@@ -59,9 +74,13 @@
     { "$ref": "#/$defs/done-refused" },
     { "$ref": "#/$defs/intent" },
     { "$ref": "#/$defs/reply" },
+    { "$ref": "#/$defs/waits" },
+    { "$ref": "#/$defs/landed" },
+    { "$ref": "#/$defs/woke" },
     { "$ref": "#/$defs/choice" },
     { "$ref": "#/$defs/agree" },
-    { "$ref": "#/$defs/note" }
+    { "$ref": "#/$defs/note" },
+    { "$ref": "#/$defs/adopted" }
   ],
   "$defs": {
     "intent": {
@@ -87,6 +106,52 @@
         "why": { "type": "string", "maxLength": 2048 },
         "with": { "type": "string" },
         "with_item": { "type": "string" }
+      }
+    },
+    "waits": {
+      "description": "The run `run` waits for the item `on` to land (ticket 3752): `wait-for`, or `reply --kind waits`, whose answered event is `to`. `reason` is `fixes` (`on` fixes a failure of the run's) or `builds-on` (the run reads or reuses its code); one written without it is `builds-on`. Closed by the `landed` event of `on`, or when the run ends.",
+      "required": ["kind", "run", "on", "why", "reason"],
+      "properties": {
+        "kind": { "const": "waits" },
+        "run": { "type": "string" },
+        "on": { "type": "string" },
+        "why": { "type": "string", "maxLength": 2048 },
+        "reason": { "enum": ["fixes", "builds-on"] },
+        "to": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
+      }
+    },
+    "landed": {
+      "description": "`item` is on `main` (ticket 3752), however it landed: written once, by the first call of the clone that sees it. `commit` is the commit of `main` that brought it in and `base` is `main` just before it; each of `pr`, `commit`, `base` and `title` is `null` when it can't be told. `to` is every run it reaches, decided when it is written: `reason` is a wait's (`fixes`, `builds-on`), or `shares` for a run that waits for nothing but works on what the item changed.",
+      "required": ["kind", "item", "pr", "commit", "base", "title", "to"],
+      "properties": {
+        "kind": { "const": "landed" },
+        "item": { "type": "string" },
+        "pr": { "type": ["string", "null"], "pattern": "^#[1-9][0-9]*$" },
+        "commit": { "type": ["string", "null"] },
+        "base": { "type": ["string", "null"] },
+        "title": { "type": ["string", "null"] },
+        "to": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["run", "reason", "why"],
+            "properties": {
+              "run": { "type": "string" },
+              "reason": { "enum": ["fixes", "builds-on", "shares"] },
+              "why": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "woke": {
+      "description": "The push that wakes the run `to` for the `landed` event `line` (ticket 3752). `sending` is written before the push, under the store's lock, so one sender sends it; it counts for 60 seconds, then `sent` (the harness took it) or `failed` settles it.",
+      "required": ["kind", "line", "to", "state"],
+      "properties": {
+        "kind": { "const": "woke" },
+        "line": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "to": { "type": "string" },
+        "state": { "enum": ["sending", "sent", "failed"] }
       }
     },
     "choice": {
@@ -137,6 +202,7 @@
         "parent": { "type": "string", "description": "A sub-agent branch's parent branch: one holder and one run with it." },
         "harness": { "type": "string", "description": "The harness its worker was launched in, when `step` started it (ticket 0102)." },
         "effort": { "type": "string", "description": "The effort its worker was launched at, when `step` started it (ticket 0102)." },
+        "model": { "type": "string", "description": "The harness's model argument its worker was launched with, when `step` or `next` started it (ticket 0238): a chat takes no next item of another." },
         "agents": { "type": "integer", "minimum": 1, "description": "The slots the item reserves, its worker counted in them, when `step` started it (ticket 0042): the sub-agent hook refuses a spawn past this less one." },
         "scored_against": {
           "type": "array",
@@ -302,7 +368,7 @@
       }
     },
     "land-released": {
-      "description": "The land lock of `item`'s landing, on `item_branch`, attempt `attempt`, was let go of with the item not on main (ticket 0031): `why` is failed at <step>, stopped at <step>, closed (its pull request), holder-gone (its lander gone before its push) or broken (land --break). Where items land side by side (ticket 0211), which takes no lock, a landing that failed or was stopped writes it too (it ended), and `side by side` is a lock the item left before. The event's own `branch` is the writer's, which may be another landing's. A run queued behind it runs land again.",
+      "description": "The land lock of `item`'s landing, on `item_branch`, attempt `attempt`, was let go of with the item not on main (ticket 0031): `why` is failed at <step>, stopped at <step>, closed (its pull request), holder-gone (its lander gone before its push), broken (land --break), or merge held, merge refused or merge unknown (ticket 0131: the lock a merge took side by side). Where items land side by side (ticket 0211), which takes no lock, a landing that failed or was stopped writes it too (it ended), and `side by side` is a lock the item left before. The event's own `branch` is the writer's, which may be another landing's. A run queued behind it runs land again.",
       "required": ["kind", "item", "item_branch", "attempt", "why"],
       "properties": {
         "kind": { "const": "land-released" },
@@ -325,6 +391,59 @@
         "commit": { "type": ["string", "null"] },
         "paths": { "type": "array", "items": { "type": "string" } },
         "ms": { "type": "integer", "minimum": 0, "description": "The step's wall-clock milliseconds; none in an event written before ticket 3708." }
+      }
+    },
+    "merge-held": {
+      "description": "In a project whose `land.merge` has `land` merge (ticket 0131): `land` pushed `item`, on `item_branch`, and did not merge its pull request, which waits for what `why` says. The event's own `branch` is the writer's.",
+      "required": ["kind", "item", "item_branch", "why"],
+      "properties": {
+        "kind": { "const": "merge-held" },
+        "item": { "type": "string" },
+        "item_branch": { "type": "string" },
+        "why": { "type": "string" }
+      }
+    },
+    "merge-done": {
+      "description": "`land` merged `item`'s pull request, of `item_branch`, with the project's `land.merge`, and `land.pr_state` says merged (ticket 0131). `commit` is the commit on main that has it, null when git shows none.",
+      "required": ["kind", "item", "item_branch", "commit"],
+      "properties": {
+        "kind": { "const": "merge-done" },
+        "item": { "type": "string" },
+        "item_branch": { "type": "string" },
+        "commit": { "type": ["string", "null"] }
+      }
+    },
+    "merge-refused": {
+      "description": "The project's `land.merge` for `item`'s pull request, of `item_branch`, failed, or returned with the pull request not merged (ticket 0131): `why` says which. The user can merge it by hand.",
+      "required": ["kind", "item", "item_branch", "why"],
+      "properties": {
+        "kind": { "const": "merge-refused" },
+        "item": { "type": "string" },
+        "item_branch": { "type": "string" },
+        "why": { "type": "string" }
+      }
+    },
+    "merge-unknown": {
+      "description": "The project's `land.merge` ran for `item`'s pull request, of `item_branch`, and whether it merged couldn't be read (ticket 0131): `why` says how it ended and why. The next `land` of the item reads the state again, and writes the merge-done of one that merged.",
+      "required": ["kind", "item", "item_branch", "why"],
+      "properties": {
+        "kind": { "const": "merge-unknown" },
+        "item": { "type": "string" },
+        "item_branch": { "type": "string" },
+        "why": { "type": "string" }
+      }
+    },
+    "preview": {
+      "description": "What became of the preview of the sign-off item `item`, of `item_branch`, made from its patch `patch` merged with the main branch (ticket 0166, `docs/land.md`): `loaded` (the user can look at it, at `url`, or in the studio pane without one), `waiting` (another item's is before it), `conflict` (it conflicts with the main branch: nothing was shown), `none` (it couldn't be shown), `restored` (taken down) or `declined` (the user said no). `why` says why, for any but `loaded`.",
+      "required": ["kind", "item", "item_branch", "action", "patch"],
+      "properties": {
+        "kind": { "const": "preview" },
+        "item": { "type": "string" },
+        "item_branch": { "type": "string" },
+        "action": { "enum": ["loaded", "waiting", "conflict", "none", "restored", "declined"] },
+        "patch": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "url": { "type": "string" },
+        "why": { "type": "string" }
       }
     },
     "floor": {
@@ -411,6 +530,15 @@
         "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
       }
     },
+    "adopted": {
+      "description": "The chat that works the open start `start` recorded where it does (ticket 0097): `worktree`, a folder the app made, on the event's `branch`. The start is read as made there from then on. Written by `journal start`, run in that folder.",
+      "required": ["kind", "start", "worktree"],
+      "properties": {
+        "kind": { "const": "adopted" },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "worktree": { "type": "string" }
+      }
+    },
     "answered": {
       "description": "The user answered the question the worker of `start` asked (ticket 0089): its run is at work again. Written by `journal answered`.",
       "required": ["kind", "item", "start"],
@@ -418,6 +546,52 @@
         "kind": { "const": "answered" },
         "item": { "type": "string" },
         "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
+      }
+    },
+    "paused": {
+      "description": "The user paused the open start `start` (ticket 0130): its worker stops at its next checkpoint, and its run reads waiting, its start open and its slot kept, until a `resumed` of it. Written by `journal pause`, the conductor's.",
+      "required": ["kind", "item", "start"],
+      "properties": {
+        "kind": { "const": "paused" },
+        "item": { "type": "string" },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "why": { "type": "string" }
+      }
+    },
+    "resumed": {
+      "description": "The user resumed the paused start `start` (ticket 0130): its run is as it was before the pause. Written by `journal resume`, the conductor's.",
+      "required": ["kind", "item", "start"],
+      "properties": {
+        "kind": { "const": "resumed" },
+        "item": { "type": "string" },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
+      }
+    },
+    "owed": {
+      "description": "Something is owed (ticket 0136, `docs/live-state.md`): a promise made for later by the chat on the event's branch, `what` to `to` (`user`, or an item's id for its worker), due at `due`. Open until an `owed-kept` or `owed-dropped` names it, whatever a chat or a note says. Written by `journal owe`.",
+      "required": ["kind", "what", "to", "due"],
+      "properties": {
+        "kind": { "const": "owed" },
+        "what": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "to": { "type": "string", "minLength": 1 },
+        "due": { "type": "string", "pattern": "^(after-compaction|after:.+|course-end|next-message)$" }
+      }
+    },
+    "owed-kept": {
+      "description": "What the `owed` event `owed` promised was done (ticket 0136). Written by `journal owe --kept`.",
+      "required": ["kind", "owed"],
+      "properties": {
+        "kind": { "const": "owed-kept" },
+        "owed": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
+      }
+    },
+    "owed-dropped": {
+      "description": "The user no longer wants what the `owed` event `owed` promised, `why` what they said (ticket 0136). Written by `journal owe --dropped`.",
+      "required": ["kind", "owed", "why"],
+      "properties": {
+        "kind": { "const": "owed-dropped" },
+        "owed": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "why": { "type": "string", "minLength": 1 }
       }
     },
     "own-session": {
@@ -438,6 +612,48 @@
         "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
         "tool": { "type": "string", "description": "The tool the worker called." },
         "call": { "type": "string", "maxLength": 200, "description": "The call, cut short (a shell command's first line); absent for a tool with none to name, or one with a credential's shape." }
+      }
+    },
+    "scope-amended": {
+      "description": "The user changed the scope of the running `item` (ticket 0158, docs/scope.md). Written by the conductor's `scope amend`, only when `words` is a whole prompt, or a whole paragraph of one, that the harness recorded the user typing in `session` after the item's start. Open until a `scope-accepted` or a `scope-declined` names it.",
+      "required": ["kind", "item", "words", "prompt", "session"],
+      "properties": {
+        "kind": { "const": "scope-amended" },
+        "item": { "type": "string" },
+        "words": { "type": "string", "description": "The user's words, as typed." },
+        "prompt": { "type": "string", "description": "The digest of the prompt that held them." },
+        "session": { "type": "string", "description": "The session the user typed it in: the conductor's." }
+      }
+    },
+    "scope-accepted": {
+      "description": "The worker of `item` took the amendment into its ticket's Scope (ticket 0158). Written by `scope accept`, from the run's own worktree.",
+      "required": ["kind", "item", "amendment"],
+      "properties": {
+        "kind": { "const": "scope-accepted" },
+        "item": { "type": "string" },
+        "amendment": { "type": "string", "pattern": "^E[1-9][0-9]*$", "description": "The `scope-amended` event." }
+      }
+    },
+    "scope-declined": {
+      "description": "The worker of `item` declined the amendment, which becomes a ticket of its own (ticket 0158). Written by `scope decline`, from the run's own worktree.",
+      "required": ["kind", "item", "amendment", "reason", "why"],
+      "properties": {
+        "kind": { "const": "scope-declined" },
+        "item": { "type": "string" },
+        "amendment": { "type": "string", "pattern": "^E[1-9][0-9]*$", "description": "The `scope-amended` event." },
+        "reason": { "enum": ["touches", "size", "green"], "description": "`touches`: it needs files another open run holds, or that make it another change; `size`: it would grow the pull request too far; `green`: the pull request is green, or its landing has begun." },
+        "why": { "type": "string" }
+      }
+    },
+    "fix": {
+      "description": "`fix claim` or `fix release` changed who fixes `check`, a check that fails on `main` (v1.3, ticket 0168, docs/fix.md), written once the claim's ref was: `claimed` (a renewal or a takeover too), `released` (its fix landed) or `gave-up`. Every live run reads it in its inbox, and a run that starts later reads a check's last one while its claim still stands (docs/messages.md). Only this clone's: a fix claimed in another clone has no event here.",
+      "required": ["kind", "key", "check", "owner", "state"],
+      "properties": {
+        "kind": { "const": "fix" },
+        "key": { "type": "string", "description": "The last part of the claim's ref, refs/shuyi-crew/fixes/<key>." },
+        "check": { "type": "string" },
+        "owner": { "type": "string", "description": "The branch that claims it, or let it go." },
+        "state": { "enum": ["claimed", "released", "gave-up"] }
       }
     },
     "detached-start": {
@@ -492,7 +708,8 @@
               "pr": { "type": "string", "description": "`#<n>`, when the host listed it." },
               "verdict": { "enum": ["ready", "waiting", "needs a fix"] },
               "line": { "type": "string", "maxLength": 300, "description": "As `shuyi-crew pr` prints it." },
-              "settling": { "type": "boolean", "description": "It waits only for the host to work out whether it merges; its settled answer is one more event." }
+              "settling": { "type": "boolean", "description": "It waits only for the host to work out whether it merges; its settled answer is one more event." },
+              "again": { "type": "boolean", "description": "It needs the base taken in and its checks run again, for a conflict or a merge its checks depend on (ticket 0212)." }
             }
           }
         }
@@ -559,7 +776,9 @@
         "outside": { "type": "array", "items": { "type": "string" }, "description": "The ids its items wait on that the project's graph doesn't list." },
         "worktree": { "type": "string", "description": "The conductor's worktree: its chat is the one the stop hook continues." },
         "agents": { "type": "integer", "minimum": 1, "description": "The most workers the user allows at once, when they gave a count (ticket 0193)." },
-        "harness": { "type": "string", "description": "The harness the course's workers are launched in, when the call named one (ticket 0134)." }
+        "harness": { "type": "string", "description": "The harness the course's workers are launched in, when the call named one (ticket 0134)." },
+        "chats": { "type": "boolean", "description": "Its workers are chats of their own, each in a folder the app makes (`course --chats`, ticket 0097); left out when they are not." },
+        "milestones": { "type": "array", "items": { "type": "string" }, "description": "The milestones of the items the goal itself names, as the project's graph gives them (ticket 0248): a follow-up with another one stays off the course. Empty when they have none; left out in an older journal." }
       }
     },
     "groups": {
@@ -601,6 +820,20 @@
         "branches": { "type": "array", "items": { "type": "object", "required": ["item", "branch"], "properties": { "item": { "type": "string" }, "branch": { "type": "string" }, "pr": { "type": "integer", "minimum": 1 } } }, "description": "The items that already have a branch, and maybe a pull request: `step` starts each there, never on a new branch." },
         "agents": { "type": "integer", "minimum": 1, "description": "The most workers the user allows at once from here on, when the call gave a count; alone, with no items, it only changes that limit (ticket 0193)." },
         "harness": { "type": "string", "description": "The harness the course's workers are launched in from here on; alone, with no items, it only changes that (ticket 0134)." }
+      }
+    },
+    "course-grown": {
+      "description": "The course took the follow-ups of `from`, one of its items that landed (ticket 0055): written once for a course and an item, by the first call that plans after the landing, from the item's last report. Another, with nothing `added`, takes off the course what joined it from `from` and is planned for another milestone (ticket 0248).",
+      "required": ["kind", "course", "from", "added"],
+      "properties": {
+        "kind": { "const": "course-grown" },
+        "course": { "type": "string", "pattern": "^E[1-9][0-9]*$", "description": "The `course` event of the course that grew." },
+        "from": { "type": "string", "description": "The item that landed." },
+        "added": { "type": "array", "items": { "type": "object", "required": ["item", "generation"], "properties": { "item": { "type": "string" }, "generation": { "type": "integer", "minimum": 1, "description": "1 for a follow-up of an item the goal unfolded to, one more than its parent's for a follow-up's own." }, "blocks": { "type": "string", "description": "The follow-up that waits on it, when it joined only for that." } } }, "description": "The items it added, each follow-up after the open items it waits on." },
+        "held": { "type": "array", "items": { "type": "object", "required": ["item", "code"], "properties": { "item": { "type": "string" }, "code": { "enum": ["parked", "hands-off", "follow-up-depth"] } } }, "description": "The ones of `added` held as they joined, and the plan's code for each." },
+        "unknown": { "type": "array", "items": { "type": "string" }, "description": "What the report proposed that names no item the project lists: ideas nobody ticketed, for which nothing runs." },
+        "outside": { "type": "array", "items": { "type": "string" }, "description": "The ids the added items wait on that the project's graph doesn't list." },
+        "left_out": { "type": "array", "items": { "type": "object", "required": ["item", "milestone"], "properties": { "item": { "type": "string" }, "milestone": { "type": "string", "description": "The milestone the project plans it for." } } }, "description": "The follow-ups planned for another milestone than the course's (ticket 0248): off the course from here on, until `course --add` names one." }
       }
     },
     "mode": {

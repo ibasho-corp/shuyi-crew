@@ -93,6 +93,25 @@ pub struct Event {
 
 pub use shuyi_crew::conduct::ScoredAgainst;
 
+/// A run a `landed` event reaches (ticket 3752).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reached {
+    /// The run: its branch.
+    pub run: String,
+    /// `fixes` or `builds-on`, a wait's reason, or `shares`: it waits for
+    /// nothing, but works on what the item changed.
+    pub reason: String,
+    /// What makes it so, in words.
+    pub why: String,
+}
+
+/// The reason of a wait that gives none.
+pub const BUILDS_ON: &str = "builds-on";
+
+fn builds_on() -> String {
+    BUILDS_ON.to_owned()
+}
+
 /// What an event says happened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -118,6 +137,11 @@ pub enum Kind {
         /// The effort its worker was launched at, when `step` started it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
+        /// The harness's model argument its worker was launched with, when
+        /// `step` or `next` started it (ticket 0238): a chat takes no item
+        /// of another.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
         /// The slots the item reserves, its worker counted in them, when
         /// `step` started it (ticket 0042): the sub-agent hook refuses a
         /// spawn past this less one.
@@ -338,7 +362,8 @@ pub enum Kind {
         /// 0031.
         attempt: Option<String>,
         /// Why: `failed at <step>`, `stopped at <step>`, `closed`,
-        /// `holder-gone` or `broken`.
+        /// `holder-gone` or `broken`; `merge held`, `merge refused` or `merge unknown`, the lock
+        /// a merge took side by side (ticket 0131).
         why: String,
     },
     /// A step of `item`'s landing ran: `rebase`, a project command
@@ -362,6 +387,70 @@ pub enum Kind {
         /// event written before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ms: Option<u64>,
+    },
+    /// `land` didn't merge `item`'s pushed pull request (ticket 0131), in a
+    /// project whose `land.merge` has it merge: it waits, for what `why`
+    /// says.
+    MergeHeld {
+        /// The item.
+        item: String,
+        /// The pull request's branch.
+        item_branch: String,
+        /// What it waits for.
+        why: String,
+    },
+    /// `land` merged `item`'s pull request with the project's `land.merge`,
+    /// and `land.pr_state` says so (ticket 0131).
+    MergeDone {
+        /// The item.
+        item: String,
+        /// The pull request's branch.
+        item_branch: String,
+        /// The commit on `main` that has it; `null` when git shows none.
+        commit: Option<String>,
+    },
+    /// The project's `land.merge` ran, and whether it merged `item`'s pull
+    /// request couldn't be read (ticket 0131): the next `land` of the item
+    /// reads it again, and writes the `merge-done` of one that merged.
+    MergeUnknown {
+        /// The item.
+        item: String,
+        /// The pull request's branch.
+        item_branch: String,
+        /// How the command ended, and why its state can't be read.
+        why: String,
+    },
+    /// What became of the preview of the sign-off item `item`, of
+    /// `item_branch`, for the user to look at (ticket 0166,
+    /// [`crate::preview`]).
+    Preview {
+        /// The item.
+        item: String,
+        /// Its branch.
+        item_branch: String,
+        /// `loaded`: the user can look at it. `waiting`: another item's is
+        /// before it. `conflict`: it conflicts with the main branch, and
+        /// nothing was shown. `none`: it couldn't be shown. `restored`: it
+        /// was taken down. `declined`: the user said no.
+        action: String,
+        /// The patch it was made from, `sha256:<hex>`.
+        patch: String,
+        /// Where a `loaded` one is, when that isn't the studio pane.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+        /// Why, for any but `loaded`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    },
+    /// The project's `land.merge` failed, or returned with the pull request
+    /// not merged (ticket 0131).
+    MergeRefused {
+        /// The item.
+        item: String,
+        /// The pull request's branch.
+        item_branch: String,
+        /// What the command, or the look after it, said.
+        why: String,
     },
     /// The user's answer to a floor question (`push-main`): the floor is
     /// what leaves the machine.
@@ -551,6 +640,15 @@ pub enum Kind {
         /// `--harness`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         harness: Option<String>,
+        /// Its workers are chats of their own (`course --chats`, ticket
+        /// 0097).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        chats: bool,
+        /// The milestones of the items the goal itself names (ticket 0248):
+        /// a follow-up with another one stays off the course. Empty when
+        /// they have none; `None` in an older journal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        milestones: Option<Vec<String>>,
     },
     /// Items the user added to the course in force (ticket 0120), each
     /// with every open item it waits on that the course didn't hold, and
@@ -584,6 +682,37 @@ pub enum Kind {
         /// `--harness`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         harness: Option<String>,
+    },
+    /// The course took the follow-ups of `from`, one of its items that
+    /// landed (ticket 0055): written once for a course and an item, by the
+    /// first call that plans after the landing, from the item's last
+    /// report. Another with nothing `added` takes off the course what
+    /// joined it from `from` and is planned for another milestone (ticket
+    /// 0248).
+    CourseGrown {
+        /// The `course` event of the course that grew.
+        course: String,
+        /// The item that landed.
+        from: String,
+        /// The items it added, each follow-up after the open items it
+        /// waits on.
+        added: Vec<Follow>,
+        /// The ones of `added` held as they joined, and why.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        held: Vec<HeldFollow>,
+        /// What the report proposed that names no item the project lists:
+        /// ideas nobody ticketed, for which nothing runs.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unknown: Vec<String>,
+        /// The ids the added items wait on that the project's graph
+        /// doesn't list.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        outside: Vec<String>,
+        /// The follow-ups planned for another milestone than the course's
+        /// (ticket 0248): off the course from here on, until the user adds
+        /// one.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        left_out: Vec<LeftOut>,
     },
     /// The course was ended (ticket 3732): the plan goes back to every
     /// ready item.
@@ -651,6 +780,15 @@ pub enum Kind {
         /// The `start` event of the run.
         start: String,
     },
+    /// The chat that works the open start `start` recorded where it does
+    /// (ticket 0097): `worktree`, a folder the app made, on the event's
+    /// branch. Read in the start's place from then on.
+    Adopted {
+        /// The `start` event of the run.
+        start: String,
+        /// The worktree's root.
+        worktree: String,
+    },
     /// The user answered the question the worker of `start` asked (ticket
     /// 0089): its run is at work again.
     Answered {
@@ -658,6 +796,50 @@ pub enum Kind {
         item: String,
         /// The `start` event of the run.
         start: String,
+    },
+    /// The user paused the open start `start` (ticket 0130): its worker
+    /// stops at its next checkpoint and waits, its start open and its slot
+    /// kept, until a `resumed` of it.
+    Paused {
+        /// The item.
+        item: String,
+        /// The `start` event of the run.
+        start: String,
+        /// Why, if said.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    },
+    /// The user resumed the paused start `start` (ticket 0130): its run is
+    /// as it was before the pause.
+    Resumed {
+        /// The item.
+        item: String,
+        /// The `start` event of the run.
+        start: String,
+    },
+    /// Something is owed (ticket 0136): a promise the event's branch's chat
+    /// made for later. Open until an `owed-kept` or `owed-dropped` of it.
+    Owed {
+        /// What, in a sentence.
+        what: String,
+        /// To whom: `user`, or an item's id for its worker.
+        to: String,
+        /// When: `after-compaction`, `after:<item>`, `course-end` or
+        /// `next-message`.
+        due: String,
+    },
+    /// The `owed` line `owed` was done (ticket 0136).
+    OwedKept {
+        /// The `owed` event.
+        owed: String,
+    },
+    /// The user no longer wants what the `owed` line `owed` promised
+    /// (ticket 0136).
+    OwedDropped {
+        /// The `owed` event.
+        owed: String,
+        /// What the user said, at most [`WHY_BYTES`] bytes.
+        why: String,
     },
     /// A run says it starts on `resources`, and why (ticket 3730): every
     /// other live run whose claims, predicted footprint or intents share
@@ -697,6 +879,50 @@ pub enum Kind {
         /// A synthesized overlap's other run's item, when one is known.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         with_item: Option<String>,
+    },
+    /// `run` waits for the item `on` to land (ticket 3752): `wait-for`, or
+    /// `reply --kind waits`. Closed by `on`'s `landed`, or with the run.
+    Waits {
+        /// The run waiting: its branch.
+        run: String,
+        /// The item it waits for.
+        on: String,
+        /// Why, at most [`WHY_BYTES`] bytes.
+        why: String,
+        /// `fixes` (`on` fixes a failure of the run's) or `builds-on` (the
+        /// run reads or reuses its code), which one written without it is.
+        #[serde(default = "builds_on")]
+        reason: String,
+        /// The event it answers, `E<n>`, when it was a reply.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+    },
+    /// `item` is on `main` (ticket 3752), however it landed: written once,
+    /// by the first call that sees it. Its readers are decided then.
+    Landed {
+        /// The item.
+        item: String,
+        /// Its pull request, `#<n>`, when known.
+        pr: Option<String>,
+        /// The commit of `main` that brought it in, when known.
+        commit: Option<String>,
+        /// `main` just before it, when known.
+        base: Option<String>,
+        /// Its title, when known.
+        title: Option<String>,
+        /// The runs it reaches, and why each.
+        to: Vec<Reached>,
+    },
+    /// The push that wakes the run `to` for the `landed` event `line`
+    /// (ticket 3752): `sending` before it is sent, which counts for 60
+    /// seconds, then `sent` or `failed`.
+    Woke {
+        /// The `landed` event, `E<n>`.
+        line: String,
+        /// The run woken: its branch.
+        to: String,
+        /// `sending`, `sent` or `failed`.
+        state: String,
     },
     /// A run's decision on `resources` (ticket 3730), sent to those who
     /// asked `tell_me` on `thread`; or, with `owner`, the hand-over of an
@@ -769,6 +995,55 @@ pub enum Kind {
         /// a tool with none to name, or one with a credential's shape.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         call: Option<String>,
+    },
+    /// The user changed `item`'s scope while it ran (ticket 0158): the
+    /// conductor journaled the user's own words, checked against what the
+    /// harness's hook recorded of its session. Open until a
+    /// `scope-accepted` or a `scope-declined` names it.
+    ScopeAmended {
+        /// The item.
+        item: String,
+        /// The user's words, as typed.
+        words: String,
+        /// The digest of the prompt that held them.
+        prompt: String,
+        /// The session the user typed it in.
+        session: String,
+    },
+    /// `item`'s worker took the amendment into its ticket (ticket 0158).
+    ScopeAccepted {
+        /// The item.
+        item: String,
+        /// The `scope-amended` event, `E<n>`.
+        amendment: String,
+    },
+    /// `item`'s worker declined the amendment, which becomes a ticket of
+    /// its own (ticket 0158).
+    ScopeDeclined {
+        /// The item.
+        item: String,
+        /// The `scope-amended` event, `E<n>`.
+        amendment: String,
+        /// `touches`, `size` or `green`.
+        reason: String,
+        /// Why, at most [`WHY_BYTES`] bytes.
+        why: String,
+    },
+    /// `fix claim` or `fix release` changed who fixes a check that fails on
+    /// `main` (tickets 0084 and 0168), written once the claim's ref was.
+    /// Every live run hears it, and a run that starts later hears a check's
+    /// last one while its claim stands (`docs/messages.md`). The ref is the
+    /// truth; this event only tells of it.
+    Fix {
+        /// The check's key, the last part of its claim's ref.
+        key: String,
+        /// The check.
+        check: String,
+        /// The branch that claims it or let it go.
+        owner: String,
+        /// `claimed` (a renewal or a takeover too), `released` (its fix
+        /// landed) or `gave-up`.
+        state: String,
     },
     /// A long call of `item` (`call`: `land`) was started detached (ticket
     /// 0142): the command returned once this was written, and the call
@@ -860,6 +1135,10 @@ pub struct PrLine {
     /// It waits only for the host to work out whether it merges.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub settling: bool,
+    /// It needs the base taken in and its checks run again: a conflict, or
+    /// a merge its checks depend on (ticket 0212). `step` offers its run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
 }
 
 /// A course's group (ticket 3732): a name the conductor wrote in the
@@ -870,6 +1149,37 @@ pub struct Group {
     pub name: String,
     /// Its items.
     pub items: Vec<String>,
+}
+
+/// An item a course took on a landing (ticket 0055).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Follow {
+    /// The item.
+    pub item: String,
+    /// How far from the goal it is: 1 for a follow-up of an item the goal
+    /// unfolded to, one more than its parent's for a follow-up's own.
+    pub generation: u32,
+    /// The follow-up that waits on it, when it joined only for that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocks: Option<String>,
+}
+
+/// An item a course took and holds (ticket 0055).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldFollow {
+    /// The item.
+    pub item: String,
+    /// The plan's code for the hold.
+    pub code: shuyi_crew_plan::Code,
+}
+
+/// A follow-up a course leaves out (ticket 0248).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftOut {
+    /// The item.
+    pub item: String,
+    /// The milestone the project plans it for.
+    pub milestone: String,
 }
 
 /// An item's branch, given when it joined the course (ticket 0120): the
@@ -1618,6 +1928,37 @@ impl Store {
         try_file_lock(&dir.join(LANDER_LOCK), &dir.join(LANDER_HOLDER), holder)
     }
 
+    /// Takes the preview (ticket 0166) for this process: one at a time
+    /// loads, or takes down, what the user looks at. `None` while another
+    /// process does. The system lets go of it when its process ends.
+    pub fn try_preview(&self, holder: &LandHolder) -> Result<Option<LandLock>, String> {
+        let dir = self.dir.join("preview");
+        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        try_file_lock(&dir.join("lock"), &dir.join("lock.holder"), holder)
+    }
+
+    /// Takes one of this clone's `slots` for a landing's local work (ticket
+    /// 0212), `Err` naming who has them. The system lets go of it when its
+    /// process ends, a crash too.
+    pub fn try_slot(
+        &self,
+        slots: u32,
+        holder: &LandHolder,
+    ) -> Result<Result<LandLock, Vec<LandHolder>>, String> {
+        let mut holders = Vec::new();
+        for n in 1..=slots {
+            let record = self.dir.join(format!("land-slot-{n}.holder"));
+            let lock = self.dir.join(format!("land-slot-{n}.lock"));
+            if let Some(slot) = try_file_lock(&lock, &record, holder)? {
+                return Ok(Ok(slot));
+            }
+            holders.extend(LandHolder::read(
+                &fs::read_to_string(record).unwrap_or_default(),
+            ));
+        }
+        Ok(Err(holders))
+    }
+
     /// Who runs a lander of `item` in this clone, as it wrote it; `None`
     /// when none does, or its record is empty.
     pub fn lander_holder(&self, item: &str) -> Option<LandHolder> {
@@ -1769,7 +2110,7 @@ impl Store {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
-        whole_lines(&bytes)
+        let mut events = whole_lines(&bytes)
             .enumerate()
             .map(|(i, line)| {
                 let event: Event = serde_json::from_slice(line)
@@ -1786,7 +2127,9 @@ impl Store {
                 }
                 Ok(event)
             })
-            .collect()
+            .collect::<Result<Vec<Event>, String>>()?;
+        crate::adopt::settle(&mut events);
+        Ok(events)
     }
 
     /// Every whole line of the journal as it was written, for `journal`:
@@ -1968,6 +2311,7 @@ impl Locked<'_> {
                 parent: with.parent.clone(),
                 harness: with.launch.as_ref().map(|(h, _)| h.clone()),
                 effort: with.launch.as_ref().map(|(_, e)| e.clone()),
+                model: with.model.clone(),
                 agents: with.agents,
                 scored_against: with.scored_against.clone(),
             },
@@ -2017,6 +2361,46 @@ impl Locked<'_> {
             Kind::Ask { item, start }
         };
         self.append(kind, writer)
+    }
+
+    /// Journals that `item`'s open run is paused (ticket 0130): its start
+    /// stays open. The conductor calls it from its own worktree, so the
+    /// item names the run; of two runs of it, the one on the writer's
+    /// branch. A run paused already, for the same `why` or with none
+    /// given, journals nothing: its `paused` event is returned.
+    pub fn pause(&self, item: &str, why: Option<&str>, writer: &Writer) -> Result<Event, String> {
+        within_why(why)?;
+        let events = self.events()?;
+        let start = run_to_pause(&events, item, writer)?;
+        if let Some(event) = paused(&events, start)
+            && (why.is_none() || paused_why(event) == why)
+        {
+            self.sync()?;
+            return Ok(event.clone());
+        }
+        let kind = Kind::Paused {
+            item: item.to_owned(),
+            start: start.id.clone(),
+            why: why.map(str::to_owned),
+        };
+        self.append(kind, writer)
+    }
+
+    /// Journals that `item`'s paused run is resumed (ticket 0130), found as
+    /// [`Self::pause`] finds it. `None`, nothing journaled, for a run that
+    /// isn't paused.
+    pub fn resume(&self, item: &str, writer: &Writer) -> Result<Option<Event>, String> {
+        let events = self.events()?;
+        let start = run_to_pause(&events, item, writer)?;
+        if paused(&events, start).is_none() {
+            self.sync()?;
+            return Ok(None);
+        }
+        let kind = Kind::Resumed {
+            item: item.to_owned(),
+            start: start.id.clone(),
+        };
+        self.append(kind, writer).map(Some)
     }
 
     /// Journals that `item` ended with `outcome`, closing the open start
@@ -2320,10 +2704,10 @@ fn claims_text(claims: &Claims) -> Result<String, String> {
 }
 
 /// A finish's `why`, if any, within [`WHY_BYTES`]: never cut.
-fn within_why(why: Option<&str>) -> Result<(), String> {
+pub fn within_why(why: Option<&str>) -> Result<(), String> {
     match why {
         Some(why) if why.len() > WHY_BYTES => Err(format!(
-            "a finish's why is at most {WHY_BYTES} bytes; this one is {}: say it shorter, \
+            "a why is at most {WHY_BYTES} bytes; this one is {}: say it shorter, \
              nothing is cut",
             why.len()
         )),
@@ -2398,6 +2782,8 @@ pub struct StartWith {
     /// The harness and the effort `step` launches its worker in and at
     /// (ticket 0102).
     pub launch: Option<(String, String)>,
+    /// The harness's model argument it is launched with (ticket 0238).
+    pub model: Option<String>,
     /// The slots the item reserves, as `step` launches it (ticket 0042).
     pub agents: Option<u32>,
     /// What a speculative item was scored against (ticket 0125).
@@ -2687,6 +3073,62 @@ pub fn asking(events: &[Event], start: &Event) -> bool {
         }
     }
     asking
+}
+
+/// The open run of `item` a pause or a resume names (ticket 0130), never a
+/// sub-agent's branch under it: its only one, or the one on `writer`'s
+/// branch.
+fn run_to_pause<'e>(events: &'e [Event], item: &str, writer: &Writer) -> Result<&'e Event, String> {
+    let mut runs = open_starts(events);
+    runs.retain(|s| matches!(&s.kind, Kind::Start { item: i, parent: None, .. } if i == item));
+    if let [run] = runs[..] {
+        return Ok(run);
+    }
+    if runs.is_empty() {
+        return Err(refused(&format!(
+            "`{item}` has no open start: there is no run to pause or resume"
+        )));
+    }
+    let branch = writer.read_branch()?;
+    let on: Vec<&str> = runs.iter().filter_map(|s| s.branch.as_deref()).collect();
+    runs.iter()
+        .find(|s| branch.is_some() && s.branch.as_deref() == branch)
+        .copied()
+        .ok_or_else(|| {
+            refused(&format!(
+                "`{item}` has open starts on `{}`: run this in the worktree of the one you mean",
+                on.join("`, `")
+            ))
+        })
+}
+
+/// The `paused` event in force on `start`'s run (ticket 0130): its last,
+/// with no `resumed` after it. Nothing else ends a pause: not a handle
+/// recorded again, nor the end of the worker's session.
+pub fn paused<'e>(events: &'e [Event], start: &Event) -> Option<&'e Event> {
+    events
+        .iter()
+        .rev()
+        .find(|e| {
+            matches!(&e.kind, Kind::Paused { start: s, .. } | Kind::Resumed { start: s, .. }
+                if *s == start.id)
+        })
+        .filter(|e| matches!(e.kind, Kind::Paused { .. }))
+}
+
+/// Why the `paused` event `event` was written, if it says.
+pub fn paused_why(event: &Event) -> Option<&str> {
+    match &event.kind {
+        Kind::Paused { why, .. } => why.as_deref(),
+        _ => None,
+    }
+}
+
+/// Whether `start`'s open run keeps its worker slot: a session is on it, or
+/// the user paused it (ticket 0130), so nothing is started in its place and
+/// it goes on when resumed. An [`idle`] one that isn't paused gave it up.
+pub fn keeps_slot(events: &[Event], start: &Event) -> bool {
+    !idle(events, start) || paused(events, start).is_some()
 }
 
 /// Whether `start`'s run records its own session's handle (ticket 0087):
@@ -3136,6 +3578,7 @@ mod tests {
             parent: None,
             harness: None,
             effort: None,
+            model: None,
             agents: None,
             scored_against: Vec::new(),
         }
@@ -3447,6 +3890,56 @@ mod tests {
         }));
     }
 
+    /// Ticket 0130: a pause holds until a `resumed` of that start; a new
+    /// handle or the end of its session leaves it, and its slot kept.
+    #[test]
+    fn a_pause_holds_until_its_own_resume_and_keeps_the_slot() {
+        let event = |n: usize, kind: Kind| Event {
+            v: VERSION,
+            id: format!("E{n}"),
+            at: 0,
+            branch: Some("a".to_owned()),
+            head: None,
+            kind,
+        };
+        let w = || "w".to_owned();
+        let resumed = |start: &str| Kind::Resumed {
+            item: w(),
+            start: start.to_owned(),
+        };
+        let mut events = vec![event(1, start("1"))];
+        assert!(paused(&events, &events[0]).is_none());
+        for kind in [
+            Kind::Paused {
+                item: w(),
+                start: "E1".to_owned(),
+                why: Some(w()),
+            },
+            Kind::Session {
+                start: "E1".to_owned(),
+                session: w(),
+            },
+            Kind::Finish {
+                item: w(),
+                outcome: "ended-unfinished".to_owned(),
+                start: Some("E1".to_owned()),
+                why: None,
+                waits: None,
+            },
+            resumed("E9"),
+        ] {
+            events.push(event(events.len() + 1, kind));
+            let pause = paused(&events, &events[0]);
+            assert_eq!(pause.map(|e| e.id.as_str()), Some("E2"));
+            assert_eq!(pause.and_then(paused_why), Some("w"));
+            assert!(keeps_slot(&events, &events[0]));
+        }
+        events.push(event(6, resumed("E1")));
+        assert!(paused(&events, &events[0]).is_none());
+        // Its session ended meanwhile: its successor is due again.
+        assert!(!keeps_slot(&events, &events[0]));
+    }
+
     /// Ticket 0195: what an idle run waits for, over journals with the
     /// `waits` field and without: the field first, then the brief's words,
     /// then the queue; and no wait for a run at work or with work left.
@@ -3723,6 +4216,42 @@ mod tests {
         ]
     }
 
+    /// The kinds of a merge `land` makes (ticket 0131), and a preview's
+    /// (ticket 0166).
+    fn merge_samples() -> [Kind; 5] {
+        let w = || "w".to_owned();
+        [
+            Kind::Preview {
+                item: w(),
+                item_branch: w(),
+                action: w(),
+                patch: w(),
+                url: None,
+                why: None,
+            },
+            Kind::MergeHeld {
+                item: w(),
+                item_branch: w(),
+                why: w(),
+            },
+            Kind::MergeDone {
+                item: w(),
+                item_branch: w(),
+                commit: None,
+            },
+            Kind::MergeUnknown {
+                item: w(),
+                item_branch: w(),
+                why: w(),
+            },
+            Kind::MergeRefused {
+                item: w(),
+                item_branch: w(),
+                why: w(),
+            },
+        ]
+    }
+
     fn samples() -> Vec<Kind> {
         let w = || "w".to_owned();
         vec![
@@ -3821,9 +4350,48 @@ mod tests {
         .into_iter()
         .chain(samples_3708())
         .chain(samples_3732())
-        .chain(overlap_samples())
+        .chain(overlap_samples().into_iter().chain(merge_samples()))
         .chain(samples_3730())
         .collect()
+    }
+
+    /// The kinds ticket 3752 added.
+    fn samples_3752() -> Vec<Kind> {
+        let w = || "w".to_owned();
+        vec![
+            Kind::Waits {
+                run: w(),
+                on: w(),
+                why: w(),
+                reason: w(),
+                to: None,
+            },
+            Kind::Landed {
+                item: w(),
+                pr: None,
+                commit: None,
+                base: None,
+                title: None,
+                to: vec![Reached {
+                    run: w(),
+                    reason: w(),
+                    why: w(),
+                }],
+            },
+            Kind::Woke {
+                line: w(),
+                to: w(),
+                state: w(),
+            },
+        ]
+    }
+
+    /// A `waits` written before `reason` was reads as `builds-on`.
+    #[test]
+    fn a_wait_with_no_reason_builds_on() {
+        let line = r#"{"kind":"waits","run":"b","on":"1","why":"x"}"#;
+        let kind: Kind = serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}"));
+        assert!(matches!(kind, Kind::Waits { reason, .. } if reason == BUILDS_ON));
     }
 
     /// The kinds ticket 3730 added, each with only its required fields.
@@ -3870,10 +4438,11 @@ mod tests {
         ]
     }
 
-    /// The kinds ticket 3732 added.
+    /// The kinds ticket 3732 added, and 3752's.
     fn samples_3732() -> Vec<Kind> {
         let w = || "w".to_owned();
-        vec![
+        let mut all = samples_3752();
+        all.extend([
             Kind::Course {
                 goal: w(),
                 items: vec![w()],
@@ -3884,8 +4453,23 @@ mod tests {
                 worktree: None,
                 agents: None,
                 harness: None,
+                chats: false,
+                milestones: None,
             },
             Kind::CourseEnded {},
+            Kind::CourseGrown {
+                course: "E1".to_owned(),
+                from: w(),
+                added: vec![Follow {
+                    item: w(),
+                    generation: 1,
+                    blocks: Some(w()),
+                }],
+                held: Vec::new(),
+                unknown: Vec::new(),
+                outside: Vec::new(),
+                left_out: Vec::new(),
+            },
             Kind::CourseAdded {
                 items: vec![w()],
                 groups: Vec::new(),
@@ -3923,16 +4507,92 @@ mod tests {
                     line: None,
                 }],
             },
+        ]);
+        all
+    }
+
+    /// The user's scope change and its answers (ticket 0158).
+    fn samples_0158() -> Vec<Kind> {
+        let w = || "w".to_owned();
+        vec![
+            Kind::ScopeAmended {
+                item: w(),
+                words: w(),
+                prompt: w(),
+                session: w(),
+            },
+            Kind::ScopeAccepted {
+                item: w(),
+                amendment: w(),
+            },
+            Kind::ScopeDeclined {
+                item: w(),
+                amendment: w(),
+                reason: w(),
+                why: w(),
+            },
         ]
     }
 
-    /// The kinds ticket 3708 added.
-    fn samples_3708() -> Vec<Kind> {
+    /// Who fixes a failing check (ticket 0168).
+    fn sample_0168() -> Kind {
         let w = || "w".to_owned();
-        vec![
+        Kind::Fix {
+            key: w(),
+            check: w(),
+            owner: w(),
+            state: w(),
+        }
+    }
+
+    /// The kinds ticket 0130 added.
+    fn samples_0130() -> [Kind; 2] {
+        let w = || "w".to_owned();
+        [
+            Kind::Paused {
+                item: w(),
+                start: w(),
+                why: None,
+            },
+            Kind::Resumed {
+                item: w(),
+                start: w(),
+            },
+        ]
+    }
+
+    /// The kinds ticket 0136 added.
+    fn samples_0136() -> [Kind; 3] {
+        let w = || "w".to_owned();
+        [
+            Kind::Owed {
+                what: w(),
+                to: w(),
+                due: w(),
+            },
+            Kind::OwedKept { owed: w() },
+            Kind::OwedDropped {
+                owed: w(),
+                why: w(),
+            },
+        ]
+    }
+
+    /// The kinds ticket 3708 added, and those after it.
+    fn samples_3708() -> Vec<Kind> {
+        let mut kinds = samples_0158();
+        kinds.push(sample_0168());
+        kinds.extend(samples_0130());
+        kinds.extend(samples_0136());
+        let w = || "w".to_owned();
+        kinds.extend([
             Kind::Ask {
                 item: w(),
                 start: w(),
+            },
+            Kind::Adopted {
+                start: w(),
+                worktree: w(),
             },
             Kind::Answered {
                 item: w(),
@@ -4013,7 +4673,8 @@ mod tests {
                 harnesses: w(),
                 reported: Box::default(),
             },
-        ]
+        ]);
+        kinds
     }
 
     /// Guard of ticket 0031: every kind, in an event, reads back as it
@@ -4050,6 +4711,12 @@ mod tests {
         let w = || "w".to_owned();
         let samples = samples();
         assert_eq!(kinds.len(), samples.len(), "one $defs entry per kind");
+        let one_of = schema["oneOf"].as_array().map_or(&[][..], Vec::as_slice);
+        for name in kinds.keys() {
+            let to = format!("#/$defs/{name}");
+            let there = one_of.iter().any(|r| r["$ref"] == to.as_str());
+            assert!(there, "the root `oneOf` lacks `{name}`");
+        }
         for kind in samples {
             let value = serde_json::to_value(&kind).unwrap_or_else(|e| panic!("{e}"));
             let name = value["kind"].as_str().unwrap_or_else(|| panic!("no kind"));

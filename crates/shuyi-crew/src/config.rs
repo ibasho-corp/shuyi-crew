@@ -48,6 +48,9 @@ pub struct Config {
     /// 3732); every field has a default.
     #[serde(default)]
     pub retry: Retry,
+    /// How a course grows (ticket 0055); every field has a default.
+    #[serde(default)]
+    pub course: CourseRules,
     /// The checkout's own build of `shuyi-crew`, which the installed one
     /// hands every call to (ticket 0115, `crate::handoff`); only Shuyi
     /// Crew's own repository names one.
@@ -78,6 +81,29 @@ pub const RETRY_BOUND: u32 = 2;
 
 const fn default_bound() -> u32 {
     RETRY_BOUND
+}
+
+/// `course`: how a course grows on its items' landings (ticket 0055).
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CourseRules {
+    /// The generations of follow-ups that run by themselves; 2 by default,
+    /// 0 to hold every one.
+    #[serde(default = "default_generations")]
+    pub follow_up_generations: u32,
+}
+
+impl Default for CourseRules {
+    fn default() -> Self {
+        Self {
+            follow_up_generations: default_generations(),
+        }
+    }
+}
+
+/// Two generations: a fix, and the cleanup it leaves.
+const fn default_generations() -> u32 {
+    2
 }
 
 /// `deadlines`: in whole seconds, each at least 1, each defaulting to
@@ -157,6 +183,11 @@ pub struct Context {
     /// `{id}` is the item.
     #[serde(default)]
     pub item: Option<String>,
+    /// Writes the user's words of a journaled scope change, on its standard
+    /// input, into the item's scope (`docs/scope.md`); `{id}` is the item,
+    /// `{event}` the change's event. Run twice for one event, it writes once.
+    #[serde(default)]
+    pub amend: Option<String>,
     /// The decisions governing the item's paths, as text.
     #[serde(default)]
     pub decisions: Option<String>,
@@ -219,21 +250,29 @@ impl Config {
     /// The project's need for one building session, if it sets one. A
     /// [`parse`]d file's is never refused.
     pub fn session_need(&self) -> Option<SessionNeed> {
-        self.session.and_then(|s| s.need().ok())
+        self.session.as_ref().and_then(|s| s.need().ok())
+    }
+
+    /// Whether the file itself says what memory a session needs.
+    pub fn sets_memory(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|s| s.memory_mib.is_some())
     }
 }
 
 /// `session`: what one building session needs. A field left out is
 /// [`SessionNeed::DEFAULT`]'s.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Session {
     /// Logical cores, at least 1.
     #[serde(default = "default_cores")]
     pub cores: u32,
-    /// Memory, in MiB, at least 1.
-    #[serde(default = "default_memory_mib")]
-    pub memory_mib: u64,
+    /// Memory, in MiB, at least 1; `None` when the file doesn't set it, and
+    /// what was learned here stands before the default (ticket 0189).
+    #[serde(default, deserialize_with = "set")]
+    pub memory_mib: Option<u64>,
     /// Disk for a worktree and its build, in MiB, at least 1.
     #[serde(default = "default_disk_mib")]
     pub disk_mib: u64,
@@ -241,12 +280,31 @@ pub struct Session {
     /// commit limit, when set (ticket 0220).
     #[serde(default)]
     pub commit_mib: Option<u64>,
+    /// The environment variables a command that builds hears its share of
+    /// the cores in (ticket 0229); one already set stays.
+    #[serde(default)]
+    pub jobs_env: Vec<String>,
+    /// The priority of a command that builds.
+    #[serde(default)]
+    pub priority: Priority,
+}
+
+/// `session.priority`: how a command that builds, and all it starts, is
+/// weighed against the person's own programs.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+pub enum Priority {
+    /// Left at the priority of the `shuyi-crew` that starts it.
+    Normal,
+    /// Windows' below-normal class; elsewhere `nice -n 5`.
+    #[default]
+    BelowNormal,
 }
 
 impl Session {
     /// The need it says, or which field is 0.
-    fn need(self) -> Result<SessionNeed, shuyi_crew::cap::ZeroNeed> {
-        SessionNeed::new(self.cores, self.memory_mib, self.disk_mib, self.commit_mib)
+    fn need(&self) -> Result<SessionNeed, shuyi_crew::cap::ZeroNeed> {
+        let memory_mib = self.memory_mib.unwrap_or(SessionNeed::DEFAULT.memory_mib);
+        SessionNeed::new(self.cores, memory_mib, self.disk_mib, self.commit_mib)
     }
 }
 
@@ -254,8 +312,9 @@ fn default_cores() -> u32 {
     SessionNeed::DEFAULT.cores
 }
 
-fn default_memory_mib() -> u64 {
-    SessionNeed::DEFAULT.memory_mib
+/// A field the file has, written as its plain value.
+fn set<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u64>, D::Error> {
+    u64::deserialize(from).map(Some)
 }
 
 fn default_disk_mib() -> u64 {
@@ -296,8 +355,11 @@ pub struct Land {
     #[serde(default)]
     pub mechanical: Option<String>,
     /// The state of the pull request of the branch `{branch}`: it prints
-    /// `open`, `merged` or `closed` (any case). A lander that sees a
-    /// pushed lock runs it; without it, only `origin` is read.
+    /// `open`, `draft` (open, not to be merged yet), `merged` or `closed`
+    /// (any case), or `none`. After `merged`, a second line `head <commit>`
+    /// names the pull request's commit that merged, by which `land` tells a
+    /// merge of a later push from one of an earlier (ticket 0252). A lander
+    /// that sees a pushed lock runs it; without it, only `origin` is read.
     #[serde(default)]
     pub pr_state: Option<String>,
     /// Whether the pull request of the branch `{branch}` can be merged now:
@@ -306,6 +368,21 @@ pub struct Land {
     /// answer for the course's open pull requests.
     #[serde(default)]
     pub pr_ready: Option<String>,
+    /// Merges the pull request of the branch `{branch}` (of `{item}`, at
+    /// the commit `{head}`) now,
+    /// or fails: naming it has `land` merge a pull request it finds open
+    /// and ready (ticket 0131). Never one that leaves a merge for the host
+    /// to make later. Only by pull request, with [`Self::pr_state`] and
+    /// [`Self::pr_ready`].
+    #[serde(default)]
+    pub merge: Option<String>,
+    /// Starts a private preview of an item the user signs off, in a tree
+    /// of its branch merged with the main branch (ticket 0166): the first
+    /// line it prints that is an address says where to look, a server's
+    /// `http://localhost:<port>` or `private <address>` of an artifact only
+    /// the user can open. Only by pull request, with [`Self::pr_ready`].
+    #[serde(default)]
+    pub preview: Option<String>,
     /// Waits until the pull request of the branch `{branch}` changes, or
     /// for a time of its own, then exits (ticket 0134): the watcher runs it
     /// beside each open pull request, and its exit says only to look at
@@ -322,6 +399,21 @@ pub struct Land {
     /// `commands.checks`. Only by pull request.
     #[serde(default)]
     pub host_checks: bool,
+    /// What every check rests on, such as the toolchain or the lockfile: a
+    /// merge that changed a path one of these globs names sends each
+    /// waiting pull request round again (ticket 0212, [`crate::rerun`]).
+    /// Only with [`Self::host_checks`].
+    #[serde(default)]
+    pub rerun_on: Vec<String>,
+    /// How many landings of this clone run project commands at the same
+    /// time, with [`Self::host_checks`] (ticket 0212).
+    #[serde(default = "one")]
+    pub local_at_once: u32,
+}
+
+/// [`Land::local_at_once`] when it is left out.
+const fn one() -> u32 {
+    1
 }
 
 impl Default for Land {
@@ -336,9 +428,13 @@ impl Default for Land {
             mechanical: None,
             pr_state: None,
             pr_ready: None,
+            merge: None,
+            preview: None,
             pr_wait: None,
             landed: None,
             host_checks: false,
+            rerun_on: Vec::new(),
+            local_at_once: one(),
         }
     }
 }
@@ -375,6 +471,7 @@ impl Land {
         [
             ("pr_state", &self.pr_state, "{branch}"),
             ("pr_ready", &self.pr_ready, "{branch}"),
+            ("merge", &self.merge, "{branch}"),
             ("pr_wait", &self.pr_wait, "{branch}"),
             ("landed", &self.landed, "{item}"),
         ]
@@ -449,6 +546,11 @@ pub struct Commands {
     /// session its journal's open start names (`docs/announce.md`).
     #[serde(default)]
     pub sessions: Option<String>,
+    /// The items done on the main branch, one a line, its id first (ticket
+    /// 0147). `watch --fetch` takes a claim ref whose item it names for no
+    /// live run; without it, only a pull request says a claim's run ended.
+    #[serde(default)]
+    pub done: Option<String>,
 }
 
 impl Context {
@@ -457,6 +559,7 @@ impl Context {
     fn fields(&self) -> Vec<(String, &str, Option<&'static str>)> {
         [
             ("item", &self.item, Some("{id}")),
+            ("amend", &self.amend, Some("{event}")),
             ("decisions", &self.decisions, None),
             ("outlines", &self.outlines, None),
             ("docs", &self.docs, None),
@@ -581,13 +684,27 @@ fn check_crew(config: &Config) -> Result<(), (String, String)> {
 
 /// `session` and `deadlines`: each amount at least 1.
 fn check_amounts(config: &Config) -> Result<(), (String, String)> {
-    if let Some(session) = config.session
-        && let Err(zero) = session.need()
-    {
-        return Err((
-            format!("session.{}", zero.field),
-            shuyi_crew::cap::ZeroNeed::WHY.to_owned(),
-        ));
+    if let Some(session) = &config.session {
+        if let Err(zero) = session.need() {
+            return Err((
+                format!("session.{}", zero.field),
+                shuyi_crew::cap::ZeroNeed::WHY.to_owned(),
+            ));
+        }
+        let named = |n: &String| {
+            !n.starts_with(|c: char| c.is_ascii_digit())
+                && !n.is_empty()
+                && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        };
+        if let Some(i) = session.jobs_env.iter().position(|n| !named(n)) {
+            return Err((
+                format!("session.jobs_env[{i}]"),
+                format!(
+                    "`{}` names no environment variable: letters, digits and `_`, no digit first",
+                    session.jobs_env[i]
+                ),
+            ));
+        }
     }
     let d = config.deadlines;
     for (field, secs) in [
@@ -635,11 +752,55 @@ fn check_land(land: &Land) -> Result<(), (String, String)> {
             return Err(("land.pr_wait".to_owned(), why.to_owned()));
         }
     }
+    if let Some(merge) = &land.merge {
+        let why = if land.to != Target::PullRequest {
+            Some("merges a pull request, and `land.to` is LocalMain")
+        } else if land.pr_state.is_none() {
+            Some("needs `land.pr_state`, to know that the pull request is open and not a draft")
+        } else if land.pr_ready.is_none() {
+            Some("needs `land.pr_ready`, to know that the pull request is green")
+        } else if !merge.contains("{head}") {
+            Some(
+                "has no `{head}`, the commit `land` checked: the command must merge that one or fail",
+            )
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            return Err(("land.merge".to_owned(), why.to_owned()));
+        }
+    }
+    if land.preview.is_some() && (land.to != Target::PullRequest || land.pr_ready.is_none()) {
+        return Err((
+            "land.preview".to_owned(),
+            "needs `to: PullRequest` and `land.pr_ready`: a preview is shown once the pull request is green"
+                .to_owned(),
+        ));
+    }
     if land.host_checks && land.to != Target::PullRequest {
         return Err((
             "land.host_checks".to_owned(),
             "needs `to: PullRequest`: a landing on the local main has no host to run its checks"
                 .to_owned(),
+        ));
+    }
+    if !land.rerun_on.is_empty() && !land.host_checks {
+        return Err((
+            "land.rerun_on".to_owned(),
+            "needs `host_checks: true`: only then do items wait side by side for their merge"
+                .to_owned(),
+        ));
+    }
+    if land.rerun_on.iter().any(|glob| glob.trim().is_empty()) {
+        return Err((
+            "land.rerun_on".to_owned(),
+            "has an empty glob, which names no path".to_owned(),
+        ));
+    }
+    if land.local_at_once == 0 {
+        return Err((
+            "land.local_at_once".to_owned(),
+            "is 0: no landing would ever run".to_owned(),
         ));
     }
     Ok(())
@@ -696,6 +857,9 @@ fn check(config: &Config) -> Result<(), (String, String)> {
     }
     if let Some(sessions) = &c.sessions {
         fields.push(("commands.sessions".to_owned(), sessions, None));
+    }
+    if let Some(done) = &c.done {
+        fields.push(("commands.done".to_owned(), done, None));
     }
     for (i, check) in c.checks.iter().enumerate() {
         let mut field = "commands.checks".to_owned();
@@ -872,6 +1036,7 @@ mod tests {
                     brief: None,
                     graph: None,
                     sessions: None,
+                    done: None,
                 },
                 session: None,
                 land: Land::default(),
@@ -879,6 +1044,7 @@ mod tests {
                 ids: None,
                 deadlines: Deadlines::default(),
                 retry: Retry::default(),
+                course: CourseRules::default(),
                 crew: None,
             }
         );
@@ -933,6 +1099,27 @@ mod tests {
         }
     }
 
+    /// Only `memory_mib` itself says the memory (ticket 0189).
+    #[test]
+    fn each_session_field_set_alone_leaves_the_memory_unset_but_its_own() {
+        for (field, sets) in [
+            ("cores: 4", false),
+            ("memory_mib: 4096", true),
+            ("disk_mib: 20480", false),
+            ("commit_mib: Some(12288)", false),
+            ("jobs_env: [\"JOBS\"]", false),
+            ("priority: Normal", false),
+        ] {
+            let config =
+                parse(&with_session(&format!("Some(({field}))"))).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(config.sets_memory(), sets, "{field}");
+            let need = config.session_need().unwrap_or_else(|| panic!("no need"));
+            assert_eq!(need.memory_mib, 4096, "{field}");
+        }
+        let none = parse(GOOD).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!none.sets_memory());
+    }
+
     #[test]
     fn a_zero_in_session_is_refused_by_name() {
         for (field, zero) in [
@@ -945,6 +1132,25 @@ mod tests {
             assert_names(&text, &format!("session.{field}"));
             assert!(error(&text).ends_with("is 0; a session needs at least 1"));
         }
+    }
+
+    #[test]
+    fn a_sessions_share_is_read_and_a_bad_variable_is_refused() {
+        let read = |session: &str| {
+            let config = parse(&with_session(session)).unwrap_or_else(|e| panic!("{e}"));
+            let session = config.session.unwrap_or_else(|| panic!("no session"));
+            (session.jobs_env, session.priority)
+        };
+        assert_eq!(read("Some(())"), (Vec::new(), Priority::BelowNormal));
+        assert_eq!(
+            read("Some((jobs_env: [\"A_1\", \"B\"], priority: Normal))"),
+            (vec!["A_1".to_owned(), "B".to_owned()], Priority::Normal)
+        );
+        for bad in ["", "A B", "A=1", "1A"] {
+            let text = with_session(&format!("Some((jobs_env: [\"OK\", {bad:?}]))"));
+            assert_names(&text, "session.jobs_env[1]");
+        }
+        assert_names(&with_session("Some((priority: Low))"), "session.priority");
     }
 
     #[test]
@@ -1029,6 +1235,8 @@ mod tests {
         let config = parse(&with_land("(to: PullRequest, host_checks: true)"))
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(config.land.side_by_side());
+        assert_eq!(config.land.local_at_once, 1);
+        assert_eq!(config.land.rerun_on, Vec::<String>::new());
         assert!(config.land.plan().host_checks);
     }
 
@@ -1036,9 +1244,14 @@ mod tests {
     fn the_retry_bound_and_the_graph_command_are_read_and_may_be_left_out() {
         let config = parse(GOOD).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(config.retry.bound, 2);
+        assert_eq!(config.course.follow_up_generations, 2);
         assert_eq!(config.commands.graph, None);
         let set = GOOD
-            .replacen("\n)", "\n    retry: (bound: 0),\n)", 1)
+            .replacen(
+                "\n)",
+                "\n    retry: (bound: 0),\n    course: (follow_up_generations: 1),\n)",
+                1,
+            )
             .replacen(
                 "        checks:",
                 "        graph: Some(\"graph --json\"),\n        checks:",
@@ -1046,6 +1259,7 @@ mod tests {
             );
         let config = parse(&set).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(config.retry.bound, 0);
+        assert_eq!(config.course.follow_up_generations, 1);
         assert_eq!(config.commands.graph.as_deref(), Some("graph --json"));
         let blank = GOOD.replacen(
             "        checks:",
@@ -1089,6 +1303,22 @@ mod tests {
             ),
             "commands.sessions",
         );
+    }
+
+    /// `commands.done` (ticket 0147) is additive in version 1 too.
+    #[test]
+    fn the_done_command_is_read_may_be_left_out_and_isnt_blank() {
+        let done = |value: &str| {
+            with(
+                "        checks:",
+                &format!("        done: {value},\n        checks:"),
+            )
+        };
+        let config = parse(GOOD).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(config.commands.done, None);
+        let config = parse(&done("Some(\"list done\")")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(config.commands.done.as_deref(), Some("list done"));
+        assert_names(&done("Some(\" \")"), "commands.done");
     }
 
     #[test]
@@ -1137,10 +1367,47 @@ mod tests {
         }
         assert_names(&with_land("(landed: Some(\"x\"))"), "land.landed");
         assert_names(&with_land("(host_checks: true)"), "land.host_checks");
+        // The merge needs a pull request, its branch, its state and whether
+        // it is green (ticket 0131).
+        let state = "pr_state: Some(\"s {branch}\")";
+        let ready = "pr_ready: Some(\"r {branch}\")";
+        let merge = "merge: Some(\"m {branch} {head}\")";
+        for land in [
+            format!("(to: LocalMain, {state}, {ready}, {merge})"),
+            format!("(to: PullRequest, {state}, {ready}, merge: Some(\"m {{head}}\"))"),
+            format!("(to: PullRequest, {state}, {ready}, merge: Some(\"m {{branch}}\"))"),
+            format!("(to: PullRequest, {ready}, {merge})"),
+            format!("(to: PullRequest, {state}, {merge})"),
+        ] {
+            assert_names(&with_land(&land), "land.merge");
+        }
+        let land = format!("(to: PullRequest, {state}, {ready}, {merge})");
+        let config = parse(&with_land(&land)).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(config.land.merge.as_deref(), Some("m {branch} {head}"));
+        assert_eq!(Land::default().merge, None);
+        // A preview needs a pull request that can be told green (0166).
+        for land in [
+            format!("(to: LocalMain, {ready}, preview: Some(\"p\"))"),
+            "(to: PullRequest, preview: Some(\"p\"))".to_owned(),
+        ] {
+            assert_names(&with_land(&land), "land.preview");
+        }
         assert_names(
             &with_land("(to: LocalMain, host_checks: true)"),
             "land.host_checks",
         );
+        assert_names(
+            &with_land("(to: PullRequest, rerun_on: [\"Cargo.lock\"])"),
+            "land.rerun_on",
+        );
+        for (field, value) in [("rerun_on", "[\" \"]"), ("local_at_once", "0")] {
+            assert_names(
+                &with_land(&format!(
+                    "(to: PullRequest, host_checks: true, {field}: {value})"
+                )),
+                &format!("land.{field}"),
+            );
+        }
         let e = error(&with_land("(bles: None)"));
         assert!(e.starts_with(&format!("{FILE}: land")), "{e}");
     }

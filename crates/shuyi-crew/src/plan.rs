@@ -12,9 +12,10 @@ use std::process::ExitCode;
 
 use shuyi_crew::answers::{self, Conflicts, Footprint, GraphV1};
 use shuyi_crew::cap::{
-    Bound, Cap, Held, SessionNeed, building_sessions_beside, run_cap, with_usage,
+    Bound, Cap, Held, Resource, SessionNeed, building_sessions_beside, run_cap, with_usage,
 };
-use shuyi_crew::machine::{Machine, ThisMachine};
+use shuyi_crew::machine::{Machine, Measures, ThisMachine};
+use shuyi_crew::need::Need;
 use shuyi_crew::process::key;
 use shuyi_crew::wave::{self, LiveRun, PlanV1, Refused};
 use shuyi_crew_plan::{LastPlan, code_word};
@@ -24,12 +25,14 @@ use serde::{Deserialize, Serialize};
 use crate::claim;
 use crate::config::Config;
 use crate::course::{self, Planning};
+use crate::kept::Sizes;
 use crate::land::Look;
+use crate::need_cmd;
 use crate::problem;
 use crate::run::ProjectCommand;
 use crate::store::{
-    Event, Kind, Outcome, RefAt, ScoredAgainst, Store, idle, open_item, open_refusals, open_starts,
-    start_item,
+    Event, Kind, Outcome, RefAt, ScoredAgainst, Store, idle, keeps_slot, open_item, open_refusals,
+    open_starts, start_item,
 };
 use crate::usage_cmd;
 use crate::waiting::{self, Turn, Waiting};
@@ -125,6 +128,10 @@ impl Planned {
 pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
     // A run whose pull request merged takes no slot (ticket 0183).
     let over = crate::merged::say(root, config);
+    // A preview whose turn is over, or a crash left (ticket 0166).
+    for note in crate::preview::settle(root, config, &Store::open(root)?) {
+        eprintln!("shuyi-crew: {note}");
+    }
     let planned = wave(
         root,
         config,
@@ -204,6 +211,20 @@ pub fn wave(
     usage: Option<&Path>,
     over: Option<&BTreeSet<String>>,
 ) -> Result<Planned, String> {
+    wave_again(root, config, agents, usage, over, &BTreeMap::new())
+}
+
+/// [`wave`], offering the runs whose start is in `again` too, each with why, where items
+/// land side by side: their pull request needs the base taken in (ticket
+/// 0212). Each is in `over` as well, since it waits no longer.
+pub fn wave_again(
+    root: &Path,
+    config: &Config,
+    agents: Option<u32>,
+    usage: Option<&Path>,
+    over: Option<&BTreeSet<String>>,
+    again: &BTreeMap<String, String>,
+) -> Result<Planned, String> {
     let none_over = BTreeSet::new();
     let ended = over.unwrap_or(&none_over);
     let commands = &config.commands;
@@ -214,12 +235,13 @@ pub fn wave(
     // that aren't ready are planned too, held with why.
     let (mut listing, elsewhere) = course::listing_elsewhere(root, config)?;
     ready_elsewhere(&listing_of, none, &elsewhere, &mut ids);
-    for item in listing.iter().flat_map(|l| &l.items) {
-        if let Some(title) = item.title.as_ref().filter(|t| !t.trim().is_empty()) {
-            titles.insert(item.id.clone(), title.clone());
-        }
+    titles.extend(titles_of(listing.as_ref()));
+    let mut seen = live_runs(root, config, ended)?;
+    // The follow-ups of what landed join the course (ticket 0055).
+    if crate::grown::grow(root, config, listing.as_ref(), &seen.1) {
+        seen = live_runs(root, config, ended)?;
     }
-    let (live, events, refused) = live_runs(root, config, ended)?;
+    let (live, events, refused) = seen;
     drop_landed(&events, &mut ids, &mut listing);
     let on_course = course::now(&events).is_some_and(|c| !c.items.is_empty())
         || !course::worked(&events).is_empty();
@@ -248,9 +270,9 @@ pub fn wave(
     if let Some(why) = wave::unplannable(&live) {
         return Err(why);
     }
-    let at_work = at_work(root, config, &events, &planning.awaiting, over.is_some())?;
-    let limit = course::limit(&events, agents);
-    let cap = cap_of(root, config, limit, usage, &at_work)?;
+    let need = need_cmd::here(root, Some(config));
+    let at_work = at_work(root, need, &events, &planning.awaiting, over.is_some())?;
+    let cap = cap_of(root, need, course::limit(&events, agents), usage, &at_work)?;
 
     let (mut waiting, look, notes) = looked(root, config, &events, over);
     let sources = Sources {
@@ -265,7 +287,7 @@ pub fn wave(
     };
     let held = sources.held();
     let (turns, beside) = if config.land.side_by_side() {
-        let queue = waiting::left_to_land(&events, &held);
+        let queue = waiting::left_to_land(&events, &held, again);
         let mut runs = live.clone();
         runs.extend(left_runs(root, &queue)?);
         let (turns, mut runs) = sources.turns(queue.clone(), runs, usize::MAX);
@@ -313,6 +335,15 @@ pub fn wave(
     })
 }
 
+/// The title of each item of `listing` that has one.
+fn titles_of(listing: Option<&GraphV1>) -> impl Iterator<Item = (String, String)> {
+    let items = listing.into_iter().flat_map(|l| &l.items);
+    items.filter_map(|item| {
+        let title = item.title.as_ref().filter(|t| !t.trim().is_empty())?;
+        Some((item.id.clone(), title.clone()))
+    })
+}
+
 /// What [`wave`] planned with nothing ready to plan: no cap, but the pane
 /// shows one, so what the runs hold of the disk is read all the same.
 fn nothing_ready(
@@ -325,7 +356,8 @@ fn nothing_ready(
 ) -> Result<Planned, String> {
     let (waiting, _, notes) = looked(root, config, &events, over);
     let awaiting = kept_awaiting(&Store::open(root)?, &events);
-    let at_work = at_work(root, config, &events, &awaiting, over.is_some())?;
+    let need = need_cmd::here(root, Some(config));
+    let at_work = at_work(root, need, &events, &awaiting, over.is_some())?;
     Ok(Planned {
         plan: shuyi_crew_plan::Plan::new(),
         cap: None,
@@ -927,10 +959,25 @@ fn run_of(start: &Event) -> Option<(&str, &str, &str)> {
     }
 }
 
+/// The start and the worktree of each run of `events` that takes a slot
+/// ([`keeps_slot`]), a paused one included (ticket 0130):
+/// not an idle one, so not one that only waits (ticket 0195), nor one of
+/// `awaiting`, the items that wait for the user's sign-off.
+pub fn working<'a>(
+    events: &'a [Event],
+    awaiting: &'a [String],
+) -> impl Iterator<Item = (&'a Event, &'a str)> {
+    open_starts(events).into_iter().filter_map(move |start| {
+        let (item, _, worktree) = run_of(start)?;
+        (keeps_slot(events, start) && !awaiting.iter().any(|a| a == item))
+            .then_some((start, worktree))
+    })
+}
+
 /// The worktrees of the clone of `root`, read from the files git keeps
 /// them in (`worktrees/<name>/gitdir`), as `status` starts no git process
 /// more for them (ticket 0196). What can't be read is left out.
-fn listed_worktrees(root: &Path) -> Vec<PathBuf> {
+pub fn listed_worktrees(root: &Path) -> Vec<PathBuf> {
     let Ok(common) = git::common_dir(root) else {
         return Vec::new();
     };
@@ -971,10 +1018,8 @@ pub struct AtWork {
 }
 
 impl AtWork {
-    /// The runs of `events` that take a slot, in the clone of `root`: not
-    /// an idle one, so not one that only waits (ticket 0195), nor one of
-    /// `awaiting`, the items that wait for the user's sign-off. Their disk
-    /// isn't read yet ([`Self::walked`], [`Self::kept`]).
+    /// The runs of `events` that take a slot ([`working`]), in the clone of
+    /// `root`. Their disk isn't read yet ([`Self::walked`], [`Self::kept`]).
     pub fn of(root: &Path, events: &[Event], awaiting: &[String]) -> Self {
         let mut seen = BTreeSet::new();
         let mut trees: Vec<PathBuf> = Vec::new();
@@ -986,12 +1031,8 @@ impl AtWork {
             new
         };
         let mut runs = Vec::new();
-        for start in open_starts(events) {
-            if let Some((item, _, worktree)) = run_of(start)
-                && !idle(events, start)
-                && !awaiting.iter().any(|a| a == item)
-                && add(worktree, &mut trees)
-            {
+        for (start, worktree) in working(events, awaiting) {
+            if add(worktree, &mut trees) {
                 runs.push(start.id.clone());
             }
         }
@@ -1013,18 +1054,67 @@ impl AtWork {
         }
     }
 
-    /// With each run's disk read by a walk of its worktree, up to `need`'s.
-    pub fn walked(mut self, machine: &impl Machine, root: &Path, need: SessionNeed) -> Self {
+    /// With each run's disk read by a walk of its worktree, up to `need`'s;
+    /// a size read less than ten minutes ago, as `store` keeps it, stands
+    /// ([`Sizes`]).
+    pub fn walked(
+        self,
+        machine: &impl Machine,
+        root: &Path,
+        need: SessionNeed,
+        store: &Store,
+    ) -> Self {
         if self.runs.is_empty() {
             return self;
         }
+        let mut sizes = Sizes::open(store, usage_cmd::now());
+        let read = self.measured(machine, root, need, &mut sizes);
+        sizes.save();
+        read
+    }
+
+    /// [`Self::walked`] for a caller that uses the cap alone, not what makes
+    /// it: nothing is walked when the disk can't bind the cap whatever the
+    /// runs hold ([`disk_cannot_bind`], ticket 0234).
+    fn walked_for_cap(
+        self,
+        machine: &impl Machine,
+        root: &Path,
+        need: SessionNeed,
+        store: &Store,
+    ) -> Self {
+        let spared = !self.runs.is_empty()
+            && machine
+                .measure(root)
+                .is_ok_and(|m| disk_cannot_bind(m, self.runs.len(), need));
+        if spared {
+            return self;
+        }
+        self.walked(machine, root, need, store)
+    }
+
+    /// [`Self::walked`] on the kept `sizes`.
+    fn measured(
+        mut self,
+        machine: &impl Machine,
+        root: &Path,
+        need: SessionNeed,
+        sizes: &mut Sizes,
+    ) -> Self {
         self.volume = machine.volume(root);
         self.disk = self
             .runs
             .iter()
             .zip(&self.trees)
             .map(|(start, tree)| {
-                let mib = machine.disk_held(root, tree, &self.trees, need.disk_mib);
+                // Its own row: this size stops at the need, and leaves out
+                // the worktrees inside.
+                let volume = self.volume.as_deref().unwrap_or_default();
+                let row = format!("cap {} {volume} {}", need.disk_mib, key(tree));
+                let (mib, _) = sizes.read(row, || {
+                    let mib = machine.disk_held(root, tree, &self.trees, need.disk_mib);
+                    (mib, false)
+                });
                 (start.clone(), mib)
             })
             .collect();
@@ -1047,6 +1137,17 @@ impl AtWork {
         self
     }
 
+    /// The MiB of memory each run holds, by its `start`; nothing when no
+    /// process can be listed.
+    pub fn memory(&self, machine: &impl Machine) -> Vec<(String, u64)> {
+        if self.runs.is_empty() {
+            return Vec::new();
+        }
+        let held = machine.memory_held(&self.trees).unwrap_or_default();
+        let held = held.into_iter().map(|m| m.resident_mib);
+        self.runs.iter().cloned().zip(held).collect()
+    }
+
     /// What each run holds; nothing when no process can be listed.
     fn held(&self, machine: &impl Machine) -> Vec<Held> {
         if self.runs.is_empty() {
@@ -1067,23 +1168,36 @@ impl AtWork {
     }
 }
 
+/// Whether the free disk of `machine` alone fits more sessions at `need`
+/// each than another resource does, even if each of the `runs` at work held
+/// its whole need of that one. The disk they hold then changes no cap and
+/// no resource that binds it (ticket 0234).
+fn disk_cannot_bind(machine: Measures, runs: usize, need: SessionNeed) -> bool {
+    let most = Held {
+        memory_mib: u64::MAX,
+        disk_mib: 0,
+        commit_mib: u64::MAX,
+    };
+    let fit = building_sessions_beside(machine, &vec![most; runs], need);
+    fit.all()
+        .find(|s| s.resource == Resource::Disk)
+        .is_some_and(|disk| disk.fits > fit.sessions)
+}
+
 /// [`AtWork::of`] for a plan, the disk walked, or as kept.
 fn at_work(
     root: &Path,
-    config: &Config,
+    need: Need,
     events: &[Event],
     awaiting: &[String],
     walk: bool,
 ) -> Result<AtWork, String> {
     let runs = AtWork::of(root, events, awaiting);
+    let store = Store::open(root)?;
     Ok(if walk {
-        runs.walked(
-            &ThisMachine,
-            root,
-            config.session_need().unwrap_or_default(),
-        )
+        runs.walked_for_cap(&ThisMachine, root, need.session, &store)
     } else {
-        runs.kept(&ThisMachine, root, &Store::open(root)?)
+        runs.kept(&ThisMachine, root, &store)
     })
 }
 
@@ -1125,7 +1239,7 @@ pub fn kept_awaiting(store: &Store, events: &[Event]) -> Vec<String> {
 pub fn measure_cap(
     machine: &impl Machine,
     root: &Path,
-    need: SessionNeed,
+    need: Need,
     agents: Option<u32>,
     usage: Option<&Path>,
     at_work: &AtWork,
@@ -1134,14 +1248,9 @@ pub fn measure_cap(
         .measure(root)
         .map_err(|e| format!("can't measure the machine: {e}"))?;
     let reading = usage_cmd::reading(root, usage)?;
-    Ok(with_usage(
-        run_cap(
-            agents,
-            building_sessions_beside(measures, &at_work.held(machine), need),
-        ),
-        reading.as_ref(),
-        usage_cmd::now(),
-    ))
+    let mut cap = run_cap(agents, need.fit(measures, &at_work.held(machine)));
+    cap.memory = Some(need.memory);
+    Ok(with_usage(cap, reading.as_ref(), usage_cmd::now()))
 }
 
 /// [`measure_cap`] for the pane, from `store` and its `events`: the disk
@@ -1150,7 +1259,7 @@ pub fn measure_cap(
 pub fn pane_cap(
     machine: &impl Machine,
     root: &Path,
-    need: SessionNeed,
+    need: Need,
     agents: Option<u32>,
     usage: Option<&Path>,
     (store, events): (&Store, &[Event]),
@@ -1164,12 +1273,11 @@ pub fn pane_cap(
 /// stderr.
 fn cap_of(
     root: &Path,
-    config: &Config,
+    need: Need,
     agents: Option<u32>,
     usage: Option<&Path>,
     at_work: &AtWork,
 ) -> Result<Cap, String> {
-    let need = config.session_need().unwrap_or_default();
     let cap = measure_cap(&ThisMachine, root, need, agents, usage, at_work)?;
     if let Bound::Usage(_) = cap.bound {
         eprintln!(
@@ -1346,7 +1454,8 @@ pub fn live_runs(root: &Path, config: &Config, over: &BTreeSet<String>) -> Resul
             // An idle run (its session ended, no successor yet) takes no
             // slot: its start stays open, and the plan offers its item to
             // resume in it (ticket 3708), unless it only waits.
-            let at_work = !idle(&events, start);
+            // A paused one keeps its slot and isn't offered (ticket 0130).
+            let at_work = keeps_slot(&events, start);
             if !at_work && !waiting.iter().any(|w| w.start == start.id) {
                 return None;
             }
@@ -1472,8 +1581,7 @@ fn refused(root: &Path, events: &[Event]) -> (Vec<Refused>, Vec<LiveRun>) {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
-    use shuyi_crew::cap::Resource;
-    use shuyi_crew::machine::{Measures, MemoryHeld};
+    use shuyi_crew::machine::MemoryHeld;
     use shuyi_crew_plan::{Course, ItemId, Running};
     use std::cell::Cell;
 
@@ -1486,16 +1594,18 @@ mod tests {
         walked: Cell<u32>,
         /// No process can be listed.
         blind: bool,
+        /// Other measures than those above.
+        free: Option<Measures>,
     }
 
     impl Machine for Fixed {
         fn measure(&self, _: &Path) -> std::io::Result<Measures> {
-            Ok(Measures {
+            Ok(self.free.unwrap_or(Measures {
                 cores: 64,
                 memory_mib: 21 * 1024,
                 disk_mib: 60 * 1024,
                 commit_mib: Some(34 * 1024),
-            })
+            }))
         }
 
         fn memory_held(&self, trees: &[PathBuf]) -> Option<Vec<MemoryHeld>> {
@@ -1515,6 +1625,11 @@ mod tests {
             self.walked.set(self.walked.get() + 1);
             most.min(5 * 1024)
         }
+    }
+
+    /// The need `need`, as a project's file asks for it.
+    fn asked(need: SessionNeed) -> Need {
+        Need::of(Some(need), true, &[])
     }
 
     /// A journal of these events, each with its branch: `(kind, branch)`.
@@ -1620,21 +1735,26 @@ mod tests {
     /// takes no slot adds nothing.
     #[test]
     fn four_more_start_beside_four_that_hold_three_of_the_four_they_need() {
-        let (dir, _) = repo("example");
+        let (dir, store) = repo("example");
         let need = SessionNeed::DEFAULT;
         let events = four_at_work();
         let machine = Fixed::default();
-        let at_work = AtWork::of(&dir, &events, &["7".to_owned()]).walked(&machine, &dir, need);
+        let read =
+            || AtWork::of(&dir, &events, &["7".to_owned()]).walked(&machine, &dir, need, &store);
+        let at_work = read();
         assert_eq!(at_work.runs, ["E1", "E2", "E3", "E4"], "{at_work:?}");
         assert_eq!(machine.walked.get(), 4);
-        let cap = measure_cap(&machine, &dir, need, None, None, &at_work)
+        // A second call soon after walks none again (ticket 0234).
+        assert_eq!(read().disk, at_work.disk);
+        assert_eq!(machine.walked.get(), 4);
+        let cap = measure_cap(&machine, &dir, asked(need), None, None, &at_work)
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cap.fit.shares[1].fits, 8, "{cap:?}");
         // 60 free and 4 times 5 held, at 10 a session.
         assert_eq!(cap.fit.shares[2].fits, 8, "{cap:?}");
         assert_eq!(cap.cap, 8);
         // The user's limit still caps it.
-        let limited = measure_cap(&machine, &dir, need, Some(5), None, &at_work)
+        let limited = measure_cap(&machine, &dir, asked(need), Some(5), None, &at_work)
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(limited.cap, 5);
         // 34 free under the commit limit and 4 times 6 held, at 8 a session
@@ -1643,7 +1763,7 @@ mod tests {
             commit_mib: Some(8 * 1024),
             ..need
         };
-        let weighed = measure_cap(&machine, &dir, commits, None, None, &at_work)
+        let weighed = measure_cap(&machine, &dir, asked(commits), None, None, &at_work)
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             (weighed.cap, weighed.bound),
@@ -1681,10 +1801,91 @@ mod tests {
             ..Fixed::default()
         };
         for (machine, at_work) in [(&blind, &at_work), (&machine, &AtWork::default())] {
-            let cap = measure_cap(machine, &dir, need, None, None, at_work)
+            let cap = measure_cap(machine, &dir, asked(need), None, None, at_work)
                 .unwrap_or_else(|e| panic!("{e}"));
             assert_eq!(cap.cap, 5);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The cap is the same with the walk skipped as with it, on the figures
+    /// of the test above and of `tests/cap.rs`, at free disks on both
+    /// sides of where it starts to bind; and with disk to spare none is walked
+    /// (ticket 0234).
+    #[test]
+    fn no_worktree_is_walked_when_the_disk_cannot_bind_and_the_cap_is_the_same() {
+        let (dir, store) = repo("skip");
+        let events = four_at_work();
+        let at_work = || AtWork::of(&dir, &events, &["7".to_owned()]);
+        let example = (64, 21 * 1024, Some(34 * 1024), SessionNeed::DEFAULT);
+        let commits = SessionNeed {
+            commit_mib: Some(8 * 1024),
+            ..SessionNeed::DEFAULT
+        };
+        let read = SessionNeed {
+            memory_mib: 5888,
+            commit_mib: Some(12288),
+            ..SessionNeed::DEFAULT
+        };
+        let unset = SessionNeed {
+            commit_mib: None,
+            ..read
+        };
+        let cases = [
+            example,
+            (64, 21 * 1024, Some(34 * 1024), commits),
+            (24, 37098, Some(56885), read),
+            (24, 37098, Some(56885), unset),
+            (24, 37098, None, read),
+            (2, 37098, Some(0), read),
+        ];
+        let (mut skipped, mut walked) = (0, 0);
+        for (cores, memory_mib, commit_mib, need) in cases {
+            for disk in (0..=200).step_by(5).chain([512_000 / 1024]) {
+                for blind in [false, true] {
+                    let machine = Fixed {
+                        blind,
+                        free: Some(Measures {
+                            cores,
+                            memory_mib,
+                            disk_mib: disk * 1024,
+                            commit_mib,
+                        }),
+                        ..Fixed::default()
+                    };
+                    let cap = |at_work: &AtWork| {
+                        let cap = measure_cap(&machine, &dir, asked(need), None, None, at_work)
+                            .unwrap_or_else(|e| panic!("{e}"));
+                        (cap.cap, cap.bound, cap.fit.sessions, cap.fit.bound)
+                    };
+                    let as_planned = cap(&at_work().walked_for_cap(&machine, &dir, need, &store));
+                    // The next machine's are its own.
+                    let _ = std::fs::remove_file(store.dir().join("sizes.json"));
+                    match machine.walked.replace(0) {
+                        0 => skipped += 1,
+                        _ => walked += 1,
+                    }
+                    let whole =
+                        cap(&at_work().measured(&machine, &dir, need, &mut Sizes::default()));
+                    assert_eq!(machine.walked.get(), 4);
+                    assert_eq!(as_planned, whole, "{disk} GiB free, {need:?}");
+                }
+            }
+            // The most sessions another resource fits is 32, at 10 GiB each.
+            let machine = Fixed {
+                free: Some(Measures {
+                    cores,
+                    memory_mib,
+                    disk_mib: 330 * 1024,
+                    commit_mib,
+                }),
+                ..Fixed::default()
+            };
+            let spared = at_work().walked_for_cap(&machine, &dir, need, &store);
+            assert_eq!(machine.walked.get(), 0, "{need:?}");
+            assert!(spared.disk.is_empty(), "{spared:?}");
+        }
+        assert!(skipped > 0 && walked > 0, "{skipped} {walked}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1717,7 +1918,7 @@ mod tests {
             store
                 .set_pane_plan(&plan.to_string())
                 .unwrap_or_else(|e| panic!("{e}"));
-            pane_cap(&machine, &dir, need, None, None, (&store, events))
+            pane_cap(&machine, &dir, asked(need), None, None, (&store, events))
                 .unwrap_or_else(|e| panic!("{e}"))
                 .fit
         };

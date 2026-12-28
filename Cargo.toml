@@ -27,3 +27,17 @@ unwrap_used = "warn"
 expect_used = "warn"
 dbg_macro = "warn"
 todo = "warn"
+
+# A dev build (the tests' too: the test profile inherits it) keeps the
+# file and line of a backtrace and no more: full debug information more
+# than doubles each program that every worktree links and Windows Defender
+# reads (ticket 0233). For a debugger that shows variables, set
+# `CARGO_PROFILE_DEV_DEBUG=full` for that build.
+[profile.dev]
+debug = "line-tables-only"
+
+# None for the dependencies, which makes a rebuild cheaper still: their
+# frames in a backtrace keep the function's name only. To step into one:
+# `cargo --config 'profile.dev.package."*".debug="full"' build`.
+[profile.dev.package."*"]
+debug = false

@@ -113,7 +113,9 @@ fn walk(
             if seen > ENTRIES || bytes >= most {
                 return (bytes, true);
             }
-            let Ok(meta) = entry.path().symlink_metadata() else {
+            // The entry's own: Windows gives it with the listing, and
+            // opens no file for it (ticket 0234). It follows no link.
+            let Ok(meta) = entry.metadata() else {
                 continue;
             };
             let Some(size) = taken(&meta) else {
@@ -263,6 +265,17 @@ mod tests {
         assert_eq!(held(&dir, 1), 1);
         assert_eq!(held(&inner, 100), 1);
         assert_eq!(held(&dir.join("none"), 100), 0);
+        // A link inside is counted as itself, never followed (ticket 0234).
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&inner, dir.join("link"));
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_dir(&inner, dir.join("link"));
+        // Windows makes one only with the right to.
+        if linked.is_ok() {
+            let bytes = 3 * MIB;
+            let whole = disk_use(&dir).0;
+            assert!((bytes..bytes + 4096).contains(&whole), "{whole}");
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

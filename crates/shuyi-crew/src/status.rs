@@ -17,8 +17,8 @@ use serde::Serialize;
 use serde_json::Value;
 use shuyi_crew::cap::{Bound, Cap};
 use shuyi_crew_plan::{
-    BUDGET, CapLine, CheckIn, CourseLine, GroupLine, InboxLine, ItemLine, PaneInput, PaneItem,
-    PrRow, ProblemIn, RunningIn, Signals, Status, StatusInput,
+    BUDGET, CapLine, CheckIn, CourseLine, GroupLine, InboxLine, ItemLine, MemoryLine, PaneInput,
+    PaneItem, PrRow, ProblemIn, RunningIn, Signals, Status, StatusInput, WakeRow,
 };
 
 use crate::charter;
@@ -27,7 +27,7 @@ use crate::plan;
 use crate::run::ProjectCommand;
 use crate::store::{
     Event, Kind, Store, asking, landed_branches, live, open_item, open_refusals, open_starts,
-    session_of,
+    paused, paused_why, session_of,
 };
 
 /// The help lines of this subcommand.
@@ -175,6 +175,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         planned.cap.as_ref().and_then(|c| UsageNote::of(c, false)),
         planned.cap.as_ref().and_then(|c| UsageNote::of(c, true)),
     );
+    let follow_ups = crate::grown::of_plan(root, &planned);
     let (live, events) = (planned.live, planned.events);
 
     let mut by_item: BTreeMap<String, u64> = BTreeMap::new();
@@ -187,6 +188,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
             by_branch.insert(b, number(e));
         }
     }
+    let over = crate::owed::nothing_left(root, &planned.plan, &events);
     // A run that landed and kept its claims isn't running (ticket 0183).
     let landed = landed_branches(&events);
     let input = StatusInput {
@@ -213,8 +215,12 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         mode: crate::course::attention_word(crate::course::attention(&events)).to_owned(),
         groups: Vec::new(),
         lines: Vec::new(),
+        regroup: Vec::new(),
         prs: pr_rows(root, config, &events),
         inbox: inbox_line(root, config, &events),
+        owed: crate::owed::rows(&events, over),
+        follow_ups,
+        wakes: wake_rows(root, &events),
     };
     let input = with_groups(input, &events);
 
@@ -225,14 +231,16 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     // Read once: a folder's size is the same in the reserve and the answer.
-    let extra = crate::kept::Extra::read(root, &events, &shuyi_crew::harness::load()?, now_s);
+    let store = Store::open(root)?;
+    let matrix = shuyi_crew::harness::load()?;
+    let extra = crate::kept::Extra::read(root, &store, &events, &matrix, now_s);
     let measure = |s: &Status| {
         let widest = Clock::widest(s, run_began.is_some()).with(extra.clone().widened(WIDEST));
         render(s, &digest_of(s), &widest, widest_note.as_ref(), args.json).len()
     };
     let status = shuyi_crew_plan::fit(whole, args.budget, measure);
     let digest = digest_of(&status);
-    let watched = Store::open(root)?.last_pass();
+    let watched = store.last_pass();
     let clock = Clock::of(&status, &at, run_began, watched, now_s).with(extra);
     if args.since.as_deref() == Some(digest.as_str()) {
         say_unchanged(&status, &digest, &clock, args.json);
@@ -284,10 +292,26 @@ fn pr_rows(root: &Path, config: &Config, events: &[Event]) -> Vec<PrRow> {
 /// The unread messages of this worktree's run (ticket 0167). A read that
 /// fails is a warning: the rest of the answer stands.
 fn inbox_line(root: &Path, config: &Config, events: &[Event]) -> Option<InboxLine> {
-    crate::work::mail(root, &config.commands, events).unwrap_or_else(|e| {
+    crate::work::mail(root, config, events).unwrap_or_else(|e| {
         eprintln!("shuyi-crew: warning: the run's unread messages are left out: {e}");
         None
     })
+}
+
+/// The waiters of a landing nobody woke yet (ticket 3752).
+fn wake_rows(root: &Path, events: &[Event]) -> Vec<WakeRow> {
+    let wakes = Store::open(root).map(|store| crate::work::wakes(&store, events));
+    wakes
+        .unwrap_or_default()
+        .into_iter()
+        .map(|w| WakeRow {
+            reference: format!("journal:{}", w.line),
+            landed: w.landed,
+            item: w.item,
+            run: w.run,
+            address: w.address,
+        })
+        .collect()
 }
 
 /// The open problems, as the planner's status takes them.
@@ -313,8 +337,10 @@ fn problems_in(events: &[Event]) -> Vec<ProblemIn> {
 
 /// `input` with the conductor's groups and lines in force (ticket 0045).
 fn with_groups(input: StatusInput, events: &[Event]) -> StatusInput {
+    let regroup = crate::groups::regroup(events);
     let grouping = crate::groups::in_force(events);
     StatusInput {
+        regroup,
         groups: grouping
             .groups
             .into_iter()
@@ -407,6 +433,11 @@ fn cap_line(c: Cap) -> CapLine {
             Bound::Usage(_) => "usage".to_owned(),
         },
         sessions_bound: c.fit.bound.name().to_owned(),
+        memory: c.memory.map(|m| MemoryLine {
+            mib: m.mib,
+            from: m.source.name().to_owned(),
+            runs: m.runs,
+        }),
     }
 }
 
@@ -462,11 +493,21 @@ fn item_of(event: &Event) -> Option<&String> {
         | Kind::Rework { item, .. }
         | Kind::Ask { item, .. }
         | Kind::Answered { item, .. }
+        | Kind::Paused { item, .. }
+        | Kind::Resumed { item, .. }
         | Kind::LandLock { item, .. }
         | Kind::LandQueued { item, .. }
         | Kind::LandReleased { item, .. }
         | Kind::LandStep { item, .. }
+        | Kind::MergeHeld { item, .. }
+        | Kind::MergeDone { item, .. }
+        | Kind::MergeRefused { item, .. }
+        | Kind::MergeUnknown { item, .. }
+        | Kind::Preview { item, .. }
         | Kind::Denied { item, .. }
+        | Kind::ScopeAmended { item, .. }
+        | Kind::ScopeAccepted { item, .. }
+        | Kind::ScopeDeclined { item, .. }
         | Kind::DetachedStart { item, .. }
         | Kind::DetachedFinish { item, .. } => Some(item),
         _ => None,
@@ -878,7 +919,7 @@ fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
     let cap = match plan::pane_cap(
         &shuyi_crew::machine::ThisMachine,
         root,
-        config.session_need().unwrap_or_default(),
+        crate::need_cmd::here(root, Some(config)),
         agents,
         args.usage.as_deref(),
         (&store, &events),
@@ -890,7 +931,12 @@ fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
         }
     };
     let note = cap.as_ref().and_then(|c| UsageNote::of(c, false));
-    let snapshot = pane_snapshot(root, cap.map(cap_line))?;
+    // The studio's line doesn't say what a worker takes (ticket 0189).
+    let cap = cap.map(|cap| CapLine {
+        memory: None,
+        ..cap_line(cap)
+    });
+    let snapshot = pane_snapshot(root, cap)?;
     if !args.json {
         let why = note.as_ref().map(|n| n.why.as_str());
         let has_course = crate::course::now(&events).is_some();
@@ -994,6 +1040,18 @@ pub fn pane_prose(
             .as_deref()
             .map_or(String::new(), |r| format!(": {}", short(r, 160)));
         match run.state {
+            RunState::NeedsYou if run.preview.is_some() => lines.push(format!(
+                "Needs you: {} ({}), {}.",
+                short(name, 80),
+                run.item,
+                run.preview
+                    .as_ref()
+                    .and_then(|p| p.url.as_deref())
+                    .map_or_else(
+                        || "in the studio pane".to_owned(),
+                        |url| format!("at {url}")
+                    )
+            )),
             RunState::NeedsYou => lines.push(format!(
                 "Needs you: {} ({}){why}.",
                 short(name, 80),
@@ -1084,6 +1142,9 @@ struct Board<'a> {
     /// The items whose open run's worker asks the user and waits (ticket
     /// 0089).
     asking: BTreeSet<&'a str>,
+    /// The items whose open run is paused, each with why, if said (ticket
+    /// 0130).
+    paused: BTreeMap<&'a str, Option<&'a str>>,
     /// The items landed in this stretch of work.
     landed: BTreeSet<&'a str>,
     /// The items whose last checks failed.
@@ -1092,6 +1153,8 @@ struct Board<'a> {
     problems: BTreeSet<String>,
     /// The items whose run's claim was refused, the refusal open.
     refused: BTreeSet<&'a String>,
+    /// The previews of its items for the user's sign-off (ticket 0166).
+    previews: BTreeMap<String, shuyi_crew_plan::Preview>,
     /// Every title the last plan saw.
     titles: BTreeMap<String, String>,
 }
@@ -1150,6 +1213,15 @@ impl<'a> Board<'a> {
                 _ => None,
             })
             .collect();
+        let paused: BTreeMap<&str, Option<&str>> = starts
+            .iter()
+            .filter_map(|s| match &s.kind {
+                Kind::Start {
+                    item, parent: None, ..
+                } => Some((item.as_str(), paused_why(paused(events, s)?))),
+                _ => None,
+            })
+            .collect();
         let rows: BTreeMap<&str, &plan::PlanRow> = last
             .iter()
             .flat_map(|p| &p.items)
@@ -1165,6 +1237,7 @@ impl<'a> Board<'a> {
             open,
             sessions,
             asking,
+            paused,
             landed,
             failing: failing_checks(events).into_iter().map(|c| c.item).collect(),
             problems: crate::problem::open_problems(events)
@@ -1182,6 +1255,7 @@ impl<'a> Board<'a> {
                 .into_iter()
                 .filter_map(|e| open_item(&starts, e.branch.as_deref()?))
                 .collect(),
+            previews: crate::preview::shown(events),
             titles: last.map_or_else(BTreeMap::new, |p| p.titles.clone()),
         }
     }
@@ -1207,7 +1281,16 @@ impl<'a> Board<'a> {
                         blocking_problem: self.problems.contains(id),
                         refused_claim: self.refused.contains(id),
                         question: self.asking.contains(id.as_str()),
+                        paused: self.paused.contains_key(id.as_str()),
+                        shown: self.previews.get(id).map(|p| p.state),
                     },
+                    preview: self.previews.get(id).cloned(),
+                    paused_why: self
+                        .paused
+                        .get(id.as_str())
+                        .copied()
+                        .flatten()
+                        .map(str::to_owned),
                     session,
                 }
             })
@@ -1387,6 +1470,7 @@ mod tests {
                 parent: None,
                 harness: None,
                 effort: None,
+                model: None,
                 agents: None,
                 scored_against: Vec::new(),
             };
@@ -1432,6 +1516,7 @@ mod tests {
             parent: None,
             harness: None,
             effort: None,
+            model: None,
             agents: None,
             scored_against: Vec::new(),
         };
@@ -1569,6 +1654,8 @@ mod tests {
                 worktree: None,
                 agents: None,
                 harness: None,
+                chats: false,
+                milestones: None,
             };
             event(id, kind)
         };
@@ -1597,6 +1684,8 @@ mod tests {
         let now = crate::course::Now {
             agents: None,
             harness: None,
+            chats: false,
+            milestones: None,
             id: "E4".to_owned(),
             goal: "g".to_owned(),
             items: vec!["a".to_owned(), "b".to_owned(), "c".to_owned()],
@@ -1606,6 +1695,7 @@ mod tests {
             outside: Vec::new(),
             worktree: None,
             branches: Vec::new(),
+            generations: BTreeMap::new(),
         };
         let board = Board::read(&events[..5], None, Some(&now), 5);
         // Both landed in the course count; the one before it began doesn't.

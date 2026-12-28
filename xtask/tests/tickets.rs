@@ -6,9 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use serde_json::json;
+use xtask::tickets::sessions::System;
 use xtask::tickets::{
-    EngineDone, NONE_READY, RESOURCES, footprint, graph, item, overlap, overlaps, ready, resources,
-    touches,
+    EngineDone, NONE_READY, RESOURCES, amend, footprint, graph, item, overlap, overlaps, ready,
+    resources, touches,
 };
 
 /// Shuyi Engine with these done tickets.
@@ -272,8 +273,8 @@ fn assert_v1(name: &str, answer: &serde_json::Value) {
 
 #[test]
 fn graph_is_every_open_ticket_with_its_waits_need_and_hold() {
-    let answer =
-        graph(&fixture(), &Engine(&[]), &BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
+    let answer = graph(&fixture(), &Engine(&[]), &BTreeMap::new(), &Ok(Vec::new()))
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_v1("graph", &answer.value);
     // How `shuyi-crew step` starts each (ticket 0102): the branch `ticket
     // start` names, its model and effort, and its slots when given.
@@ -335,8 +336,13 @@ fn graph_is_every_open_ticket_with_its_waits_need_and_hold() {
 
 #[test]
 fn graph_drops_an_engine_blocker_done_and_keeps_one_it_cant_check() {
-    let done =
-        graph(&fixture(), &Engine(&["3757"]), &BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
+    let done = graph(
+        &fixture(),
+        &Engine(&["3757"]),
+        &BTreeMap::new(),
+        &Ok(Vec::new()),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     let item = |answer: &serde_json::Value| {
         answer["items"]
             .as_array()
@@ -344,8 +350,8 @@ fn graph_drops_an_engine_blocker_done_and_keeps_one_it_cant_check() {
             .unwrap_or_else(|| panic!("no 0008 in {answer}"))
     };
     assert_eq!(item(&done.value).get("waits_for"), None);
-    let unreadable =
-        graph(&fixture(), &Unreachable, &BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
+    let unreadable = graph(&fixture(), &Unreachable, &BTreeMap::new(), &Ok(Vec::new()))
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_v1("graph", &unreadable.value);
     assert_eq!(item(&unreadable.value)["waits_for"], json!(["engine#3757"]));
     assert!(
@@ -357,15 +363,45 @@ fn graph_drops_an_engine_blocker_done_and_keeps_one_it_cant_check() {
     );
 }
 
+/// Ticket 0132: `land` hears of a sign-off from the branch that finished
+/// the ticket, though `main`'s copy says `none` still.
+#[test]
+fn graph_lists_a_sign_off_ticket_this_branch_finished_until_it_is_on_main() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("finished/tickets");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("done")).unwrap_or_else(|e| panic!("{e}"));
+    for (id, need) in [("0001", "sign-off"), ("0002", "none")] {
+        let text = format!(
+            "---\nid: \"{id}\"\ntitle: A\nstatus: done\nblocked_by: []\nnick_input: {need}\n---\n"
+        );
+        std::fs::write(dir.join(format!("done/{id}-a.md")), text).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let of = |main: &Result<Vec<String>, String>| graph(&dir, &Unreachable, &BTreeMap::new(), main);
+    let here = of(&Ok(Vec::new())).unwrap_or_else(|e| panic!("{e}"));
+    assert_v1("graph", &here.value);
+    let items = here.value["items"].as_array().cloned().unwrap_or_default();
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["id"], "0001");
+    assert_eq!(items[0]["human"], "sign-off");
+    // Nobody starts it again.
+    assert_eq!(items[0]["reason"], "done here, not on `main` yet");
+    let landed = of(&Ok(vec!["0001".to_owned()])).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(landed.value, json!({"items": []}));
+    // Unknown is an error, never no sign-off.
+    assert!(of(&Err("no origin".to_owned())).is_err());
+}
+
 #[test]
 fn graph_answers_for_this_repositorys_own_tickets() {
     // Engine blockers read as not done: no network in a test.
-    let answer = graph(
-        &repository().join("tickets"),
-        &Unreachable,
-        &BTreeMap::new(),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
+    let tickets = repository().join("tickets");
+    let done = std::fs::read_dir(tickets.join("done"))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .flatten()
+        .filter_map(|f| f.file_name().to_string_lossy().get(..4).map(str::to_owned))
+        .collect();
+    let answer = graph(&tickets, &Unreachable, &BTreeMap::new(), &Ok(done))
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_v1("graph", &answer.value);
     assert!(
         !answer.value["items"].as_array().is_none_or(Vec::is_empty),
@@ -392,7 +428,7 @@ fn item_is_the_tickets_text_and_each_acceptance_box() {
         answer.value,
         json!({
             "title": "Say \"hello\" twice",
-            "text": "## Context\n\nWhy.\n\n```text\n## Not a heading\n```\n\n\
+            "text": "## Context\n\nWhy.\n\n````text\n```\n## Not a heading\n````\n\n\
                      ## Scope\n\n**Touches:** `docs/live-state.md`\n\n\
                      ## Implementation steps\n\n1. Do it.\n\n\
                      ## Acceptance criteria\n\nA line of its own.\n\n\
@@ -447,4 +483,91 @@ fn the_ron_file_names_the_item_command() {
     let ron = std::fs::read_to_string(repository().join("shuyi-crew.ron"))
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(ron.contains(r#"item: Some("cargo xtask tickets item {id}")"#));
+}
+
+/// `tickets amend` (ticket 0158): the user's words go in once, quoted, at
+/// the end of the Scope, whatever its line endings.
+#[test]
+fn an_amendment_goes_into_the_scope_once_and_no_line_of_it_is_a_heading() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("amend/tickets");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("open")).unwrap_or_else(|e| panic!("{e}"));
+    let from = fixture().join("open");
+    let name = std::fs::read_dir(&from)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .flatten()
+        .map(|e| e.file_name())
+        .find(|n| n.to_string_lossy().starts_with("0001-"))
+        .unwrap_or_else(|| panic!("no 0001"));
+    let text = "---\nid: \"0001\"\ntitle: A\nstatus: in-progress\n---\n\n## Context\n\nc\n\n\
+                ## Scope\n\n**Touches:** `a.rs`\n\n````text\n~~~\n```\n## not a heading\n**Amended (E7):**\n````\n\n\
+                ## Acceptance criteria\n\n- [ ] b\n";
+    for crlf in [false, true] {
+        let given = if crlf {
+            text.replace('\n', "\r\n")
+        } else {
+            text.to_owned()
+        };
+        let path = dir.join("open").join(&name);
+        std::fs::write(&path, given).unwrap_or_else(|e| panic!("{e}"));
+        for _ in 0..2 {
+            amend(&dir, "0001", "E7", "make it blue\n\n## Scope\n")
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        let now = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(now.contains("\r\n"), crlf);
+        assert_eq!(
+            now.replace("\r\n", "\n"),
+            text.replace(
+                "```\n\n## Acc",
+                "```\n\n**Amended (E7):**\n\n> make it blue\n>\n> ## Scope\n\n## Acc"
+            )
+        );
+    }
+    assert!(amend(&dir, "0099", "E7", "x").is_err());
+}
+
+#[test]
+fn done_is_the_tickets_done_on_origin_main_never_the_worktrees() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("tickets-done");
+    let _ = std::fs::remove_dir_all(&dir);
+    for folder in ["open", "done"] {
+        std::fs::create_dir_all(dir.join("tickets").join(folder)).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    };
+    let write = |path: &str| {
+        std::fs::write(dir.join(path), "x\n").unwrap_or_else(|e| panic!("{path}: {e}"));
+    };
+    git(&["init", "--quiet", "--initial-branch=main"]);
+    // No `origin/main`: an error, never "none is done".
+    assert!(xtask::tickets::done(&dir, &System).is_err());
+
+    write("tickets/done/0001-a.md");
+    write("tickets/done/0003-c.md");
+    write("tickets/open/0002-b.md");
+    git(&["add", "."]);
+    git(&["commit", "--quiet", "-m", "start"]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    // A branch that archives its own ticket: not on `origin/main` yet.
+    git(&["mv", "tickets/open/0002-b.md", "tickets/done/0002-b.md"]);
+    git(&["commit", "--quiet", "-m", "archive"]);
+    assert_eq!(
+        xtask::tickets::done(&dir, &System),
+        Ok(vec!["0001".to_owned(), "0003".to_owned()])
+    );
+}
+
+#[test]
+fn the_ron_file_names_the_done_command() {
+    let ron = std::fs::read_to_string(repository().join("shuyi-crew.ron"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(ron.contains("done: Some(\"cargo xtask tickets done\")"));
 }

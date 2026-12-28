@@ -30,7 +30,7 @@ mod overlap;
 /// (a failed one is its to fix; a session that ends on it writes the
 /// `finish` that wakes), a `land-queued`, a non-blocking `problem`
 /// ([`after`]), an `ask` or `answered`, a peer's message.
-pub const ACTS_ON: [&str; 12] = [
+pub const ACTS_ON: [&str; 16] = [
     // The course's open pull requests answered for (ticket 0185); one with
     // no line in it is the watcher's own note ([`after`]).
     "pull-requests",
@@ -42,15 +42,27 @@ pub const ACTS_ON: [&str; 12] = [
     // clearing needs nothing of the conductor, so it wakes none.
     "overlap",
     "finish",
+    // An item landed that a run waits on (ticket 3752): the waiter is
+    // woken. One nobody waits on wakes nobody ([`after`]).
+    "landed",
+    // A sign-off item's change is shown to the user, or can't be
+    // (ticket 0166): one that waits or was taken down wakes nobody.
+    "preview",
     "outcome-unknown",
     "problem",
     "resolved",
+    // A worker declined the user's scope change (ticket 0158): it becomes
+    // a ticket of its own.
+    "scope-declined",
     "rework",
     "refused",
     // A detached landing's own finish (ticket 0142): its conductor acts
     // on it as on a `land` that returned. A `denied` wakes nobody: its
     // worker goes on, or reports a problem, which does.
     "detached-finish",
+    // The conductor's own compaction, only when something it owed came due
+    // with it (ticket 0136, [`after`]): no other compaction wakes.
+    "compacted",
 ];
 
 /// The events after `E<after>` of a kind in [`ACTS_ON`], whoever wrote
@@ -63,6 +75,11 @@ pub fn after(events: &[Event], after: u64) -> Vec<&Event> {
     let ours = ours(events);
     events
         .iter()
+        .filter(|e| {
+            e.id.trim_start_matches('E')
+                .parse::<u64>()
+                .is_ok_and(|n| n > after)
+        })
         .filter(|e| match &e.kind {
             Kind::Conflict { a, b, .. }
             | Kind::Cleared { a, b, .. }
@@ -71,12 +88,12 @@ pub fn after(events: &[Event], after: u64) -> Vec<&Event> {
             // from the journal: it needs nothing of the conductor now.
             Kind::Problem { blocking, .. } => *blocking,
             Kind::PullRequests { prs, .. } => !prs.is_empty(),
+            Kind::Compacted { .. } => crate::owed::comes_due_at(events, e),
+            Kind::Preview { action, .. } => {
+                matches!(action.as_str(), "loaded" | "conflict" | "none")
+            }
+            Kind::Landed { to, .. } => to.iter().any(|r| r.reason != crate::landed::SHARES),
             _ => true,
-        })
-        .filter(|e| {
-            e.id.trim_start_matches('E')
-                .parse::<u64>()
-                .is_ok_and(|n| n > after)
         })
         .filter(|e| {
             serde_json::to_value(&e.kind)
@@ -179,15 +196,26 @@ fn pull_requests(events: &[&Event]) -> Vec<String> {
 /// record's (`E<n>` first).
 #[cfg(test)]
 pub fn wake_prose(events: &[&Event]) -> Vec<String> {
-    wake_prose_in(events, &BTreeSet::new(), crate::prose::limit())
+    let next = next_watcher(events);
+    wake_prose_in(events, &BTreeSet::new(), crate::prose::limit(), next)
+}
+
+/// The line a watcher that woke the conductor ends its events on: where
+/// the next one starts.
+pub fn next_watcher(events: &[&Event]) -> String {
+    let last = events.last().map_or("", |e| e.id.as_str());
+    format!("Handled through {last}: the next watcher is `--after {last}`.")
 }
 
 /// [`wake_prose`] within `bytes`: what the bound leaves beside the step's
-/// prose printed after it. The next `--after` line is always kept; an
-/// event whose id is in `told` the step says itself.
-pub fn wake_prose_in(events: &[&Event], told: &BTreeSet<String>, bytes: usize) -> Vec<String> {
-    let last = events.last().map_or("", |e| e.id.as_str());
-    let next = format!("Handled through {last}: the next watcher is `--after {last}`.");
+/// prose printed after it. `next`, the line on where the next look starts,
+/// is always kept; an event whose id is in `told` the step says itself.
+pub fn wake_prose_in(
+    events: &[&Event],
+    told: &BTreeSet<String>,
+    bytes: usize,
+    next: String,
+) -> Vec<String> {
     // The pull requests' lines have a bound of their own (ticket 0185).
     let prs = pull_requests(events);
     let events: Vec<&&Event> = events
@@ -202,7 +230,7 @@ pub fn wake_prose_in(events: &[&Event], told: &BTreeSet<String>, bytes: usize) -
             *counts.entry(kind_of(e)).or_default() += 1;
         }
         vec![format!(
-            "{} events woke you ({}), too many to print here: a sub-agent reads them with \
+            "{} events woke you ({}), too many to print here: each is in \
              `shuyi-crew journal`, and `shuyi-crew status --pane` says where each run is.",
             events.len(),
             crate::prose::counted(&counts)
@@ -219,6 +247,34 @@ fn kind_of(e: &Event) -> String {
         .ok()
         .and_then(|v| v["kind"].as_str().map(str::to_owned))
         .unwrap_or_default()
+}
+
+/// A preview for the user's sign-off, as a line of prose (ticket 0166).
+fn preview_said(e: &Kind) -> String {
+    let Kind::Preview {
+        item,
+        action,
+        url,
+        why,
+        ..
+    } = e
+    else {
+        return String::new();
+    };
+    match (action.as_str(), url) {
+        ("loaded", None) => format!(
+            "{item}'s change is in the studio pane: tell the user \"Needs you: <its title>\", one \
+             line and no list to check."
+        ),
+        ("loaded", Some(url)) => format!(
+            "{item}'s change is at {url}: tell the user \"Needs you: <its title>\" with that link, \
+             one line and no list to check."
+        ),
+        _ => format!(
+            "{item}'s change couldn't be shown to the user: {}.",
+            crate::prose::short(why.as_deref().unwrap_or("no reason was given"), 200)
+        ),
+    }
 }
 
 /// One event the conductor acts on, as a line of prose.
@@ -273,6 +329,12 @@ fn said(e: &Event) -> String {
             pr.as_ref()
                 .map_or_else(String::new, |pr| format!(" {}", short(pr, 150)))
         ),
+        Kind::Landed { item, pr, .. } => format!(
+            "{item} landed{}, and a run waits on it: `shuyi-crew woke` says whom to wake.",
+            pr.as_ref()
+                .map_or_else(String::new, |pr| format!(" ({pr})"))
+        ),
+        Kind::Preview { .. } => preview_said(&e.kind),
         Kind::OutcomeUnknown { item, why, .. } => {
             format!(
                 "{item}'s worker is gone without a finish: {}.",
@@ -286,6 +348,19 @@ fn said(e: &Event) -> String {
             short(what, 200)
         ),
         Kind::Resolved { item, .. } => format!("{item}'s problem is resolved."),
+        Kind::ScopeDeclined {
+            item,
+            amendment,
+            reason,
+            why,
+        } => format!(
+            "{item}'s worker declined the user's change {amendment} ({reason}): {}. It needs a \
+             ticket of its own.",
+            short(why, 200)
+        ),
+        Kind::Compacted { .. } => {
+            "This chat was compacted, and what it owes after that is due.".to_owned()
+        }
         Kind::Rework { item, caused_by } => {
             format!("{item} is to be redone, because of {caused_by}.")
         }
@@ -1142,14 +1217,14 @@ mod tests {
             ),
         ];
         let woke: Vec<&Event> = events.iter().collect();
-        let whole = wake_prose_in(&woke, &BTreeSet::new(), 1536);
+        let whole = wake_prose_in(&woke, &BTreeSet::new(), 1536, next_watcher(&woke));
         assert_eq!(
             whole[0],
             "Cleared: `t0001-x` and `t0002-y`: t0002-y is no longer a live run."
         );
         assert_eq!(whole[1], "Cleared: `t0001-x` and `t0003-z` merge again.");
         let total: usize = whole.iter().map(|l| l.len() + 1).sum();
-        let tight = wake_prose_in(&woke, &BTreeSet::new(), total - 1);
+        let tight = wake_prose_in(&woke, &BTreeSet::new(), total - 1, next_watcher(&woke));
         assert!(
             tight[0].starts_with("3 events woke you (cleared 3)"),
             "{tight:?}"
@@ -1202,6 +1277,7 @@ mod tests {
                     parent: None,
                     harness: None,
                     effort: None,
+                    model: None,
                     agents: None,
                     scored_against: Vec::new(),
                 },
@@ -1239,6 +1315,8 @@ mod tests {
                     worktree: None,
                     agents: None,
                     harness: None,
+                    chats: false,
+                    milestones: None,
                 },
             )
         };

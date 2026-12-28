@@ -25,8 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
-use shuyi_crew::answers::HumanV1;
-use shuyi_crew::cap::{jobs_per_session, with_jobs};
+use shuyi_crew::cap::with_jobs;
 use shuyi_crew_plan::{
     Command, Freed, Lock, LockHeld, LockVerdict, PrState, Step, Target, busy, land_steps,
     releases_on_failure, verdict,
@@ -36,13 +35,18 @@ use crate::claim;
 use crate::config::{self, Config};
 use crate::course;
 use crate::git;
+use crate::need_cmd::Watched;
 use crate::patch;
 use crate::process;
+use crate::ready::{self, Ready};
 use crate::refs::{self, NotCreated};
 use crate::refusal;
 use crate::report::WORK_REPORT;
-use crate::run::{self, ProjectCommand, check_id};
+use crate::run::{ProjectCommand, check_id};
+use crate::share::Share;
 use crate::store::{Kind, LandHeld, LandHolder, LandLock, Store, Writer, open_starts, start_item};
+
+mod merge;
 
 /// The help lines of these subcommands.
 pub const HELP: &str = "\
@@ -52,10 +56,16 @@ pub const HELP: &str = "\
                                   checks of the shuyi-crew.ron of the main
                                   it lands on (never the branch's), then
                                   push for its pull request or merge into
-                                  main. While another landing holds the
+                                  main; where the project names `land.merge`
+                                  it then merges the pull request once it is
+                                  ready, exit 3 while its checks run. While another landing holds the
                                   lock, it returns at once, exit 3, queued,
                                   saying what frees it; --wait waits at most
                                   that long, looking every <seconds> (10).
+                                  With `land.host_checks`, `land.local_at_once`
+                                  landings of a clone run project commands at
+                                  once: the next waits, 480 s by default, a
+                                  detached one until its turn
                                   --detach, on a harness that ends a long
                                   call and doesn't say when a background
                                   one exits: return once the landing's
@@ -83,6 +93,10 @@ const PUSH_MAIN: &str = "push-main";
 
 /// How many of a failed step's last lines its error repeats.
 const TAIL: usize = 40;
+
+/// How long a landing waits for a slot for its local work with no `--wait`
+/// (ticket 0212): less than the longest foreground call of a harness.
+const SLOT_WAIT: Duration = Duration::from_secs(480);
 
 /// Set by Ctrl-C: the landing stops at its next step and lets go of the
 /// lock, as a failure does.
@@ -291,6 +305,10 @@ fn land(
     .map_err(|_| "this branch has no commit yet".to_owned())?;
     let target = TargetMain::read(root, config)?;
     shuyi_crew::deadline::set(target.config.deadlines.get());
+    crate::share::set(root, &target.config);
+    if left.is_none() && merge::settled(root, &target.config, store, item, &branch, &before)? {
+        return Ok(ExitCode::SUCCESS);
+    }
     if let Some(done) = judged(root, store, item, &branch, left.is_some(), &before, &target) {
         return done;
     }
@@ -335,10 +353,15 @@ fn land(
         guarded: None,
         at: None,
         known: target.known,
+        every,
+        // A detached landing waits until its turn.
+        slot_wait: std::env::var_os(crate::detach::START)
+            .is_none()
+            .then(|| wait.unwrap_or(SLOT_WAIT)),
     };
-    let lander = lander.run(&steps, every, wait)?;
+    let mut lander = lander.run(&steps, every, wait)?;
     println!("{}", lander.done());
-    Ok(ExitCode::SUCCESS)
+    lander.merge_pull_request(every, wait)
 }
 
 /// The item's landings cut off before their finish (ticket 0142): a
@@ -522,13 +545,34 @@ fn cut_off_bound(root: &Path, store: &Store, item: &str, bound: u32) -> Result<(
     )))
 }
 
+/// What an item lands onto, for its preview (ticket 0166).
+pub fn onto(root: &Path, config: &Config) -> Result<crate::preview::Onto, String> {
+    TargetMain::read(root, config).map(|t| t.preview())
+}
+
+/// Whether the land lock on `origin` is held by the pushed landing of
+/// `item` on `branch` (ticket 0166).
+pub fn holds(root: &Path, config: &Config, item: &str, branch: &str) -> Result<bool, String> {
+    let Some(commit) = refs::listed(root, LAND_REF)? else {
+        return Ok(false);
+    };
+    Ok(refs::message(root, LAND_REF, &commit)
+        .as_deref()
+        .and_then(Record::parse)
+        .is_some_and(|r| {
+            r.pushed.is_some() && r.item == item && r.branch == branch && r.main == config.land.main
+        }))
+}
+
 /// What the target says of the item before the lock: `None` to go on to
 /// the lock; else how `land` ends. The item on the target already ends
 /// it; one that changes `shuyi-crew.ron` is said, and held on a local
 /// `main`, which has no pull request's review to see the change, unless the
 /// user signed it off at its patch now (ticket 3732). A sign-off item (the
 /// target's `graph` command says `sign-off`) is held until the user signs
-/// it off at its patch now, whatever it lands on.
+/// it off at its patch now, whatever it lands on; where a green pull request
+/// can be told, it is pushed until it is green, and shown to them then
+/// ([`crate::preview`], ticket 0166).
 fn judged(
     root: &Path,
     store: &Store,
@@ -562,13 +606,9 @@ fn judged(
         );
     }
     let local = target.config.land.to == Target::LocalMain;
-    let needs_sign_off = match course::listing(root, &target.config) {
+    let needs_sign_off = match course::signs_off(root, &target.config, item) {
         Err(e) => return Some(Err(e)),
-        Ok(listing) => listing.is_some_and(|l| {
-            l.items
-                .iter()
-                .any(|i| i.id == item && i.human == Some(HumanV1::SignOff))
-        }),
+        Ok(needs) => needs,
     };
     let config_hold = changes && local;
     if !needs_sign_off && !config_hold {
@@ -586,7 +626,24 @@ fn judged(
         eprintln!(
             "shuyi-crew: {item} is signed off by the user at its patch now ({patch}): it lands"
         );
-        return None;
+        // Taken down already by `sign-off`, but where that was cut off.
+        return crate::preview::signed(root, store, item).err().map(Err);
+    }
+    if !config_hold && !local && target.config.land.pr_ready.is_some() {
+        if rebasing {
+            // An earlier landing's, ended first.
+            return None;
+        }
+        return match crate::preview::ask(root, store, &target.preview(), item, branch, before) {
+            Err(e) => Some(Err(e)),
+            Ok(crate::preview::Asked::Push) => {
+                eprintln!(
+                    "shuyi-crew: {item} waits for the user's sign-off: it is pushed for its pull request, and `land` run again once that is green shows it to them"
+                );
+                None
+            }
+            Ok(crate::preview::Asked::Held(why)) => Some(Err(refusal::text(&why))),
+        };
     }
     let stale = if signed.is_some() {
         " Its sign-off was for another patch: the result changed since the user saw it."
@@ -737,6 +794,13 @@ struct TargetMain {
 }
 
 impl TargetMain {
+    fn preview(&self) -> crate::preview::Onto {
+        crate::preview::Onto {
+            config: self.config.clone(),
+            commit: self.commit.clone(),
+        }
+    }
+
     /// The target of the worktree `root`, whose `shuyi-crew.ron` is
     /// `worktree`: `origin/<main>`, fetched first, for a project landing by
     /// pull request; the local `<main>` otherwise.
@@ -972,6 +1036,8 @@ struct Failure {
     output: Option<String>,
     /// A push whose outcome isn't known: the branch is kept as pushed.
     uncertain: bool,
+    /// Nothing failed: every slot for local work was taken for too long.
+    queued: bool,
 }
 
 impl Failure {
@@ -980,6 +1046,7 @@ impl Failure {
             why: why.into(),
             output: None,
             uncertain: false,
+            queued: false,
         }
     }
 }
@@ -1060,6 +1127,11 @@ struct Lander<'a> {
     at: Option<String>,
     /// What git said of full commit ids in this landing.
     known: Known,
+    /// Between two looks at a lock or a slot another landing has.
+    every: Duration,
+    /// How much longer it may wait for a slot, all its waits together;
+    /// `None` for as long as it takes ([`Self::slot`]).
+    slot_wait: Option<Duration>,
 }
 
 impl Lander<'_> {
@@ -1088,7 +1160,12 @@ impl Lander<'_> {
             };
             if let Err(failure) = done {
                 let releases = releases_on_failure(steps, i, self.adopted.is_some());
-                return Err(self.fail(step, &failure, releases));
+                let said = self.fail(step, &failure, releases);
+                return Err(if failure.queued {
+                    refusal::text(&said)
+                } else {
+                    said
+                });
             }
         }
         Ok(self)
@@ -1291,10 +1368,15 @@ impl Lander<'_> {
             }
             HoldState::Landing { host } => {
                 line(
-                    "that landing fails or is stopped, which lets go of it at once; once pushed, it is held until its pull request merges or closes".to_owned(),
+                    if self.config.land.side_by_side() {
+                        "that landing has merged its pull request, or left it: it holds the lock for that alone"
+                    } else {
+                        "that landing fails or is stopped, which lets go of it at once; once pushed, it is held until its pull request merges or closes"
+                    }
+                    .to_owned(),
                 );
                 line(format!(
-                    "if that lander is gone, the next `land` on its machine ({host}) lets go of it (the stale-lock rule)"
+                    "if that lander is gone, the next `land` on its machine ({host}) lets go of it (the stale-lock rule); if that machine is gone too, the user frees it (`shuyi-crew --help`, `land`)"
                 ));
                 format!(
                     "once that landing fails, or its pull request merges or closes ({})",
@@ -1307,6 +1389,9 @@ impl Lander<'_> {
             }
             HoldState::Unknown => "later".to_owned(),
         };
+        if self.config.land.to == Target::PullRequest && !self.config.land.host_checks {
+            line("if the host runs the project's checks on each pull request, `land.host_checks: true` in `shuyi-crew.ron` lets finished items run their CI side by side, none queued behind another".to_owned());
+        }
         if self.config.land.to == Target::PullRequest && holding.state != HoldState::Unknown {
             line(format!(
                 "its merge is seen here only after a fetch shows it on {origin}'s `{main}`: the next `land` fetches before it looks"
@@ -1611,7 +1696,14 @@ impl Lander<'_> {
             )));
         }
         self.fork = self.known.merge_base(self.root, &self.before, &self.onto)?;
+        let stays = self.fork != self.onto && fetch && self.stays_as_pushed();
         let mut taken = if self.fork == self.onto {
+            Vec::new()
+        } else if stays {
+            eprintln!(
+                "shuyi-crew: {onto} moved, and nothing the checks of {} depend on changed: it stays as pushed, and its checks count",
+                self.branch
+            );
             Vec::new()
         } else if let Some(tip) = self.pushed_tip(fetch) {
             // A pushed branch is never rewritten: `main` comes in by a
@@ -1637,14 +1729,15 @@ impl Lander<'_> {
         };
         taken.sort();
         taken.dedup();
-        // What is published has `onto` and the branch's pushed tip: read
-        // from the commit, never assumed from a git command's exit.
+        // What is published has `onto` (but for a branch left as pushed)
+        // and the branch's pushed tip: read from the commit, never assumed
+        // from a git command's exit.
         let head = git::head(self.root)?;
         let has = |commit: &str| {
             head.as_deref()
                 .is_some_and(|head| is_ancestor(self.root, commit, head))
         };
-        if !has(&self.onto) || !self.remote_branch.as_deref().is_none_or(has) {
+        if !(stays || has(&self.onto)) || !self.remote_branch.as_deref().is_none_or(has) {
             return Err(Failure::new(format!(
                 "git said {} took {onto} in, but its commit ({}) lacks {onto} or the branch's pushed commit: nothing is published",
                 self.branch,
@@ -1653,6 +1746,87 @@ impl Lander<'_> {
         }
         self.step_event(Journaled::Rebase, true, None, None, head, taken)?;
         Ok(())
+    }
+
+    /// Whether the branch is left as `origin` has it though `main` moved
+    /// (ticket 0212): side by side, when its pull request is ready as it
+    /// is, its checks green and depending on nothing that merged since. A
+    /// push would only run them all again. In any doubt `main` comes in: a
+    /// commit not pushed yet, a check that failed or still runs, a
+    /// conflict, a draft, or an answer that can't be read.
+    fn stays_as_pushed(&self) -> bool {
+        self.config.land.side_by_side()
+            && self.remote_branch.as_deref() == Some(self.before.as_str())
+            && matches!(
+                ready::now(self.root, &self.config, &self.branch),
+                Ready::Yes
+            )
+    }
+
+    /// A slot for work the landing does on this machine, side by side: the
+    /// project's commands, and a push that runs its hook (ticket 0212).
+    /// `None` where the land lock already lets one landing at a time work.
+    /// While others have every slot it waits, saying whose they are, and
+    /// past its time it is queued.
+    fn slot(&mut self) -> Result<Option<LandLock>, Failure> {
+        if !self.config.land.side_by_side() {
+            return Ok(None);
+        }
+        let me = LandHolder {
+            item: self.item.to_owned(),
+            branch: self.branch.clone(),
+            attempt: Some(self.attempt.clone()),
+        };
+        let slots = self.config.land.local_at_once;
+        let began = Instant::now();
+        let mut said = false;
+        loop {
+            let holders = match self.store.try_slot(slots, &me)? {
+                Ok(slot) => {
+                    if said {
+                        // The step's time is its own, not the wait's.
+                        self.mark.set(Instant::now());
+                        self.slot_wait = self
+                            .slot_wait
+                            .map(|left| left.saturating_sub(began.elapsed()));
+                    }
+                    return Ok(Some(slot));
+                }
+                Err(holders) => holders,
+            };
+            let whose = if holders.is_empty() {
+                "another landing".to_owned()
+            } else {
+                let each: Vec<String> = holders
+                    .iter()
+                    .map(|h| format!("{} (`{}`)", h.item, h.branch))
+                    .collect();
+                each.join(", ")
+            };
+            let left = self
+                .slot_wait
+                .map(|wait| wait.saturating_sub(began.elapsed()));
+            if left.is_some_and(|left| left.is_zero()) {
+                return Err(Failure {
+                    queued: true,
+                    ..Failure::new(format!(
+                        "this clone runs the project's commands for {slots} landing(s) at once \
+                         (`land.local_at_once`), and {whose} did for as long as it waited"
+                    ))
+                });
+            }
+            if !said {
+                said = true;
+                eprintln!(
+                    "shuyi-crew: waiting to run the project's commands, which {whose} does now{}",
+                    left.map_or_else(String::new, |left| format!(
+                        ", for at most {}s",
+                        left.as_secs()
+                    ))
+                );
+            }
+            sleep(left.map_or(self.every, |left| left.min(self.every)))?;
+        }
     }
 
     /// The item's branch's commit on `origin` that a rebase on `onto`
@@ -1771,7 +1945,7 @@ impl Lander<'_> {
         };
         let command = ProjectCommand::new(
             "land.mechanical",
-            &with_jobs(line, jobs()),
+            &with_jobs(line, Share::here().jobs),
             &self.placeholders(),
         );
         let input = conflicted.join("\n") + "\n";
@@ -1833,6 +2007,7 @@ impl Lander<'_> {
                         .to_owned(),
                     output: Some(errors),
                     uncertain: false,
+                    queued: false,
                 })
             }
         }
@@ -1856,6 +2031,7 @@ impl Lander<'_> {
                 why,
                 output,
                 uncertain: false,
+                queued: false,
             })
         };
         let Some((checked, guarded)) = &self.guarded else {
@@ -1896,34 +2072,36 @@ impl Lander<'_> {
         }
         let name = command.name();
         let step = Journaled::from(command);
-        let jobs = jobs();
-        let lines: Vec<ProjectCommand> = match self.config.land.line(command) {
-            Some(line) => vec![ProjectCommand::new(
-                &format!("land.{name}"),
-                &with_jobs(line, jobs),
-                &self.placeholders(),
-            )],
+        let lines: Vec<(String, String)> = match self.config.land.line(command) {
+            Some(line) => vec![(format!("land.{name}"), line.to_owned())],
             None => self
                 .config
                 .commands
                 .checks
                 .iter()
                 .enumerate()
-                .map(|(i, line)| {
-                    ProjectCommand::new(
-                        &format!("commands.checks[{i}]"),
-                        &with_jobs(line, jobs),
-                        &self.placeholders(),
-                    )
-                })
+                .map(|(i, line)| (format!("commands.checks[{i}]"), line.clone()))
                 .collect(),
         };
         let log = self.logs.join(format!("{name}.log"));
         fs::write(&log, "").map_err(|e| format!("{}: {e}", log.display()))?;
+        let slot = self.slot()?;
+        // What the project's checks hold is learned from (ticket 0189);
+        // `land.checks` where the host runs the real ones says too little.
+        let all = match command {
+            Command::ProjectChecks => true,
+            Command::Checks => !self.config.land.host_checks,
+            _ => false,
+        };
+        let watched = (all && !lines.is_empty())
+            .then(|| Watched::start(self.root, self.store, &self.branch, Some(self.item)))
+            .flatten();
         let mut code = None;
-        for command in &lines {
+        for (field, line) in &lines {
+            // Made as it starts: its share is read then (ticket 0229).
+            let command = ProjectCommand::new(field, line, &self.placeholders());
             eprintln!("shuyi-crew: {name}: {}", command.line);
-            let ran = capture(self.root, command, None, Some(&log), None)?;
+            let ran = capture(self.root, &command, None, Some(&log), None)?;
             code = ran.status.code();
             if !ran.status.success() {
                 self.step_event(step, false, code, Some(&log), None, Vec::new())?;
@@ -1931,9 +2109,14 @@ impl Lander<'_> {
                     why: format!("{} {}", command.name(), exited(ran.status)),
                     output: Some(String::from_utf8_lossy(&ran.all).into_owned()),
                     uncertain: false,
+                    queued: false,
                 });
             }
         }
+        if let Some(watched) = watched {
+            watched.passed();
+        }
+        drop(slot);
         let commit = if command.commits() {
             self.commit(name)?
         } else {
@@ -2071,6 +2254,7 @@ impl Lander<'_> {
             ),
             output: None,
             uncertain: true,
+            queued: false,
         })
     }
 
@@ -2083,6 +2267,12 @@ impl Lander<'_> {
         let head = self.ids_publish()?;
         self.already = self.remote_branch.as_deref() == Some(head.as_str());
         if !self.already {
+            // A hook builds and tests as the project's commands do.
+            let _slot = if git::pre_push_hook(self.root) {
+                self.slot()?
+            } else {
+                None
+            };
             eprintln!("shuyi-crew: pushing {}", self.branch);
             let branch = format!("refs/heads/{}", self.branch);
             let old = self.remote_branch.as_deref();
@@ -2188,7 +2378,16 @@ impl Lander<'_> {
         crash_point("merge");
         self.published = true;
         self.at = Some(head.clone());
-        self.recorded(self.step_event(Journaled::Merge, true, None, None, Some(head), Vec::new()));
+        let merge = Some(head.clone());
+        self.recorded(self.step_event(Journaled::Merge, true, None, None, merge, Vec::new()));
+        // The runs that wait on it hear it now (ticket 3752).
+        let writer = Writer {
+            branch: Some(self.branch.clone()),
+            head: Some(head.clone()),
+            unreadable: None,
+        };
+        let (root, config) = (self.root, &self.config);
+        crate::landed::merged_here(root, config, &writer, self.item, &head, &self.onto);
         Ok(())
     }
 
@@ -2228,7 +2427,11 @@ impl Lander<'_> {
             Step::Merge { .. } => "merge",
             Step::Release(_) => "release",
         };
-        let mut out = format!("landing {} failed at {name}: {}", self.item, failure.why);
+        let mut out = if failure.queued {
+            format!("{} is queued at {name}: {}", self.item, failure.why)
+        } else {
+            format!("landing {} failed at {name}: {}", self.item, failure.why)
+        };
         if let Some(output) = &failure.output {
             let lines: Vec<&str> = output.lines().collect();
             let from = lines.len().saturating_sub(TAIL);
@@ -2272,10 +2475,21 @@ impl Lander<'_> {
         }
         let why = if STOPPED.load(Ordering::SeqCst) {
             format!("stopped at {name}")
+        } else if failure.queued {
+            format!("queued at {name}")
         } else {
             format!("failed at {name}")
         };
-        out.push_str(&self.let_go(releases, &why));
+        let let_go = self.let_go(releases, &why);
+        if failure.queued {
+            let _ = write!(
+                out,
+                "\nrun `shuyi-crew land {} --detach`, which waits until its turn",
+                self.item
+            );
+        } else {
+            out.push_str(&let_go);
+        }
         out
     }
 
@@ -2464,9 +2678,35 @@ fn see(
         Some(pushed) => {
             // Its own main, whatever this lander's profile names.
             let main = &record.main;
-            let merged =
-                fetch_main(root, main).is_ok() && merged(root, &format!("origin/{main}"), pushed);
-            let pr = pr_state(root, config, record, deadline, say);
+            let on_origin = format!("{}/{main}", refs::REMOTE);
+            let fetched = fetch_main(root, main).is_ok();
+            let on_main = fetched && merged(root, &on_origin, pushed);
+            let (pr, head) = pr_state(root, config, record, deadline, say);
+            // The project's command names a merge into its own main.
+            let head = head.filter(|_| *main == config.land.main);
+            // A later push of the branch merged brought the recorded one in,
+            // squashed too, which leaves neither its commit nor its tree on
+            // `main` (ticket 0252): the host's word for what merged, else
+            // what `origin` shows.
+            let later = || fetched && later_push_on(root, &on_origin, &record.branch, pushed);
+            let (merged, kept) = match (pr, head) {
+                _ if on_main => (true, None),
+                (PrState::Merged, Some(head)) => {
+                    let brought = brought(root, &pushed.head, &head);
+                    (brought == Brought::In, brought.kept(&head, &pushed.head))
+                }
+                (PrState::Merged, None) if !later() => (
+                    false,
+                    Some(format!(
+                        "{}'s `{main}` doesn't have its recorded push ({}), and `land.pr_state` names no merged commit",
+                        refs::REMOTE,
+                        pushed.head
+                    )),
+                ),
+                (PrState::Merged, None) => (true, None),
+                (PrState::Unnamed, _) => (later(), None),
+                _ => (false, None),
+            };
             // The branch gone is read only when the project's command
             // doesn't say: an open pull request's branch may be gone.
             let closed = !merged
@@ -2475,12 +2715,10 @@ fn see(
                     refs::listed(root, &format!("refs/heads/{}", record.branch)),
                     Ok(None)
                 );
-            if pr == PrState::Merged && !merged {
+            if let Some(why) = kept {
+                let (item, branch) = (&record.item, &record.branch);
                 say(format!(
-                    "{}'s pull request is merged, but {}'s `{main}` doesn't have its recorded push ({}): the merge was of an earlier push, so the land lock is kept until this one lands",
-                    record.item,
-                    refs::REMOTE,
-                    pushed.head
+                    "{item}'s pull request is merged, but {why}: the land lock is kept. What frees it: `shuyi-crew land {item}` from `{branch}`, which takes it over and lands what is left, or a new pull request of `{branch}`, merged or closed"
                 ));
             }
             let adopting = record
@@ -2497,8 +2735,116 @@ fn see(
     }
 }
 
-/// What the project's `land.pr_state` says of `record`'s pull request:
-/// [`PrState::Unnamed`] without it, and [`PrState::Unread`], said once,
+/// What the merge of a commit says of a push of the same branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Brought {
+    /// It has the push.
+    In,
+    /// It is of an earlier push.
+    Earlier,
+    /// It neither has the push nor came before it: the branch was rewritten,
+    /// or this clone is shallow.
+    Apart,
+    /// git can't compare the two: why.
+    Unread(String),
+}
+
+impl Brought {
+    /// Why the merge of `head` doesn't show the push `push` merged.
+    fn kept(&self, head: &str, push: &str) -> Option<String> {
+        match self {
+            Self::In => None,
+            Self::Earlier => Some(format!(
+                "at {head}, an earlier push than the recorded one ({push})"
+            )),
+            Self::Apart => Some(format!(
+                "at {head}, which doesn't have the recorded push ({push}) in its history"
+            )),
+            Self::Unread(why) => Some(format!(
+                "whether what merged ({head}) has the recorded push ({push}) can't be read: {why}"
+            )),
+        }
+    }
+}
+
+/// Whether the merge of `head` brought `push` in: `head` is it, or descends
+/// from it. Either that this clone doesn't have (pushed from another, its
+/// branch deleted since) is fetched by its id, no ref written.
+fn brought(root: &Path, push: &str, head: &str) -> Brought {
+    if head == push {
+        return Brought::In;
+    }
+    let mut unread = String::new();
+    for commit in [head, push] {
+        if !has_commit(root, commit)
+            && let Err(why) = refs::fetch_commits(root, &[commit.to_owned()])
+        {
+            unread = why;
+        }
+    }
+    match (
+        refs::is_ancestor(root, push, head),
+        refs::is_ancestor(root, head, push),
+    ) {
+        (Ok(Some(true)), _) => Brought::In,
+        (_, Ok(Some(true))) => Brought::Earlier,
+        (Ok(Some(false)), _) => Brought::Apart,
+        (Err(why), _) => Brought::Unread(why),
+        (Ok(None), _) => Brought::Unread(unread),
+    }
+}
+
+/// Whether this clone has the commit `commit`.
+fn has_commit(root: &Path, commit: &str) -> bool {
+    git::run(root, &["cat-file", "-e", &format!("{commit}^{{commit}}")])
+        .is_ok_and(|o| o.status.success())
+}
+
+/// Whether `main` (a remote branch) has, squashed or rebased, a push of
+/// `branch` later than `pushed`: a commit since its base with the tree of a
+/// commit that descends from the push, on `origin`'s `branch`. One already
+/// in that commit's own history is no merge of it, and a tree the branch had
+/// before the push too may be an earlier push's. Any doubt is a no.
+fn later_push_on(root: &Path, main: &str, branch: &str, pushed: &Pushed) -> bool {
+    let name = format!("refs/heads/{branch}");
+    let Ok(Some(tip)) = refs::listed(root, &name) else {
+        return false;
+    };
+    if tip == pushed.head
+        || (!has_commit(root, &tip) && refs::fetch_commits(root, &[name]).is_err())
+        || !is_ancestor(root, &pushed.head, &tip)
+    {
+        return false;
+    }
+    let range = format!("{}..{tip}", pushed.head);
+    let Ok(later) = git::text(root, &["log", "--ancestry-path", "--format=%T %H", &range]) else {
+        return false;
+    };
+    let range = format!("{}..{}", pushed.base, pushed.head);
+    let Ok(before) = git::text(root, &["log", "--format=%T", &range]) else {
+        return false;
+    };
+    let later: Vec<_> = later
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .filter(|(tree, _)| !before.lines().any(|b| b == *tree))
+        .collect();
+    since(root, main, &pushed.base, "%T %H").is_ok_and(|on_main| {
+        on_main
+            .lines()
+            .filter_map(|l| l.split_once(' '))
+            .any(|(tree, commit)| {
+                later
+                    .iter()
+                    .any(|(t, c)| *t == tree && !is_ancestor(root, commit, c))
+            })
+    })
+}
+
+/// What the project's `land.pr_state` says of `record`'s pull request, and
+/// the commit that merged when it names one ([`pr_answer`]):
+/// [`PrState::Unnamed`] without it, or when it finds no pull request, and
+/// [`PrState::Unread`], said once,
 /// when it fails, prints another word, or isn't done by `deadline` or
 /// within [`PR_STATE_TIME`] (it is stopped then).
 fn pr_state(
@@ -2507,9 +2853,9 @@ fn pr_state(
     record: &Record,
     deadline: Option<Instant>,
     say: &mut dyn FnMut(String),
-) -> PrState {
+) -> (PrState, Option<String>) {
     let Some(line) = &config.land.pr_state else {
-        return PrState::Unnamed;
+        return (PrState::Unnamed, None);
     };
     // The branch comes from `origin`: one the shell would read as more
     // than a name never reaches it. Such a push (made before the
@@ -2521,16 +2867,43 @@ fn pr_state(
             record.branch,
             refs::REMOTE
         ));
-        return PrState::Unnamed;
+        return (PrState::Unnamed, None);
     }
-    let command = ProjectCommand::new(
-        "land.pr_state",
-        line,
-        &[("{branch}", record.branch.as_str())],
-    );
     let limit = Instant::now() + PR_STATE_TIME;
     let limit = deadline.map_or(limit, |d| d.min(limit));
-    let answer = capture(root, &command, None, None, Some(limit)).and_then(|ran| {
+    let answer = pr_said(root, line, &record.branch, limit).and_then(|out| {
+        let (word, head) = pr_answer(&out);
+        let pr = pr_word(&word).ok_or_else(|| {
+            format!(
+                "`land.pr_state` printed `{}`, not `open`, `draft`, `merged`, `closed` or `none`",
+                out.trim()
+            )
+        })?;
+        Ok((pr, head))
+    });
+    match answer {
+        Ok((PrState::Unnamed, _)) => {
+            say(format!(
+                "{}'s branch `{}` has no pull request: its land lock is held until one merges or closes, or the branch is gone from {}",
+                record.item,
+                record.branch,
+                refs::REMOTE
+            ));
+            (PrState::Unnamed, None)
+        }
+        Ok(said) => said,
+        Err(why) => {
+            say(format!("{why}: the land lock is kept"));
+            (PrState::Unread, None)
+        }
+    }
+}
+
+/// What `line`, the project's `land.pr_state`, prints for `branch` by
+/// `limit`: whole, or an error.
+fn pr_said(root: &Path, line: &str, branch: &str, limit: Instant) -> Result<String, String> {
+    let command = ProjectCommand::new("land.pr_state", line, &[("{branch}", branch)]);
+    capture(root, &command, None, None, Some(limit)).and_then(|ran| {
         // An answer that came after its limit (its output read in the
         // grace) is never used: the look was over.
         if Instant::now() >= limit {
@@ -2550,22 +2923,8 @@ fn pr_state(
                 command.name()
             ));
         }
-        let out = String::from_utf8_lossy(&ran.stdout).into_owned();
-        pr_word(&out).ok_or_else(|| {
-            format!(
-                "{} printed `{}`, not `open`, `merged` or `closed`",
-                command.name(),
-                out.trim()
-            )
-        })
-    });
-    match answer {
-        Ok(pr) => pr,
-        Err(why) => {
-            say(format!("{why}: the land lock is kept"));
-            PrState::Unread
-        }
-    }
+        Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
+    })
 }
 
 /// What a look at the land lock saw (ticket 0195).
@@ -2664,7 +3023,10 @@ pub fn free_landed(
     store: &Store,
     branches: &std::collections::BTreeSet<String>,
 ) -> Result<Option<String>, String> {
-    if config.land.to != Target::PullRequest || config.land.side_by_side() || branches.is_empty() {
+    // Side by side too: a push made before the project had its host run the
+    // checks still holds the lock (ticket 0252). A landing's own lock there
+    // names no push, and is left to it.
+    if config.land.to != Target::PullRequest || branches.is_empty() {
         return Ok(None);
     }
     let Some(commit) = refs::listed(root, LAND_REF)? else {
@@ -2704,12 +3066,34 @@ pub fn free_landed(
     )))
 }
 
-/// The state `out`, a `land.pr_state`'s output, says: one word, any case.
-fn pr_word(out: &str) -> Option<PrState> {
-    match out.trim().to_ascii_lowercase().as_str() {
-        "open" => Some(PrState::Open),
+/// What `out`, a `land.pr_state`'s output, says: its word, in lower case,
+/// and the commit of the pull request when a second line `head <commit>`
+/// names it (ticket 0252). Any other output is a word none of its readers
+/// know.
+fn pr_answer(out: &str) -> (String, Option<String>) {
+    let said = out.trim().to_ascii_lowercase();
+    let head = said.split_once('\n').and_then(|(word, rest)| {
+        let head = rest.trim().strip_prefix("head ")?.trim();
+        is_id(head).then(|| (word.trim().to_owned(), Some(head.to_owned())))
+    });
+    head.unwrap_or((said, None))
+}
+
+/// Whether `text` is an object's whole id: nothing git reads as an option or
+/// a refspec, whoever wrote it.
+fn is_id(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The state `word`, a `land.pr_state`'s ([`pr_answer`]), says.
+/// A draft is open: only a merge tells them apart (ticket 0131). With no
+/// pull request, `origin` alone is read, as with no `land.pr_state`.
+fn pr_word(word: &str) -> Option<PrState> {
+    match word {
+        "open" | "draft" => Some(PrState::Open),
         "merged" => Some(PrState::Merged),
         "closed" => Some(PrState::Closed),
+        "none" => Some(PrState::Unnamed),
         _ => None,
     }
 }
@@ -3268,14 +3652,20 @@ fn merged(root: &Path, main: &str, pushed: &Pushed) -> bool {
     if is_ancestor(root, &pushed.head, main) {
         return true;
     }
-    let range = format!("{}..{main}", pushed.base);
-    let trees = git::text(root, &["log", "--first-parent", "--format=%T", &range]).or_else(|_| {
+    since(root, main, &pushed.base, "%T").is_ok_and(|t| t.lines().any(|l| l.trim() == pushed.tree))
+}
+
+/// `main`'s own commits since `base`, each as `format` prints it; its last
+/// 1000 where this clone doesn't have `base`.
+fn since(root: &Path, main: &str, base: &str, format: &str) -> Result<String, String> {
+    let format = format!("--format={format}");
+    let range = format!("{base}..{main}");
+    git::text(root, &["log", "--first-parent", &format, &range]).or_else(|_| {
         git::text(
             root,
-            &["log", "--first-parent", "--format=%T", "-n", "1000", main],
+            &["log", "--first-parent", &format, "-n", "1000", main],
         )
-    });
-    trees.is_ok_and(|t| t.lines().any(|l| l.trim() == pushed.tree))
+    })
 }
 
 /// The worktree that has `name` (a full ref) checked out, if any.
@@ -3321,13 +3711,6 @@ pub(crate) struct Ran {
     all: Vec<u8>,
 }
 
-/// The cores a landing's command may use: all of them, one lander at a time.
-fn jobs() -> u32 {
-    let cores = std::thread::available_parallelism()
-        .map_or(1, |n| u32::try_from(n.get()).unwrap_or(u32::MAX));
-    jobs_per_session(cores, 1)
-}
-
 /// How a command that failed ended.
 fn exited(status: ExitStatus) -> String {
     status
@@ -3349,7 +3732,8 @@ pub(crate) fn capture(
     limit: Option<Instant>,
 ) -> Result<Ran, String> {
     let started = |e| format!("{} didn't start: {e}", command.name());
-    let mut child = run::shell(&command.line)
+    let mut child = command
+        .shell()
         .current_dir(root)
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -3625,12 +4009,13 @@ impl Record {
                     .map(|v| v.trim().to_owned())
             })
         };
+        let id = |key: &str| field(key).filter(|v| is_id(v));
         let pushed = match field("State")?.as_str() {
             "taken" => None,
             "pushed" => Some(Pushed {
-                base: field("Base")?,
-                head: field("Head")?,
-                tree: field("Tree")?,
+                base: id("Base")?,
+                head: id("Head")?,
+                tree: id("Tree")?,
             }),
             _ => return None,
         };
@@ -4244,9 +4629,9 @@ mod tests {
         let old = refs::commit_with(&dir, &taken.message()).unwrap_or_else(|e| panic!("{e}"));
         let pushed = Record {
             pushed: Some(Pushed {
-                base: "b".to_owned(),
-                head: "h".to_owned(),
-                tree: "t".to_owned(),
+                base: "b".repeat(40),
+                head: "c".repeat(40),
+                tree: "d".repeat(40),
             }),
             ..taken
         };
@@ -4279,9 +4664,9 @@ mod tests {
         assert_eq!(Record::parse(&old.message()), Some(old));
         let pushed = Record {
             pushed: Some(Pushed {
-                base: "b".to_owned(),
-                head: "h".to_owned(),
-                tree: "t".to_owned(),
+                base: "b".repeat(40),
+                head: "c".repeat(40),
+                tree: "d".repeat(40),
             }),
             ..taken
         };
@@ -4298,18 +4683,42 @@ mod tests {
         assert!(pushed.describe().contains("pushed"));
         assert_eq!(Record::parse("Claim refs/x\n\nResource: r\n"), None);
         assert_eq!(
-            Record::parse(&pushed.message().replace("Tree: t\n", "")),
+            Record::parse(&pushed.message().replace("Tree: d", "Three: d")),
             None
         );
+        // What git would read as more than a commit is no push of `land`'s.
+        for bad in ["+refs/heads/main:refs/heads/keep", "--output=x", "ccc"] {
+            let record = pushed.message().replace(&"c".repeat(40), bad);
+            assert_eq!(Record::parse(&record), None, "{bad}");
+        }
     }
 
     #[test]
-    fn a_pr_state_is_one_word_of_three_any_case() {
-        assert_eq!(pr_word("open\n"), Some(PrState::Open));
-        assert_eq!(pr_word("  MERGED\r\n"), Some(PrState::Merged));
-        assert_eq!(pr_word("Closed"), Some(PrState::Closed));
-        for bad in ["", "draft", "open merged", "\"OPEN\"", "opened"] {
-            assert_eq!(pr_word(bad), None, "{bad}");
+    fn a_pr_state_is_one_word_any_case_and_the_commit_that_merged() {
+        let state = |out: &str| pr_word(&pr_answer(out).0);
+        assert_eq!(state("open\n"), Some(PrState::Open));
+        assert_eq!(state("  MERGED\r\n"), Some(PrState::Merged));
+        assert_eq!(state("Closed"), Some(PrState::Closed));
+        // A draft is an open one, so its lock is held (ticket 0131).
+        assert_eq!(state("DRAFT"), Some(PrState::Open));
+        // No pull request: `origin` alone is read (ticket 0252).
+        assert_eq!(state("none"), Some(PrState::Unnamed));
+        let head = "c378ccb01c0206d9487672f56b30fa1dd48d696e";
+        assert_eq!(
+            pr_answer(&format!("MERGED\r\nhead {head}\r\n")),
+            ("merged".to_owned(), Some(head.to_owned()))
+        );
+        for bad in [
+            "",
+            "drafts",
+            "open merged",
+            "\"OPEN\"",
+            "opened",
+            "merged\nclosed",
+            "merged\nhead c378ccb0",
+            "merged\nhead --upload-pack=x",
+        ] {
+            assert_eq!(state(bad), None, "{bad}");
         }
         assert!(branch_name("t0011-land/pr_state.2"));
         for bad in [

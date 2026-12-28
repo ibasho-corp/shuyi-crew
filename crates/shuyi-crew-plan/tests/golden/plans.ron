@@ -769,6 +769,60 @@
         )),
     ),
     (
+        name: "a follow-up at the last generation runs in the course's order, one past it is held",
+        graph: (
+            items: [
+                (id: "1", rank: 5),
+                (id: "2", rank: 1),
+                (id: "3"),
+                (id: "4", blocked_by: ["3"]),
+            ],
+        ),
+        params: (
+            cap: 4,
+            course: Some((
+                items: ["1", "2", "3", "4"],
+                generations: [("2", 2), ("3", 3)],
+                follow_up_generations: 2,
+            )),
+        ),
+        plan: Some((
+            run: [
+                "2",
+                "1",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "3",
+                    why: (
+                        code: r#follow-up-depth,
+                        line: "3 waits: a follow-up of generation 3, past 2: `course --add 3` lets it run",
+                    ),
+                ),
+                (
+                    item: "4",
+                    why: (
+                        code: blocked,
+                        line: "4 waits: blocked by 3 (open)",
+                    ),
+                ),
+            ],
+            edges: [
+                (
+                    from: "3",
+                    to: "4",
+                    kind: Hard,
+                    why: (
+                        code: blocked,
+                        line: "4 waits: blocked by 3 (open)",
+                    ),
+                    doubted: false,
+                ),
+            ],
+        )),
+    ),
+    (
         name: "a course that fills gives an idle slot to an item off it, after its own",
         graph: (
             items: [

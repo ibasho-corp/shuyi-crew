@@ -10,13 +10,20 @@
 //! ([`builds`]) under `deadlines.checks_secs`, any other under
 //! `deadlines.command_secs`. Past it the command, and all it started, is
 //! stopped, and the call is "timed out after <n>s: <its name>".
+//!
+//! A command that builds also runs on its share of the machine (ticket
+//! 0229): [`ProjectCommand::new`] reads the [`Share`] by the command's
+//! field, and [`ProjectCommand::shell`], the only way to start one, applies
+//! it, so no caller can leave it out.
 
 use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 
+use shuyi_crew::cap::with_jobs;
 use shuyi_crew::deadline;
 
+use crate::share::Share;
 use crate::stderr;
 
 /// One of a project's commands: the field that names it, for errors, and
@@ -27,20 +34,39 @@ pub struct ProjectCommand {
     pub field: String,
     /// The command line the shell runs.
     pub line: String,
+    /// What it may take of the machine, when it [`builds`].
+    share: Option<Share>,
 }
 
 impl ProjectCommand {
-    /// `template`, from `field`, with each `(placeholder, value)` replaced.
+    /// `template`, from `field`, with each `(placeholder, value)` replaced,
+    /// and `{jobs}` too when it [`builds`]: its share, read now.
     pub fn new(field: &str, template: &str, values: &[(&str, &str)]) -> Self {
-        let line = values
-            .iter()
-            .fold(template.to_owned(), |line, (placeholder, value)| {
-                line.replace(placeholder, value)
-            });
+        Self::on(builds(field).then(Share::here), field, template, values)
+    }
+
+    /// [`new`](Self::new), on `share`.
+    fn on(share: Option<Share>, field: &str, template: &str, values: &[(&str, &str)]) -> Self {
+        let template = share
+            .as_ref()
+            .map_or_else(|| template.to_owned(), |s| with_jobs(template, s.jobs));
+        let line = values.iter().fold(template, |line, (placeholder, value)| {
+            line.replace(placeholder, value)
+        });
         Self {
             field: field.to_owned(),
             line,
+            share,
         }
+    }
+
+    /// The shell command running it, on its share when it [`builds`].
+    pub fn shell(&self) -> Command {
+        let shell = self
+            .share
+            .as_ref()
+            .map_or_else(|| Command::new(SHELL), |share| share.command(SHELL));
+        with_line(shell, &self.line)
     }
 
     /// How errors name it: its field and its line.
@@ -75,7 +101,8 @@ impl ProjectCommand {
     pub fn output_in(&self, root: &Path, input: Option<&str>, secs: u64) -> Result<String, String> {
         let (err, call) = self.stderr_to(root);
         let started = |e| format!("{} didn't start: {e}", self.name());
-        let spawned = shell(&self.line)
+        let spawned = self
+            .shell()
             .current_dir(root)
             .stdin(if input.is_some() {
                 Stdio::piped()
@@ -121,7 +148,8 @@ impl ProjectCommand {
     /// exit, the lines after it its stderr's last.
     pub fn status(&self, root: &Path) -> Result<Result<(), String>, String> {
         let (err, call) = self.stderr_to(root);
-        let spawned = shell(&self.line)
+        let spawned = self
+            .shell()
             .current_dir(root)
             .stdin(Stdio::null())
             .stderr(err)
@@ -205,11 +233,13 @@ pub fn builds(field: &str) -> bool {
         )
 }
 
-/// The shell command running `line`.
+/// The platform's shell.
+const SHELL: &str = if cfg!(windows) { "cmd" } else { "sh" };
+
+/// `command`, the shell, running `line`.
 #[cfg(windows)]
-pub fn shell(line: &str) -> Command {
+fn with_line(mut command: Command, line: &str) -> Command {
     use std::os::windows::process::CommandExt as _;
-    let mut command = Command::new("cmd");
     // `/S` strips only the outer quotes, so the line reaches cmd as it is.
     command
         .args(["/D", "/S", "/C"])
@@ -217,10 +247,9 @@ pub fn shell(line: &str) -> Command {
     command
 }
 
-/// The shell command running `line`.
+/// `command`, the shell, running `line`.
 #[cfg(not(windows))]
-pub fn shell(line: &str) -> Command {
-    let mut command = Command::new("sh");
+fn with_line(mut command: Command, line: &str) -> Command {
     command.arg("-c").arg(line);
     command
 }
@@ -370,6 +399,10 @@ mod tests {
             "land.checks",
         ] {
             assert!(builds(field), "{field}");
+            let command = ProjectCommand::new(field, "make -j{jobs}", &[]);
+            let jobs = Share::here().jobs;
+            assert!(command.share.is_some(), "{field}");
+            assert_eq!(command.line, format!("make -j{jobs}"), "{field}");
         }
         for field in [
             "commands.items",
@@ -384,6 +417,7 @@ mod tests {
             "commands.checksum",
         ] {
             assert!(!builds(field), "{field}");
+            assert_eq!(ProjectCommand::new(field, "x", &[]).share, None, "{field}");
         }
     }
 

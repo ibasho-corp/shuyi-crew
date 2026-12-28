@@ -18,6 +18,7 @@
 //! decisions, one file per entry (ticket 3709).
 
 mod address;
+mod adopt;
 mod announce_cmd;
 mod charter;
 mod claim;
@@ -25,10 +26,12 @@ mod config;
 mod context;
 mod course;
 mod detach;
+mod effort;
 mod endreport;
 mod fix_cmd;
 mod game_cmd;
 mod groups;
+mod grown;
 mod handoff;
 mod harness_cmd;
 mod hook;
@@ -36,13 +39,19 @@ mod hosted;
 mod id;
 mod kept;
 mod land;
+mod landed;
 mod landing;
 mod live;
 mod mcp;
 mod merged;
+mod need_cmd;
+mod next;
+mod now;
 mod others;
+mod owed;
 mod patch;
 mod plan;
+mod preview;
 mod problem;
 mod prose;
 mod ready;
@@ -50,7 +59,10 @@ mod refusal;
 mod rehydrate;
 mod removal;
 mod report;
+mod rerun;
 mod run;
+mod scope;
+mod share;
 mod status;
 mod stderr;
 mod step;
@@ -62,9 +74,9 @@ mod waiting;
 mod watch;
 mod work;
 
-use shuyi_crew::cap::{SessionNeed, jobs_per_session, with_jobs};
 use shuyi_crew::cap_report;
 use shuyi_crew::machine::ThisMachine;
+use shuyi_crew::need::Need;
 use shuyi_crew::{git, process, refs};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -83,7 +95,8 @@ usage:
   shuyi-crew cap [--agents <n>] [--usage <file>]
                                   the run's cap: the building sessions this
                                   machine fits, at the need shuyi-crew.ron's
-                                  `session` sets, slowed by the usage window
+                                  `session` sets (its memory learned here
+                                  when it sets none), slowed by the usage window
                                   `usage record` kept (or <file>), and at
                                   most <n> when you give a count, else the
                                   limit the course in force keeps
@@ -99,16 +112,16 @@ usage:
                                   why; up to the run's cap (as `cap`). The
                                   live runs and claims taken in: use it to
                                   choose what to start
-  shuyi-crew checks               run the checks, `{jobs}` all the cores;
-                                  exit 1 when one fails
-  shuyi-crew pinned-by [--repo <owner/repo>]
+  shuyi-crew checks               run the checks, each on this session's
+                                  share as `run`; exit 1 when one fails
+{RUN}  shuyi-crew pinned-by [--repo <owner/repo>]
                                   per project that pins Shuyi Crew, the
                                   newest release its commit status is
                                   `success` on, and how many releases behind
                                   the newest that is (docs/releasing.md).
                                   Needs no shuyi-crew.ron; exit 0 whatever
                                   it finds, 1 only when GitHub can't answer
-{STATUS}{GAME}{CONTEXT}{CHARTER}{LIVE}{WORK}{LAND}{ID}{PROBLEM}{REPORT}{ANNOUNCE}{FIX}{PR}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{MCP}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
+{STATUS}{GAME}{CONTEXT}{CHARTER}{LIVE}{WORK}{LAND}{ID}{PROBLEM}{SCOPE}{REPORT}{ANNOUNCE}{FIX}{PR}{PREVIEW}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{MCP}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
                                   as <subcommand>, the project's commands'
                                   standard error shown as they write it.
                                   Without it, a command's standard error is
@@ -136,6 +149,7 @@ const SUBCOMMANDS: &[&str] = &[
     "conflicts",
     "plan",
     "checks",
+    "run",
     "pinned-by",
     "status",
     "context",
@@ -147,6 +161,8 @@ const SUBCOMMANDS: &[&str] = &[
     "journal rework",
     "journal ask",
     "journal answered",
+    "journal pause",
+    "journal resume",
     "journal sessions",
     "journal --compacted",
     "journal --handoff",
@@ -158,12 +174,15 @@ const SUBCOMMANDS: &[&str] = &[
     "watch",
     "say",
     "reply",
+    "wait-for",
+    "woke",
     "choice",
     "agree",
     "post",
     "inbox",
     "watch --once",
     "watch --until-event",
+    "watch --now",
     "land",
     "land --break",
     "floor push-main",
@@ -174,7 +193,16 @@ const SUBCOMMANDS: &[&str] = &[
     "harness",
     "harness launch",
     "problem",
+    "scope",
+    "scope amend",
+    "scope accept",
+    "scope decline",
     "pr",
+    "next",
+    "preview",
+    "preview --restore",
+    "preview --decline",
+    "preview --mod",
     "report",
     "announce",
     "announce --step",
@@ -222,6 +250,7 @@ fn listed(words: &[&str]) -> bool {
 /// The help, its live-state lines in.
 fn help() -> String {
     HELP_TEMPLATE
+        .replace("{RUN}", share::HELP)
         .replace("{STATUS}", status::HELP)
         .replace("{GAME}", game_cmd::HELP)
         .replace("{CONTEXT}", context::HELP)
@@ -233,10 +262,12 @@ fn help() -> String {
         .replace("{ID}", id::HELP)
         .replace("{HARNESS}", harness_cmd::HELP)
         .replace("{PROBLEM}", problem::HELP)
+        .replace("{SCOPE}", scope::HELP)
         .replace("{REPORT}", report::HELP)
         .replace("{ANNOUNCE}", announce_cmd::HELP)
         .replace("{FIX}", fix_cmd::HELP)
-        .replace("{PR}", ready::HELP)
+        .replace("{PR}", &[ready::HELP, next::HELP].concat())
+        .replace("{PREVIEW}", preview::HELP)
         .replace("{USAGE}", usage_cmd::HELP)
         .replace("{COURSE}", course::HELP)
         .replace("{STEP}", step::HELP)
@@ -261,10 +292,15 @@ enum Subcommand {
     Land(land::Args),
     Id(id::Args),
     Problem(problem::Args),
+    Scope(scope::Args),
     Report(report::Args),
     Announce(announce_cmd::Args),
     Fix(fix_cmd::Args),
-    Pr(String),
+    /// `pr <item>`, and whether it waits (`--wait`).
+    Pr(String, bool),
+    /// `next <item>`, and whether it goes on (`--go-on`).
+    Next(String, bool),
+    Preview(preview::Args),
     Usage(usage_cmd::Args),
     Course(course::Args),
     Step(step::Parsed),
@@ -273,12 +309,28 @@ enum Subcommand {
     Work(work::Work),
 }
 
+/// Whether `words` are a call that quotes a read id: a blocking problem and a
+/// resolve are too, as they change the plan (ticket 3708).
+fn is_gated(words: &[&str]) -> bool {
+    charter::gated(words)
+        || course::gated(words)
+        || groups::gated(words)
+        || scope::gated(words)
+        || (words.first() == Some(&"problem")
+            && (words.contains(&"--blocking") || words.contains(&"--resolve")))
+}
+
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // A detached call's supervisor (ticket 0142): started by `land
     // --detach` from this very program, so it is never handed off.
     if args.len() == 1 && args[0] == detach::SUPERVISE {
-        return detach::supervise();
+        // A preview's command, started the same way (ticket 0166).
+        return if preview::serves() {
+            preview::serve()
+        } else {
+            detach::supervise()
+        };
     }
     // A project that names its own build runs it (ticket 0115).
     if let Some(code) = handoff::run(&args) {
@@ -302,13 +354,7 @@ fn main() -> ExitCode {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     // A state-changing call quotes a read id (ticket 3705): its flags are
     // taken out here, and checked once the project is read.
-    // A blocking problem and a resolve change the plan (ticket 3708).
-    let gated = charter::gated(&words)
-        || course::gated(&words)
-        || groups::gated(&words)
-        || (words.first() == Some(&"problem")
-            && (words.contains(&"--blocking") || words.contains(&"--resolve")));
-    let (words, gate) = if gated {
+    let (words, gate) = if is_gated(&words) {
         match charter::take(&words) {
             Ok((rest, gate)) => (rest, Some(gate)),
             Err(e) => return usage(&e),
@@ -331,6 +377,7 @@ fn main() -> ExitCode {
         Err(e) => return error(&e),
     };
     shuyi_crew::deadline::set(config.deadlines.get());
+    share::set(root, &config);
     // A credential in free text is refused before anything is written,
     // the read id's use included (ticket 0028). The work report is
     // checked as `report` reads it, before it writes anything.
@@ -367,10 +414,13 @@ fn main() -> ExitCode {
         Subcommand::Land(args) => land::run(root, &config, args),
         Subcommand::Id(args) => id::run(root, &config, args),
         Subcommand::Problem(args) => problem::run(root, args),
+        Subcommand::Scope(args) => scope::run(root, &config, &args),
         Subcommand::Report(args) => report::run(root, &config, &args),
         Subcommand::Announce(args) => announce_cmd::run(root, &config, &args),
         Subcommand::Fix(args) => fix_cmd::run(root, &config, &args),
-        Subcommand::Pr(item) => ready::run(root, &config, &item),
+        Subcommand::Pr(item, wait) => ready::run(root, &config, &item, wait),
+        Subcommand::Next(item, go_on) => next::run(root, &item, go_on),
+        Subcommand::Preview(args) => preview::run(root, &config, &args),
         Subcommand::Usage(args) => usage_cmd::run(root, &args),
         Subcommand::Course(args) => course::run(root, &config, args),
         Subcommand::Step(args) => step::run(root, &config, &args),
@@ -404,6 +454,7 @@ fn pass_gate(
     let call = match subcommand {
         Subcommand::Land(land::Args::Land { item, .. }) => format!("land {item}"),
         Subcommand::Problem(args) => format!("problem {}", args.item()),
+        Subcommand::Scope(args) => format!("scope amend {}", args.item()),
         Subcommand::Course(args) => args.call(),
         Subcommand::Groups(_) => "groups".to_owned(),
         Subcommand::Work(_) => "agree".to_owned(),
@@ -437,6 +488,8 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         }
         ["pinned-by", flags @ ..] => return Err(pinned_by(flags)),
         ["init", rest @ ..] => return Err(init(rest)),
+        // Any command on the session's share: it needs no project (ticket 0229).
+        ["run", rest @ ..] => return Err(share::main(rest)),
         // The old name of the conductor's `Stop` hook (ticket 3732), kept until
         // the mod's hooks file names `hook` (ticket 0044).
         ["stop-hook"] => return Err(hook::legacy_stop()),
@@ -494,26 +547,7 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
     let ids: &[String] = match &subcommand {
         Subcommand::Footprint(id) => std::slice::from_ref(id),
         Subcommand::Conflicts(ids) => ids,
-        Subcommand::Items
-        | Subcommand::Checks
-        | Subcommand::Plan(_)
-        | Subcommand::Status(_)
-        | Subcommand::Context(_)
-        | Subcommand::Charter(_)
-        | Subcommand::Live(_)
-        | Subcommand::Land(_)
-        | Subcommand::Id(_)
-        | Subcommand::Problem(_)
-        | Subcommand::Report(_)
-        | Subcommand::Announce(_)
-        | Subcommand::Fix(_)
-        | Subcommand::Pr(_)
-        | Subcommand::Usage(_)
-        | Subcommand::Course(_)
-        | Subcommand::Step(_)
-        | Subcommand::Groups(_)
-        | Subcommand::Game(_)
-        | Subcommand::Work(_) => &[],
+        _ => &[],
     };
     for id in ids {
         if let Err(e) = check_id(id) {
@@ -538,10 +572,12 @@ fn init(rest: &[&str]) -> ExitCode {
 fn no_credential(subcommand: &Subcommand) -> Result<(), String> {
     match subcommand {
         Subcommand::Problem(args) => args.no_credential(),
+        Subcommand::Scope(args) => args.no_credential(),
         Subcommand::Live(live) => live.no_credential(),
         Subcommand::Course(args) => args.no_credential(),
         Subcommand::Announce(args) => args.no_credential(),
         Subcommand::Fix(args) => args.no_credential(),
+        Subcommand::Preview(args) => args.no_credential(),
         Subcommand::Groups(args) => args.no_credential(),
         Subcommand::Game(args) => args.no_credential(),
         Subcommand::Work(work) => work.no_credential(),
@@ -564,10 +600,19 @@ fn module(words: &[&str]) -> Option<Result<Subcommand, String>> {
         return Some(parsed.map(Subcommand::Fix));
     }
     if let Some(parsed) = ready::parse(words) {
-        return Some(parsed.map(Subcommand::Pr));
+        return Some(parsed.map(|(item, wait)| Subcommand::Pr(item, wait)));
+    }
+    if let Some(parsed) = next::parse(words) {
+        return Some(parsed.map(|(item, go_on)| Subcommand::Next(item, go_on)));
+    }
+    if let Some(parsed) = preview::parse(words) {
+        return Some(parsed.map(Subcommand::Preview));
     }
     if let Some(parsed) = problem::parse(words) {
         return Some(parsed.map(Subcommand::Problem));
+    }
+    if let Some(parsed) = scope::parse(words) {
+        return Some(parsed.map(Subcommand::Scope));
     }
     if let Some(parsed) = usage_cmd::parse(words) {
         return Some(parsed.map(Subcommand::Usage));
@@ -629,10 +674,13 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Land(_)
         | Subcommand::Id(_)
         | Subcommand::Problem(_)
+        | Subcommand::Scope(_)
         | Subcommand::Report(_)
         | Subcommand::Announce(_)
         | Subcommand::Fix(_)
-        | Subcommand::Pr(_)
+        | Subcommand::Preview(_)
+        | Subcommand::Pr(..)
+        | Subcommand::Next(..)
         | Subcommand::Usage(_)
         | Subcommand::Course(_)
         | Subcommand::Step(_)
@@ -645,17 +693,18 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
     Ok(ExitCode::SUCCESS)
 }
 
-/// Runs every check, then says which passed: exit 1 when one failed.
-///
-/// Until a run exists, the checks are one building session's: `{jobs}` is
-/// all the machine's cores.
+/// Runs every check, then says which passed: exit 1 when one failed. Each
+/// runs on this session's share of the machine ([`share`]).
 fn checks(root: &Path, checks: &[String]) -> Result<ExitCode, String> {
-    let cores = std::thread::available_parallelism()
-        .map_or(1, |n| u32::try_from(n.get()).unwrap_or(u32::MAX));
-    let jobs = jobs_per_session(cores, 1);
     let mut results = Vec::new();
+    let watched = match (store_here(), git::current_branch(root)) {
+        (Ok(Some(store)), Ok(Some(branch))) if !checks.is_empty() => {
+            need_cmd::Watched::start(root, &store, &branch, None)
+        }
+        _ => None,
+    };
     for (i, check) in checks.iter().enumerate() {
-        let command = check_command(i, check, jobs);
+        let command = ProjectCommand::new(&format!("commands.checks[{i}]"), check, &[]);
         let result = command.status(root)?;
         results.push((command, result));
     }
@@ -675,19 +724,13 @@ fn checks(root: &Path, checks: &[String]) -> Result<ExitCode, String> {
         }
     }
     Ok(if passed {
+        if let Some(watched) = watched {
+            watched.passed();
+        }
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     })
-}
-
-/// The `i`th check, `template`, its `{jobs}` replaced by `jobs`.
-fn check_command(i: usize, template: &str, jobs: u32) -> ProjectCommand {
-    ProjectCommand::new(
-        &format!("commands.checks[{i}]"),
-        &with_jobs(template, jobs),
-        &[],
-    )
 }
 
 fn print_json(value: &serde_json::Value) -> Result<(), String> {
@@ -697,7 +740,9 @@ fn print_json(value: &serde_json::Value) -> Result<(), String> {
 }
 
 fn usage(why: &str) -> ExitCode {
-    eprintln!("shuyi-crew: {why}\n\n{}", help());
+    // The whole help is over 40 KB: an agent that got one flag wrong read it
+    // all (ticket 0097).
+    eprintln!("shuyi-crew: {why} (`shuyi-crew --help` lists every call)");
     ExitCode::from(2)
 }
 
@@ -764,7 +809,7 @@ fn store_here() -> Result<Option<store::Store>, String> {
 /// else the one the course in force keeps, with what the running workers
 /// hold; with no store, neither.
 fn cap_here(
-    need: SessionNeed,
+    need: Need,
     agents: Option<u32>,
     file: Option<&Path>,
 ) -> Result<shuyi_crew::cap::Cap, String> {
@@ -776,7 +821,12 @@ fn cap_here(
             let awaiting = plan::kept_awaiting(&store, &events);
             (
                 course::limit(&events, agents),
-                plan::AtWork::of(root, &events, &awaiting).walked(&ThisMachine, root, need),
+                plan::AtWork::of(root, &events, &awaiting).walked(
+                    &ThisMachine,
+                    root,
+                    need.session,
+                    &store,
+                ),
             )
         }
     };
@@ -784,32 +834,34 @@ fn cap_here(
 }
 
 /// Prints the run's cap. The worktrees are measured where the program
-/// runs, at the need the `shuyi-crew.ron` there sets, or the default; the
+/// runs, at the need the `shuyi-crew.ron` there sets, or the default, its
+/// memory as learned here where the file sets none (ticket 0189); the
 /// usage window is `file`'s, or the one `usage record` kept, and the count
 /// `agents`, or the one the course in force keeps (ticket 0193).
 fn cap(agents: Option<u32>, file: Option<&Path>) -> ExitCode {
-    let (need, whose) = match config::load(Path::new(".")) {
-        Ok(Some(config)) => match config.session_need() {
-            Some(need) => (need, format!("{FILE}'s `session`")),
-            None => (
-                SessionNeed::DEFAULT,
-                format!("the default; {FILE} sets none"),
-            ),
-        },
-        Ok(None) => (SessionNeed::DEFAULT, format!("the default; no {FILE} here")),
+    let config = match config::load(Path::new(".")) {
+        Ok(config) => config,
         Err(e) => return error(&e),
     };
+    let whose = match &config {
+        Some(config) if config.session_need().is_some() => format!("{FILE}'s `session`"),
+        Some(_) => format!("the default; {FILE} sets none"),
+        None => format!("the default; no {FILE} here"),
+    };
+    let need = need_cmd::here(Path::new("."), config.as_ref());
     let cap = match cap_here(need, agents, file) {
         Ok(cap) => cap,
         Err(e) => return error(&e),
     };
-    let commit = need
+    let session = need.session;
+    let commit = session
         .commit_mib
         .map_or(String::new(), |mib| format!(", {mib} MiB committed"));
     println!(
-        "session:  {} cores, {} MiB memory, {} MiB disk{commit} ({whose})",
-        need.cores, need.memory_mib, need.disk_mib
+        "session:  {} cores, {} MiB disk{commit} ({whose})",
+        session.cores, session.disk_mib
     );
+    println!("memory:   {}", need.memory.words());
     print!("{}", cap_report(&cap));
     if cap.cap == 0 {
         ExitCode::FAILURE
@@ -838,6 +890,7 @@ mod tests {
             }
         }
         for block in [
+            share::HELP,
             status::HELP,
             game_cmd::HELP,
             context::HELP,
@@ -888,8 +941,11 @@ mod tests {
             })
             .collect();
         // problem, its resolve, journal finish, release --force, report,
-        // fix claim; say, reply, choice, agree and post (ticket 3730).
-        assert_eq!(writers.len(), 11, "{writers:#?}");
+        // fix claim; say, reply, choice, agree and post (ticket 3730);
+        // scope amend and decline (ticket 0158); journal pause (0130);
+        // journal owe and its --dropped (0136); preview --decline (0166);
+        // wait-for and a `waits` reply (ticket 3752).
+        assert_eq!(writers.len(), 19, "{writers:#?}");
         for entry in writers {
             assert!(
                 entry.contains(shuyi_crew::secret::HELP_LINE),
@@ -933,6 +989,10 @@ mod tests {
         let words = ["frobnicate"];
         let args = ["frobnicate".to_owned()];
         assert!(matches!(subcommand(&words, &args), Err(c) if c == ExitCode::from(2)));
+    }
+
+    #[test]
+    fn the_dispatcher_takes_each_listed_form() {
         // Each listed form, with its arguments, is taken (cap and harness
         // answer at once: they are left to their own tests).
         for words in [
@@ -972,6 +1032,10 @@ mod tests {
             &["watch"],
             &["watch", "--once"],
             &["watch", "--until-event", "--after", "E1"],
+            &["watch", "--now", "--prose"],
+            &["pr", "0001", "--wait"],
+            &["preview", "0001"],
+            &["preview", "--decline", "0001", "--why", "w"],
             &["land", "0001"],
             &["land", "--break"],
             &["floor", "push-main", "yes"],
@@ -1056,17 +1120,5 @@ mod tests {
             help.contains(&format!("{} refused", refusal::CODE)),
             "{help}"
         );
-    }
-
-    #[test]
-    fn a_check_gets_jobs_and_one_without_it_runs_as_written() {
-        let c = check_command(1, "cargo build --jobs {jobs}", 3);
-        assert_eq!(c.field, "commands.checks[1]");
-        assert_eq!(c.line, "cargo build --jobs 3");
-        assert_eq!(
-            check_command(0, "make -j{jobs} {jobs}", 1).line,
-            "make -j1 1"
-        );
-        assert_eq!(check_command(0, "make", 8).line, "make");
     }
 }

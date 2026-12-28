@@ -454,7 +454,7 @@ pub fn start(
 /// Starts the supervisor, holding none of this process's streams, so the
 /// caller's tool call ends when this process does.
 #[cfg(not(windows))]
-fn launch(env: &[(&str, &str)]) -> Result<(), String> {
+pub(crate) fn launch(env: &[(&str, &str)]) -> Result<(), String> {
     use std::os::unix::process::CommandExt as _;
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut command = Command::new(me);
@@ -479,7 +479,7 @@ fn launch(env: &[(&str, &str)]) -> Result<(), String> {
 /// harness waits on those pipes. `Start-Process` starts one that inherits
 /// none (measured, ticket 0142), so the supervisor starts through it.
 #[cfg(windows)]
-fn launch(env: &[(&str, &str)]) -> Result<(), String> {
+pub(crate) fn launch(env: &[(&str, &str)]) -> Result<(), String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let script = format!(
         "Start-Process -WindowStyle Hidden -FilePath $env:{SELF} -ArgumentList '{SUPERVISE}'"

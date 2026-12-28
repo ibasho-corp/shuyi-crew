@@ -10,7 +10,7 @@
 // one of them (0227, `talkHover`). The legend of every emote is drawn under
 // it, as fixed-size items like the chips (`legendItems`).
 
-import { COLOR, LEGEND, LEVELS, atWork, countStates, countedWords, groupName, runName, stateCount } from './model'
+import { COLOR, LEGEND, LEVELS, atWork, countStates, countedWords, groupName, isShown, runName, stateCount } from './model'
 import type { Group, Run, RunState, Snapshot } from './model'
 import { SPRITE_CSS, SYMBOLS } from './sprites'
 
@@ -1445,7 +1445,9 @@ function legendItem(mark: string, markWidth: number, count: string, countColor: 
 /**
  * The map's legend: every emote with how many pieces show it, then the
  * speech bubble, each a fixed-size item (Nick's review: the legend keeps
- * its size as the map grows), which the pane wraps by its width.
+ * its size as the map grows), which the pane wraps by its width. A change
+ * to sign off has its own line over the map (0166), so its emote is named
+ * here and only the other pieces are counted.
  */
 export function legendItems(snapshot: Snapshot): { source: string; width: number; alt: string }[] {
   const counts = countStates(snapshot.runs)
@@ -1455,15 +1457,16 @@ export function legendItems(snapshot: Snapshot): { source: string; width: number
       : (SYMBOLS.match(new RegExp(`<symbol id="${id}"[^]*?</symbol>`))?.[0] ?? '')
   // Only the states some piece is in (0156), and the speech
   // bubble only while the map draws one (0227).
+  const listed = countStates(snapshot.runs.filter(run => !isShown(run)))
   const items = LEGEND.filter(([state]) => counts[state] > 0).map(([state]) => {
-    const words = countedWords(state, counts[state])
+    const words = countedWords(state, listed[state] || 1)
     const emote = EMOTES[state]
     const mark =
       emote === undefined
         ? `<rect x="2" y="5" width="8" height="8" rx="2" fill="${COLOR[state]}"/>`
         : `<use href="#${emote[0]}" x="0" y="${n((CHIP_HEIGHT - emote[2] * 1.4) / 2)}" width="${n(emote[1] * 1.4)}" height="${n(emote[2] * 1.4)}"/>`
     const markWidth = emote === undefined ? 10 : Math.ceil(emote[1] * 1.4)
-    return legendItem(mark, markWidth, String(counts[state]), COLOR[state], words, emote === undefined ? '' : symbol(emote[0]))
+    return legendItem(mark, markWidth, listed[state] === 0 ? '' : String(listed[state]), COLOR[state], words, emote === undefined ? '' : symbol(emote[0]))
   })
   if (snapshot.runs.some(run => talkOf(snapshot, run) !== null)) {
     const bubble = `<use href="#chibi-em-talk" x="0" y="3" width="14" height="12.44"/>`

@@ -57,6 +57,10 @@ usage:
   cargo xtask tickets item <NNNN> [--dir <tickets dir>]
       the ticket's text and acceptance boxes, as item v1 JSON: this
       repository's `context.item`
+  cargo xtask tickets amend <NNNN> <E<n>> [--dir <tickets dir>]
+      write the user's words on standard input into the ticket's Scope,
+      under an `**Amended (E<n>):**` line, once: this repository's
+      `context.amend` (ticket 0158)
   cargo xtask tickets resources
       which exclusive resources the paths on standard input (one a line)
       write, as JSON: this repository's `resources`
@@ -64,6 +68,10 @@ usage:
       which ticket each session on standard input works, and whether it is
       done (shuyi-crew/sessions/v1 in, session-items/v1 out): this
       repository's `sessions`, which `shuyi-crew announce` asks
+  cargo xtask tickets done
+      the tickets in tickets/done/ on origin/main, as last fetched, an id
+      a line: this repository's `done`, which `shuyi-crew watch --fetch`
+      asks
   cargo xtask tickets conflicts <NNNN>...
       an answer with no pair: plan judges every pair by its footprints
   cargo xtask tickets overlaps <NNNN> <in-flight NNNN>... [--dir <tickets dir>]
@@ -89,8 +97,9 @@ usage:
       second line when only GitHub's own answer is waited for: this
       repository's `land.pr_ready`, which `shuyi-crew pr` asks (0185)
   cargo xtask tickets pr-state <branch>
-      where the branch's pull request stands: `open`, `merged`, `closed` or
-      `none`: this repository's `land.pr_state` (0134)
+      where the branch's pull request stands: `open`, `draft`, `merged`,
+      `closed` or `none`: this repository's `land.pr_state` (0134); after
+      `merged`, a line `head <commit>`, its commit that merged (0252)
   cargo xtask tickets pr-wait <branch>
       wait until GitHub's event stream tells of a change to the branch's
       open pull request (its state, a push, a conflict, a check suite, a
@@ -135,6 +144,14 @@ usage:
       print its absolute path, one line; --run runs it with <args> instead
       and exits with its code. `shuyi-crew.ron`'s `crew` names this build,
       so the installed `shuyi-crew` hands each call to it (ticket 0115)
+  cargo xtask test-touched [--base <rev>]
+      run with nextest the tests this worktree's change touches, before a
+      push (ticket 0231): the change since its merge base with <rev>
+      (origin/main), uncommitted files too. The unit tests of each package
+      it touches, each changed tests/*.rs, and the tests/<name>*.rs of a
+      changed src/<name>; everything for Cargo.toml, Cargo.lock, the
+      toolchain, .config/ or .cargo/. It says what it chose and why; CI
+      runs them all
   cargo xtask nextest-git-config
       nextest's setup script (.config/nextest.toml), never run by hand:
       gives every test a GIT_CONFIG_GLOBAL file of their own that turns
@@ -159,11 +176,12 @@ fn main() -> ExitCode {
             None => usage(&args),
         },
         ["tickets", "sessions"] => sessions(),
+        ["tickets", "done"] => hosted(xtask::tickets::done),
         ["tickets", "wait-landed", rest @ ..] => wait_landed(rest, &args),
         ["tickets", "watch-own", rest @ ..] => watch_own(rest, &args),
         ["tickets", "pr-ready", branch] => pr_ready(branch),
         ["tickets", "pr-state", branch] => hosted(|root, runner| {
-            xtask::tickets::hosted::pr_state(root, branch, runner).map(|s| vec![s.to_owned()])
+            xtask::tickets::hosted::pr_state(root, branch, runner).map(|s| vec![s])
         }),
         ["tickets", "pr-wait", branch] => {
             xtask::tickets::hosted::stay_replaceable();
@@ -182,6 +200,8 @@ fn main() -> ExitCode {
         },
         ["copies"] => copies(),
         ["changelog", "collect", version] => changelog_collect(version),
+        ["test-touched"] => test_touched("origin/main"),
+        ["test-touched", "--base", base] if !base.starts_with('-') => test_touched(base),
         ["nextest-git-config"] => match nextest_git_config() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -215,6 +235,26 @@ fn changelog_collect(version: &str) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `test-touched` (ticket 0231): says what it chose, then runs it.
+fn test_touched(base: &str) -> ExitCode {
+    use xtask::touched::{changed, choose, packages};
+    let root = repository_root();
+    let run = || -> Result<ExitCode, String> {
+        let choice = choose(&changed(&root, base)?, &packages(&root)?);
+        for line in choice.lines() {
+            eprintln!("{line}");
+        }
+        let Some(args) = choice.nextest_args() else {
+            return Ok(ExitCode::SUCCESS);
+        };
+        xtask::crew::run(Path::new(&xtask::crew::cargo()), &args).map(ExitCode::from)
+    };
+    run().unwrap_or_else(|e| {
+        eprintln!("error: {e}");
+        ExitCode::FAILURE
+    })
 }
 
 /// The git configuration the tests run with, in place of the user's own.
@@ -486,7 +526,8 @@ fn pr_ready(branch: &str) -> ExitCode {
     }
 }
 
-/// `cargo xtask tickets pr-state`, `pr-wait` and `landed` (ticket 0134):
+/// `cargo xtask tickets pr-state`, `pr-wait` and `landed` (ticket 0134),
+/// and `done` (ticket 0147):
 /// what `run` says of this repository, a line each.
 fn hosted(
     run: impl FnOnce(&Path, &dyn xtask::tickets::sessions::Runner) -> Result<Vec<String>, String>,
@@ -524,6 +565,12 @@ fn held(root: &Path) -> std::collections::BTreeMap<String, xtask::ticket::Hold> 
     }
 }
 
+/// The tickets of `dir`, in the checkout `root`, as graph v1.
+fn graph(dir: &Path, root: &Path) -> Result<xtask::tickets::Answer<serde_json::Value>, String> {
+    let on_main = xtask::tickets::done(root, &xtask::tickets::sessions::System);
+    xtask::tickets::graph(dir, &GhEngineTickets::default(), &held(root), &on_main)
+}
+
 /// `cargo xtask tickets ...`; `None` on bad usage.
 fn tickets(rest: &[&str]) -> Option<ExitCode> {
     use xtask::tickets;
@@ -559,12 +606,18 @@ fn tickets(rest: &[&str]) -> Option<ExitCode> {
             };
             (lines, a.warnings, true)
         }),
-        ["graph"] => tickets::graph(&dir, &GhEngineTickets::default(), &held(&root))
-            .map(|a| (vec![a.value.to_string()], a.warnings, true)),
+        ["graph"] => graph(&dir, &root).map(|a| (vec![a.value.to_string()], a.warnings, true)),
         ["footprint", id] if is_id(id) => tickets::footprint(&dir, &root, id)
             .map(|a| (vec![a.value.to_string()], a.warnings, true)),
         ["item", id] if is_id(id) => {
             tickets::item(&dir, id).map(|a| (vec![a.value.to_string()], a.warnings, true))
+        }
+        ["amend", id, event] if is_id(id) && event.starts_with('E') => {
+            let mut words = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut words)
+                .map_err(|e| format!("standard input can't be read: {e}"))
+                .and_then(|_| tickets::amend(&dir, id, event, &words))
+                .map(|said| (vec![said], Vec::new(), true))
         }
         ["resources"] => {
             let mut input = String::new();
@@ -816,8 +869,18 @@ fn ticket_lint(lint: &LintArgs) -> ExitCode {
                 // Ticket 0079: what the PR adds and finishes, against its
                 // base (where `HEAD` left `main` in a local run).
                 let base = lint.base.clone().map_or_else(|| origin.merge_base(), Ok);
-                match base.and_then(|rev| origin.tree(&rev)) {
-                    Ok(tree) => report.errors.extend(ticket_lint::landing(&tickets, &tree)),
+                match base.and_then(|rev| Ok((origin.tree(&rev)?, rev))) {
+                    Ok((tree, rev)) => {
+                        report.errors.extend(ticket_lint::landing(&tickets, &tree));
+                        // A change to how Studio looks is Nick's to see
+                        // (ticket 0132).
+                        match xtask::looks::check(root, &rev, &tree) {
+                            Ok(found) => report.errors.extend(found),
+                            Err(e) => report.errors.push(format!(
+                                "whether this branch changes how Studio looks can't be told: {e}"
+                            )),
+                        }
+                    }
                     Err(e) if lint.base.is_some() => report
                         .errors
                         .push(format!("the base's tickets can't be read: {e}")),

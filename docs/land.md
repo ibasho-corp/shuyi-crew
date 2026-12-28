@@ -52,7 +52,22 @@ open:
   again: exit 0 too, and its last line says so;
 - it never reads `refs/shuyi-crew/land` but to let go of a record its
   own item left there, from before the project landed so
-  (`land-released`, `side by side`).
+  (`land-released`, `side by side`);
+- **run again after `<main>` moved, it leaves a green branch as pushed**
+  (ticket 0212): when `origin` has the branch as it is and its pull
+  request is `ready` by `land.pr_ready` and by *What merged since*
+  ([`shuyi-crew-ron.md`](shuyi-crew-ron.md)), a push would only run the
+  same checks again. In any doubt `<main>` comes in: a commit not pushed
+  yet, a check that failed or still runs, a conflict, a draft, a file both
+  changed, or no answer;
+- **the work on this machine takes a slot** (ticket 0212): the project's
+  steps, `land.checks`, and a push that runs a pre-push hook. A clone has
+  `land.local_at_once` of them, 1 by default, each a file the system
+  locks (`land-slot-<n>.lock` in the store), so a landing that dies frees
+  its own. Fetches, merges and the guard of reserved ids take none. With
+  every slot taken, `land` waits, saying whose they are, for `--wait` in
+  all (480 s by default here); past it the branch is put back and it exits
+  3, its last line naming `land --detach`, which waits until its turn.
 
 Nobody is queued: a run that ended `--waits lock` (an older session's) is
 offered by `step`, `plan`, `status` and `course` as one to resume, all of
@@ -96,6 +111,12 @@ one patch: a rebase that leaves the patch unchanged keeps it, and any
 change to the patch makes it stale, so a resumed run or a direct call
 can't land a result the user never saw. The patch's identity is
 [`course.md`](course.md)'s, *The sign-off and the patch's identity*.
+`graph` is asked in the item's worktree; where its branch lists the item no
+more, as one that moved its ticket to done, the worktree the course was set
+in says it, else the clone's first (ticket 0166).
+Where the project names `land.pr_ready`, the item is pushed all the same,
+and held only once its pull request is green, when the user is shown it
+(*The user's look*, below).
 
 **A started item lands after its report** (ticket 0107). When the
 journal holds an open start of the item on this branch, and that run
@@ -253,7 +274,9 @@ program runs them in order and journals each:
 The rebase never moves another branch (`rebase.updateRefs` is off for
 it). The commands get these placeholders: `{item}`; `{onto}`, the `main`
 commit rebased on; `{fork}`, where the branch forked from it; `{before}`,
-the branch's commit before the landing; `{jobs}`, the machine's cores. A
+the branch's commit before the landing; `{jobs}`, the landing's
+share of the machine's cores ([`shuyi-crew-ron.md`](shuyi-crew-ron.md),
+*A build's share of the machine*). A
 renumber tells whether the item took a number from `{fork}` to
 `{before}`, and which number `main` is at from `{onto}`.
 
@@ -304,8 +327,9 @@ below (`land --break` is for a person):
   journal, but one another clone's `land` makes (it saw the pull request
   closed) is not; another clone's holder: none of its releases reaches
   this clone;
-- no notification reaches the queued run (ticket 3752 isn't done): run
-  `land` again once the holder's landing ends, or its pull request
+- no notification reaches the queued run itself: the conductor's step
+  offers it again when it is its turn (ticket 0195), or run `land` again
+  once the holder's landing ends, or its pull request
   merges or closes.
 
 A `land` of an item whose lander still runs in this clone is queued
@@ -475,11 +499,134 @@ failure may have gone through all the same, so the lock is read again:
   takeover's commit to compare the lock against and the same leased
   command.
 
+## Merging a green pull request
+
+By default `land` ends at its push, and the user merges the pull request
+on the host. A project that names `land.merge` in its `shuyi-crew.ron`
+([`shuyi-crew-ron.md`](shuyi-crew-ron.md#having-land-merge)) has `land`
+merge it, in the same call, once it is ready (ticket 0131). Nothing is
+left armed on the host: the merge happens in that call or not at all.
+
+**It is the user's standing yes.** A merge leaves the machine, which the
+floor keeps for the user. The field is that approval, given once, for this
+one action. `land` reads it from the target's `shuyi-crew.ron`, so a
+branch can't opt itself in, and never merges a change to that file, so
+turning it on or changing what it runs is always a merge the user makes.
+No agent runs a merge command itself.
+
+After its push, `land` checks, in this order:
+
+1. The item is a run's: the journal has a start of it on this branch.
+2. The item isn't marked for the user's sign-off by the target's `graph`
+   command, or the user signed off what was pushed.
+3. The item isn't paused (`journal pause`, ticket 0130).
+4. The branch doesn't change `shuyi-crew.ron`.
+5. `land.pr_state` says `open`. A draft waits for its `Waits on:` line or
+   for the user; so does a branch with no pull request yet.
+6. `origin` still has the branch at the commit this landing pushed.
+7. `land.pr_ready` says `ready`, asked last, right before the merge. A host
+   takes a condition on the commit but none on comments, so feedback written
+   in the seconds between that answer and the merge isn't seen. What counts as open feedback is the
+   project's to say there. Here, a change to how Studio looks is always a
+   sign-off, and a person's unanswered comment is no `ready`
+   ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#this-repositorys-own-profile)).
+
+Side by side, it checks the pause and `land.pr_state` again once it has the lock. Then it
+runs `land.merge`, once, with the commit it judged as `{head}`, so a branch that moved merges nothing, and reads `land.pr_state` again, a few
+times over some seconds, as a host may show a merge late.
+
+| What it found | Event | Exit |
+|---|---|---|
+| merged | `merge-done` | 0 |
+| `pending`: the checks still run | `merge-held` | 3: run `land` again when they have ended |
+| any other hold above | `merge-held` | 0: it waits for a fix or for the user |
+| a hold that can't be checked (`origin` or the journal can't be read) | `merge-held` | 1 |
+| not merged: the command failed, or returned without merging | `merge-refused` | 1: `land` never tries twice in one call |
+| the command ran, and the state can't be read after it | `merge-unknown` | 1: run `land` again |
+
+The state decides, never the command's exit alone: a command that failed
+after the host merged is a merge. A `land` run again after a
+`merge-unknown`, a `merge-refused` or a merge it was cut off in reads the
+state first: with the pull request merged and the branch at the commit it
+pushed, it writes the `merge-done`, lets go of the lock and lands nothing
+again.
+
+**The lock.** Where items land one after the other, the pushed lock stays
+through a hold or a refusal, and a merge lets go of it by the stale-lock
+rule, in the same call. Side by side the push takes no lock, so the merge
+takes the ref right before it asks `land.pr_ready`, and lets go of it when
+it has merged or not (`land-lock` `release` `merged`, or `land-released`
+`merge held`, `merge refused` or `merge unknown`). Another landing that is merging then
+queues this one, exit 3, or for `--wait` at most.
+
+**No other order.** `land` waits on no other pull request. An agreed order
+is a draft, which it never merges. Side by side, a `land` run again after
+`main` moved merges a green pull request as it is, unless its checks
+depend on what merged (*Side by side*). Then nothing is merged: it takes
+`main` in and pushes, and the host checks it again. A merge that comes
+between the push and the question holds it the same way, exit 3.
+
+A project without `land.merge` runs none of this.
+
+## The user's look
+
+An item the user signs off is shown to them as the change itself, not as a
+list to check (Nick, 2026-12-20; ticket 0166). It needs a project that
+lands by pull request and names `land.pr_ready`; anywhere else the item is
+held as it was, for its worker to ask.
+
+`land` does it, in this order:
+
+1. Not signed off yet, the item is pushed as any other, so its checks run.
+   It is never merged.
+2. `land` run again once the pull request is green shows it, and exits 3:
+   its last lines say where the user looks, and what to run on their yes
+   and on their no. `shuyi-crew preview <item>` does the same by hand, and
+   refuses one that isn't green or whose turn it isn't.
+3. On the yes, `shuyi-crew sign-off <item> --ack R<n>` takes it down, and
+   the next `land` lands it, with `land.merge` as far as `main`. It
+   refuses a yes to another patch than the one shown.
+4. On the no, `shuyi-crew preview --decline <item> --why <text>` takes it
+   down, and `land` holds the item, with the user's reason, until its
+   patch changes.
+
+**What is shown** is the branch with the main branch merged in, in a
+worktree of its own under the store (`preview/tree`), so it has what landed
+since. No hook of the project runs there. One that conflicts shows nothing:
+the item is a snag, and its worker takes `main` in.
+
+- **A change under `studio/`** where that folder is Shuyi Studio (by its
+  manifest's name) is copied into the folder the conductor's chat loads the
+  mod from, and the pane redraws with it. The mod itself names that folder
+  (`preview --mod`), and only one made for that chat alone. Only files git
+  tracks are written or removed, those that were there kept in the store
+  (`preview/main`), never beside the mod, where a second copy would load
+  too.
+- **Any other change** is given to the project's `land.preview`
+  ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#having-land-show-a-change)),
+  whose address is the user's link. An address others could open is
+  refused.
+- **Neither**: the hold says that it can't be shown, and why.
+
+**One at a time.** Where items land one after the other, only the holder of
+the land lock is shown. Side by side, it is the first that is green: it
+keeps its turn, signed off, until it merged, or until the user's no or the
+end of its pull request. The others wait (`waiting`), and the next `plan`
+or watcher's pass shows the first of them.
+
+**Nothing is left behind.** `preview/state.json` says what is shown,
+written before anything outside the store changes. After a crash, or once
+an item's turn is over, the next `plan`, watcher's pass or start of the
+conductor's chat puts `main`'s files back and stops what runs.
+`shuyi-crew preview --restore` does it by hand. A `land.preview` whose
+command ended, by itself or after three days, is taken down too, and the
+conductor is told, as its link is dead.
+
 ## The land lock
 
 | Project | Lock | Held |
 |---|---|---|
-| by pull request, its host running the checks (`land.host_checks`) | none: a push touches the item's branch alone, and what needs an order, the merge, is made on the host | never |
+| by pull request, its host running the checks (`land.host_checks`) | none: a push touches the item's branch alone, and what needs an order, the merge, is made on the host | never, but while `land` itself merges (*Merging a green pull request*) |
 | by pull request, without it | the ref `refs/shuyi-crew/land` on `origin`, taken by compare-and-swap like a claim's ref ([`live-state.md`](live-state.md)), so landers in two clones exclude each other | from the rebase until its pull request merges or closes |
 | on its local `main` | `land.lock` in `<git common dir>/shuyi-crew/`, locked by the system, which every worktree of the clone shares | from the rebase until the item is merged into `main` |
 
@@ -512,17 +659,31 @@ When may a lock whose holder crashed be taken, and by whom (ticket
   on another machine). Shuyi Crew calls no host's API itself: what a
   pull request is, the project says by the command it names,
   `land.pr_state` (ticket 0011; [`shuyi-crew-ron.md`](shuyi-crew-ron.md)),
-  such as `gh pr view {branch} --json state --jq .state`. A lander that
+  such as `gh pr view {branch} --json state,baseRefName,headRefOid --jq
+  '.state, (select(.state == "MERGED" and .baseRefName == "main") |
+  "head " + .headRefOid)'`. A lander that
   sees a pushed lock runs it, `{branch}` the lock's branch, and reads
-  one word, any case (whether a pull request can be merged is another
-  command's, `land.pr_ready`, which `land` doesn't ask; ticket 0185):
+  one word, any case, and the commit a second line `head <commit>` names
+  (whether a pull request can be merged is another
+  command's, `land.pr_ready`, which only `land`'s own merge asks: *Merging
+  a green pull request*):
   - `closed` frees it (`closed`), its branch kept on `origin` or not;
-  - `merged` frees it (`merged`) only when `origin`'s `main` has the
-    recorded push, as above. A pull request the host merged while a
-    landing of its item was taking the lock over (a fix on top) merged
-    an earlier push: the lock is kept, and the mismatch said, until the
-    recorded push lands;
-  - `open` keeps it, even with its branch gone;
+  - `merged` frees it (`merged`) only when what merged has the recorded
+    push: `origin`'s `main` has it, as above, or the commit `head` names is
+    it or descends from it, since a branch may be pushed to again after
+    `land` recorded its push, and squashed (ticket 0252). A commit this
+    clone doesn't have is fetched by its id. `head` counts only for a lock
+    whose main branch is the one `land.main` names. With no `head`, a later push
+    on `origin`'s branch whose tree `main` has says it, unless the
+    branch had that tree by the recorded push already. A pull request the
+    host merged while a landing of its item was taking the lock over (a
+    fix on top) merged an earlier push: the lock is kept, as when the two
+    commits can't be compared, and `land` says why and what frees it;
+  - `none`, no pull request, leaves it to `origin`, as without
+    `land.pr_state`: its push on `main`, or its branch gone, frees it, and
+    its own item takes it over;
+  - `open` keeps it, even with its branch gone, and so does `draft`
+    (ticket 0131);
   - a command that fails, or prints another word, keeps it, its own item
     waiting too: the landing waits, the error said once, naming the
     command. So does one still running at `--wait`'s end, or after 60
@@ -539,9 +700,12 @@ When may a lock whose holder crashed be taken, and by whom (ticket
   `origin` alone, as without it. With `land.pr_state` named, `land` refuses such a
   branch a new lock, so none is pushed anew; one pushed before still
   lands again (a fix), taking its own lock over.
-  Without `land.pr_state`, `origin` is all it reads: a pull request
+  Without `land.pr_state`, `origin` is all it reads, a later push `main`
+  has squashed among it: a pull request
   closed with its branch kept holds the lock until the branch is
   deleted.
+A freeing that fails (offline) leaves the lock as it was: the next `land`
+that needs the lock looks again and frees it, whichever item held it.
 Each freeing with the item not on `main` (`closed`, `holder-gone`,
 `broken`) is a `land-released`; a merge's is a `land-lock` `release`
 (`merged`).
@@ -613,7 +777,7 @@ Every step is an event ([`live-state.md`](live-state.md)):
   `null` when its record can't be read;
 - `land-released`: a lock let go of with its item not on `main`
   (`failed at <step>`, `stopped at <step>`, `closed`, `holder-gone`,
-  `broken`): the item, its branch (`item_branch`) and attempt. A run
+  `broken`, and side by side `merge held`, `merge refused` or `merge unknown`): the item, its branch (`item_branch`) and attempt. A run
   queued behind it runs `land` again. Side by side, where there is no
   lock, a landing that failed or was stopped writes it too, so its end is
   in the journal;
@@ -623,15 +787,24 @@ Every step is an event ([`live-state.md`](live-state.md)):
   each
   with `ok`, a command's exit `code`, its `log`, and the `commit` it
   made or moved to;
+- `merge-held`, `merge-done`, `merge-refused` and `merge-unknown` (ticket 0131), only where
+  the project names `land.merge`: the item, its pull request's branch
+  (`item_branch`), and `why`, or for a merge the `commit` on `main` that
+  has it, `null` when git shows none;
+- `preview` (ticket 0166): what became of showing an item to the user:
+  `loaded`, `waiting`, `conflict`, `none`, `restored` or `declined`, with
+  its branch (`item_branch`), its `patch`, its `url` when it has one, and
+  `why`;
 - `floor`, and `push-main` (`started`, then `pushed`, `failed` or
   `unknown`);
 - `detached-start` and `detached-finish` (ticket 0142): a landing
   started with `--detach`, and its own end with its exit `code`.
 
-When ticket 3752 is done, `land` writes its `landed` event when the
-item is on `main`, an open `land-queued` is one of its waits on the item
-it names as `behind`, and its wake carries `land-released` to the runs
-of this clone queued behind that item. Events stay per clone: a
+On a local main, `land` writes the item's `landed` event once it merged
+it, which tells the runs that wait on it ([`messages.md`](messages.md),
+ticket 3752). A run queued for the lock isn't told by it: the conductor's
+step looks at the lock and offers the first of the queue again (ticket
+0195). Events stay per clone: a
 release written in one clone never reaches a run queued in another,
 which runs `land` again, as its message says.
 

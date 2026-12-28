@@ -90,6 +90,7 @@ impl Harness {
                 ("SubagentStart", Event::SubagentStart),
                 ("SubagentStop", Event::SubagentStop),
                 ("PermissionRequest", Event::PermissionRequest),
+                ("UserPromptSubmit", Event::UserPrompt),
             ],
             Harness::Codex => &[
                 ("PreToolUse", Event::PreToolUse),
@@ -134,6 +135,9 @@ pub enum Event {
     /// Code's): a conductor's worker's is denied while nobody answers
     /// (ticket 0142).
     PermissionRequest,
+    /// A prompt is submitted: its digests are recorded, for `scope amend`
+    /// (ticket 0158). It never answers anything.
+    UserPrompt,
 }
 
 impl Event {
@@ -351,6 +355,7 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
     let place = match find_root(&cwd) {
         Root::Found(place) if place.root.join(config::FILE).is_file() => place,
         Root::Found(_) | Root::None => return Answer::Nothing,
+        Root::NoGit if event == Event::UserPrompt => return Answer::Nothing,
         Root::NoGit => {
             // No git to find the root: a `shuyi-crew.ron` in the folder or
             // a parent says this is a Crew project, whose checks are off.
@@ -373,6 +378,14 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
         .or_else(|| input["sessionId"].as_str())
         .unwrap_or_default()
         .to_owned();
+    if event == Event::UserPrompt {
+        // Said to nobody but standard error: a prompt no record holds only
+        // makes `scope amend` refuse it.
+        if let Err(e) = crate::scope::record(&root, &session, &input) {
+            eprintln!("shuyi-crew: the prompt's digest wasn't recorded: {e}");
+        }
+        return Answer::Nothing;
+    }
     let once = |why: String| failure(&root, &session, &why);
     let config = match config::load(&root) {
         Ok(Some(config)) => config,
@@ -394,16 +407,21 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
         | Event::SubagentStop => lifecycle(harness, event, &place, &session, &input),
         Event::Stop => stophook::wakes_on_background_exit(harness.word()).and_then(|wakes| {
             // A harness that wakes the session on a background exit holds
-            // no turn: the conductor's watcher wakes it (ticket 0098).
-            if wakes {
-                return Ok(Answer::Nothing);
-            }
+            // no turn: the conductor's watcher wakes it (ticket 0098), but a
+            // chat waiting on its question ends on its line (ticket 0097).
             let active = input["stop_hook_active"].as_bool().unwrap_or(false);
+            if wakes {
+                let said = input["last_assistant_message"].as_str();
+                return stophook::waiting_line(&root, said.filter(|_| !active))
+                    .map(|line| line.map_or(Answer::Nothing, Answer::Continue));
+            }
             stophook::answer_in(&root, &session, active)
                 .map(|next| next.map_or(Answer::Nothing, Answer::Continue))
         }),
         Event::BeforeShell => call.shell(input["command"].as_str().unwrap_or_default()),
         Event::PermissionRequest => permission(&root, &input),
+        // Answered above, before the project's file is read.
+        Event::UserPrompt => Ok(Answer::Nothing),
         Event::PreToolUse => {
             let (tool, tool_input) = tool_of(&input);
             match (harness, tool) {

@@ -16,6 +16,9 @@
         // needs of Nick (`nick_input`), whether it is parked (ticket 0075).
         graph: Some("cargo xtask tickets graph"),
         sessions: Some("cargo xtask tickets sessions"),
+        // The tickets done on `origin/main`: a claim ref one of them left
+        // on origin is no live run for `watch --fetch` (ticket 0147).
+        done: Some("cargo xtask tickets done"),
         // `AGENTS.md` rule 9.
         checks: [
             "cargo fmt --all --check",
@@ -33,17 +36,33 @@
     session: Some((
         memory_mib: 5888,
         commit_mib: Some(12288),
+        // How cargo and the test runners hear a session's share of the
+        // cores (ticket 0229).
+        jobs_env: ["CARGO_BUILD_JOBS", "NEXTEST_TEST_THREADS", "RUST_TEST_THREADS"],
     )),
     // The ticket's text and acceptance in its worker's pack (ticket 0150,
     // docs/context.md).
     context: Some((
         item: Some("cargo xtask tickets item {id}"),
+        // The user's journaled scope change goes into the ticket's Scope
+        // (ticket 0158, docs/scope.md).
+        amend: Some("cargo xtask tickets amend {id} {event}"),
     )),
     land: (
         to: PullRequest,
         // CI runs every check on each pull request, so finished tickets
         // land side by side; `land` runs the quick ones (ticket 0211).
         host_checks: true,
+        // What every check rests on: a merge that changed one sends each
+        // waiting pull request's CI round again (ticket 0212).
+        rerun_on: [
+            "Cargo.toml",
+            "Cargo.lock",
+            "rust-toolchain.toml",
+            "deny.toml",
+            ".github/workflows/*",
+            "shuyi-crew.ron",
+        ],
         checks: Some("cargo fmt --all --check && cargo xtask ticket-lint"),
         // Whether a run's pull request can be merged now, for `shuyi-crew
         // pr`, the watcher, `step` and `status` (ticket 0185).
@@ -53,6 +72,12 @@
         // what it reads at each exit.
         pr_state: Some("cargo xtask tickets pr-state {branch}"),
         pr_wait: Some("cargo xtask tickets pr-wait {branch}"),
+        // `land` merges an item's pull request itself once the two above
+        // say it is open, no draft and ready (tickets 0131 and 0132). It is
+        // Nick's standing yes: "the agent will merge" (2026-12-19), by a
+        // plain merge that `land` decides on, never the host's auto-merge
+        // (2026-12-20). A change to this file and a sign-off item stay his.
+        merge: Some("gh pr merge {branch} --squash --match-head-commit {head}"),
         // The conductor's never committed copy of a landed ticket goes.
         landed: Some("cargo xtask tickets landed {item}"),
     ),

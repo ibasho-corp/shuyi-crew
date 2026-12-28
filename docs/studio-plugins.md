@@ -109,7 +109,7 @@ counts; the pane draws them.
 | Section | Reads | A button does |
 | --- | --- | --- |
 | Today's goal, with "automatic, up to N at once" | the course's title, which the conductor writes in the user's words and `course` records (3732), the cap | nothing |
-| The studio map: today's goal at the hub, ringed by one segment per piece; a room per group with a desk; pixel workers in each room, in their state's pose and colour; a speech bubble beside each of two workers that talk (0227); under it, a legend of every emote at a fixed size | the store-only snapshot (`status --pane --json`): runs, states, the conductor's groups, unread threads | a click on a worker opens it, on the desktop (0086), and a click on an empty desk drafts a question (0089, 0173); hovering a room or a worker says what it is |
+| The studio map: today's goal at the hub, ringed by one segment per piece; a room per group with a desk; pixel workers in each room, in their state's pose and colour; a speech bubble beside each of two workers that talk (0227); under it, a legend of every emote at a fixed size | the store-only snapshot (`status --pane --json`): runs, states, the conductor's groups, unread threads | a click on a worker opens it, on the desktop (0086), one that needs the person too, in whose chat its question waits (0097), and a click on an empty desk drafts a question (0089, 0173); hovering a room or a worker says what it is |
 | Needs you: the question, both options playing in step, what the answer frees | `questions --json` (3751, which adds this card), each option's clip from the project's clip command (0047) | puts the person's answer in the chat as their own words; "Full size" opens the real video beside the chat |
 | Up next, by group: a bar as wide as the map, and a small chip per group with work to come, wrapping by the pane's width, never ticket titles | the snapshot's `groups`: the CLI's count of each group's ready, running, waiting and landed work, with the conductor's line ("Shadows · 3 next · after your answer") | nothing |
 | How much I ask you: a slider, its track, four labelled, colour-coded stops and a knob on the level in force; with none set, on Director, marked as the default | `status` (3710's `direction`) | on the desktop, a drag of the knob, or a press anywhere on the bar, puts "Set the level to <the nearest stop>." in the chat (0099) |
@@ -178,6 +178,18 @@ a hold code: a test checks every string the pane draws.
 - **How it refreshes.** A `$.clock` timer and `turn.complete`, each
   calling one store-only `shuyi-crew` command, never the project's
   commands. `/studio` reads again at once, in place of a read under way.
+- **Crew is asked only when something changed** (0232). Each refresh first
+  looks at the time and size of the files the board hangs on, which starts
+  no process: the store's `journal.jsonl` and `pane/plan.json`, and the
+  checkout's `HEAD`. When all are as they were before the last good read,
+  that reading still holds, as of now, and nothing starts. It asks all the
+  same a minute after it last did, as the cap moves with the machine and no
+  file says so, and whenever a look or the last read failed. A peer's
+  message to a chat that isn't waiting (0097) looks first too. A journal or a
+  plan nobody has written yet is no failed look; a missing `HEAD` is one.
+  Git is asked for the folders at the start, and again only for another
+  root or, at most once a minute, while a look fails. Idle, that is one
+  `shuyi-crew status` a minute for each open chat in place of twelve.
 - **A reading never gets old unsaid** (0197). A refresh that hasn't ended
   after 25 s (five ticks, longer than its reads' timeouts together) is
   given up, and the next tick reads again; what the old one still gets is
@@ -265,6 +277,24 @@ a hold code: a test checks every string the pane draws.
   come back, as the viewed worker takes the prompt's next Enter; VS
   Code draws the map as before, with no click. The landed crates and
   the queued pieces take no click.
+- **A needs-you worker is answered in its own chat** (Nick, 2026-12-25;
+  0097). A press on its desk, or on the "needs you" pill, opens that chat
+  at once, as for any worker. In the desktop app the worker shows its
+  question there in the app's card, with a button for each answer: a click
+  on one sends it as the person's own message.
+  - **No answer box in the pane.** 0097 built one and Nick dropped it: no
+    call submits to another session as its user (Claude Code 2.1.358), so
+    the pane could only draft the words in that chat's message box, and the
+    person had to go there and press Enter, where the card takes one click.
+    A press here can't be the answer through the journal either: the mod
+    writes it by running `shuyi-crew`, as any agent can, so the worker
+    couldn't tell it from an agent's write.
+  - **The question stays the last thing in the chat.** While it waits for
+    its person, the mod keeps an `[shuyi-landed]`, and an `[shuyi-intent]`
+    whose files can't meet its run's (`announce <item> --json` names them),
+    for the next prompt, which carries them as context. Any other message,
+    one with a line more than those shapes, or files it can't compare, goes
+    on and wakes the chat, which then shows its card again.
 - **A desk only where a press does something** (Nick, 2026-12-22; built
   by 0173). A piece has a desk when a live worker is on it, in any state,
   or when it needs the user with none on it (`needs-you` or `snag`, an
@@ -293,6 +323,21 @@ a hold code: a test checks every string the pane draws.
   no other has a ring on the map, and its dot is inverse on the terminal
   (0208). The line goes at the next press, or when that run's part of the
   snapshot changes, and the ring with it.
+- **A change to sign off is shown, not listed** (Nick, 2026-12-20; built
+  by 0166). A run whose snapshot has a `loaded` `preview` is one line in the
+  band and at the top of the pane, "Needs you: <its title>", in the
+  needs-you colour (Nick's words, 2026-12-27). With a `url` its link follows,
+  "Open it"; else the change is loaded in the pane itself, and a press on
+  the band's line opens it. The line stands for the item: the "needs you"
+  pill, the counts by the dots and the legend's number leave it out. A
+  press on its desk drafts no question, and says that it needs a yes or no
+  in the main chat. No checklist is drawn. For a change of the pane, the
+  mod tells Crew its own folder
+  (`shuyi-crew preview --mod <$.plugin.root>`) at `session.start` and when
+  the conduct skill runs: only in the conductor's chat, and only for a
+  copy under `.claude/dev-mods/`, which is that chat's alone. An installed
+  plugin is shared by every chat, so Crew never changes one. What Crew does
+  there is in [`land.md`](land.md#the-users-look).
 - **Every piece that needs attention is a live session** (Nick's
   choice, 2026-12-18; built by 0089). The conductor only starts tracks.
   A piece that needs the user runs like any other, and its worker asks

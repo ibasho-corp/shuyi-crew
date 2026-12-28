@@ -20,13 +20,14 @@ floor before a `git push`) and 0050's (Codex's usage window).
 | `<harness>` | `<event>` | When | What it does |
 | --- | --- | --- | --- |
 | `claude-code`, `codex` | `PreToolUse` | before a tool | `Bash` (and Claude Code's `PowerShell`, 0105): the commit's claim; `Edit`, `Write`, `MultiEdit`, `NotebookEdit` (and Codex's `apply_patch`): the edit's check |
-| `claude-code`, `codex` | `Stop` | the conductor's turn ends | 3732's stop hook ([`course.md`](course.md)); on a harness whose `NotifiesOnBackgroundExit` row is `Known` (Claude Code) it continues no turn, as the watcher's exit wakes the conductor (0098) |
+| `claude-code`, `codex` | `Stop` | the conductor's turn ends | 3732's stop hook ([`course.md`](course.md)); on a harness whose `NotifiesOnBackgroundExit` row is `Known` (Claude Code) it continues no turn, as the watcher's exit wakes the conductor (0098), but one: a worker's own chat with an open question that ends a turn on anything but its waiting line (0097) |
 | `grok-build` | `preToolUse` | before a tool | `Write`: the edit's check; `Shell`: the commit's claim |
 | `grok-build` | `beforeShellExecution` | before a shell command | the commit's claim |
 | `claude-code`, `codex` | `PreToolUse` on `Agent`/`Task` (Codex: `spawn_agent`) | before a sub-agent is spawned | the sub-agent ceiling (0042, *Compaction and the ceiling*) |
 | `claude-code` | `PreCompact` | before a compaction | writes the handoff (`journal --handoff`) |
 | `claude-code`, `codex` | `SessionStart` | a session starts | on `source: "compact"`: journals the compaction and re-injects the handoff; any other source: nothing |
 | `claude-code` | `PermissionRequest` | a call is about to ask for permission | a conductor's worker's, while the mode is hands-off: denied, not left waiting (0142, *A worker's permission request*). No plugin registers it: it is in the allowlist proposal the user installs |
+| `claude-code` | `UserPromptSubmit` | a prompt is submitted: the user's, and also another session's message, a sub-agent's report, a scheduled task | while an item runs, records the prompt's digests and no text, for `scope amend` (0158, [`scope.md`](scope.md)); it prints nothing, and a failure is one line on standard error |
 | `claude-code` | `SubagentStart` | a sub-agent starts | binds the spawn it was let through as to its id |
 | `claude-code`, `codex` | `SubagentStop` | a sub-agent stops | its record goes |
 | `grok-build` | `preCompact` | before a compaction (it only observes) | writes the handoff and records the compaction for the conversation |
@@ -135,6 +136,18 @@ runs the project's commands. Grok Build's `preCompact` writes the
 handoff and a record for the conversation; the next `postToolUse` takes
 the record and injects the same text once.
 
+**What the chat owes** (ticket 0136) follows the handoff in that answer:
+the open `owed` lines ([`live-state.md`](live-state.md)) written on the
+checkout's branch, the due ones first, each with the command that closes
+it, at most 2 KiB, the last line saying how many more `status` shows.
+With nothing owed it adds nothing. A worker sees only its own branch's
+lines, also when it is a sub-agent hooking from its conductor's checkout:
+the `agent_id` names its run, and the `compacted` event is that run's, so
+it makes nothing of the conductor's due. A sub-agent whose run can't be
+told, its handle not recorded or its run closed, gets the handoff alone:
+no `compacted` is journaled for the checkout, and it is shown none of what
+is owed there.
+
 **A worker's permission request** (ticket 0142). A conductor's worker
 runs unattended, and a call outside what the user allows would wait at
 a prompt nobody answers. `shuyi-crew harness allowlist <harness>`
@@ -143,7 +156,9 @@ prints a proposal (JSON) for the user to add to their own settings: the
 (status, diff, log, show, add, commit, merge of `origin`, and a fetch
 of `origin` only as `git fetch origin` or `git fetch --prune origin`,
 which can write no local branch; no push, which `land` makes), and, in
-a project, its `shuyi-crew.ron`'s `checks` and its `crew.build`. A check
+a project, its `shuyi-crew.ron`'s `checks` and its `crew.build`, each as
+written and after `shuyi-crew run --` (never `run` with another command,
+as it starts any). A check
 it can't allow as written (a line of several commands, or one with
 `{jobs}`, a number only when it runs) is listed under `omitted` with
 why: without a rule of the user's own, a worker is denied it while the

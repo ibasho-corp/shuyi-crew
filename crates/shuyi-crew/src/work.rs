@@ -19,8 +19,12 @@ use crate::address::{self, MAIN, Predicted, Reader, number};
 use crate::charter;
 use crate::claim::{Held, Wanted};
 use crate::config::{Commands, Config};
+use crate::detach::now;
+use crate::landed::{self, FIXES, Wake};
 use crate::run::ProjectCommand;
-use crate::store::{Event, Kind, Store, WHY_BYTES, Writer, open_starts, parent_holder};
+use crate::store::{
+    BUILDS_ON, Event, Kind, Store, WHY_BYTES, Writer, open_starts, parent_holder, start_item,
+};
 
 /// The help lines of these subcommands.
 pub const HELP: &str = "\
@@ -41,6 +45,30 @@ pub const HELP: &str = "\
                                   E<n>'s resources it is about (all of
                                   them when not given); <text> says why,
                                   never a secret value or a file's contents
+  shuyi-crew reply E<n> --kind waits [--reason fixes|builds-on] --why <text>
+            [--as <run>] [--json]
+                                  this run waits for the item of E<n>'s run
+                                  to land, as `wait-for` says; <text> says
+                                  why, never a secret value or a file's
+                                  contents
+  shuyi-crew wait-for <item|#PR> --why <text> [--reason fixes|builds-on]
+            [--as <run>] [--json]
+                                  this run waits for the item to land: its
+                                  inbox says so once it has, however it
+                                  lands, and what to do then. fixes: it
+                                  fixes a failure of this run's; builds-on
+                                  (the default): this run needs its code;
+                                  <text> says why, never a secret value or
+                                  a file's contents
+  shuyi-crew woke [--json]        the runs that wait on an item that landed
+                                  and haven't heard, each with its session
+  shuyi-crew woke E<n> --to <run> [--sent | --failed]
+                                  before you push to a waiter: takes the
+                                  push and prints the message and the
+                                  address (exit 3: another has it, or it was
+                                  read). After it: --sent, or --failed,
+                                  which leaves it to the next sender, as 60
+                                  seconds with neither do
   shuyi-crew choice <resource>... [--resource <id>]... --what <text>
             [--thread E<n>] [--as <run>] [--json]
                                   this run's decision, for those who asked
@@ -88,12 +116,16 @@ pub const HELP: &str = "\
 pub const BUDGET: usize = 8192;
 
 /// A reply's kinds, as the command takes them and as journaled.
-const ANSWERS: [(&str, &str); 4] = [
+const ANSWERS: [(&str, &str); 5] = [
     ("overlap", "overlap"),
     ("tell-me", "tell_me"),
     ("concern", "concern"),
     ("ack", "ack"),
+    (WAITS, WAITS),
 ];
+
+/// The reply that is a wait on the answered run's item (ticket 3752).
+const WAITS: &str = "waits";
 
 /// A `shuyi-crew` work subcommand, its arguments checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +142,20 @@ pub enum Work {
         on: Vec<String>,
         why: String,
         common: Common,
+    },
+    /// `wait-for`, or `reply --kind waits`, whose `on` is the event it
+    /// answers.
+    WaitFor {
+        on: String,
+        reply: bool,
+        reason: String,
+        why: String,
+        common: Common,
+    },
+    /// `woke`, with no event: the waiters to wake.
+    Woke {
+        push: Option<(String, String, &'static str)>,
+        json: bool,
     },
     Choice {
         on: Vec<String>,
@@ -177,6 +223,8 @@ pub fn parse(words: &[&str]) -> Option<Result<Work, String>> {
     Some(match words {
         ["say", rest @ ..] => say(rest),
         ["reply", rest @ ..] => reply(rest),
+        ["wait-for", rest @ ..] => wait_for(rest),
+        ["woke", rest @ ..] => woke(rest),
         ["choice", rest @ ..] => choice(rest),
         ["agree", rest @ ..] => agree(rest),
         ["post", rest @ ..] => post(rest),
@@ -265,8 +313,62 @@ fn say(rest: &[&str]) -> Result<Work, String> {
     })
 }
 
+/// `--reason`: `builds-on` when it isn't given.
+fn reason_of(w: &Words<'_>) -> Result<String, String> {
+    match w.one("--reason")? {
+        None => Ok(BUILDS_ON.to_owned()),
+        Some(r) if r == FIXES || r == BUILDS_ON => Ok(r),
+        Some(r) => Err(format!("`--reason` takes fixes or builds-on, not `{r}`")),
+    }
+}
+
+fn wait_for(rest: &[&str]) -> Result<Work, String> {
+    let w = words("wait-for", rest, &["--why", "--reason"], &[])?;
+    let [on] = w.plain[..] else {
+        return Err(
+            "`wait-for` takes the item it waits for, or its pull request `#<n>`".to_owned(),
+        );
+    };
+    Ok(Work::WaitFor {
+        on: on.to_owned(),
+        reply: false,
+        reason: reason_of(&w)?,
+        why: w.needs("--why", "wait-for")?,
+        common: w.common,
+    })
+}
+
+fn woke(rest: &[&str]) -> Result<Work, String> {
+    let w = words("woke", rest, &["--to"], &["--sent", "--failed"])?;
+    if w.common.as_run.is_some() {
+        return Err("`woke` names the waiter with `--to <run>`, not `--as`".to_owned());
+    }
+    let state = match (
+        w.switches.contains("--sent"),
+        w.switches.contains("--failed"),
+    ) {
+        (true, true) => return Err("`--sent` and `--failed` don't go together".to_owned()),
+        (true, false) => "sent",
+        (false, true) => "failed",
+        (false, false) => "sending",
+    };
+    let to = w.one("--to")?;
+    let push = match (&w.plain[..], to) {
+        ([], None) if state == "sending" => None,
+        ([line], Some(to)) => {
+            event_id("`woke`", line)?;
+            Some(((*line).to_owned(), to, state))
+        }
+        _ => return Err("`woke` takes a landed event and its waiter: E<n> --to <run>".to_owned()),
+    };
+    Ok(Work::Woke {
+        push,
+        json: w.common.json,
+    })
+}
+
 fn reply(rest: &[&str]) -> Result<Work, String> {
-    let w = words("reply", rest, &["--kind", "--on", "--why"], &[])?;
+    let w = words("reply", rest, &["--kind", "--on", "--why", "--reason"], &[])?;
     let [to] = w.plain[..] else {
         return Err("`reply` takes the event it answers, E<n>".to_owned());
     };
@@ -276,7 +378,24 @@ fn reply(rest: &[&str]) -> Result<Work, String> {
         .iter()
         .find(|(word, _)| *word == kind)
         .map(|(_, a)| (*a).to_owned())
-        .ok_or_else(|| format!("`--kind` takes overlap, tell-me, concern or ack, not `{kind}`"))?;
+        .ok_or_else(|| {
+            format!("`--kind` takes overlap, tell-me, concern, ack or waits, not `{kind}`")
+        })?;
+    if answer == WAITS {
+        if !w.all("--on").is_empty() {
+            return Err("a `waits` is on the run's whole item: it takes no `--on`".to_owned());
+        }
+        return Ok(Work::WaitFor {
+            on: to.to_owned(),
+            reply: true,
+            reason: reason_of(&w)?,
+            why: w.needs("--why", "reply")?,
+            common: w.common,
+        });
+    }
+    if w.one("--reason")?.is_some() {
+        return Err("`--reason` goes with `--kind waits`".to_owned());
+    }
     Ok(Work::Reply {
         to: to.to_owned(),
         answer,
@@ -437,10 +556,11 @@ impl Work {
         let (field, text) = match self {
             Work::Say { why, .. } => ("`say --why`", why),
             Work::Reply { why, .. } => ("`reply --why`", why),
+            Work::WaitFor { why, .. } => ("a wait's `--why`", why),
             Work::Choice { what, .. } => ("`choice --what`", what),
             Work::Agree { shape, .. } => ("`agree --shape`", shape),
             Work::Post { text, .. } => ("`post`'s text", text),
-            Work::Journal(_) | Work::Inbox { .. } => return Ok(()),
+            Work::Journal(_) | Work::Inbox { .. } | Work::Woke { .. } => return Ok(()),
         };
         within(field, text)?;
         secret::refuse(field, text)
@@ -468,7 +588,15 @@ struct Here<'a> {
     writer: Writer,
     footprints: std::cell::RefCell<BTreeMap<String, Predicted>>,
     graph: std::cell::OnceCell<Option<GraphV1>>,
+    /// The configuration, for a call that reads an inbox: a fix claim's
+    /// standing is read with it ([`Here::standing`]).
+    config: Option<&'a Config>,
+    /// Each earlier fix claim's standing, by its event, read once.
+    stands: std::cell::RefCell<BTreeMap<String, bool>>,
 }
+
+/// No earlier fix claim's standing read.
+static NONE_STAND: BTreeSet<String> = BTreeSet::new();
 
 /// A run: its branch (or [`MAIN`]), its item and its start's number.
 #[derive(Debug, Clone)]
@@ -488,7 +616,52 @@ impl<'a> Here<'a> {
             writer: Writer::here(root),
             footprints: std::cell::RefCell::default(),
             graph: std::cell::OnceCell::new(),
+            config: None,
+            stands: std::cell::RefCell::default(),
         })
+    }
+
+    /// [`Here::open`] for a call that reads an inbox.
+    fn reading(root: &'a Path, config: &'a Config) -> Result<Self, String> {
+        Ok(Self {
+            config: Some(config),
+            ..Self::open(root, &config.commands)?
+        })
+    }
+
+    /// The fix claims made before `run` started that still stand (ticket
+    /// 0168), by event, those in `read` left out. Reading where one stands
+    /// asks the remote and the pull request's host, so it is done once a
+    /// call, and only when there is such a claim. One that can't be read
+    /// is left out with a warning: it stays unread for the next call.
+    fn standing(&self, events: &[Event], run: &Peer, read: &BTreeSet<u64>) -> BTreeSet<String> {
+        let claims: Vec<&Event> = address::earlier_claims(events, &run.run, run.since)
+            .into_iter()
+            .filter(|e| !read.contains(&number(&e.id)))
+            .collect();
+        let mut stands = self.stands.borrow_mut();
+        let new: Vec<&Event> = claims
+            .iter()
+            .copied()
+            .filter(|e| !stands.contains_key(&e.id))
+            .collect();
+        if let (false, Some(config)) = (new.is_empty(), self.config) {
+            let stand = crate::fix_cmd::standing(self.root, config, &new).unwrap_or_else(|e| {
+                eprintln!(
+                    "shuyi-crew: warning: whether an earlier fix claim still stands can't be \
+                     read, so the inbox leaves it out: {e}"
+                );
+                BTreeSet::new()
+            });
+            for e in new {
+                stands.insert(e.id.clone(), stand.contains(&e.id));
+            }
+        }
+        claims
+            .into_iter()
+            .filter(|e| stands.get(&e.id) == Some(&true))
+            .map(|e| e.id.clone())
+            .collect()
     }
 
     /// `item`'s predicted footprint, read once; an unreadable one is
@@ -511,6 +684,12 @@ impl<'a> Here<'a> {
             .borrow_mut()
             .insert(item.to_owned(), p.clone());
         p
+    }
+
+    /// The `main` items land on, as this clone names it.
+    fn main(&self) -> String {
+        self.config
+            .map_or_else(|| "main".to_owned(), crate::course::target_main)
     }
 
     /// The project's open items, when it names a `graph` command.
@@ -597,7 +776,9 @@ impl<'a> Here<'a> {
     /// it that its read marks don't hold.
     fn unread<'e>(&self, events: &'e [Event], run: &Peer) -> Vec<(&'e Event, String)> {
         let predicted = self.predicted(run.item.as_deref());
-        unread_of(&self.store, events, run, &predicted)
+        let read = read_marks(&self.store, &run.run);
+        let standing = self.standing(events, run, &read);
+        unread_of(&read, events, &reader_of(run, &predicted, &standing))
     }
 
     /// The piggyback (ticket 3730): `run`'s unread count and oldest ref.
@@ -754,17 +935,15 @@ fn read_marks(store: &Store, run: &str) -> BTreeSet<u64> {
         .unwrap_or_default()
 }
 
-/// `run`'s unread events, oldest first, each with why: those reaching it,
-/// with the footprint `predicted`, that its read marks don't hold. What
-/// `inbox`, `status` and the pane all count (ticket 0167).
+/// `reader`'s unread events, oldest first, each with why: those reaching it
+/// that its marks `read` don't hold. What `inbox`, `status` and the pane all
+/// count (ticket 0167).
 fn unread_of<'e>(
-    store: &Store,
+    read: &BTreeSet<u64>,
     events: &'e [Event],
-    run: &Peer,
-    predicted: &Predicted,
+    reader: &Reader<'_>,
 ) -> Vec<(&'e Event, String)> {
-    let read = read_marks(store, &run.run);
-    address::addressed(events, &reader_of(run, predicted))
+    address::addressed(events, reader)
         .into_iter()
         .filter(|(e, _)| !read.contains(&number(&e.id)))
         .collect()
@@ -829,12 +1008,8 @@ fn kept_footprint(store: &Store, item: &str) -> Option<Predicted> {
 
 /// The unread messages of the run of the worktree `root` (ticket 0167),
 /// as `inbox` counts them, for `status`; `None` when there is none.
-pub fn mail(
-    root: &Path,
-    commands: &Commands,
-    events: &[Event],
-) -> Result<Option<InboxLine>, String> {
-    let here = Here::open(root, commands)?;
+pub fn mail(root: &Path, config: &Config, events: &[Event]) -> Result<Option<InboxLine>, String> {
+    let here = Here::reading(root, config)?;
     let me = here.here(events, &here.runs(events)?)?;
     let unread = here.unread(events, &me);
     let Some((oldest, _)) = unread.first() else {
@@ -866,14 +1041,17 @@ pub fn mail(
 /// Each pair of live runs with unread messages between them, by their
 /// items, for the pane (ticket 0167): from the store alone, each run's
 /// footprint as a command last read it: `plan` and `announce` before it
-/// starts, and each message's writer, to say whom it reaches.
+/// starts, and each message's writer, to say whom it reaches. A fix claimed
+/// before a run started isn't counted here: whether it still stands is on
+/// the remote, which the pane never asks (ticket 0168).
 pub fn talks(store: &Store, events: &[Event]) -> Vec<Thread> {
     let runs = started(events);
     let mut pairs: BTreeMap<[String; 2], u32> = BTreeMap::new();
     for run in runs.values() {
         let Some(mine) = &run.item else { continue };
         let predicted = kept_footprint(store, mine).unwrap_or_default();
-        for (e, _) in unread_of(store, events, run, &predicted) {
+        let read = read_marks(store, &run.run);
+        for (e, _) in unread_of(&read, events, &reader_of(run, &predicted, &NONE_STAND)) {
             let other = runs.get(address::other(e, &run.run));
             let Some(theirs) = other.and_then(|o| o.item.as_ref()).filter(|i| *i != mine) else {
                 continue;
@@ -887,6 +1065,116 @@ pub fn talks(store: &Store, events: &[Event]) -> Vec<Thread> {
         .into_iter()
         .map(|(runs, unread)| Thread { runs, unread })
         .collect()
+}
+
+/// Which of `resources` the run on `run`, `item`'s, started at `since`,
+/// works on (ticket 3752): its footprint as a command last read it.
+pub fn shares(
+    store: &Store,
+    events: &[Event],
+    run: &str,
+    item: &str,
+    since: u64,
+    resources: &BTreeSet<String>,
+) -> Vec<String> {
+    let predicted = kept_footprint(store, item).unwrap_or_default();
+    let reader = Reader {
+        run,
+        item: Some(item),
+        since,
+        predicted: &predicted,
+        standing: &NONE_STAND,
+    };
+    address::shares(events, &reader, resources)
+}
+
+/// The waiters of a landing nobody woke yet, and that haven't read it
+/// (ticket 3752).
+pub fn wakes(store: &Store, events: &[Event]) -> Vec<Wake> {
+    landed::pending(events, now(), |run, line| {
+        read_marks(store, run).contains(&line)
+    })
+}
+
+/// `woke`: the waiters to wake, or a push of one taken or settled. Under
+/// the store's lock, so of senders at once one takes it.
+fn woken(
+    here: &Here<'_>,
+    push: Option<(String, String, &'static str)>,
+    json_out: bool,
+) -> Result<ExitCode, String> {
+    let Some((line, to, state)) = push else {
+        let wakes = wakes(&here.store, &here.store.events()?);
+        if json_out {
+            println!("{}", json!({ "wakes": wakes }));
+            return Ok(ExitCode::SUCCESS);
+        }
+        for w in &wakes {
+            let head = format!("{} landed, {} (`{}`) waits on it", w.landed, w.item, w.run);
+            match &w.address {
+                Some(a) => println!(
+                    "{head}: its session is {a}; `shuyi-crew woke {} --to {}`",
+                    w.line, w.item
+                ),
+                None => println!("{head}: unreachable, it reads it at its next call"),
+            }
+        }
+        if wakes.is_empty() {
+            println!("nobody to wake");
+        }
+        return Ok(ExitCode::SUCCESS);
+    };
+    let lock = here.store.lock()?;
+    let events = lock.events()?;
+    let landing = events.iter().find_map(|e| match &e.kind {
+        Kind::Landed {
+            item, to, commit, ..
+        } if e.id == line => Some((item, to, commit)),
+        _ => None,
+    });
+    let Some((item, waiters, commit)) = landing else {
+        return Err(format!("{line} is no `landed` event of the journal"));
+    };
+    let run = waiters
+        .iter()
+        .map(|r| &r.run)
+        .find(|r| **r == to || item_of(&events, r) == Some(&to))
+        .ok_or_else(|| format!("{line} reaches no run `{to}`"))?;
+    let mine = wakes(&here.store, &events)
+        .into_iter()
+        .find(|w| w.line == line && w.run == *run);
+    if state == "sending" {
+        let Some(wake) = mine else {
+            println!("nothing to send: `{run}` has read {line}, ended, or another sends it");
+            return Ok(ExitCode::from(3));
+        };
+        let Some(address) = &wake.address else {
+            println!(
+                "`{run}` has no session handle in the journal: it reads {line} at its next call"
+            );
+            return Ok(ExitCode::from(3));
+        };
+        let message = format!(
+            "[shuyi-landed] {item} merged{}: you wait on it; `shuyi-crew inbox` says what to do",
+            commit
+                .as_ref()
+                .map_or_else(String::new, |c| format!(" {}", c.get(..12).unwrap_or(c)))
+        );
+        if json_out {
+            println!("{}", json!({ "address": address, "message": message }));
+        } else {
+            println!("to {address}\n{message}");
+        }
+    }
+    lock.append(
+        Kind::Woke {
+            line,
+            to: run.clone(),
+            state: state.to_owned(),
+        },
+        &here.writer,
+    )?;
+    Ok(ExitCode::SUCCESS)
 }
 
 /// A run's name for a line: its branch and item.
@@ -905,13 +1193,18 @@ fn item_of<'e>(events: &'e [Event], branch: &str) -> Option<&'e String> {
     })
 }
 
-/// `run`'s reader, its footprint read.
-fn reader_of<'r>(run: &'r Peer, predicted: &'r Predicted) -> Reader<'r> {
+/// `run`'s reader, its footprint and the earlier fix claims that stand read.
+fn reader_of<'r>(
+    run: &'r Peer,
+    predicted: &'r Predicted,
+    standing: &'r BTreeSet<String>,
+) -> Reader<'r> {
     Reader {
         run: &run.run,
         item: run.item.as_deref(),
         since: run.since,
         predicted,
+        standing,
     }
 }
 
@@ -943,7 +1236,8 @@ fn find_run(runs: &[Peer], given: &str) -> Result<Peer, String> {
 
 /// Runs `work` in the worktree `root`.
 pub fn run(root: &Path, config: &Config, work: Work) -> Result<ExitCode, String> {
-    let here = Here::open(root, &config.commands)?;
+    landed::sweep(root, config);
+    let here = Here::reading(root, config)?;
     let events = here.store.events()?;
     let runs = here.runs(&events)?;
     if !matches!(work, Work::Journal(_)) {
@@ -951,6 +1245,7 @@ pub fn run(root: &Path, config: &Config, work: Work) -> Result<ExitCode, String>
     }
     match work {
         Work::Journal(filter) => journal_filtered(&here, &runs, &filter),
+        Work::Woke { push, json } => woken(&here, push, json),
         Work::Inbox {
             since,
             budget,
@@ -1001,7 +1296,8 @@ fn journal_filtered(here: &Here<'_>, runs: &[Peer], f: &Filter) -> Result<ExitCo
         Some(given) => {
             let run = find_run(runs, given)?;
             let predicted = here.predicted(run.item.as_deref());
-            let reader = reader_of(&run, &predicted);
+            let standing = here.standing(&events, &run, &BTreeSet::new());
+            let reader = reader_of(&run, &predicted, &standing);
             // Its own events, and those that reach it.
             let mut ids: BTreeSet<String> = address::addressed(&events, &reader)
                 .into_iter()
@@ -1079,15 +1375,18 @@ fn write(here: &Here<'_>, runs: &[Peer], work: Work) -> Result<ExitCode, String>
     let common = match &work {
         Work::Say { common, .. }
         | Work::Reply { common, .. }
+        | Work::WaitFor { common, .. }
         | Work::Choice { common, .. }
         | Work::Agree { common, .. }
         | Work::Post { common, .. } => common.clone(),
-        Work::Journal(_) | Work::Inbox { .. } => unreachable!("not a message"),
+        Work::Journal(_) | Work::Inbox { .. } | Work::Woke { .. } => {
+            unreachable!("not a message")
+        }
     };
     let me = here.run_as(&events, runs, common.as_run.as_deref(), false)?;
     if me.run == MAIN && !matches!(work, Work::Post { .. }) {
         return Err(
-            "this worktree has no run: `say`, `reply`, `choice` and `agree` speak for a run \
+            "this worktree has no run: `say`, `reply`, `wait-for`, `choice` and `agree` speak for a run \
              (`shuyi-crew journal start <item>` first); the conductor only posts"
                 .to_owned(),
         );
@@ -1136,6 +1435,13 @@ fn message(
                 with_item: None,
             }
         }
+        Work::WaitFor {
+            on,
+            reply,
+            reason,
+            why,
+            ..
+        } => waits_kind(here, events, me, on, reply, reason, why)?,
         Work::Choice {
             on,
             ids,
@@ -1188,8 +1494,75 @@ fn message(
                 text,
             }
         }
-        Work::Journal(_) | Work::Inbox { .. } => unreachable!("not a message"),
+        Work::Journal(_) | Work::Inbox { .. } | Work::Woke { .. } => {
+            unreachable!("not a message")
+        }
     })
+}
+
+/// The `waits` event of `me` on `on`: the event a reply answers, whose run's
+/// item it is, else an item or a pull request.
+fn waits_kind(
+    here: &Here<'_>,
+    events: &[Event],
+    me: &Peer,
+    on: String,
+    reply: bool,
+    reason: String,
+    why: String,
+) -> Result<Kind, String> {
+    let (item, to) = if reply {
+        let target = events
+            .iter()
+            .find(|e| e.id == on)
+            .ok_or_else(|| format!("the journal has no {on} to answer"))?;
+        let run = address::sender(target);
+        let item = item_of(events, run)
+            .ok_or_else(|| format!("{on}'s run `{run}` has no item to wait for"))?;
+        (item.clone(), Some(on))
+    } else {
+        (waited_item(here, events, &on)?, None)
+    };
+    if me.item.as_ref() == Some(&item) {
+        return Err(format!("{item} is this run's own item"));
+    }
+    if landed::is_in(&here.store, events, &item) {
+        return Err(format!(
+            "{item} is on main already: {}",
+            landed::next_step(&reason, &here.main())
+        ));
+    }
+    Ok(Kind::Waits {
+        run: me.run.clone(),
+        on: item,
+        why,
+        reason,
+        to,
+    })
+}
+
+/// The item `wait-for`'s `on` names: a pull request `#<n>`'s, or itself,
+/// when a run or the project knows it.
+fn waited_item(here: &Here<'_>, events: &[Event], on: &str) -> Result<String, String> {
+    let known: BTreeSet<String> = here
+        .graph()
+        .iter()
+        .flat_map(|g| &g.items)
+        .map(|i| i.id.clone())
+        .chain(events.iter().filter_map(start_item).cloned())
+        .collect();
+    if on
+        .strip_prefix('#')
+        .is_some_and(|n| n.parse::<u64>().is_ok())
+    {
+        return landed::item_of_pr(here.root, events, &known, on);
+    }
+    if !known.contains(on) && here.commands.graph.is_some() {
+        return Err(format!(
+            "`{on}` is no open item: `wait-for` takes an item's id, or its pull request `#<n>`"
+        ));
+    }
+    Ok(on.to_owned())
 }
 
 /// What a reply to `to` is about: its resources named by `on`, all of
@@ -1245,7 +1618,8 @@ fn told(
     }
     for r in &readers {
         let predicted = here.predicted(r.item.as_deref());
-        if let Some(why) = address::reaches(&before, event, &reader_of(r, &predicted)) {
+        if let Some(why) = address::reaches(&before, event, &reader_of(r, &predicted, &NONE_STAND))
+        {
             to.push((r.run.clone(), r.item.clone(), why));
         }
     }
@@ -1284,9 +1658,34 @@ fn inbox_line(inbox: &Value) -> String {
 }
 
 /// What the inbox says of a `kind` with no line of its own, by `who`: a
-/// `share` names what it shares.
-fn other_line(kind: &Kind, who: &str) -> String {
+/// `share` names what it shares, a `fix` its check, owner and state (ticket
+/// 0168).
+fn other_line(events: &[Event], kind: &Kind, who: &str) -> String {
+    if let Kind::Fix {
+        check,
+        owner,
+        state,
+        ..
+    } = kind
+    {
+        let owner = label(events, owner);
+        return match state.as_str() {
+            "claimed" => format!("fix claimed by {owner}: {check}"),
+            "released" => format!("fix released by {owner}, landed: {check}"),
+            _ => format!("fix given up by {owner}, nobody has it: {check}"),
+        };
+    }
+    if let Kind::Waits {
+        on, why, reason, ..
+    } = kind
+    {
+        return format!("waits: {who} waits for {on} to land ({reason}): {why}");
+    }
     let on = address::resources_of(kind);
+    if matches!(kind, Kind::Refused { .. }) {
+        let on = on.join(", ");
+        return format!("refused: {who}'s claim of what this run holds on {on}");
+    }
     if on.is_empty() {
         format!("{} by {who}", kind_word(kind))
     } else {
@@ -1294,8 +1693,46 @@ fn other_line(kind: &Kind, who: &str) -> String {
     }
 }
 
-/// One inbox line of `e`, in thread `root`: its ref first.
-fn line(here: &Here<'_>, events: &[Event], e: &Event, root: &str) -> String {
+/// What a `landed` event says to `reader`: what landed, why it hears, and
+/// what it does next.
+fn landed_line(kind: &Kind, reader: &str, main: &str) -> String {
+    let Kind::Landed {
+        item,
+        pr,
+        commit,
+        title,
+        to,
+        ..
+    } = kind
+    else {
+        return String::new();
+    };
+    let as_what: Vec<String> = [
+        pr.clone(),
+        commit.as_ref().map(|c| c.get(..12).unwrap_or(c).to_owned()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let title = title.as_ref().map_or_else(String::new, |t| format!(" {t}"));
+    let how = if as_what.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", as_what.join(", "))
+    };
+    let why = to
+        .iter()
+        .find(|r| r.run == reader)
+        .map_or_else(String::new, |r| {
+            let next = landed::next_step(&r.reason, main);
+            format!(": {}; {next}", r.why)
+        });
+    format!("landed {item}{title}{how}{why}")
+}
+
+/// One inbox line of `e` for the run `reader`, in thread `root`: its ref
+/// first.
+fn line(here: &Here<'_>, events: &[Event], e: &Event, root: &str, reader: &str) -> String {
     let by = |b: &Option<String>| label(events, b.as_deref().unwrap_or(MAIN));
     let on = |r: &[String]| {
         if r.is_empty() {
@@ -1389,12 +1826,8 @@ fn line(here: &Here<'_>, events: &[Event], e: &Event, root: &str) -> String {
             label(events, a),
             label(events, b)
         ),
-        Kind::Refused { resources, .. } => format!(
-            "{head} refused: {}'s claim of what this run holds{}",
-            by(&e.branch),
-            on(resources)
-        ),
-        other => format!("{head} {}", other_line(other, &by(&e.branch))),
+        Kind::Landed { .. } => format!("{head} {}", landed_line(&e.kind, reader, &here.main())),
+        other => format!("{head} {}", other_line(events, other, &by(&e.branch))),
     }
 }
 
@@ -1419,7 +1852,7 @@ fn print_inbox(
     let mut cut = Vec::new();
     let mut used = 0;
     for (root, n, e) in sorted {
-        let text = line(here, events, e, &format!("E{root}"));
+        let text = line(here, events, e, &format!("E{root}"), &run.run);
         if cut.is_empty() && used + text.len() < budget {
             used += text.len() + 1;
             printed.push((n, e, text));
@@ -1547,7 +1980,7 @@ pub fn concern_refusal(
     }
     let writes: Vec<String> = wanted.iter().map(|w| w.resource.clone()).collect();
     let predicted = here.predicted(me.item.as_deref());
-    let held = address::holding(&events, &reader_of(&me, &predicted), &writes);
+    let held = address::holding(&events, &reader_of(&me, &predicted, &NONE_STAND), &writes);
     let Some(first) = held.first() else {
         return Ok(None);
     };

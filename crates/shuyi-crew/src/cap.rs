@@ -12,6 +12,7 @@
 //! `u32`s.
 
 use crate::machine::Measures;
+use crate::need::MemoryNeed;
 
 /// What one building session needs. A project sets it under `session` in
 /// its `shuyi-crew.ron` ([`SessionNeed::DEFAULT`] when it doesn't).
@@ -266,6 +267,9 @@ pub struct Cap {
     pub bound: Bound,
     /// The usage reading in force, if one ([`with_usage`]).
     pub usage: Option<Usage>,
+    /// The memory a session needs, and whose number that is (ticket 0189),
+    /// where the caller chose it.
+    pub memory: Option<MemoryNeed>,
 }
 
 /// The run's cap: the lower of `agents` (the user's count; none means no
@@ -284,6 +288,7 @@ pub fn run_cap(agents: Option<u32>, fit: Fit) -> Cap {
         cap,
         bound,
         usage: None,
+        memory: None,
     }
 }
 
@@ -544,9 +549,10 @@ pub fn percent(text: &str) -> Option<u32> {
 
 /// The cores each building session's build gets when `sessions` build at
 /// once: the machine's cores divided among them, rounded down, and never
-/// less than 1. With one session (or none counted), all of them.
+/// less than 2, or the cores where there are fewer (ticket 0229). With one
+/// session (or none counted), all of them.
 pub fn jobs_per_session(cores: u32, sessions: u32) -> u32 {
-    (cores / sessions.max(1)).max(1)
+    (cores / sessions.max(1)).max(cores.clamp(1, 2))
 }
 
 /// `command` with its `{jobs}` placeholder replaced by `jobs`: how a
@@ -825,8 +831,12 @@ mod tests {
         assert_eq!(jobs_per_session(16, 0), 16);
         assert_eq!(jobs_per_session(16, 4), 4);
         assert_eq!(jobs_per_session(16, 5), 3);
-        assert_eq!(jobs_per_session(16, 10), 1);
-        assert_eq!(jobs_per_session(4, 10), 1);
+        assert_eq!(jobs_per_session(16, 10), 2);
+        assert_eq!(jobs_per_session(4, 10), 2);
+        assert_eq!(jobs_per_session(1, 10), 1);
+        // Nick's machine, at 0, 1, 4 and 40 runs.
+        let shares = [0, 1, 4, 40].map(|runs| jobs_per_session(24, runs));
+        assert_eq!(shares, [24, 24, 6, 2]);
     }
 
     #[test]

@@ -2,7 +2,8 @@
 //! (ticket 0134, `docs/shuyi-crew-ron.md`):
 //!
 //! - `cargo xtask tickets pr-state <branch>`, its `land.pr_state`: where the
-//!   branch's pull request stands, one word ([`pr_state`]);
+//!   branch's pull request stands, one word, and the commit that merged
+//!   ([`pr_state`]);
 //! - `cargo xtask tickets pr-wait <branch>`, its `land.pr_wait`: blocks until
 //!   GitHub's event stream tells of a change to it, or [`LISTEN_TIMEOUT`]
 //!   ran out ([`pr_wait`]);
@@ -39,7 +40,13 @@ pub const EVENTS: [&str; 6] = [
 struct Pr {
     url: String,
     state: String,
+    #[serde(default)]
+    is_draft: bool,
     is_cross_repository: bool,
+    #[serde(default)]
+    base_ref_name: String,
+    #[serde(default)]
+    head_ref_oid: String,
 }
 
 /// The pull request of `origin`'s branch `branch` (never a fork's of its
@@ -58,7 +65,7 @@ fn of_branch(root: &Path, branch: &str, runner: &dyn Runner) -> Result<Option<Pr
         "--limit",
         "20",
         "--json",
-        "url,state,isCrossRepository",
+        "url,state,isDraft,isCrossRepository,baseRefName,headRefOid",
     ];
     let ran = runner.run(root, "gh", &args)?;
     if !ran.ok {
@@ -74,19 +81,26 @@ fn of_branch(root: &Path, branch: &str, runner: &dyn Runner) -> Result<Option<Pr
     Ok((at < prs.len()).then(|| prs.swap_remove(at)))
 }
 
-/// `open`, `merged`, `closed` or `none`: where `branch`'s pull request
-/// stands.
+/// `open`, `draft`, `merged`, `closed` or `none`: where `branch`'s pull request
+/// stands. After `merged`, a line `head <commit>`: its commit that merged,
+/// which frees a land lock of a push it has (ticket 0252); left out for one
+/// merged into another branch than `main`, whose push isn't on `main`.
 ///
 /// # Errors
 ///
 /// `git` or `gh` failed, or answered no state: why.
-pub fn pr_state(root: &Path, branch: &str, runner: &dyn Runner) -> Result<&'static str, String> {
+pub fn pr_state(root: &Path, branch: &str, runner: &dyn Runner) -> Result<String, String> {
+    let word = |w: &str| Ok(w.to_owned());
     match of_branch(root, branch, runner)? {
-        None => Ok("none"),
+        None => word("none"),
         Some(pr) => match pr.state.as_str() {
-            "OPEN" => Ok("open"),
-            "MERGED" => Ok("merged"),
-            "CLOSED" => Ok("closed"),
+            "OPEN" if pr.is_draft => word("draft"),
+            "OPEN" => word("open"),
+            "MERGED" if pr.base_ref_name == "main" && !pr.head_ref_oid.is_empty() => {
+                Ok(format!("merged\nhead {}", pr.head_ref_oid))
+            }
+            "MERGED" => word("merged"),
+            "CLOSED" => word("closed"),
             other => Err(format!("{} is {other}, no state known here", pr.url)),
         },
     }
