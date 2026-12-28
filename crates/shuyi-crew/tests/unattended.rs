@@ -575,6 +575,117 @@ fn a_workers_call_outside_the_allowlist_is_denied_not_paused_and_the_wave_lands(
     no_settings_written(&dir);
 }
 
+/// A worktree of `dir` as the desktop app makes one for a chat.
+fn apps_worktree(dir: &Path, name: &str) -> PathBuf {
+    let path = dir.with_file_name("chats").join(name);
+    let branch = format!("claude/{name}");
+    let to = path.to_string_lossy();
+    git(dir, &["worktree", "add", "--quiet", "-b", &branch, &to]);
+    path
+}
+
+/// Hands-off, a worker in a chat of its own (ticket 0226), whose hooks
+/// carry no `agent_id`, has its request denied in its item's worktree,
+/// its handle recorded or not yet; the conductor's requests, wherever it
+/// stands, those of a session the user started, and any while the user
+/// attends are left to the harness.
+#[test]
+fn a_worker_in_a_chat_of_its_own_is_denied_hands_off_and_nobody_else_is() {
+    let dir = folder("denied-chat");
+    project(&dir, &["0001", "0002"]);
+    acked(
+        &dir,
+        &[
+            "course",
+            "0001-0002",
+            "--harness",
+            "claude-code",
+            "--agents",
+            "2",
+            "--chats",
+        ],
+    );
+    let one = apps_worktree(&dir, "one");
+    let two = apps_worktree(&dir, "two");
+    ok(&one, &["journal", "start", "0001"]);
+    ok(&two, &["journal", "start", "0002"]);
+    handles(&dir, &["0001=local_1"]);
+    // The conductor's session, as its `step` notes it.
+    let stepped = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args(["step", "--harness", "claude-code", "--agents", "2"])
+        .current_dir(&dir)
+        .env("CLAUDE_CODE_SESSION_ID", "conductor")
+        .output()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(stepped.status.success(), "{stepped:?}");
+    // A session the user started, on an item of its own.
+    let own = apps_worktree(&dir, "own");
+    ok(&own, &["journal", "start", "0003", "--own", "local_own"]);
+    let inside = one.join("deeper");
+    fs::create_dir_all(&inside).unwrap_or_else(|e| panic!("{e}"));
+
+    let asked = |cwd: &Path, session: &str| {
+        let mut input = request(cwd, None, "curl https://example.invalid/x");
+        input["session_id"] = json!(session);
+        hook(cwd, "PermissionRequest", &input)
+    };
+    // Attended: every prompt is the user's.
+    assert_eq!(asked(&one, "w1"), "");
+    assert_eq!(asked(&two, "w2"), "");
+
+    acked(&dir, &["mode", "hands-off"]);
+    for (cwd, session, item) in [
+        (&one, "w1", "0001"),
+        (&inside, "w1", "0001"),
+        // Its conductor hasn't recorded its handle yet.
+        (&two, "w2", "0002"),
+    ] {
+        let before = of_kind(&dir, "denied").len();
+        let said = asked(cwd, session);
+        assert!(said.contains("\"behavior\":\"deny\""), "{item}: {said}");
+        let denied = of_kind(&dir, "denied");
+        assert_eq!(denied.len(), before + 1, "{denied:#?}");
+        assert_eq!(denied[before]["item"], item);
+        assert_eq!(denied[before]["tool"], "Bash");
+    }
+    let count = of_kind(&dir, "denied").len();
+    for (cwd, session) in [
+        (&dir, "conductor"),
+        // The conductor, stepped into its worker's folder.
+        (&one, "conductor"),
+        (&own, "u"),
+        (&dir, "u"),
+    ] {
+        assert_eq!(asked(cwd, session), "", "{} {session}", cwd.display());
+    }
+    // Back, the user answers again.
+    acked(&dir, &["mode", "attended"]);
+    assert_eq!(asked(&one, "w1"), "");
+    assert_eq!(of_kind(&dir, "denied").len(), count);
+    no_settings_written(&dir);
+}
+
+/// A session the user opens in a sub-agent worker's worktree is the
+/// user's own: its prompt is left to them, hands-off too.
+#[test]
+fn the_users_session_in_a_sub_agents_worktree_keeps_its_prompt() {
+    let dir = folder("denied-visitor");
+    project(&dir, &["0001"]);
+    let first = course(&dir, "0001", "1");
+    let worktree = first["launches"][0]["worktree"].as_str();
+    let worktree = PathBuf::from(worktree.unwrap_or_default());
+    acked(&dir, &["mode", "hands-off"]);
+    let asked = || {
+        let input = request(&worktree, None, "curl https://example.invalid/x");
+        hook(&worktree, "PermissionRequest", &input)
+    };
+    // Before the sub-agent's handle is recorded, and after.
+    assert_eq!(asked(), "");
+    handles(&dir, &["0001=a1"]);
+    assert_eq!(asked(), "");
+    assert_eq!(of_kind(&dir, "denied"), Vec::<Value>::new());
+}
+
 /// A worker that reports a compaction stops at its next checkpoint, and
 /// a fresh worker takes its run over from the progress note and the
 /// branch: one start, one worktree, a `session` event for the new handle,

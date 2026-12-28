@@ -420,7 +420,7 @@ runs no watcher and nothing else in its background, nor a sub-agent:
 
 `watch --until-event` is refused (exit 3) while a chat the conductor
 started works an item of the course. The skill's `references/chats.md`
-is the loop; hands-off, and on every other harness, workers are
+is the loop, hands-off too; on every other harness, workers are
 sub-agents and the watcher stays.
 
 ### A chat takes its next item itself (0238)

@@ -406,14 +406,19 @@ fn conducting(store: &Store) -> Result<String, String> {
              these words here.\nWrite a ticket for the change.",
         )
     })?;
-    let conductor = std::fs::read_to_string(store.dir().join(CONDUCTOR)).unwrap_or_default();
-    if conductor.trim() != session {
+    if !is_conductor(store, &session) {
         return Err(refusal::text(
             "this session isn't the conductor's: the one that last ran `shuyi-crew step` is.\n\
              The user's scope change is journaled from the chat that conducts the course.",
         ));
     }
     Ok(session)
+}
+
+/// Whether `session` is the one noted as the conductor's.
+pub fn is_conductor(store: &Store, session: &str) -> bool {
+    let conductor = std::fs::read_to_string(store.dir().join(CONDUCTOR)).unwrap_or_default();
+    !session.is_empty() && conductor.trim() == session
 }
 
 fn own_session() -> Option<String> {

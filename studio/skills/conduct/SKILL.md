@@ -28,8 +28,8 @@ command or a sub-agent. There you set the course and start its first wave
 in the user's own turn, and each later wave on the app's notice that a
 chat ended a turn, with one call, `shuyi-crew watch --now --prose`; a
 finished background command would keep the app from starting the next
-chats. Everywhere else, and hands-off, a worker is a sub-agent, and this
-page holds as written.
+chats. Everywhere else a worker is a sub-agent, and this page holds as
+written.
 
 **Only your own runs** (ticket 0214): you message, hold, resume and
 report on only the runs and sessions you started or your course holds.
@@ -411,9 +411,9 @@ degrades to the CLI's own check, never to no check.
    **Which kind of worker** (ticket 0097): a sub-agent in the background,
    but in the desktop app, where [`references/chats.md`](references/chats.md)
    says how a chat is started, at which model and effort, and what a
-   refused start asks for. Hands-off, launch sub-agents there too: only
-   their permission prompts are denied, not left waiting, while nobody
-   answers (0142). An ended turn is never a finished item, of either kind:
+   refused start asks for. Hands-off changes neither: a worker of either
+   kind has its permission prompt denied, not left waiting, while nobody
+   answers (0142, 0226). An ended turn is never a finished item, of either kind:
    what the journal says is.
    **One wave as a script.** Where the harness runs workflow scripts
    (`harnesses.ron`, waves as a script), a wave you wait on with the

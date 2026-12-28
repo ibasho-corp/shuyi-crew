@@ -1143,6 +1143,7 @@ fn run_of(snapshot: &Value, item: &str) -> Value {
 #[test]
 fn the_pane_says_a_course_of_chats_and_no_other() {
     let dir = folder("pane-chats");
+    git(&dir, &["init", "--quiet", "--initial-branch=main"]);
     write(&dir, "shuyi-crew.ron", &failing_ron());
     assert_eq!(pane(&dir, &[]).0.get("chats"), None);
     course(&dir, &["0001"]);
