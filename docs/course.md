@@ -51,7 +51,11 @@ quotes a fresh read id like every state-changing call
   "shadows"), each with its items, which must be on the course. They
   are recorded in the event, so a compacted or restarted chat reads them
   back from `status`, and the pane shows the title as today's goal
-  (0045, 0046).
+  (0045, 0046). Groups out of balance are reported, never refused: the
+  answer has a `regroup:` line for each item in no group (a blocker the
+  unfolding pulled in, say), each group of one, each crowded group, and
+  more than six groups ([`live-state.md`](live-state.md#groups-out-of-balance),
+  ticket 0152).
 - **Its answer** lists the whole course, not only what runs: each item
   with its wave and what the plan does with it now (runs, or held with
   its code and why), the ids outside the listing, and the parked items.
@@ -119,7 +123,9 @@ shuyi-crew course --branch <item>=<branch> [--pr <item>=<n>] ... --ack R<n>
   the course, or nothing new to write (a changed `--agents` is
   something to write).
 - **Its answer** names the event, what it added and how many items the
-  course holds now, the groups, each added item's wave and what the
+  course holds now, the groups with their counts, a `regroup:` line for
+  what is out of balance in them (an item added with no `--group`, or
+  alone in a new one; ticket 0152), each added item's wave and what the
   plan does with it, and each branch given. With `--harness` it runs
   `step` and prints its answer as the last line, as `course` does, so
   the added item's launch is in that call.

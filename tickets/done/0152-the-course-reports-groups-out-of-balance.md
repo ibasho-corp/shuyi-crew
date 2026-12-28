@@ -5,10 +5,10 @@ type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-27
 ---
 
 # 0152 — The course reports groups out of balance
@@ -108,27 +108,27 @@ None.
 
 ## Acceptance criteria
 
-- [ ] The screenshot's course (24 items; groups of 11, 4, 2, 2, 2, 1,
+- [x] The screenshot's course (24 items; groups of 11, 4, 2, 2, 2, 1,
       1 and one item in none) reports the item `ungrouped`, two groups
       `alone`, the group of 11 `crowded` and `many` (seven named
       groups); regrouped as five groups of 5, 5, 5, 5
       and 4 it reports nothing (a test).
-- [ ] A course of one item in one group, and a course of three items in
+- [x] A course of one item in one group, and a course of three items in
       one group, report nothing (a test).
-- [ ] `course` on a goal whose unfolding pulls in a blocker the groups
+- [x] `course` on a goal whose unfolding pulls in a blocker the groups
       don't name answers with a `regroup:` line naming that item and
       the groups in force with their counts (a test on the CLI).
-- [ ] `course --add` with no `--group` names the item `ungrouped`; with
+- [x] `course --add` with no `--group` names the item `ungrouped`; with
       a new group of one it names the group `alone`; with an existing
       group it reports nothing new (tests on the CLI).
-- [ ] `groups --group` that empties the report answers with no
+- [x] `groups --group` that empties the report answers with no
       `regroup:` line, and `status --json`'s `regroup` is then empty; a
       landed item is not counted (tests).
-- [ ] The conduct skill states the order (an existing group, then a
+- [x] The conduct skill states the order (an existing group, then a
       reshaped one, then a new one) and "regroup until no `regroup:`
       line", and the docs and `status.v1.json` state the report and
       its four rules.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -141,11 +141,26 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+`shuyi_crew_plan::regroup` reports what is out of balance in a course's
+groups; `course`, `course --add` and `groups` print a `regroup:` line for
+each row, and `status` has them as `regroup`. The conduct skill, its
+course reference and the docs say the order for an item that joins and
+the four rules.
+
+Choices a reader wouldn't expect:
+
+- A group is `alone` when it was given one item. One whose other items
+  landed isn't, as *Out* says, though *In*'s count alone would name it.
+- A row of `status --json`'s `regroup` is `{kind, item, group, count,
+  line}`, `line` being the text's own words.
+- `status` cuts the rows after `unworded` when the budget is short, and
+  a `--prose` answer too long to print keeps one `regroup:` line with how
+  many there are, so a cut answer never reads as balanced.
+- Follow-ups that join on a landing (0055) are in no group either: no
+  `course` call answers for them, so `status`'s `regroup` names them,
+  and the skill says so.
+
+Coordinated: told 0132 before the first edit (its files are apart); 0242
+and 0243 only wait, not told.
+
+Follow-ups: none

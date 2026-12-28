@@ -322,7 +322,7 @@ fn growth(
 }
 
 /// The items on `main`, as the journal says.
-fn landed(events: &[Event]) -> BTreeSet<&str> {
+pub fn landed(events: &[Event]) -> BTreeSet<&str> {
     let mut landed: BTreeSet<&str> = BTreeSet::new();
     for e in events {
         match &e.kind {
