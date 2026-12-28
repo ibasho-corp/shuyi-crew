@@ -51,12 +51,13 @@ impl Watched {
             .find(|s| s.branch.as_deref() == Some(branch))
             .map(name)
             .or_else(|| item.map(|item| format!("item {item}")))?;
-        let root = fs::canonicalize(root).ok()?;
-        let own = key(&root);
-        let mut trees = vec![root];
-        let others = plan::listed_worktrees(&trees[0]);
+        let tree = fs::canonicalize(root).ok()?;
+        let own = key(&tree);
+        let mut trees = vec![tree];
+        // By `root` as it is given: its git folder is known, and no git
+        // process is started for it.
         trees.extend(
-            others
+            plan::listed_worktrees(root)
                 .into_iter()
                 .filter(|t| key(&fs::canonicalize(t).unwrap_or_else(|_| t.clone())) != own),
         );

@@ -95,7 +95,8 @@ usage:
   shuyi-crew cap [--agents <n>] [--usage <file>]
                                   the run's cap: the building sessions this
                                   machine fits, at the need shuyi-crew.ron's
-                                  `session` sets, slowed by the usage window
+                                  `session` sets (its memory learned here
+                                  when it sets none), slowed by the usage window
                                   `usage record` kept (or <file>), and at
                                   most <n> when you give a count, else the
                                   limit the course in force keeps
