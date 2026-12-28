@@ -207,6 +207,14 @@ fn only_a_runs_passed_checks_count_and_a_folder_that_cant_be_written_changes_not
     assert!(memory_line(&main).contains("; 0 of the 5 runs"));
 
     fs::remove_file(dir.join("fail")).unwrap_or_else(|e| panic!("{e}"));
+    // A project in a folder of the worktree is not the run's.
+    let inside = dir.join("inside");
+    fs::create_dir_all(&inside).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(inside.join("shuyi-crew.ron"), ron("")).unwrap_or_else(|e| panic!("{e}"));
+    let other = crew(&inside, &["checks"]);
+    assert!(other.status.success(), "{other:?}");
+    assert!(memory_line(&main).contains("; 0 of the 5 runs"));
+
     let passed = crew(&dir, &["checks"]);
     assert!(passed.status.success(), "{passed:?}");
     assert!(memory_line(&main).contains("; 1 of the 5 runs"));

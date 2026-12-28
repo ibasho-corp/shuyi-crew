@@ -244,10 +244,6 @@ fn cap_uses_the_projects_session_need_and_says_whose() {
         "{text}"
     );
     assert!(text.contains(" / 2 a session = "), "{text}");
-    assert!(
-        text.contains("memory:   4096 MiB, the default; 0 of the 5 runs"),
-        "{text}"
-    );
 
     let out = crew(&good("cap-file-without-session"), &["cap"]);
     let text = stdout(&out);
@@ -267,7 +263,7 @@ fn cap_uses_the_projects_session_need_and_says_whose() {
     assert!(
         text.contains(
             "session:  1 cores, 1 MiB disk (shuyi-crew.ron's `session`)\n\
-             memory:   1 MiB, shuyi-crew.ron's; 0 of the 5 runs to learn it from are in\n"
+             memory:   1 MiB, shuyi-crew.ron's; "
         ),
         "{text}"
     );

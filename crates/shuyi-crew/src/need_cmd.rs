@@ -13,7 +13,7 @@ use shuyi_crew::process::key;
 
 use crate::config::Config;
 use crate::plan::{self, AtWork};
-use crate::store::{self, Event, Store, open_starts};
+use crate::store::{self, Event, Kind, Store, open_starts};
 
 /// The need in use in `root`, of the project of `config` when it has a
 /// file. A clone with no store has learned nothing, and none is made.
@@ -43,23 +43,32 @@ pub struct Watched {
 impl Watched {
     /// Begins to sample the checks of the run on `branch`, in its worktree
     /// `root`. With no open start it is `item`'s; with neither, no run's,
-    /// and nothing is sampled.
+    /// and nothing is sampled, nor for a project in a folder of the run's
+    /// worktree, whose checks aren't the run's.
     pub fn start(root: &Path, store: &Store, branch: &str, item: Option<&str>) -> Option<Self> {
         let events = store.events().ok()?;
-        let run = open_starts(&events)
-            .into_iter()
-            .find(|s| s.branch.as_deref() == Some(branch))
-            .map(name)
-            .or_else(|| item.map(|item| format!("item {item}")))?;
-        let tree = fs::canonicalize(root).ok()?;
+        let whole = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+        let tree = whole(root);
         let own = key(&tree);
+        let start = open_starts(&events)
+            .into_iter()
+            .find(|s| s.branch.as_deref() == Some(branch));
+        let run = match start {
+            Some(start) => {
+                let Kind::Start { worktree, .. } = &start.kind else {
+                    return None;
+                };
+                (key(&whole(Path::new(worktree))) == own).then(|| name(start))?
+            }
+            None => format!("item {}", item?),
+        };
         let mut trees = vec![tree];
         // By `root` as it is given: its git folder is known, and no git
         // process is started for it.
         trees.extend(
             plan::listed_worktrees(root)
                 .into_iter()
-                .filter(|t| key(&fs::canonicalize(t).unwrap_or_else(|_| t.clone())) != own),
+                .filter(|t| key(&whole(t)) != own),
         );
         Some(Self {
             dir: store.dir().to_owned(),
