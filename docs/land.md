@@ -659,17 +659,26 @@ When may a lock whose holder crashed be taken, and by whom (ticket
   on another machine). Shuyi Crew calls no host's API itself: what a
   pull request is, the project says by the command it names,
   `land.pr_state` (ticket 0011; [`shuyi-crew-ron.md`](shuyi-crew-ron.md)),
-  such as `gh pr view {branch} --json state --jq .state`. A lander that
+  such as `gh pr view {branch} --json state,headRefOid --jq '.state,
+  "head " + .headRefOid'`. A lander that
   sees a pushed lock runs it, `{branch}` the lock's branch, and reads
-  one word, any case (whether a pull request can be merged is another
+  one word, any case, and the commit a second line `head <commit>` names
+  (whether a pull request can be merged is another
   command's, `land.pr_ready`, which only `land`'s own merge asks: *Merging
   a green pull request*):
   - `closed` frees it (`closed`), its branch kept on `origin` or not;
-  - `merged` frees it (`merged`) only when `origin`'s `main` has the
-    recorded push, as above. A pull request the host merged while a
-    landing of its item was taking the lock over (a fix on top) merged
-    an earlier push: the lock is kept, and the mismatch said, until the
-    recorded push lands;
+  - `merged` frees it (`merged`) only when what merged has the recorded
+    push: `origin`'s `main` has it, as above, or the commit `head` names is
+    it or descends from it, since a branch may be pushed to again after
+    `land` recorded its push, and squashed (ticket 0252). A commit this
+    clone doesn't have is fetched by its id. With no `head`, a later push
+    on `origin`'s branch whose tree `main` has says it. A pull request the
+    host merged while a landing of its item was taking the lock over (a
+    fix on top) merged an earlier push: the lock is kept, as when the two
+    commits can't be compared, and `land` says why and what frees it;
+  - `none`, no pull request, leaves it to `origin`, as without
+    `land.pr_state`: its push on `main`, or its branch gone, frees it, and
+    its own item takes it over;
   - `open` keeps it, even with its branch gone, and so does `draft`
     (ticket 0131);
   - a command that fails, or prints another word, keeps it, its own item
@@ -688,7 +697,8 @@ When may a lock whose holder crashed be taken, and by whom (ticket
   `origin` alone, as without it. With `land.pr_state` named, `land` refuses such a
   branch a new lock, so none is pushed anew; one pushed before still
   lands again (a fix), taking its own lock over.
-  Without `land.pr_state`, `origin` is all it reads: a pull request
+  Without `land.pr_state`, `origin` is all it reads, a later push `main`
+  has squashed among it: a pull request
   closed with its branch kept holds the lock until the branch is
   deleted.
 Each freeing with the item not on `main` (`closed`, `holder-gone`,

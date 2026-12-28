@@ -433,7 +433,10 @@ minutes to print one, or `checks_secs` if that is less. When it is shown, and wh
 With `land.pr_state` named, `watch --until-event` hears a pull request of
 the course merge or close by itself (ticket 0134;
 [`live-state.md`](live-state.md#a-merge-heard-by-the-watcher)). Its answer
-is one word, `open`, `draft` (read as open), `merged`, `closed` or `none`. `land.pr_wait` makes it
+is one word, `open`, `draft` (read as open), `merged`, `closed` or `none`. After `merged`, a second
+line `head <commit>` names the pull request's commit that merged, where it merged into
+the main branch: by it `land` lets go of a lock whose recorded push is older than what merged
+([`land.md`](land.md#the-stale-lock-rule)). `land.pr_wait` makes it
 at once: the watcher keeps one running beside each open pull request, and
 its exit 0 says only "look now", whatever it heard and even when its own
 time ran out. Its output isn't read. A failure 3 times in a row leaves that

@@ -4658,14 +4658,31 @@ mod tests {
     }
 
     #[test]
-    fn a_pr_state_is_one_word_of_four_any_case() {
-        assert_eq!(pr_word("open\n"), Some(PrState::Open));
-        assert_eq!(pr_word("  MERGED\r\n"), Some(PrState::Merged));
-        assert_eq!(pr_word("Closed"), Some(PrState::Closed));
+    fn a_pr_state_is_one_word_any_case_and_the_commit_that_merged() {
+        let state = |out: &str| pr_word(&pr_answer(out).0);
+        assert_eq!(state("open\n"), Some(PrState::Open));
+        assert_eq!(state("  MERGED\r\n"), Some(PrState::Merged));
+        assert_eq!(state("Closed"), Some(PrState::Closed));
         // A draft is an open one, so its lock is held (ticket 0131).
-        assert_eq!(pr_word("DRAFT"), Some(PrState::Open));
-        for bad in ["", "drafts", "open merged", "\"OPEN\"", "opened"] {
-            assert_eq!(pr_word(bad), None, "{bad}");
+        assert_eq!(state("DRAFT"), Some(PrState::Open));
+        // No pull request: `origin` alone is read (ticket 0252).
+        assert_eq!(state("none"), Some(PrState::Unnamed));
+        let head = "c378ccb01c0206d9487672f56b30fa1dd48d696e";
+        assert_eq!(
+            pr_answer(&format!("MERGED\r\nhead {head}\r\n")),
+            ("merged".to_owned(), Some(head.to_owned()))
+        );
+        for bad in [
+            "",
+            "drafts",
+            "open merged",
+            "\"OPEN\"",
+            "opened",
+            "merged\nclosed",
+            "merged\nhead c378ccb0",
+            "merged\nhead --upload-pack=x",
+        ] {
+            assert_eq!(state(bad), None, "{bad}");
         }
         assert!(branch_name("t0011-land/pr_state.2"));
         for bad in [
