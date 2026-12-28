@@ -145,9 +145,8 @@ pub fn waiting_line(root: &Path, said: Option<&str>) -> Result<Option<String>, S
         return Ok(None);
     };
     let events = Store::open(root)?.events()?;
-    let here = root.to_string_lossy();
     let waits = store::open_starts(&events).into_iter().any(|start| {
-        matches!(&start.kind, Kind::Start { worktree, .. } if same_path(worktree, &here))
+        made_in(start, root)
             && crate::now::in_a_chat(&events, start)
             && store::asking(&events, start)
     });
@@ -219,6 +218,12 @@ fn admitted(plan: &shuyi_crew_plan::Plan) -> Vec<Reason> {
 /// `E<n>`'s number.
 fn number(id: &str) -> Option<u64> {
     id.strip_prefix('E')?.parse().ok()
+}
+
+/// Whether `start`'s run is worked in the worktree `root`.
+pub fn made_in(start: &Event, root: &Path) -> bool {
+    matches!(&start.kind, Kind::Start { worktree, .. }
+        if same_path(worktree, &root.to_string_lossy()))
 }
 
 /// Whether two paths git printed name one folder: `\\` and `/` alike,

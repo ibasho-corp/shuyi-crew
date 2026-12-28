@@ -419,7 +419,7 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
                 .map(|next| next.map_or(Answer::Nothing, Answer::Continue))
         }),
         Event::BeforeShell => call.shell(input["command"].as_str().unwrap_or_default()),
-        Event::PermissionRequest => permission(&root, &input),
+        Event::PermissionRequest => permission(&root, &session, &input),
         // Answered above, before the project's file is read.
         Event::UserPrompt => Ok(Answer::Nothing),
         Event::PreToolUse => {
@@ -465,23 +465,31 @@ const DENIED_CALL: usize = 200;
 const DENIED_LOCK_SECS: u64 = 2;
 
 /// A permission request (ticket 0142). A conductor's worker (the
-/// sub-agent whose handle is on an open start) gets no answer while the
-/// mode is hands-off, so its request is denied, not left waiting, and the
-/// denial journaled. Any other request (the user's own session, a worker
-/// while the user attends) is left to the harness: the user answers it.
-/// It never allows a call, and never touches a permission rule.
-fn permission(root: &Path, input: &Value) -> Result<Answer, String> {
-    let Some(agent) = agent_of(input) else {
-        return Ok(Answer::Nothing);
-    };
+/// sub-agent whose handle is on an open start, or the chat of its own in
+/// an open start's worktree, ticket 0226) gets no answer while the mode is
+/// hands-off, so its request is denied, not left waiting, and the denial
+/// journaled. Any other request (the user's own session, the conductor's, a
+/// worker while the user attends) is left to the harness: the user answers
+/// it. It never allows a call, and never touches a permission rule.
+fn permission(root: &Path, session: &str, input: &Value) -> Result<Answer, String> {
     let store = crate::store::Store::open(root)?;
     let events = store.events()?;
     if crate::course::attention(&events) != shuyi_crew_plan::Attention::HandsOff {
         return Ok(Answer::Nothing);
     }
+    let agent = agent_of(input);
+    // A chat's hooks name no agent, and their session id is not the app's
+    // handle: its worktree says whose it is. The conductor may have stepped
+    // into that folder, and its own requests are the user's to answer.
+    if agent.is_none() && crate::scope::is_conductor(&store, session) {
+        return Ok(Answer::Nothing);
+    }
     let Some(start) = crate::store::open_starts(&events)
         .into_iter()
-        .find(|s| crate::store::session_of(&events, s).as_deref() == Some(agent))
+        .find(|s| match agent {
+            Some(agent) => crate::store::session_of(&events, s).as_deref() == Some(agent),
+            None => stophook::made_in(s, root) && crate::now::conducted_chat(&events, s),
+        })
     else {
         return Ok(Answer::Nothing);
     };
