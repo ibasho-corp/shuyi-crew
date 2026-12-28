@@ -6,10 +6,10 @@ change: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: ["0254"]
 nick_input: none
-completed:
+completed: 2026-12-28
 ---
 
 # 0255 — One watcher hears every pull request live
