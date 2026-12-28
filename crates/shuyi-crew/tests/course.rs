@@ -1454,6 +1454,68 @@ fn an_added_item_joins_the_course_and_keeps_its_words() {
     );
 }
 
+/// The `regroup:` lines of an answer.
+fn regroups(answer: &str) -> Vec<&str> {
+    answer
+        .lines()
+        .filter_map(|l| l.strip_prefix("regroup: "))
+        .map(str::trim_start)
+        .collect()
+}
+
+/// Ticket 0152: an item no group names is said by the call that brings it
+/// on the course, a new group of one too, and regrouping empties the report;
+/// a landed item doesn't count.
+#[test]
+fn groups_out_of_balance_are_reported_until_they_are_regrouped() {
+    let dir = folder("regroup");
+    project(&dir, &milestone(), &["0001", "0004"]);
+    // The goal names 0002 and 0003; 0001 is pulled in as their blocker.
+    let said = acked(&dir, &["course", "3D", "--group", "lighting=0002,0003"]);
+    assert_eq!(
+        regroups(&said),
+        ["0001 is in no group: put it in one of lighting (2)"],
+        "{said}"
+    );
+    let rows = status(&dir)["regroup"].clone();
+    assert_eq!(rows[0]["kind"], "ungrouped");
+    assert_eq!(rows[0]["item"], "0001");
+    assert!(ok(&dir, &["status"]).contains("regroup:     0001 is in no group: "));
+
+    let said = acked(&dir, &["groups", "--group", "lighting=0001,0002,0003"]);
+    assert!(regroups(&said).is_empty(), "{said}");
+    assert_eq!(status(&dir)["regroup"], json!([]));
+
+    // Added with no group, it is in none.
+    let said = acked(&dir, &["course", "--add", "0004"]);
+    assert!(said.contains("groups: lighting (3)\n"), "{said}");
+    assert_eq!(
+        regroups(&said),
+        ["0004 is in no group: put it in one of lighting (3)"],
+        "{said}"
+    );
+    // In a new group, it is alone there; on a line's call too.
+    let alone = "`sound` holds only 0004: put it in one of lighting (3), or widen one to hold it";
+    let said = acked(&dir, &["course", "--add", "0004", "--group", "sound=0004"]);
+    assert_eq!(regroups(&said), [alone], "{said}");
+    let said = acked(&dir, &["groups", "--line", "sound=after the light"]);
+    assert_eq!(regroups(&said), [alone], "{said}");
+    // In a group already chosen, nothing is out of balance.
+    let said = acked(
+        &dir,
+        &["course", "--add", "0004", "--group", "lighting=0004"],
+    );
+    assert!(regroups(&said).is_empty(), "{said}");
+    assert_eq!(status(&dir)["regroup"], json!([]));
+
+    // 0001 lands: alone in a group, it isn't counted.
+    ok(&dir, &["journal", "start", "0001"]);
+    ok(&dir, &["journal", "finish", "0001", "landed"]);
+    let said = acked(&dir, &["groups", "--group", "core=0001"]);
+    assert!(regroups(&said).is_empty(), "{said}");
+    assert_eq!(status(&dir)["regroup"], json!([]));
+}
+
 /// An item given a branch as it joins (ticket 0120) starts on that branch:
 /// no new branch from `main`, and its brief names the branch and its pull
 /// request, so its worker pushes there and opens none.

@@ -20,6 +20,7 @@ In this order:
 | `course` | the course in force ([`course.md`](course.md), ticket 3732): its event as a ref, the conductor's title in the user's words, the goal, how many items, and whether it fills idle slots, so a restarted chat reads them back; `null` when none is |
 | `mode` | `attended` or `hands-off` (ticket 3732); the text shows it while a course is set or the user is away |
 | `groups`, `lines`, `unworded` | the conductor's groups in force, each with its items and its line; each item's own line; and each held item with no line, its own or its group's ([`live-state.md`](live-state.md#the-conductors-groups-and-lines), ticket 0045), so a compacted chat reads them back and sees what it hasn't worded |
+| `regroup` | what is out of balance in the groups ([`live-state.md`](live-state.md#groups-out-of-balance), ticket 0152), empty when nothing is: each row's `kind` (`ungrouped`, an item in no group once any is named; `alone`, a group of one item; `crowded`, a group far above the others; `many`, more than six groups), the `item`, the `group` and the `count` it is about, and its `line`, which the text prints after `regroup:` |
 | `charter` | the charter's digest and its rules' ids ([`charter.md`](charter.md)); never a read id |
 | `cap` | the run's cap, and what bound it (ticket 0003): `shuyi-crew cap`; `bound` is `agents`, `machine` or `usage` (the usage window, ticket 0050). With a usage reading in force, `usage` (each window's percentage, reset and the reading's age) and `why`, the bound in plain words |
 | `prs` | for each open pull request of the course, whether it can be merged, as `shuyi-crew pr` says it (ticket 0185): read afresh by each call, side by side under one deadline, one not read in time `waiting`, and one whose checks depend on what merged since `needs a fix: take in the base` (ticket 0212). Left out when there is none, or when the project names no `land.pr_ready`; `--pane` never has it |
@@ -58,16 +59,17 @@ their end, one row at a time, in this order:
 
 1. the charter's rule ids (`shuyi-crew charter` prints them all);
 2. the unworded items (`shuyi-crew plan` lists the held items);
-3. the inbox's threads, never its count (`shuyi-crew inbox`);
-4. the follow-ups (`shuyi-crew course --report` says each);
-5. the blocked rows (`shuyi-crew plan` lists them);
-6. the held rows;
-7. the open problems (`shuyi-crew journal` has each);
-8. the failing checks (`shuyi-crew journal` has each landing step);
-9. the running rows' claims;
-10. the brief, to its first line, then to 160 bytes;
-11. what is owed (`shuyi-crew journal` has each `owed` line);
-12. the pull requests' lines (`shuyi-crew pr <item>` says each).
+3. what to regroup (a larger `--budget` lists it all);
+4. the inbox's threads, never its count (`shuyi-crew inbox`);
+5. the follow-ups (`shuyi-crew course --report` says each);
+6. the blocked rows (`shuyi-crew plan` lists them);
+7. the held rows;
+8. the open problems (`shuyi-crew journal` has each);
+9. the failing checks (`shuyi-crew journal` has each landing step);
+10. the running rows' claims;
+11. the brief, to its first line, then to 160 bytes;
+12. what is owed (`shuyi-crew journal` has each `owed` line);
+13. the pull requests' lines (`shuyi-crew pr <item>` says each).
 
 `limits.cut` says, a line each, what was cut and where the whole is. The
 items to run and the running items are never cut: an answer that still
@@ -164,7 +166,7 @@ at their widest.
 (`shuyi-crew/status/v1`); a test checks real answers against it:
 
 ```json
-{"schema":"shuyi-crew/status/v1","digest":"sha256:…","brief":"One pane for a whole game.","course":null,"mode":"attended","groups":[],"lines":[],"unworded":[],"charter":{"digest":"sha256:…","rules":["D-2026-10-14.1"],"rule_count":1},"cap":{"cap":1,"agents":1,"sessions":8,"bound":"agents","sessions_bound":"cores"},"running":[{"item":"0001","branch":"t0001","claimed":["path:src/a.rs"],"last":"journal:E4","age":2}],"next_wave":{"run":[{"item":"0002","after":[],"last":null,"age":6}],"speculative":[],"held":[]},"blocked":[],"checks":[],"playtest":null,"questions":[],"problems":[],"next_action":"…","limits":{"budget_bytes":6144,"cut":[]},"clock":{"now":"2026-12-14T10:22:03Z","run":{"since":"journal:E1","seconds":620,"span":"10m20s"},"rows":[],"watch":null}}
+{"schema":"shuyi-crew/status/v1","digest":"sha256:…","brief":"One pane for a whole game.","course":null,"mode":"attended","groups":[],"lines":[],"unworded":[],"regroup":[],"charter":{"digest":"sha256:…","rules":["D-2026-10-14.1"],"rule_count":1},"cap":{"cap":1,"agents":1,"sessions":8,"bound":"agents","sessions_bound":"cores"},"running":[{"item":"0001","branch":"t0001","claimed":["path:src/a.rs"],"last":"journal:E4","age":2}],"next_wave":{"run":[{"item":"0002","after":[],"last":null,"age":6}],"speculative":[],"held":[]},"blocked":[],"checks":[],"playtest":null,"questions":[],"problems":[],"next_action":"…","limits":{"budget_bytes":6144,"cut":[]},"clock":{"now":"2026-12-14T10:22:03Z","run":{"since":"journal:E1","seconds":620,"span":"10m20s"},"rows":[],"watch":null}}
 ```
 
 Shuyi Studio's mod shows the status; `status --json` serves it to any

@@ -356,7 +356,9 @@ fn word_flags<'a>(words: &[&'a str]) -> (bool, bool, Vec<&'a str>) {
 /// A course's answer `text`, as the conductor's prose when `prose`
 /// (ticket 0122): its lines when they fit what the prose bound leaves
 /// beside the `step` prose printed after it, else its head line and a
-/// count of the rest, which `shuyi-crew status` gives whole.
+/// count of the rest, which `shuyi-crew status` gives whole, and of its
+/// `regroup:` lines (ticket 0152), so what is out of balance is never cut
+/// unsaid.
 fn bounded(text: String, prose: bool, step: Option<&str>) -> String {
     if !prose {
         return text;
@@ -367,11 +369,22 @@ fn bounded(text: String, prose: bool, step: Option<&str>) -> String {
         lines.first().cloned().unwrap_or_default(),
         lines.len().saturating_sub(1),
     );
+    let regroup = lines
+        .iter()
+        .filter(|l| l.starts_with(crate::groups::REGROUP))
+        .count();
     let mut said = crate::prose::bounded_in(lines, left, || {
-        vec![
-            crate::prose::short(&head, 300),
-            format!("and {rest} lines more, too many to print here: `shuyi-crew status` gives them whole"),
-        ]
+        let mut over = vec![crate::prose::short(&head, 300)];
+        if regroup > 0 {
+            over.push(format!(
+                "{}{regroup} to settle: `shuyi-crew status` lists them",
+                crate::groups::REGROUP
+            ));
+        }
+        over.push(format!(
+            "and {rest} lines more, too many to print here: `shuyi-crew status` gives them whole"
+        ));
+        over
     })
     .join("\n");
     said.push('\n');
@@ -812,6 +825,7 @@ fn added_answer(
         .map(|g| (g.name.as_str(), g.items.len()))
         .collect();
     groups_line(&mut out, &counts);
+    crate::groups::regroup_lines(&mut out, &planned.events);
     item_lines(&mut out, waves, planned, listing);
     for b in branches {
         let pr =
@@ -1703,6 +1717,7 @@ fn answer(
         .map(|g| (g.name.as_str(), g.items.len()))
         .collect();
     groups_line(&mut out, &counts);
+    crate::groups::regroup_lines(&mut out, &planned.events);
     item_lines(&mut out, waves, planned, listing);
     if !outside.is_empty() {
         let _ = writeln!(
@@ -2102,6 +2117,18 @@ mod tests {
         assert_eq!(kept(&[&set, &ended]), None);
         // A call's own count comes first.
         assert_eq!(limit(&[set], Some(5)), Some(5));
+    }
+
+    /// Ticket 0152: prose too long to print whole still says there is
+    /// something to regroup.
+    #[test]
+    fn prose_cut_short_still_says_what_to_regroup() {
+        let long = "wave 1  0001  a title  runs now\n".repeat(2_000);
+        let text = format!("course E1: 3D\nregroup: one\nregroup: two\n{long}");
+        let said = bounded(text.clone(), true, None);
+        assert!(said.contains("\nregroup: 2 to settle: "), "{said}");
+        assert_eq!(bounded(text, false, None).matches("regroup: ").count(), 2);
+        assert!(!bounded(long, true, None).contains("regroup"));
     }
 
     #[test]

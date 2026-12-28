@@ -134,7 +134,7 @@ pub use score::{
 };
 pub use status::{
     BUDGET, CapLine, Charter, CheckIn, CheckRow, CourseLine, FollowUpKind, FollowUpRow, GroupLine,
-    HeldRow, InboxLine, ItemLine, Limits, OwedRow, PrRow, ProblemIn, ProblemRow, RunningIn,
-    RunningRow, Status, StatusInput, ThreadRow, WakeRow, Wave, WaveRow, code_word, fit, status,
-    text as status_text,
+    HeldRow, InboxLine, ItemLine, Limits, OwedRow, PrRow, ProblemIn, ProblemRow, RegroupKind,
+    RegroupRow, RunningIn, RunningRow, Status, StatusInput, ThreadRow, WakeRow, Wave, WaveRow,
+    code_word, fit, regroup, status, text as status_text,
 };
