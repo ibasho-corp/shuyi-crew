@@ -841,6 +841,15 @@ pub enum Kind {
         /// What the user said, at most [`WHY_BYTES`] bytes.
         why: String,
     },
+    /// Shuyi Studio held a notice that needs nothing back from the
+    /// conductor's chat (ticket 0262), so it took no turn there. It wakes
+    /// nobody.
+    NoticeHeld {
+        /// Which notice: `worker-waits` or `no-review`.
+        notice: String,
+        /// What it came from: the agent's id, or `#<pull request>`.
+        from: String,
+    },
     /// A run says it starts on `resources`, and why (ticket 3730): every
     /// other live run whose claims, predicted footprint or intents share
     /// one of them hears it (`docs/messages.md`).
@@ -4578,12 +4587,21 @@ mod tests {
         ]
     }
 
+    /// The kind ticket 0262 added.
+    fn sample_0262() -> Kind {
+        Kind::NoticeHeld {
+            notice: "w".to_owned(),
+            from: "w".to_owned(),
+        }
+    }
+
     /// The kinds ticket 3708 added, and those after it.
     fn samples_3708() -> Vec<Kind> {
         let mut kinds = samples_0158();
         kinds.push(sample_0168());
         kinds.extend(samples_0130());
         kinds.extend(samples_0136());
+        kinds.push(sample_0262());
         let w = || "w".to_owned();
         kinds.extend([
             Kind::Ask {

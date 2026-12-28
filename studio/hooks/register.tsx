@@ -43,7 +43,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Cli, FailedLook, Failure, Install, LongChat, OldReading, Reason, Refusal, Run, Snapshot, Unopened } from '../types'
+import type { Cli, FailedLook, Failure, HeldNotices, Install, LongChat, OldReading, Reason, Refusal, Run, Snapshot, Unopened } from '../types'
 import {
   BAR_HEIGHT,
   CHIP_HEIGHT,
@@ -135,6 +135,7 @@ import {
 } from './model'
 import type { BandSegment } from './model'
 import { COMPACT_INSTRUCTIONS, LONG_CHAT_LINE, SHELL_TOOLS, asksForCompact, asksForNext, compactsNow, goesOn, isConductSkill } from './compact'
+import { HELD_MS, NONE_HELD, droppedLine, hasRoom, isConducting, isDot, noReview, noReviewLine, noticeWords, onlyWaits, without } from './notices'
 
 /** How long a toast about what needs the person stays (0208), in milliseconds: long enough to read a sentence. */
 const TOAST_MS = 8000
@@ -196,6 +197,7 @@ const unopened = atom({ plugin: 'shuyi-studio', key: 'unopened' } as const, null
 const agents = atom({ plugin: 'shuyi-studio', key: 'agents' } as const, [], { shape: 'agents-1' })
 const canSplit = atom({ plugin: 'shuyi-studio', key: 'canSplit' } as const, false)
 const heldPeers = atom({ plugin: 'shuyi-studio', key: 'heldPeers' } as const, [], { shape: 'heldPeers-1' })
+const heldNotices = atom({ plugin: 'shuyi-studio', key: 'heldNotices' } as const, NONE_HELD, { shape: 'heldNotices-1' })
 const isNoticeHidden = atom({ plugin: 'shuyi-studio', key: 'isNoticeHidden' } as const, false)
 const isKnobDown = atom({ plugin: 'shuyi-studio', key: 'isKnobDown' } as const, false)
 const isConductor = atom({ plugin: 'shuyi-studio', key: 'isConductor' } as const, false)
@@ -1085,6 +1087,23 @@ async function canHold($: any, text: string): Promise<boolean> {
   return ours !== null && !canMeet(note.files, ours)
 }
 
+/**
+ * Keeps a notice that needs nothing from the conductor's chat (0262), for
+ * its next prompt: whether it was kept. Only in a chat that ran the conduct
+ * skill while a course or a run is on, and only once Crew has counted it.
+ * In doubt it isn't, and the notice gets through.
+ */
+async function keepNotice($: any, kind: 'worker-waits' | 'no-review', from: string, text: string): Promise<boolean> {
+  if (active?.crew !== 'runs' || !(await read($, isConductor)) || !isConducting(await read($, snapshot))) return false
+  if (!hasRoom(await read($, heldNotices), text)) return false
+  const ran = await $.process.run(['shuyi-crew', 'journal', 'held', kind, '--from', from], { cwd: active.root, timeoutMs: HELD_MS })
+  if (ran.exitCode !== 0) return false
+  const add = (held: HeldNotices): HeldNotices =>
+    kind === 'no-review' ? { ...held, events: [...held.events, text] } : { ...held, waits: [...held.waits, text] }
+  await update($, heldNotices, add, { lasts: 'transcript' })
+  return true
+}
+
 /** Leaves the line under the map that says why the press on `run` opened nothing (0186), and with it the ring round its desk (0208); the line. */
 async function sayWhy($: any, run: Run): Promise<string> {
   const line = whyClosed(run)
@@ -1653,13 +1672,48 @@ export const register: Register = on => {
     return { consumed: 'kept for the next turn, as this chat waits for its user' }
   }).catch(($, e, next) => next(e))
 
-  // A prompt entered (0097): the messages kept go beside it.
+  // A worker of the conductor's that only waits on its own background work
+  // (0262): its notice takes no turn. Its real report comes through.
+  on('agent.report', async ($, e, next) => {
+    if (active === null || !onlyWaits(e)) return next(e)
+    if (!(await keepNotice($, 'worker-waits', e.agentId, e.agentId))) return next(e)
+    return { consumed: 'kept for the next turn, as the agent only waits on its own background work' }
+  }).catch(($, e, next) => next(e))
+
+  // The line Claude Code leaves for an event `prompt.submit` dropped below, in short (0262).
+  on('session.append', { door: 'notice' }, async ($, e, next) => {
+    const [block, ...rest] = e.message.content
+    if (active === null || rest.length > 0 || block?.type !== 'text' || typeof block.text !== 'string') return next(e)
+    const line = droppedLine(block.text)
+    if (line === null) return next(e)
+    return next({ ...e, message: { ...e.message, content: [{ ...block, text: line }] } })
+  }).catch(($, e, next) => next(e))
+
+  // A reply that is only a dot, in the conductor's chat (0262): the app
+  // draws nothing for it. The message itself stays as it is.
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+    if (e.surface !== 'desktop' || !isDot(e.props.text) || (await started($)) === null || !(await read($, isConductor))) return next(e)
+    const { Box } = $.ui.resolve(e)
+    return <Box />
+  })
+
+  // The app's event for CodeRabbit's comment that it won't review takes no
+  // turn in the conductor's chat (0262). Beside any other prompt go the
+  // messages (0097) and notices kept.
   on('prompt.submit', async ($, e, next) => {
     // A command may never reach the model.
-    const held: string[] = active === null || e.command !== undefined ? [] : await read($, heldPeers)
-    if (held.length === 0) return next(e)
-    const done = await next({ ...e, context: [...(e.context ?? []), heldWords(held)] })
-    if (done.drop === undefined) await update($, heldPeers, (all: string[]) => all.slice(held.length))
+    if (active === null || e.command !== undefined) return next(e)
+    const pr = noReview(e)
+    if (pr !== null && (await keepNotice($, 'no-review', `#${pr}`, e.text))) return { drop: noReviewLine(pr) }
+    const held: string[] = await read($, heldPeers)
+    const notices: HeldNotices = await read($, heldNotices)
+    const words = noticeWords(notices)
+    const beside = [...(held.length === 0 ? [] : [heldWords(held)]), ...(words === null ? [] : [words])]
+    if (beside.length === 0) return next(e)
+    const done = await next({ ...e, context: [...(e.context ?? []), ...beside] })
+    if (done.drop !== undefined) return done
+    if (held.length > 0) await update($, heldPeers, (all: string[]) => all.slice(held.length))
+    if (words !== null) await update($, heldNotices, (all: HeldNotices) => without(all, notices), { lasts: 'transcript' })
     return done
   }).catch(($, e, next) => next(e))
 

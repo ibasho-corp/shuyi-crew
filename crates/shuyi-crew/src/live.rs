@@ -103,6 +103,14 @@ pub const HELP: &str = "\
                                   the user no longer wants it: <text> is what
                                   they said, never a secret value or a file's
                                   contents
+  shuyi-crew journal held worker-waits --from <agent id>
+  shuyi-crew journal held no-review --from #<pull request>
+                                  a notice that needs nothing was kept from
+                                  starting a turn in the conductor's chat:
+                                  Shuyi Studio's to call, before it holds one
+                                  (ticket 0262); it wakes nobody
+  shuyi-crew journal held         how many of each kind were, since the course
+                                  began
   shuyi-crew claim <path>...      claim the resources these paths write,
                                   before you write them: an agent's choice,
                                   so it quotes --ack; refused (exit 3),
@@ -201,6 +209,10 @@ pub enum Live {
     Note(Note),
     /// Something is owed, or no longer (`journal owe`, ticket 0136).
     Owe(Owe),
+    /// A notice that needs nothing was held back from the conductor's chat:
+    /// which, and what it came from; `None` prints the counts (`journal
+    /// held`, ticket 0262).
+    Held(Option<(String, String)>),
     /// Claim what these paths write; `None` is the staged ones.
     Claim {
         /// The paths; `None` is the staged ones.
@@ -501,6 +513,68 @@ fn finish_flags(item: String, outcome: &str, mut flags: &[&str]) -> Result<Live,
     }
 }
 
+/// The notices `journal held` counts (ticket 0262).
+const HELD: [&str; 2] = ["worker-waits", "no-review"];
+
+/// `journal held`'s arguments.
+fn held_flags(flags: &[&str]) -> Result<Live, String> {
+    let [notice, "--from", from] = flags else {
+        return match flags {
+            [] => Ok(Live::Held(None)),
+            _ => Err(
+                "`journal held` takes nothing, or `worker-waits --from <agent id>`, or \
+                 `no-review --from #<pull request>`"
+                    .to_owned(),
+            ),
+        };
+    };
+    let known = match *notice {
+        "worker-waits" => {
+            (1..=128).contains(&from.len())
+                && from
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_.:@".contains(c))
+        }
+        "no-review" => from
+            .strip_prefix('#')
+            .is_some_and(|n| n.parse::<u64>().is_ok_and(|n| n > 0)),
+        _ => {
+            return Err(format!(
+                "`journal held` counts {}, not `{notice}`",
+                HELD.join(" and ")
+            ));
+        }
+    };
+    if !known {
+        return Err(
+            "`--from` is the id of the agent that waits, or for `no-review` the pull request, \
+             `#<number>`"
+                .to_owned(),
+        );
+    }
+    Ok(Live::Held(Some(((*notice).to_owned(), (*from).to_owned()))))
+}
+
+/// A line for each kind of notice, with how many were held since the course
+/// in force began, or, with none, in the whole journal.
+fn held_counts(events: &[Event]) -> String {
+    let began = crate::course::now(events)
+        .and_then(|_| {
+            events
+                .iter()
+                .rposition(|e| matches!(e.kind, Kind::Course { .. }))
+        })
+        .unwrap_or(0);
+    HELD.map(|kind| {
+        let count = events[began..]
+            .iter()
+            .filter(|e| matches!(&e.kind, Kind::NoticeHeld { notice, .. } if notice == kind))
+            .count();
+        format!("{kind} {count}")
+    })
+    .join("\n")
+}
+
 /// `words` as a live-state subcommand: `None` when they are another one,
 /// an error when they are this one's, badly.
 pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
@@ -532,6 +606,7 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
         ["journal", "resume", item] => id(item).map(|i| Live::Note(Note::Resume(i))),
         ["journal", "resume", ..] => Err("`journal resume` takes an item alone".to_owned()),
         ["journal", "owe", flags @ ..] => owed::parse(flags).map(Live::Owe),
+        ["journal", "held", flags @ ..] => held_flags(flags),
         ["journal", "--compacted"] => Ok(Live::Compacted(None)),
         ["journal", "--compacted", "--as", worker] => {
             Ok(Live::Compacted(Some((*worker).to_owned())))
@@ -540,7 +615,7 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
         ["journal", "--handoff", "--as", worker] => Ok(Live::Handoff(Some((*worker).to_owned()))),
         ["journal", ..] => Err(
             "`journal` takes nothing, or start, finish, usage, rework, ask, answered, \
-             pause, resume, owe, --compacted or --handoff"
+             pause, resume, owe, held, --compacted or --handoff"
                 .to_owned(),
         ),
         ["claim", "--staged"] => Ok(Live::Claim {
@@ -841,6 +916,7 @@ impl Live {
                 force: Some(why), ..
             } => secret::refuse("`--why`", why),
             Live::Owe(owe) => owe.no_credential(),
+            Live::Held(Some((_, from))) => secret::refuse("`--from`", from),
             _ => Ok(()),
         }
     }
@@ -913,6 +989,11 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
             println!("{}", event.id);
         }
         Live::Owe(owe) => println!("{}", owed::journal(root, &store, owe)?.id),
+        Live::Held(None) => println!("{}", held_counts(&store.events()?)),
+        Live::Held(Some((notice, from))) => {
+            let kind = Kind::NoticeHeld { notice, from };
+            println!("{}", store.lock()?.append(kind, &Writer::here(root))?.id);
+        }
         Live::Note(note) => {
             // Read once the lock is held: the wait for it can be long.
             let lock = store.lock()?;

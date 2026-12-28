@@ -146,6 +146,12 @@ export type Install = { state: 'running' | 'failed' | 'no-cargo' | 'no-answer'; 
 /** The band's line on a chat past its compaction point (0190): drawn, or hidden by the person. */
 export type LongChat = 'said' | 'hidden'
 
+/**
+ * The notices kept from the conductor's chat until its next prompt (0262):
+ * the agent of each that only waits, and the whole text of each event.
+ */
+export type HeldNotices = { waits: string[]; events: string[] }
+
 declare module 'claude-code' {
   interface PluginState {
     'shuyi-studio': {
@@ -169,6 +175,8 @@ declare module 'claude-code' {
       canSplit: boolean
       /** In a worker's own chat: the peers' messages kept while it waits for the person, for its next turn (0097). */
       heldPeers: Shaped<string[]>
+      /** In the conductor's chat: the notices that need nothing, kept for its next prompt (0262). Kept with the chat, so a resume brings them back. */
+      heldNotices: Shaped<HeldNotices>
       /** Whether the person hid the band's notice. */
       isNoticeHidden: boolean
       /** The band's install or update of shuyi-crew, while it runs or once it failed (0115). */
