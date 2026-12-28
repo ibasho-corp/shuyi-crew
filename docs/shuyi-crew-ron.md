@@ -666,7 +666,9 @@ says, and nothing else is read of it.
 ```
 
 - `id` is the item as `items` and `footprint` name it; `title` and
-  `milestone` are optional, the milestone what a course's goal may name.
+  `milestone` are optional, the milestone what a course's goal may name, and what
+  keeps a follow-up planned for another one off a course
+  ([`course.md`](course.md#follow-ups-join-it)).
 - `waits_for` lists the ids it still waits for, not done, whatever
   repository they are in (`game#1300`); left out, none.
 - `human`, when given, is `decision` or `setup` (asked before its work

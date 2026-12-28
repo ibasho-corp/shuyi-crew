@@ -777,7 +777,8 @@
         "worktree": { "type": "string", "description": "The conductor's worktree: its chat is the one the stop hook continues." },
         "agents": { "type": "integer", "minimum": 1, "description": "The most workers the user allows at once, when they gave a count (ticket 0193)." },
         "harness": { "type": "string", "description": "The harness the course's workers are launched in, when the call named one (ticket 0134)." },
-        "chats": { "type": "boolean", "description": "Its workers are chats of their own, each in a folder the app makes (`course --chats`, ticket 0097); left out when they are not." }
+        "chats": { "type": "boolean", "description": "Its workers are chats of their own, each in a folder the app makes (`course --chats`, ticket 0097); left out when they are not." },
+        "milestones": { "type": "array", "items": { "type": "string" }, "description": "The milestones of the items the goal itself names, as the project's graph gives them (ticket 0248): a follow-up with another one stays off the course. Empty when they have none; left out in an older journal." }
       }
     },
     "groups": {
@@ -822,7 +823,7 @@
       }
     },
     "course-grown": {
-      "description": "The course took the follow-ups of `from`, one of its items that landed (ticket 0055): written once for a course and an item, by the first call that plans after the landing, from the item's last report.",
+      "description": "The course took the follow-ups of `from`, one of its items that landed (ticket 0055): written once for a course and an item, by the first call that plans after the landing, from the item's last report. Another, with nothing `added`, takes off the course what joined it from `from` and is planned for another milestone (ticket 0248).",
       "required": ["kind", "course", "from", "added"],
       "properties": {
         "kind": { "const": "course-grown" },
@@ -831,7 +832,8 @@
         "added": { "type": "array", "items": { "type": "object", "required": ["item", "generation"], "properties": { "item": { "type": "string" }, "generation": { "type": "integer", "minimum": 1, "description": "1 for a follow-up of an item the goal unfolded to, one more than its parent's for a follow-up's own." }, "blocks": { "type": "string", "description": "The follow-up that waits on it, when it joined only for that." } } }, "description": "The items it added, each follow-up after the open items it waits on." },
         "held": { "type": "array", "items": { "type": "object", "required": ["item", "code"], "properties": { "item": { "type": "string" }, "code": { "enum": ["parked", "hands-off", "follow-up-depth"] } } }, "description": "The ones of `added` held as they joined, and the plan's code for each." },
         "unknown": { "type": "array", "items": { "type": "string" }, "description": "What the report proposed that names no item the project lists: ideas nobody ticketed, for which nothing runs." },
-        "outside": { "type": "array", "items": { "type": "string" }, "description": "The ids the added items wait on that the project's graph doesn't list." }
+        "outside": { "type": "array", "items": { "type": "string" }, "description": "The ids the added items wait on that the project's graph doesn't list." },
+        "left_out": { "type": "array", "items": { "type": "object", "required": ["item", "milestone"], "properties": { "item": { "type": "string" }, "milestone": { "type": "string", "description": "The milestone the project plans it for." } } }, "description": "The follow-ups planned for another milestone than the course's (ticket 0248): off the course from here on, until `course --add` names one." }
       }
     },
     "mode": {

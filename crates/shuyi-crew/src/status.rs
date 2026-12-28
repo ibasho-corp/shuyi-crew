@@ -1645,6 +1645,7 @@ mod tests {
                 agents: None,
                 harness: None,
                 chats: false,
+                milestones: None,
             };
             event(id, kind)
         };
@@ -1674,6 +1675,7 @@ mod tests {
             agents: None,
             harness: None,
             chats: false,
+            milestones: None,
             id: "E4".to_owned(),
             goal: "g".to_owned(),
             items: vec!["a".to_owned(), "b".to_owned(), "c".to_owned()],

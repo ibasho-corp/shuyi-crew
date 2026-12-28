@@ -12,7 +12,13 @@
 //! Each item that joins has a generation, 1 for a follow-up of an item the
 //! goal unfolded to and one more than its parent's after that. The planner
 //! holds one past `course.follow_up_generations`, and naming it in a
-//! `course` call puts it at 0. [`rows`] says what became of each, for the
+//! `course` call puts it at 0.
+//!
+//! A follow-up the project plans for another milestone than the ones of
+//! the items the goal names stays off, unless something on the course
+//! waits for it (ticket 0248): the event names it in `left_out`. [`grow`]
+//! takes off likewise one that is on the course already and that no run
+//! works. [`rows`] says what became of each, for the
 //! end report and `status`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,7 +35,8 @@ use crate::git;
 use crate::plan::{Planned, landed_items};
 use crate::report::{self, WorkReport};
 use crate::store::{
-    Event, Follow, HeldFollow, Kind, Outcome, Store, Writer, open_starts, paused, start_item,
+    Event, Follow, HeldFollow, Kind, LeftOut, Outcome, Store, Writer, open_starts, paused,
+    start_item,
 };
 
 /// The most bytes of an idea's text in a line the user reads.
@@ -37,7 +44,7 @@ const IDEA_BYTES: usize = 200;
 
 /// Adds to the course in force the follow-ups of each of its items that
 /// landed since, `listing` being the project's open items as read in
-/// `root`; whether it wrote any, so the caller reads the store again. A
+/// `root`, and takes off it what [`strays`] says; whether it wrote any, so the caller reads the store again. A
 /// failure is one warning, and never the caller's: the next call tries
 /// again, and [`pending`] says what is left meanwhile.
 pub fn grow(root: &Path, config: &Config, listing: Option<&GraphV1>, events: &[Event]) -> bool {
@@ -46,7 +53,7 @@ pub fn grow(root: &Path, config: &Config, listing: Option<&GraphV1>, events: &[E
         .into_iter()
         .filter(|d| d.is_out(listing))
         .collect();
-    if ripe.is_empty() {
+    if ripe.is_empty() && strays(events, listing).is_empty() {
         return false;
     }
     let write = || -> Result<bool, String> {
@@ -67,7 +74,7 @@ pub fn grow(root: &Path, config: &Config, listing: Option<&GraphV1>, events: &[E
                 ),
             }
         }
-        if reports.is_empty() {
+        if reports.is_empty() && strays(events, listing).is_empty() {
             return Ok(false);
         }
         let writer = Writer::here(root);
@@ -82,6 +89,10 @@ pub fn grow(root: &Path, config: &Config, listing: Option<&GraphV1>, events: &[E
                 now.push(lock.append(kind, &writer)?);
                 wrote = true;
             }
+        }
+        for kind in strays(&now, listing) {
+            lock.append(kind, &writer)?;
+            wrote = true;
         }
         Ok(wrote)
     };
@@ -232,18 +243,7 @@ fn growth(
 ) -> Option<Kind> {
     let course = course::now(events).filter(|_| !proposed.is_empty())?;
     let landed = landed(events);
-    let open: Vec<Open> = listing
-        .items
-        .iter()
-        .filter(|i| !landed.contains(i.id.as_str()))
-        .map(|i| {
-            let waits = i.waits_for.iter().filter(|w| !landed.contains(w.as_str()));
-            Open::new(
-                i.id.as_str(),
-                waits.map(|w| ItemId::new(w.as_str())).collect(),
-            )
-        })
-        .collect();
+    let open = still_open(listing, &landed);
     let generation = course.generation(parent).saturating_add(1);
     let mut added: Vec<Follow> = Vec::new();
     let mut unknown: Vec<String> = Vec::new();
@@ -257,6 +257,29 @@ fn growth(
             _ => unknown.push(entry.clone()),
         }
     }
+    let planned = milestones(events, &course, listing);
+    let joins = |id: &str| {
+        course.items.iter().any(|i| i == id) || elsewhere(listing, &planned, id).is_none()
+    };
+    let on = course.items.iter().map(String::as_str);
+    let needed = awaited(
+        &open,
+        on.chain(named.iter().copied().filter(|id| joins(id))),
+    );
+    let mut left_out: Vec<LeftOut> = Vec::new();
+    named.retain(|id| {
+        let stays_off =
+            elsewhere(listing, &planned, id).filter(|_| !joins(id) && !needed.contains(id));
+        if let Some(milestone) = stays_off
+            && !left_out.iter().any(|l| l.item == *id)
+        {
+            left_out.push(LeftOut {
+                item: (*id).to_owned(),
+                milestone: milestone.to_owned(),
+            });
+        }
+        stays_off.is_none()
+    });
     // On the course already, and no further from the goal than this puts it.
     let has =
         |id: &str| course.items.iter().any(|i| i == id) && course.generation(id) <= generation;
@@ -318,7 +341,108 @@ fn growth(
         held,
         unknown,
         outside,
+        left_out,
     })
+}
+
+/// The items `listing` has open, less the ones `landed`, each with what it
+/// still waits on.
+fn still_open(listing: &GraphV1, landed: &BTreeSet<&str>) -> Vec<Open> {
+    listing
+        .items
+        .iter()
+        .filter(|i| !landed.contains(i.id.as_str()))
+        .map(|i| {
+            let waits = i.waits_for.iter().filter(|w| !landed.contains(w.as_str()));
+            Open::new(
+                i.id.as_str(),
+                waits.map(|w| ItemId::new(w.as_str())).collect(),
+            )
+        })
+        .collect()
+}
+
+/// The milestones of `course`: the ones it recorded, or, set before it
+/// recorded any, those of its `course` event's items still in `listing`.
+fn milestones(events: &[Event], course: &Now, listing: &GraphV1) -> Vec<String> {
+    course.milestones.clone().unwrap_or_else(|| {
+        let set = events.iter().find(|e| e.id == course.id).map(|e| &e.kind);
+        let Some(Kind::Course { items, .. }) = set else {
+            return Vec::new();
+        };
+        course::milestones(listing, |id| items.iter().any(|i| i == id))
+    })
+}
+
+/// The milestone `listing` gives `item`, when it is none of `planned`, a
+/// course's; `None` too when either has none.
+fn elsewhere<'a>(listing: &'a GraphV1, planned: &[String], item: &str) -> Option<&'a str> {
+    let listed = listing.items.iter().find(|i| i.id == item)?;
+    let milestone = listed.milestone.as_deref()?;
+    let other = !planned.is_empty() && !planned.iter().any(|p| p.eq_ignore_ascii_case(milestone));
+    other.then_some(milestone)
+}
+
+/// Every item one of `roots` waits on, through any number of others.
+fn awaited<'a>(open: &'a [Open], roots: impl Iterator<Item = &'a str>) -> BTreeSet<&'a str> {
+    let mut found: BTreeSet<&str> = BTreeSet::new();
+    let mut left: Vec<&str> = roots.collect();
+    while let Some(id) = left.pop() {
+        for item in open.iter().filter(|o| o.id.as_str() == id) {
+            for w in &item.waits_for {
+                if found.insert(w.as_str()) {
+                    left.push(w.as_str());
+                }
+            }
+        }
+    }
+    found
+}
+
+/// What takes off the course in force each item that joined it on a landing
+/// though it is planned for another milestone (ticket 0248), one event for
+/// each item it came from: a course that grew before the rule, or an item
+/// planned anew since. One stays that a run works, or that something left
+/// on the course waits for.
+fn strays(events: &[Event], listing: &GraphV1) -> Vec<Kind> {
+    let Some(course) = course::now(events).filter(|c| !c.generations.is_empty()) else {
+        return Vec::new();
+    };
+    let planned = milestones(events, &course, listing);
+    let landed = landed(events);
+    let working: BTreeSet<&String> = open_starts(events)
+        .into_iter()
+        .filter_map(start_item)
+        .collect();
+    let off: BTreeMap<&str, &str> = course
+        .generations
+        .keys()
+        .filter(|id| !landed.contains(id.as_str()) && !working.contains(id))
+        .filter_map(|id| Some((id.as_str(), elsewhere(listing, &planned, id)?)))
+        .collect();
+    let open = still_open(listing, &landed);
+    let stay = course.items.iter().map(String::as_str);
+    let needed = awaited(&open, stay.filter(|id| !off.contains_key(id)));
+    let mut from: BTreeMap<&str, Vec<LeftOut>> = BTreeMap::new();
+    for (item, milestone) in off.into_iter().filter(|(id, _)| !needed.contains(id)) {
+        if let Some((parent, _)) = follows(events, &course).find(|(_, f)| f.item == item) {
+            from.entry(parent).or_default().push(LeftOut {
+                item: item.to_owned(),
+                milestone: milestone.to_owned(),
+            });
+        }
+    }
+    from.into_iter()
+        .map(|(parent, left_out)| Kind::CourseGrown {
+            course: course.id.clone(),
+            from: parent.to_owned(),
+            added: Vec::new(),
+            held: Vec::new(),
+            unknown: Vec::new(),
+            outside: Vec::new(),
+            left_out,
+        })
+        .collect()
 }
 
 /// The items on `main`, as the journal says.
@@ -371,8 +495,8 @@ fn follows<'a>(
 }
 
 /// What became of the follow-ups of the course in force: the ones taken,
-/// then the ones held, then the ideas proposed and never ticketed. Each
-/// line is written for the user. `titles` are the open items', `waiting`
+/// then the ones held, the ones left out for their milestone, then the
+/// ideas proposed and never ticketed. Each line is written for the user. `titles` are the open items', `waiting`
 /// the items whose run only waits to land, `pending` what [`pending`] says.
 pub fn rows(
     events: &[Event],
@@ -409,7 +533,10 @@ pub fn rows(
             ),
         })
         .collect();
-    for (from, follow) in follows(events, &course).filter(|(_, f)| f.blocks.is_none()) {
+    let on = |id: &str| course.items.iter().any(|i| i == id);
+    for (from, follow) in
+        follows(events, &course).filter(|(_, f)| f.blocks.is_none() && on(&f.item))
+    {
         let id = follow.item.as_str();
         if rows.iter().any(|r| r.item.as_deref() == Some(id)) {
             continue;
@@ -439,6 +566,7 @@ pub fn rows(
             course: of,
             from,
             unknown,
+            left_out,
             ..
         } = &e.kind
         else {
@@ -446,6 +574,21 @@ pub fn rows(
         };
         if *of != course.id {
             continue;
+        }
+        for LeftOut { item, milestone } in left_out {
+            let said = rows.iter().any(|r| r.item.as_ref() == Some(item));
+            if said || on(item) || landed.contains(item.as_str()) {
+                continue;
+            }
+            rows.push(FollowUpRow {
+                kind: FollowUpKind::LeftOut,
+                item: Some(item.clone()),
+                from: from.clone(),
+                line: format!(
+                    "{}, from {from}: it is planned for {milestone}, so this course leaves it; `shuyi-crew course --add {item}` takes it in.",
+                    name(item)
+                ),
+            });
         }
         rows.extend(unknown.iter().map(|text| {
             let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -522,5 +665,184 @@ fn outcome(
         Some(start) if paused(events, start).is_some() => "paused",
         Some(_) => "being worked on",
         None => "waits for its turn",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(n: u32, kind: Kind) -> Event {
+        Event {
+            v: 1,
+            id: format!("E{n}"),
+            at: u64::from(n),
+            branch: None,
+            head: None,
+            kind,
+        }
+    }
+
+    fn kind(json: &str) -> Kind {
+        serde_json::from_str(json).unwrap_or_else(|e| panic!("{json}: {e}"))
+    }
+
+    /// The course of item `1`, its milestones recorded as `milestones`
+    /// says (`None`: an older journal's), and `1` landed.
+    fn course(milestones: Option<&str>) -> Vec<Event> {
+        let more = milestones.map_or_else(String::new, |m| format!(r#","milestones":{m}"#));
+        vec![
+            event(
+                1,
+                kind(&format!(
+                    r#"{{"kind":"course","goal":"g","items":["1","2"],"fill":false{more}}}"#
+                )),
+            ),
+            event(
+                2,
+                kind(r#"{"kind":"finish","item":"1","outcome":"landed"}"#),
+            ),
+        ]
+    }
+
+    /// Open items: each its id, its milestone and what it waits for.
+    fn listing(items: &[(&str, Option<&str>, &[&str])]) -> GraphV1 {
+        let items: Vec<serde_json::Value> = items
+            .iter()
+            .map(|(id, milestone, waits)| {
+                let mut item = serde_json::json!({"id": id, "waits_for": waits});
+                if let Some(m) = milestone {
+                    item["milestone"] = (*m).into();
+                }
+                item
+            })
+            .collect();
+        serde_json::from_value(serde_json::json!({"items": items}))
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// What `1`, proposing `proposed`, puts on the course and leaves out.
+    fn grows(events: &[Event], listing: &GraphV1, proposed: &[&str]) -> (Vec<String>, Vec<String>) {
+        let proposed: Vec<String> = proposed.iter().map(|&p| p.to_owned()).collect();
+        match growth(events, listing, "1", &proposed, 2) {
+            Some(Kind::CourseGrown {
+                added, left_out, ..
+            }) => (
+                added.into_iter().map(|a| a.item).collect(),
+                left_out
+                    .into_iter()
+                    .map(|l| format!("{} {}", l.item, l.milestone))
+                    .collect(),
+            ),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    // Ticket 0248: an item planned for a later release ran in this one's
+    // course.
+    #[test]
+    fn only_a_follow_up_of_the_courses_milestone_joins() {
+        let events = course(Some(r#"["Alpha"]"#));
+        let open = listing(&[
+            ("2", Some("Alpha"), &[]),
+            ("5", Some("ALPHA"), &[]),
+            ("6", Some("Beta"), &[]),
+            ("7", Some("Later"), &[]),
+            ("8", None, &[]),
+        ]);
+        let (added, left) = grows(&events, &open, &["5", "6", "7", "8", "6 again"]);
+        assert_eq!(added, ["5", "8"]);
+        assert_eq!(left, ["6 Beta", "7 Later"]);
+        // The goal's items have none, so none is another one.
+        let (added, left) = grows(&course(Some("[]")), &open, &["6", "7"]);
+        assert_eq!((added.len(), left.len()), (2, 0));
+    }
+
+    #[test]
+    fn a_follow_up_something_waits_for_joins_whatever_its_milestone() {
+        let events = course(Some(r#"["Alpha"]"#));
+        let open = listing(&[
+            ("2", Some("Alpha"), &["6"]),
+            ("5", Some("Alpha"), &["7"]),
+            ("6", Some("Beta"), &[]),
+            ("7", Some("Beta"), &["8"]),
+            ("8", Some("Beta"), &[]),
+            ("9", Some("Beta"), &["10"]),
+            ("10", Some("Beta"), &[]),
+        ]);
+        let (mut added, left) = grows(&events, &open, &["5", "6", "7", "9", "10"]);
+        added.sort();
+        assert_eq!(added, ["5", "6", "7", "8"]);
+        assert_eq!(left, ["9 Beta", "10 Beta"], "waited for by none that joins");
+    }
+
+    #[test]
+    fn an_older_course_reads_its_milestones_from_its_open_items() {
+        let events = course(None);
+        let two = ("2", Some("Alpha"), &[][..]);
+        let six = ("6", Some("Beta"), &[][..]);
+        let (added, left) = grows(&events, &listing(&[two, six]), &["6"]);
+        assert_eq!((added.len(), left), (0, vec!["6 Beta".to_owned()]));
+        let (added, left) = grows(&events, &listing(&[six]), &["6"]);
+        assert_eq!((added, left.len()), (vec!["6".to_owned()], 0));
+    }
+
+    #[test]
+    fn an_added_items_milestone_lets_no_follow_up_in() {
+        let mut events = course(Some(r#"["Alpha"]"#));
+        events.push(event(3, kind(r#"{"kind":"course-added","items":["4"]}"#)));
+        let open = listing(&[("4", Some("Beta"), &[]), ("6", Some("Beta"), &[])]);
+        assert_eq!(grows(&events, &open, &["6"]).1, ["6 Beta"]);
+    }
+
+    // The course that had grown before the rule offered both again.
+    #[test]
+    fn what_joined_for_another_milestone_comes_off_unless_it_runs_or_is_needed() {
+        let mut events = course(None);
+        events.push(event(
+            3,
+            kind(
+                r#"{"kind":"course-grown","course":"E1","from":"1","added":[
+                    {"item":"5","generation":1},{"item":"6","generation":1},
+                    {"item":"7","generation":1},{"item":"8","generation":1}]}"#,
+            ),
+        ));
+        let open = listing(&[
+            ("2", Some("Alpha"), &["8"]),
+            ("5", Some("Alpha"), &[]),
+            ("6", Some("Beta"), &[]),
+            ("7", Some("Beta"), &[]),
+            ("8", Some("Beta"), &[]),
+        ]);
+        events.push(event(
+            4,
+            kind(r#"{"kind":"start","item":"6","worktree":"w"}"#),
+        ));
+        events.push(event(
+            5,
+            kind(r#"{"kind":"finish","item":"6","outcome":"abandoned","start":"E4"}"#),
+        ));
+        events.push(event(
+            6,
+            kind(r#"{"kind":"start","item":"7","worktree":"w"}"#),
+        ));
+        let off = strays(&events, &open);
+        assert_eq!(off.len(), 1, "{off:?}");
+        events.extend(off.into_iter().map(|k| event(7, k)));
+        let on = |events: &[Event]| course::now(events).map_or_else(Vec::new, |c| c.items);
+        assert_eq!(on(&events), ["1", "2", "5", "7", "8"]);
+        assert_eq!(strays(&events, &open), [], "once");
+        // Its run given up, the other comes off too; added, it stays.
+        events.push(event(
+            8,
+            kind(r#"{"kind":"finish","item":"7","outcome":"abandoned","start":"E6"}"#),
+        ));
+        assert_eq!(strays(&events, &open).len(), 1);
+        events.push(event(
+            9,
+            kind(r#"{"kind":"course-added","items":["6","7"]}"#),
+        ));
+        assert_eq!(strays(&events, &open), []);
+        assert!(on(&events).contains(&"6".to_owned()));
     }
 }

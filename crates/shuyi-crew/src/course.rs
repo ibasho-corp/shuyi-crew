@@ -517,6 +517,9 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
                     agents,
                     harness: harness.as_deref().map(canonical),
                     chats,
+                    milestones: Some(milestones(&listing, |id| {
+                        ids.iter().any(|i| i.as_str() == id)
+                    })),
                 },
                 &writer,
             )?;
@@ -1149,6 +1152,23 @@ fn goal_ids(listing: &GraphV1, goal: &[String]) -> Result<Vec<ItemId>, String> {
     Ok(ids)
 }
 
+/// The milestones `listing` gives the items `of` says yes to, each once,
+/// any case.
+pub fn milestones(listing: &GraphV1, of: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for m in listing
+        .items
+        .iter()
+        .filter(|i| of(&i.id))
+        .filter_map(|i| i.milestone.as_ref())
+    {
+        if !found.iter().any(|f| f.eq_ignore_ascii_case(m)) {
+            found.push(m.clone());
+        }
+    }
+    found
+}
+
 fn is_number(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
@@ -1187,6 +1207,9 @@ pub struct Now {
     /// The generation of each item that joined it on a landing (ticket
     /// 0055), none once the user names it.
     pub generations: BTreeMap<String, u32>,
+    /// The milestones of the items its goal names (ticket 0248); `None`
+    /// for a course set before they were recorded.
+    pub milestones: Option<Vec<String>>,
 }
 
 impl Now {
@@ -1212,7 +1235,17 @@ pub fn now(events: &[Event]) -> Option<Now> {
         .rposition(|e| matches!(e.kind, Kind::Course { .. } | Kind::CourseEnded {}))?;
     let mut now = set(&events[at])?;
     for e in &events[at + 1..] {
-        if let Kind::CourseGrown { added, outside, .. } = &e.kind {
+        if let Kind::CourseGrown {
+            added,
+            outside,
+            left_out,
+            ..
+        } = &e.kind
+        {
+            for l in left_out {
+                now.items.retain(|i| *i != l.item);
+                now.generations.remove(&l.item);
+            }
             for a in added {
                 if !now.items.contains(&a.item) {
                     now.items.push(a.item.clone());
@@ -1346,6 +1379,7 @@ fn set(last: &Event) -> Option<Now> {
             agents,
             harness,
             chats,
+            milestones,
         } => Some(Now {
             id: last.id.clone(),
             goal: goal.clone(),
@@ -1360,6 +1394,7 @@ fn set(last: &Event) -> Option<Now> {
             harness: harness.clone(),
             chats: *chats,
             generations: BTreeMap::new(),
+            milestones: milestones.clone(),
         }),
         _ => None,
     }
@@ -1984,6 +2019,7 @@ mod tests {
                     agents: None,
                     harness: None,
                     chats: false,
+                    milestones: None,
                 },
             )
         };

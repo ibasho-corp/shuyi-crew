@@ -105,8 +105,8 @@ pub fn render(input: &Input<'_>) -> String {
 }
 
 /// What became of the follow-ups the course's work left (ticket 0055): the
-/// ones taken, the ones held and what frees each, the ideas nobody
-/// ticketed.
+/// ones taken, the ones held and what frees each, the ones left out, the
+/// ideas nobody ticketed.
 fn follow_ups(input: &Input<'_>) -> String {
     let titles: BTreeMap<String, String> = input
         .listing
@@ -129,6 +129,10 @@ fn follow_ups(input: &Input<'_>) -> String {
             "Follow-ups the finished work left, taken on:",
         ),
         (FollowUpKind::Held, "Follow-ups held:"),
+        (
+            FollowUpKind::LeftOut,
+            "Follow-ups left for another milestone:",
+        ),
         (
             FollowUpKind::Idea,
             "Proposed, not ticketed, so nothing runs for them:",
@@ -603,6 +607,7 @@ mod tests {
             harness: None,
             chats: false,
             generations: BTreeMap::new(),
+            milestones: None,
             id: "E1".to_owned(),
             goal: "3D".to_owned(),
             items: ["1", "2", "3", "4", "5", "6", "7"]

@@ -328,14 +328,14 @@
           }
         },
         "follow_ups": {
-          "description": "What became of the follow-ups of the course in force (ticket 0055, docs/course.md): the ones taken, the ones held for the user, the ideas nobody ticketed; left out when there is none.",
+          "description": "What became of the follow-ups of the course in force (ticket 0055, docs/course.md): the ones taken, the ones held for the user, the ones left out as planned for another milestone (ticket 0248), the ideas nobody ticketed; left out when there is none.",
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
             "required": ["kind", "from", "line"],
             "properties": {
-              "kind": { "enum": ["pending", "taken", "held", "idea"] },
+              "kind": { "enum": ["pending", "taken", "held", "left-out", "idea"] },
               "item": { "type": "string", "description": "The item; left out for `idea` and `pending`." },
               "from": { "type": "string", "description": "The landed item whose worker proposed it." },
               "line": { "type": "string", "description": "What became of it, in the user's words." }
