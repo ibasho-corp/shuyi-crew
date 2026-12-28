@@ -162,6 +162,12 @@ fn five_landings_teach_the_need_and_the_projects_own_number_still_wins() {
         (&"learned".into(), &5.into())
     );
 
+    // A project in a folder of this one has learned nothing.
+    let inside = main.join("inside");
+    fs::create_dir_all(&inside).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(inside.join("shuyi-crew.ron"), ron("")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(memory_line(&inside).starts_with("4096 MiB, the default; 0 of the 5"));
+
     // The project's own memory wins; other fields let the learned through.
     let file = main.join("shuyi-crew.ron");
     let set = |session: &str| {

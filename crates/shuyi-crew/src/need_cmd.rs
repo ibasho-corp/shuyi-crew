@@ -16,9 +16,14 @@ use crate::plan::{self, AtWork};
 use crate::store::{self, Event, Kind, Store, open_starts};
 
 /// The need in use in `root`, of the project of `config` when it has a
-/// file. A clone with no store has learned nothing, and none is made.
+/// file. A clone with no store has learned nothing, and none is made; nor
+/// has a project in a folder of a worktree, whose checks teach nothing.
 pub fn here(root: &Path, config: Option<&Config>) -> Need {
-    let dir = git::common_dir(root).ok().map(|d| d.join(store::DIR));
+    let dir = root
+        .join(".git")
+        .exists()
+        .then(|| git::common_dir(root).ok().map(|d| d.join(store::DIR)))
+        .flatten();
     Need::of(
         config.and_then(Config::session_need),
         config.is_some_and(Config::sets_memory),
@@ -30,6 +35,19 @@ pub fn here(root: &Path, config: Option<&Config>) -> Need {
 /// when, as a clone that lost its journal counts from `E1` again.
 fn name(start: &Event) -> String {
     format!("{}@{}", start.id, start.at)
+}
+
+/// The run of `start`, named, when its worktree is `here`; a sub-agent's is
+/// its parent's work, and no run of its own.
+fn run_in(start: &Event, here: impl Fn(&Path) -> bool) -> Option<String> {
+    match &start.kind {
+        Kind::Start {
+            parent: None,
+            worktree,
+            ..
+        } if here(Path::new(worktree)) => Some(name(start)),
+        _ => None,
+    }
 }
 
 /// The checks of a run, sampled while they run.
@@ -54,12 +72,7 @@ impl Watched {
             .into_iter()
             .find(|s| s.branch.as_deref() == Some(branch));
         let run = match start {
-            Some(start) => {
-                let Kind::Start { worktree, .. } = &start.kind else {
-                    return None;
-                };
-                (key(&whole(Path::new(worktree))) == own).then(|| name(start))?
-            }
+            Some(start) => run_in(start, |worktree| key(&whole(worktree)) == own)?,
             None => format!("item {}", item?),
         };
         let mut trees = vec![tree];
@@ -101,5 +114,27 @@ pub fn observe(machine: &impl Machine, root: &Path, store: &Store) {
         .collect();
     if !held.is_empty() {
         let _ = need::keep(store.dir(), &held, false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_a_run_of_its_own_in_its_own_worktree_is_learned_from() {
+        let start = |parent: Option<&str>| -> Event {
+            let mut event = json!({"v": 1, "id": "E7", "at": 9, "branch": "b",
+                                   "kind": "start", "item": "0001", "worktree": "/w/b"});
+            if let Some(parent) = parent {
+                event["parent"] = json!(parent);
+            }
+            serde_json::from_value(event).unwrap_or_else(|e| panic!("{e}"))
+        };
+        let here = |worktree: &Path| worktree == Path::new("/w/b");
+        assert_eq!(run_in(&start(None), here).as_deref(), Some("E7@9"));
+        assert_eq!(run_in(&start(None), |_| false), None);
+        assert_eq!(run_in(&start(Some("E1")), here), None);
     }
 }

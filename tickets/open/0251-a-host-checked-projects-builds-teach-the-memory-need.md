@@ -38,8 +38,8 @@ None.
 **In:**
 - `shuyi-crew run -- <command>` in a run's worktree samples what the
   worktree holds, with 0189's sampler, and raises that run's peak.
-- With `land.host_checks`, a run counts once its landing's own checks
-  passed and at least one command under `run` that took a minute or more
+- With `land.host_checks`, a run counts once its landing pushed (with or
+  without a `land.checks`) and at least one command under `run` that took a minute or more
   passed in it. Any other project counts as in 0189.
 - It fails open as 0189's: the command's streams, exit code and time stay
   its own.
