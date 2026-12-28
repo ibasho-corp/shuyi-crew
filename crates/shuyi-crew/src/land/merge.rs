@@ -18,8 +18,9 @@ use std::time::{Duration, Instant};
 use shuyi_crew_plan::Lock;
 
 use super::{
-    Held, LAND_REF, Lander, PR_STATE_TIME, STOPPED, TAIL, Took, branch_name, capture,
-    changes_config, exited, fetch_main, free_landed, is_ancestor, pr_said, sleep,
+    Brought, Held, LAND_REF, Lander, PR_STATE_TIME, STOPPED, TAIL, Took, branch_name, brought,
+    capture, changes_config, exited, fetch_main, free_landed, is_ancestor, pr_answer, pr_said,
+    sleep,
 };
 use crate::config::{self, Config};
 use crate::ready::{self, Ready};
@@ -117,8 +118,11 @@ pub(super) fn settled(
     let limit = Instant::now() + PR_STATE_TIME;
     // One that can't be read settles nothing: the landing goes on, and its
     // own look says why.
-    let merged = pr_said(root, state, branch, limit)
-        .is_ok_and(|out| out.trim().eq_ignore_ascii_case("merged"));
+    // A merge of an earlier push than `head` isn't this one's.
+    let merged = pr_said(root, state, branch, limit).is_ok_and(|out| {
+        let (word, at) = pr_answer(&out);
+        word == "merged" && at.is_none_or(|at| brought(root, head, &at) == Brought::In)
+    });
     if merged {
         done(root, config, store, item, branch, head);
     }
@@ -412,7 +416,7 @@ impl Lander<'_> {
     fn pr_word_now(&self) -> Result<String, String> {
         let line = self.config.land.pr_state.as_deref().unwrap_or_default();
         let limit = Instant::now() + PR_STATE_TIME;
-        pr_said(self.root, line, &self.branch, limit).map(|out| out.trim().to_ascii_lowercase())
+        pr_said(self.root, line, &self.branch, limit).map(|out| pr_answer(&out).0)
     }
 
     /// Runs the project's merge command, once, and says whether the pull

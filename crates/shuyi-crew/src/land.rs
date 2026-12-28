@@ -1375,7 +1375,7 @@ impl Lander<'_> {
                     .to_owned(),
                 );
                 line(format!(
-                    "if that lander is gone, the next `land` on its machine ({host}) lets go of it (the stale-lock rule)"
+                    "if that lander is gone, the next `land` on its machine ({host}) lets go of it (the stale-lock rule); if that machine is gone too, the user frees it (`shuyi-crew --help`, `land`)"
                 ));
                 format!(
                     "once that landing fails, or its pull request merges or closes ({})",
@@ -2664,9 +2664,33 @@ fn see(
         Some(pushed) => {
             // Its own main, whatever this lander's profile names.
             let main = &record.main;
-            let merged =
-                fetch_main(root, main).is_ok() && merged(root, &format!("origin/{main}"), pushed);
-            let pr = pr_state(root, config, record, deadline, say);
+            let on_origin = format!("{}/{main}", refs::REMOTE);
+            let fetched = fetch_main(root, main).is_ok();
+            let on_main = fetched && merged(root, &on_origin, pushed);
+            let (pr, head) = pr_state(root, config, record, deadline, say);
+            // A later push of the branch merged brought the recorded one in,
+            // squashed too, which leaves neither its commit nor its tree on
+            // `main` (ticket 0252): the host's word for what merged, else
+            // what `origin` shows.
+            let later = || fetched && later_push_on(root, &on_origin, &record.branch, pushed);
+            let (merged, kept) = match (pr, head) {
+                _ if on_main => (true, None),
+                (PrState::Merged, Some(head)) => {
+                    let brought = brought(root, &pushed.head, &head);
+                    (brought == Brought::In, brought.kept(&head, &pushed.head))
+                }
+                (PrState::Merged, None) if !later() => (
+                    false,
+                    Some(format!(
+                        "{}'s `{main}` doesn't have its recorded push ({}), and `land.pr_state` names no merged commit",
+                        refs::REMOTE,
+                        pushed.head
+                    )),
+                ),
+                (PrState::Merged, None) => (true, None),
+                (PrState::Unnamed, _) => (later(), None),
+                _ => (false, None),
+            };
             // The branch gone is read only when the project's command
             // doesn't say: an open pull request's branch may be gone.
             let closed = !merged
@@ -2675,12 +2699,10 @@ fn see(
                     refs::listed(root, &format!("refs/heads/{}", record.branch)),
                     Ok(None)
                 );
-            if pr == PrState::Merged && !merged {
+            if let Some(why) = kept {
+                let (item, branch) = (&record.item, &record.branch);
                 say(format!(
-                    "{}'s pull request is merged, but {}'s `{main}` doesn't have its recorded push ({}): the merge was of an earlier push, so the land lock is kept until this one lands",
-                    record.item,
-                    refs::REMOTE,
-                    pushed.head
+                    "{item}'s pull request is merged, but {why}: the land lock is kept. What frees it: `shuyi-crew land {item}` from `{branch}`, which takes it over and lands what is left, or a new pull request of `{branch}`, merged or closed"
                 ));
             }
             let adopting = record
@@ -2697,8 +2719,107 @@ fn see(
     }
 }
 
-/// What the project's `land.pr_state` says of `record`'s pull request:
-/// [`PrState::Unnamed`] without it, and [`PrState::Unread`], said once,
+/// What the merge of a commit says of a push of the same branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Brought {
+    /// It has the push.
+    In,
+    /// It is of an earlier push.
+    Earlier,
+    /// It neither has the push nor came before it: the branch was rewritten,
+    /// or this clone is shallow.
+    Apart,
+    /// git can't compare the two: why.
+    Unread(String),
+}
+
+impl Brought {
+    /// Why the merge of `head` doesn't show the push `push` merged.
+    fn kept(&self, head: &str, push: &str) -> Option<String> {
+        match self {
+            Self::In => None,
+            Self::Earlier => Some(format!(
+                "at {head}, an earlier push than the recorded one ({push})"
+            )),
+            Self::Apart => Some(format!(
+                "at {head}, which doesn't have the recorded push ({push}) in its history"
+            )),
+            Self::Unread(why) => Some(format!(
+                "whether what merged ({head}) has the recorded push ({push}) can't be read: {why}"
+            )),
+        }
+    }
+}
+
+/// Whether the merge of `head` brought `push` in: `head` is it, or descends
+/// from it. Either that this clone doesn't have (pushed from another, its
+/// branch deleted since) is fetched by its id, no ref written.
+fn brought(root: &Path, push: &str, head: &str) -> Brought {
+    if head == push {
+        return Brought::In;
+    }
+    let mut unread = String::new();
+    for commit in [head, push] {
+        if !has_commit(root, commit)
+            && let Err(why) = refs::fetch_commits(root, &[commit.to_owned()])
+        {
+            unread = why;
+        }
+    }
+    match (
+        refs::is_ancestor(root, push, head),
+        refs::is_ancestor(root, head, push),
+    ) {
+        (Ok(Some(true)), _) => Brought::In,
+        (_, Ok(Some(true))) => Brought::Earlier,
+        (Ok(Some(false)), _) => Brought::Apart,
+        (Err(why), _) => Brought::Unread(why),
+        (Ok(None), _) => Brought::Unread(unread),
+    }
+}
+
+/// Whether this clone has the commit `commit`.
+fn has_commit(root: &Path, commit: &str) -> bool {
+    git::run(root, &["cat-file", "-e", &format!("{commit}^{{commit}}")])
+        .is_ok_and(|o| o.status.success())
+}
+
+/// Whether `main` (a remote branch) has, squashed or rebased, a push of
+/// `branch` later than `pushed`: a commit since its base with the tree of a
+/// commit that descends from the push, on `origin`'s `branch`. One already
+/// in that commit's own history is no merge of it. Any doubt is a no.
+fn later_push_on(root: &Path, main: &str, branch: &str, pushed: &Pushed) -> bool {
+    let name = format!("refs/heads/{branch}");
+    let Ok(Some(tip)) = refs::listed(root, &name) else {
+        return false;
+    };
+    if tip == pushed.head
+        || (!has_commit(root, &tip) && refs::fetch_commits(root, &[name]).is_err())
+        || !is_ancestor(root, &pushed.head, &tip)
+    {
+        return false;
+    }
+    let range = format!("{}..{tip}", pushed.head);
+    let Ok(later) = git::text(root, &["log", "--ancestry-path", "--format=%T %H", &range]) else {
+        return false;
+    };
+    let later: Vec<_> = later.lines().filter_map(|l| l.split_once(' ')).collect();
+    since(root, main, &pushed.base, "%T %H").is_ok_and(|on_main| {
+        on_main
+            .lines()
+            .filter_map(|l| l.split_once(' '))
+            .any(|(tree, commit)| {
+                later
+                    .iter()
+                    .any(|(t, c)| *t == tree && !is_ancestor(root, commit, c))
+            })
+    })
+}
+
+/// What the project's `land.pr_state` says of `record`'s pull request, and
+/// the commit that merged when it names one ([`pr_answer`]):
+/// [`PrState::Unnamed`] without it, or when it finds no pull request, and
+/// [`PrState::Unread`], said once,
 /// when it fails, prints another word, or isn't done by `deadline` or
 /// within [`PR_STATE_TIME`] (it is stopped then).
 fn pr_state(
@@ -2707,9 +2828,9 @@ fn pr_state(
     record: &Record,
     deadline: Option<Instant>,
     say: &mut dyn FnMut(String),
-) -> PrState {
+) -> (PrState, Option<String>) {
     let Some(line) = &config.land.pr_state else {
-        return PrState::Unnamed;
+        return (PrState::Unnamed, None);
     };
     // The branch comes from `origin`: one the shell would read as more
     // than a name never reaches it. Such a push (made before the
@@ -2721,23 +2842,34 @@ fn pr_state(
             record.branch,
             refs::REMOTE
         ));
-        return PrState::Unnamed;
+        return (PrState::Unnamed, None);
     }
     let limit = Instant::now() + PR_STATE_TIME;
     let limit = deadline.map_or(limit, |d| d.min(limit));
     let answer = pr_said(root, line, &record.branch, limit).and_then(|out| {
-        pr_word(&out).ok_or_else(|| {
+        let (word, head) = pr_answer(&out);
+        let pr = pr_word(&word).ok_or_else(|| {
             format!(
-                "`land.pr_state` printed `{}`, not `open`, `draft`, `merged` or `closed`",
+                "`land.pr_state` printed `{}`, not `open`, `draft`, `merged`, `closed` or `none`",
                 out.trim()
             )
-        })
+        })?;
+        Ok((pr, head))
     });
     match answer {
-        Ok(pr) => pr,
+        Ok((PrState::Unnamed, _)) => {
+            say(format!(
+                "{}'s branch `{}` has no pull request: its land lock is held until one merges or closes, or the branch is gone from {}",
+                record.item,
+                record.branch,
+                refs::REMOTE
+            ));
+            (PrState::Unnamed, None)
+        }
+        Ok(said) => said,
         Err(why) => {
             say(format!("{why}: the land lock is kept"));
-            PrState::Unread
+            (PrState::Unread, None)
         }
     }
 }
@@ -2866,7 +2998,10 @@ pub fn free_landed(
     store: &Store,
     branches: &std::collections::BTreeSet<String>,
 ) -> Result<Option<String>, String> {
-    if config.land.to != Target::PullRequest || config.land.side_by_side() || branches.is_empty() {
+    // Side by side too: a push made before the project had its host run the
+    // checks still holds the lock (ticket 0252). A landing's own lock there
+    // names no push, and is left to it.
+    if config.land.to != Target::PullRequest || branches.is_empty() {
         return Ok(None);
     }
     let Some(commit) = refs::listed(root, LAND_REF)? else {
@@ -2906,13 +3041,29 @@ pub fn free_landed(
     )))
 }
 
-/// The state `out`, a `land.pr_state`'s output, says: one word, any case.
-/// A draft is open: only a merge tells them apart (ticket 0131).
-fn pr_word(out: &str) -> Option<PrState> {
-    match out.trim().to_ascii_lowercase().as_str() {
+/// What `out`, a `land.pr_state`'s output, says: its word, in lower case,
+/// and the commit of the pull request when a second line `head <commit>`
+/// names it (ticket 0252). Any other output is a word none of its readers
+/// know.
+fn pr_answer(out: &str) -> (String, Option<String>) {
+    let said = out.trim().to_ascii_lowercase();
+    let head = said.split_once('\n').and_then(|(word, rest)| {
+        let head = rest.trim().strip_prefix("head ")?.trim();
+        let commit = matches!(head.len(), 40 | 64) && head.bytes().all(|b| b.is_ascii_hexdigit());
+        commit.then(|| (word.trim().to_owned(), Some(head.to_owned())))
+    });
+    head.unwrap_or((said, None))
+}
+
+/// The state `word`, a `land.pr_state`'s ([`pr_answer`]), says.
+/// A draft is open: only a merge tells them apart (ticket 0131). With no
+/// pull request, `origin` alone is read, as with no `land.pr_state`.
+fn pr_word(word: &str) -> Option<PrState> {
+    match word {
         "open" | "draft" => Some(PrState::Open),
         "merged" => Some(PrState::Merged),
         "closed" => Some(PrState::Closed),
+        "none" => Some(PrState::Unnamed),
         _ => None,
     }
 }
@@ -3471,14 +3622,20 @@ fn merged(root: &Path, main: &str, pushed: &Pushed) -> bool {
     if is_ancestor(root, &pushed.head, main) {
         return true;
     }
-    let range = format!("{}..{main}", pushed.base);
-    let trees = git::text(root, &["log", "--first-parent", "--format=%T", &range]).or_else(|_| {
+    since(root, main, &pushed.base, "%T").is_ok_and(|t| t.lines().any(|l| l.trim() == pushed.tree))
+}
+
+/// `main`'s own commits since `base`, each as `format` prints it; its last
+/// 1000 where this clone doesn't have `base`.
+fn since(root: &Path, main: &str, base: &str, format: &str) -> Result<String, String> {
+    let format = format!("--format={format}");
+    let range = format!("{base}..{main}");
+    git::text(root, &["log", "--first-parent", &format, &range]).or_else(|_| {
         git::text(
             root,
-            &["log", "--first-parent", "--format=%T", "-n", "1000", main],
+            &["log", "--first-parent", &format, "-n", "1000", main],
         )
-    });
-    trees.is_ok_and(|t| t.lines().any(|l| l.trim() == pushed.tree))
+    })
 }
 
 /// The worktree that has `name` (a full ref) checked out, if any.

@@ -2039,6 +2039,137 @@ fn a_projects_pr_state_says_whether_a_pushed_lock_is_merged_or_closed() {
     find(&journal, |e| is(e, "land-lock", "0004", "action", "take"));
 }
 
+/// `one` landed 0001 on `a`, whose push the lock records, then pushed again
+/// with git, which writes no record; `two` has 0003 on `c` to land. The
+/// recorded push and the later one (ticket 0252).
+fn pushed_again(name: &str, pr_state: Option<&str>) -> (PathBuf, PathBuf, String, String) {
+    let (_origin, one, two) = clones_with(name, pr_state);
+    let note = |note| Change {
+        note: Some(note),
+        ..Change::default()
+    };
+    branch(&one, "a", &note("a"));
+    branch(&two, "c", &note("c"));
+    ok(&one, &["land", "0001"]);
+    let recorded = git(&one, &["rev-parse", "HEAD"]);
+    commit(&one, &note("fix"));
+    git(&one, &["push", "--quiet", "origin", "a"]);
+    let later = git(&one, &["rev-parse", "HEAD"]);
+    (one, two, recorded, later)
+}
+
+/// The host squash-merges the commit `head` into `main` on `origin`.
+fn squash(clone: &Path, head: &str) {
+    git(clone, &["fetch", "--quiet", "origin"]);
+    let tree = git(clone, &["merge-tree", "--write-tree", "origin/main", head]);
+    let args = ["commit-tree", &tree, "-p", "origin/main", "-m", "squashed"];
+    let merge = git(clone, &args);
+    let to = format!("{merge}:refs/heads/main");
+    git(clone, &["push", "--quiet", "--no-verify", "origin", &to]);
+}
+
+/// The [`PrAnswers`] state of a pull request merged at `head`: two lines.
+fn merged_at(head: &str) -> String {
+    format!("\"merged\\nhead {head}\"")
+}
+
+/// `clone`'s journal says 0001's lock was let go of, `why`.
+fn let_go_as(clone: &Path, why: &str) {
+    find(&events(clone), |e| {
+        (e["kind"] == "land-lock" || e["kind"] == "land-released")
+            && e["item"] == "0001"
+            && e["why"] == why
+    });
+}
+
+/// The guard of 2026-12-28: 0198's lock recorded a push, later pushes
+/// followed, and the last was squash-merged. `main` has moved, the branch is
+/// deleted, and the clone that looks has neither commit.
+#[test]
+fn a_squash_of_a_later_push_the_host_names_frees_the_lock() {
+    let answers = PrAnswers::new(&folder("later-named"));
+    let command = answers.command();
+    let (one, two, recorded, later) = pushed_again("later-named", Some(&command));
+    git(&one, &["switch", "--quiet", "-c", "other", "origin/main"]);
+    commit_file(&one, "other.txt", "other\n");
+    git(&one, &["push", "--quiet", "origin", "other:main"]);
+    squash(&one, &later);
+    git(&one, &["push", "--quiet", "origin", "--delete", "a"]);
+    answers.set("a", &merged_at(&later));
+    let has = |commit: &str| {
+        Command::new("git")
+            .args(["cat-file", "-e", commit])
+            .current_dir(&two)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    assert!(!has(&recorded) && !has(&later));
+    ok(&two, &["land", "0003"]);
+    let_go_as(&two, "merged");
+}
+
+/// With no commit named, `origin`'s branch shows the later push that `main`
+/// has squashed: by the word alone, and with no `land.pr_state`.
+#[test]
+fn a_squash_of_a_later_push_origin_shows_frees_the_lock() {
+    let answers = PrAnswers::new(&folder("later-word"));
+    let command = answers.command();
+    for (name, pr_state) in [("later-word", Some(command.as_str())), ("later-git", None)] {
+        let (one, two, _, later) = pushed_again(name, pr_state);
+        answers.set("a", "merged");
+        // Not merged yet, whatever the word says: kept.
+        kept(&two, "0003", "1");
+        squash(&one, &later);
+        ok(&two, &["land", "0003"]);
+        let_go_as(&two, "merged");
+    }
+}
+
+/// What can't be told, or is a real earlier push, keeps the lock, and says
+/// what frees it.
+#[test]
+fn a_merge_that_doesnt_show_the_recorded_push_keeps_the_lock_and_says_what_to_do() {
+    let answers = PrAnswers::new(&folder("earlier"));
+    let command = answers.command();
+    let (one, two, earlier, _) = pushed_again("earlier", Some(&command));
+    // The later push is the recorded one now; the earlier one merged.
+    answers.set("a", "open");
+    ok(&one, &["land", "0001"]);
+    squash(&one, &earlier);
+    let says = |head: &str, what: &str| {
+        answers.set("a", &merged_at(head));
+        let out = kept_saying(&two, "0003", READ_WAIT, what);
+        assert_eq!(said(&out, what), 1, "{out:?}");
+        assert!(
+            stderr(&out).contains("What frees it: `shuyi-crew land 0001` from `a`"),
+            "{out:?}"
+        );
+    };
+    says(&earlier, "an earlier push than the recorded one");
+    let elsewhere = git(&two, &["rev-parse", "c"]);
+    says(&elsewhere, "doesn't have the recorded push");
+    says(&"1".repeat(40), "can't be read");
+    // Its branch gone changes nothing.
+    git(&one, &["push", "--quiet", "origin", "--delete", "a"]);
+    says(&earlier, "an earlier push than the recorded one");
+}
+
+/// No pull request (`none`): the lock goes by `origin`, its own item lands
+/// again, and the branch gone frees it.
+#[test]
+fn a_push_with_no_pull_request_holds_the_lock_until_its_branch_is_gone() {
+    let answers = PrAnswers::new(&folder("no-pr"));
+    let command = answers.command();
+    let (one, two, _, _) = pushed_again("no-pr", Some(&command));
+    answers.set("a", "none");
+    let out = kept_saying(&two, "0003", READ_WAIT, "has no pull request");
+    assert_eq!(said(&out, "has no pull request"), 1, "{out:?}");
+    ok(&one, &["land", "0001"]);
+    git(&one, &["push", "--quiet", "origin", "--delete", "a"]);
+    ok(&two, &["land", "0003"]);
+    let_go_as(&two, "closed");
+}
+
 /// A `land.pr_state` running the shell script at `script`, by git's own
 /// shell (an alias), so it runs the same on every platform.
 fn pr_script(script: &Path) -> String {
