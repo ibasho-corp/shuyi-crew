@@ -5,10 +5,10 @@ type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: ["0187", "0188"]
 nick_input: none
-completed:
+completed: 2026-12-28
 ---
 
 # 0189 — The memory a worker needs is learned
@@ -91,21 +91,21 @@ None.
 
 ## Acceptance criteria
 
-- [ ] In a project with no `session`, after 5 landings whose checks
+- [x] In a project with no `session`, after 5 landings whose checks
       passed, the cap uses the learned need; after 4 it uses the
       default.
-- [ ] A `session.memory_mib` set by hand is used whatever was learned; a
+- [x] A `session.memory_mib` set by hand is used whatever was learned; a
       `session` that sets only `cores` lets the learned memory through.
-- [ ] A run whose checks failed adds no peak.
-- [ ] A state file from another machine, a damaged one and a missing one
+- [x] A run whose checks failed adds no peak.
+- [x] A state file from another machine, a damaged one and a missing one
       each give the default and no error.
-- [ ] `shuyi-crew cap`, `status` and the pane each say the need and its
+- [x] `shuyi-crew cap`, `status` and the pane each say the need and its
       source.
-- [ ] Checks give the same result, output and exit code with the sampler
+- [x] Checks give the same result, output and exit code with the sampler
       failing.
-- [ ] Here, the learned number after 5 landings is within a quarter of
+- [x] Here, the learned number after 5 landings is within a quarter of
       0187's; if not, the completion notes say why and which is right.
-- [ ] No new dependency; the checks in `AGENTS.md` rule 9 pass, on the
+- [x] No new dependency; the checks in `AGENTS.md` rule 9 pass, on the
       three systems in CI.
 
 ## Tests required
@@ -120,4 +120,34 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+The arithmetic, the file and the sampler are `need.rs`; what ties them to a
+run is `need_cmd.rs`, which the ticket didn't name, nor `live.rs`, where a
+watcher's pass takes its sample. The margin stays a quarter: 0187's record
+speaks for it.
+
+What a reader wouldn't expect:
+
+- **With `land.host_checks` a landing isn't counted.** `land` then runs only
+  the quick checks, whose peak would teach a need of a few hundred MiB.
+  This repository and Shuyi Engine are such projects: they learn only where a
+  worker runs `shuyi-crew checks` itself. 0251 has the builds under
+  `shuyi-crew run` teach it.
+- **The number here was not seen after 5 landings**, for that reason. One
+  run was measured: `shuyi-crew checks` from no `target/` on 2026-12-27, all
+  1526 tests passing, held 3565 MiB at most. Five runs with that as their
+  highest would give 4608 MiB, 22 % under 0187's 5888, so within the
+  quarter. 0187's is the safer of the two: it is a build's highest over
+  seven, 4307, and counts the harness's 325, which the sample sees only for
+  a worker whose session runs in its worktree.
+- **Only checks run in the run's own worktree count**, not those of a
+  project in a folder inside it: this repository's own tests run such ones.
+- A learned need larger than what is free takes what there is, for one
+  session, wherever the default would let one build.
+- `cap`'s `session:` line no longer has the memory: its own `memory:` line
+  does, since the two may now be from different places.
+- A sample takes about 50 ms of one core here, once a second. Where it takes
+  long, the pause grows, so it stays under a tenth of a core.
+- The studio's line for the two other sources: "about 6 GB a worker, as this
+  project sets" and "guessing about 4 GB a worker".
+
+Follow-ups: 0251 (a host-checked project's builds teach the need).
