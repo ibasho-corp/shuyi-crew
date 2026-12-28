@@ -15,6 +15,7 @@ use shuyi_crew::cap::{
     Bound, Cap, Held, Resource, SessionNeed, building_sessions_beside, run_cap, with_usage,
 };
 use shuyi_crew::machine::{Machine, Measures, ThisMachine};
+use shuyi_crew::need::Need;
 use shuyi_crew::process::key;
 use shuyi_crew::wave::{self, LiveRun, PlanV1, Refused};
 use shuyi_crew_plan::{LastPlan, code_word};
@@ -26,6 +27,7 @@ use crate::config::Config;
 use crate::course::{self, Planning};
 use crate::kept::Sizes;
 use crate::land::Look;
+use crate::need_cmd;
 use crate::problem;
 use crate::run::ProjectCommand;
 use crate::store::{
@@ -268,9 +270,9 @@ pub fn wave_again(
     if let Some(why) = wave::unplannable(&live) {
         return Err(why);
     }
-    let at_work = at_work(root, config, &events, &planning.awaiting, over.is_some())?;
-    let limit = course::limit(&events, agents);
-    let cap = cap_of(root, config, limit, usage, &at_work)?;
+    let need = need_cmd::here(root, Some(config));
+    let at_work = at_work(root, need, &events, &planning.awaiting, over.is_some())?;
+    let cap = cap_of(root, need, course::limit(&events, agents), usage, &at_work)?;
 
     let (mut waiting, look, notes) = looked(root, config, &events, over);
     let sources = Sources {
@@ -354,7 +356,8 @@ fn nothing_ready(
 ) -> Result<Planned, String> {
     let (waiting, _, notes) = looked(root, config, &events, over);
     let awaiting = kept_awaiting(&Store::open(root)?, &events);
-    let at_work = at_work(root, config, &events, &awaiting, over.is_some())?;
+    let need = need_cmd::here(root, Some(config));
+    let at_work = at_work(root, need, &events, &awaiting, over.is_some())?;
     Ok(Planned {
         plan: shuyi_crew_plan::Plan::new(),
         cap: None,
@@ -974,7 +977,7 @@ pub fn working<'a>(
 /// The worktrees of the clone of `root`, read from the files git keeps
 /// them in (`worktrees/<name>/gitdir`), as `status` starts no git process
 /// more for them (ticket 0196). What can't be read is left out.
-fn listed_worktrees(root: &Path) -> Vec<PathBuf> {
+pub fn listed_worktrees(root: &Path) -> Vec<PathBuf> {
     let Ok(common) = git::common_dir(root) else {
         return Vec::new();
     };
@@ -1134,6 +1137,17 @@ impl AtWork {
         self
     }
 
+    /// The MiB of memory each run holds, by its `start`; nothing when no
+    /// process can be listed.
+    pub fn memory(&self, machine: &impl Machine) -> Vec<(String, u64)> {
+        if self.runs.is_empty() {
+            return Vec::new();
+        }
+        let held = machine.memory_held(&self.trees).unwrap_or_default();
+        let held = held.into_iter().map(|m| m.resident_mib);
+        self.runs.iter().cloned().zip(held).collect()
+    }
+
     /// What each run holds; nothing when no process can be listed.
     fn held(&self, machine: &impl Machine) -> Vec<Held> {
         if self.runs.is_empty() {
@@ -1173,7 +1187,7 @@ fn disk_cannot_bind(machine: Measures, runs: usize, need: SessionNeed) -> bool {
 /// [`AtWork::of`] for a plan, the disk walked, or as kept.
 fn at_work(
     root: &Path,
-    config: &Config,
+    need: Need,
     events: &[Event],
     awaiting: &[String],
     walk: bool,
@@ -1181,8 +1195,7 @@ fn at_work(
     let runs = AtWork::of(root, events, awaiting);
     let store = Store::open(root)?;
     Ok(if walk {
-        let need = config.session_need().unwrap_or_default();
-        runs.walked_for_cap(&ThisMachine, root, need, &store)
+        runs.walked_for_cap(&ThisMachine, root, need.session, &store)
     } else {
         runs.kept(&ThisMachine, root, &store)
     })
@@ -1226,7 +1239,7 @@ pub fn kept_awaiting(store: &Store, events: &[Event]) -> Vec<String> {
 pub fn measure_cap(
     machine: &impl Machine,
     root: &Path,
-    need: SessionNeed,
+    need: Need,
     agents: Option<u32>,
     usage: Option<&Path>,
     at_work: &AtWork,
@@ -1235,14 +1248,9 @@ pub fn measure_cap(
         .measure(root)
         .map_err(|e| format!("can't measure the machine: {e}"))?;
     let reading = usage_cmd::reading(root, usage)?;
-    Ok(with_usage(
-        run_cap(
-            agents,
-            building_sessions_beside(measures, &at_work.held(machine), need),
-        ),
-        reading.as_ref(),
-        usage_cmd::now(),
-    ))
+    let mut cap = run_cap(agents, need.fit(measures, &at_work.held(machine)));
+    cap.memory = Some(need.memory);
+    Ok(with_usage(cap, reading.as_ref(), usage_cmd::now()))
 }
 
 /// [`measure_cap`] for the pane, from `store` and its `events`: the disk
@@ -1251,7 +1259,7 @@ pub fn measure_cap(
 pub fn pane_cap(
     machine: &impl Machine,
     root: &Path,
-    need: SessionNeed,
+    need: Need,
     agents: Option<u32>,
     usage: Option<&Path>,
     (store, events): (&Store, &[Event]),
@@ -1265,12 +1273,11 @@ pub fn pane_cap(
 /// stderr.
 fn cap_of(
     root: &Path,
-    config: &Config,
+    need: Need,
     agents: Option<u32>,
     usage: Option<&Path>,
     at_work: &AtWork,
 ) -> Result<Cap, String> {
-    let need = config.session_need().unwrap_or_default();
     let cap = measure_cap(&ThisMachine, root, need, agents, usage, at_work)?;
     if let Bound::Usage(_) = cap.bound {
         eprintln!(
@@ -1620,6 +1627,11 @@ mod tests {
         }
     }
 
+    /// The need `need`, as a project's file asks for it.
+    fn asked(need: SessionNeed) -> Need {
+        Need::of(Some(need), true, &[])
+    }
+
     /// A journal of these events, each with its branch: `(kind, branch)`.
     fn journal(events: &[(Value, &str)]) -> Vec<Event> {
         events
@@ -1735,14 +1747,14 @@ mod tests {
         // A second call soon after walks none again (ticket 0234).
         assert_eq!(read().disk, at_work.disk);
         assert_eq!(machine.walked.get(), 4);
-        let cap = measure_cap(&machine, &dir, need, None, None, &at_work)
+        let cap = measure_cap(&machine, &dir, asked(need), None, None, &at_work)
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cap.fit.shares[1].fits, 8, "{cap:?}");
         // 60 free and 4 times 5 held, at 10 a session.
         assert_eq!(cap.fit.shares[2].fits, 8, "{cap:?}");
         assert_eq!(cap.cap, 8);
         // The user's limit still caps it.
-        let limited = measure_cap(&machine, &dir, need, Some(5), None, &at_work)
+        let limited = measure_cap(&machine, &dir, asked(need), Some(5), None, &at_work)
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(limited.cap, 5);
         // 34 free under the commit limit and 4 times 6 held, at 8 a session
@@ -1751,7 +1763,7 @@ mod tests {
             commit_mib: Some(8 * 1024),
             ..need
         };
-        let weighed = measure_cap(&machine, &dir, commits, None, None, &at_work)
+        let weighed = measure_cap(&machine, &dir, asked(commits), None, None, &at_work)
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             (weighed.cap, weighed.bound),
@@ -1789,7 +1801,7 @@ mod tests {
             ..Fixed::default()
         };
         for (machine, at_work) in [(&blind, &at_work), (&machine, &AtWork::default())] {
-            let cap = measure_cap(machine, &dir, need, None, None, at_work)
+            let cap = measure_cap(machine, &dir, asked(need), None, None, at_work)
                 .unwrap_or_else(|e| panic!("{e}"));
             assert_eq!(cap.cap, 5);
         }
@@ -1842,7 +1854,7 @@ mod tests {
                         ..Fixed::default()
                     };
                     let cap = |at_work: &AtWork| {
-                        let cap = measure_cap(&machine, &dir, need, None, None, at_work)
+                        let cap = measure_cap(&machine, &dir, asked(need), None, None, at_work)
                             .unwrap_or_else(|e| panic!("{e}"));
                         (cap.cap, cap.bound, cap.fit.sessions, cap.fit.bound)
                     };
@@ -1906,7 +1918,7 @@ mod tests {
             store
                 .set_pane_plan(&plan.to_string())
                 .unwrap_or_else(|e| panic!("{e}"));
-            pane_cap(&machine, &dir, need, None, None, (&store, events))
+            pane_cap(&machine, &dir, asked(need), None, None, (&store, events))
                 .unwrap_or_else(|e| panic!("{e}"))
                 .fit
         };

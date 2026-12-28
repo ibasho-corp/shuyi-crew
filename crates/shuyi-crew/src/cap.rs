@@ -12,6 +12,7 @@
 //! `u32`s.
 
 use crate::machine::Measures;
+use crate::need::MemoryNeed;
 
 /// What one building session needs. A project sets it under `session` in
 /// its `shuyi-crew.ron` ([`SessionNeed::DEFAULT`] when it doesn't).
@@ -266,6 +267,9 @@ pub struct Cap {
     pub bound: Bound,
     /// The usage reading in force, if one ([`with_usage`]).
     pub usage: Option<Usage>,
+    /// The memory a session needs, and whose number that is (ticket 0189),
+    /// where the caller chose it.
+    pub memory: Option<MemoryNeed>,
 }
 
 /// The run's cap: the lower of `agents` (the user's count; none means no
@@ -284,6 +288,7 @@ pub fn run_cap(agents: Option<u32>, fit: Fit) -> Cap {
         cap,
         bound,
         usage: None,
+        memory: None,
     }
 }
 

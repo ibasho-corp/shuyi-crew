@@ -1169,6 +1169,7 @@ pub fn watch_pass(
     let (events, more) = watch::pass(store, root, &writer, &base, resources, remote.as_ref())?;
     notes.extend(more);
     notes.extend(crate::preview::settle(root, config, store));
+    crate::need_cmd::observe(&shuyi_crew::machine::ThisMachine, root, store);
     store.passed(
         SystemTime::now()
             .duration_since(UNIX_EPOCH)

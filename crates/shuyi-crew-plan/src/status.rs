@@ -325,6 +325,36 @@ pub struct CapLine {
     /// What bound the machine's count: `cores`, `memory`, `disk` or
     /// `commit`.
     pub sessions_bound: String,
+    /// The memory a session needs, and whose number that is (ticket 0189).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory: Option<MemoryLine>,
+}
+
+/// The memory a building session needs, as the cap uses it (ticket 0189).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MemoryLine {
+    /// The need, in MiB.
+    pub mib: u64,
+    /// Whose it is: `file` (the project's own), `learned` or `default`.
+    pub from: String,
+    /// The runs learned from so far.
+    pub runs: u32,
+}
+
+impl MemoryLine {
+    /// It in a few words, for the cap's line.
+    fn words(&self) -> String {
+        let whose = match self.from.as_str() {
+            "file" => "the project's".to_owned(),
+            "learned" => format!(
+                "learned from {} run{}",
+                self.runs,
+                if self.runs == 1 { "" } else { "s" }
+            ),
+            _ => "the default".to_owned(),
+        };
+        format!("; {} MiB of memory a session, {whose}", self.mib)
+    }
 }
 
 /// The answer, before its digest.
@@ -1134,6 +1164,28 @@ fn mail_text(status: &Status, out: &mut String) {
     }
 }
 
+/// The cap's line, when it was measured.
+fn cap_text(status: &Status, out: &mut String) {
+    let Some(cap) = &status.cap else {
+        return;
+    };
+    let agents = cap.agents.map_or_else(
+        || "no agent count".to_owned(),
+        |n| format!("{n} agent{}", if n == 1 { "" } else { "s" }),
+    );
+    let _ = writeln!(
+        out,
+        "cap          {} ({agents}; the machine fits {}, {} binds; the {} count is the cap{})",
+        cap.cap,
+        cap.sessions,
+        cap.sessions_bound,
+        cap.bound,
+        cap.memory
+            .as_ref()
+            .map_or_else(String::new, MemoryLine::words)
+    );
+}
+
 /// `status` as text, its digest `digest` first. Deterministic: the same
 /// status and digest give the same bytes.
 pub fn text(status: &Status, digest: &str) -> String {
@@ -1159,17 +1211,7 @@ pub fn text(status: &Status, digest: &str) -> String {
     if !c.rules.is_empty() {
         let _ = writeln!(out, "rules        {}", c.rules.join(" "));
     }
-    if let Some(cap) = &status.cap {
-        let agents = cap.agents.map_or_else(
-            || "no agent count".to_owned(),
-            |n| format!("{n} agent{}", if n == 1 { "" } else { "s" }),
-        );
-        let _ = writeln!(
-            out,
-            "cap          {} ({agents}; the machine fits {}, {} binds; the {} count is the cap)",
-            cap.cap, cap.sessions, cap.sessions_bound, cap.bound
-        );
-    }
+    cap_text(status, &mut out);
     mail_text(status, &mut out);
     for r in &status.running {
         let _ = write!(
@@ -1275,6 +1317,11 @@ mod tests {
                 sessions: 2,
                 bound: "machine".to_owned(),
                 sessions_bound: "disk".to_owned(),
+                memory: Some(MemoryLine {
+                    mib: 3584,
+                    from: "learned".to_owned(),
+                    runs: 7,
+                }),
             }),
             running: vec![RunningIn {
                 item: "0001".to_owned(),

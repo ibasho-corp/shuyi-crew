@@ -15,6 +15,7 @@ pub mod git;
 pub mod harness;
 pub mod ids;
 pub mod machine;
+pub mod need;
 pub mod pinned;
 pub mod process;
 pub mod refs;

@@ -349,7 +349,12 @@ export function capLine(cap: Cap | null): string | null {
   if (cap === null) return null
   if (cap.bound === 'usage' && cap.why !== undefined && cap.why !== '') return cap.why
   if (cap.bound === 'agents') return `Up to ${cap.cap} at once, as you asked`
-  return `Automatic, up to ${cap.cap} at once`
+  const automatic = `Automatic, up to ${cap.cap} at once`
+  if (cap.memory === undefined || cap.sessions_bound !== 'memory') return automatic
+  const gb = cap.memory.mib < 1024 ? 'under 1 GB' : `about ${Math.round(cap.memory.mib / 1024)} GB`
+  if (cap.memory.from === 'learned') return `${automatic}: a worker here uses ${gb}`
+  if (cap.memory.from === 'file') return `${automatic}: ${gb} a worker, as this project sets`
+  return `${automatic}: guessing ${gb} a worker`
 }
 
 /** The level slider's four stops (3710's `direction`), in order. */

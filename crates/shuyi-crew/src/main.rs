@@ -44,6 +44,7 @@ mod landing;
 mod live;
 mod mcp;
 mod merged;
+mod need_cmd;
 mod next;
 mod now;
 mod others;
@@ -73,9 +74,9 @@ mod waiting;
 mod watch;
 mod work;
 
-use shuyi_crew::cap::SessionNeed;
 use shuyi_crew::cap_report;
 use shuyi_crew::machine::ThisMachine;
+use shuyi_crew::need::Need;
 use shuyi_crew::{git, process, refs};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -695,6 +696,12 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
 /// runs on this session's share of the machine ([`share`]).
 fn checks(root: &Path, checks: &[String]) -> Result<ExitCode, String> {
     let mut results = Vec::new();
+    let watched = match (store_here(), git::current_branch(root)) {
+        (Ok(Some(store)), Ok(Some(branch))) if !checks.is_empty() => {
+            need_cmd::Watched::start(root, &store, &branch, None)
+        }
+        _ => None,
+    };
     for (i, check) in checks.iter().enumerate() {
         let command = ProjectCommand::new(&format!("commands.checks[{i}]"), check, &[]);
         let result = command.status(root)?;
@@ -716,6 +723,9 @@ fn checks(root: &Path, checks: &[String]) -> Result<ExitCode, String> {
         }
     }
     Ok(if passed {
+        if let Some(watched) = watched {
+            watched.passed();
+        }
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -798,7 +808,7 @@ fn store_here() -> Result<Option<store::Store>, String> {
 /// else the one the course in force keeps, with what the running workers
 /// hold; with no store, neither.
 fn cap_here(
-    need: SessionNeed,
+    need: Need,
     agents: Option<u32>,
     file: Option<&Path>,
 ) -> Result<shuyi_crew::cap::Cap, String> {
@@ -810,7 +820,12 @@ fn cap_here(
             let awaiting = plan::kept_awaiting(&store, &events);
             (
                 course::limit(&events, agents),
-                plan::AtWork::of(root, &events, &awaiting).walked(&ThisMachine, root, need, &store),
+                plan::AtWork::of(root, &events, &awaiting).walked(
+                    &ThisMachine,
+                    root,
+                    need.session,
+                    &store,
+                ),
             )
         }
     };
@@ -818,32 +833,34 @@ fn cap_here(
 }
 
 /// Prints the run's cap. The worktrees are measured where the program
-/// runs, at the need the `shuyi-crew.ron` there sets, or the default; the
+/// runs, at the need the `shuyi-crew.ron` there sets, or the default, its
+/// memory as learned here where the file sets none (ticket 0189); the
 /// usage window is `file`'s, or the one `usage record` kept, and the count
 /// `agents`, or the one the course in force keeps (ticket 0193).
 fn cap(agents: Option<u32>, file: Option<&Path>) -> ExitCode {
-    let (need, whose) = match config::load(Path::new(".")) {
-        Ok(Some(config)) => match config.session_need() {
-            Some(need) => (need, format!("{FILE}'s `session`")),
-            None => (
-                SessionNeed::DEFAULT,
-                format!("the default; {FILE} sets none"),
-            ),
-        },
-        Ok(None) => (SessionNeed::DEFAULT, format!("the default; no {FILE} here")),
+    let config = match config::load(Path::new(".")) {
+        Ok(config) => config,
         Err(e) => return error(&e),
     };
+    let whose = match &config {
+        Some(config) if config.session_need().is_some() => format!("{FILE}'s `session`"),
+        Some(_) => format!("the default; {FILE} sets none"),
+        None => format!("the default; no {FILE} here"),
+    };
+    let need = need_cmd::here(Path::new("."), config.as_ref());
     let cap = match cap_here(need, agents, file) {
         Ok(cap) => cap,
         Err(e) => return error(&e),
     };
-    let commit = need
+    let session = need.session;
+    let commit = session
         .commit_mib
         .map_or(String::new(), |mib| format!(", {mib} MiB committed"));
     println!(
-        "session:  {} cores, {} MiB memory, {} MiB disk{commit} ({whose})",
-        need.cores, need.memory_mib, need.disk_mib
+        "session:  {} cores, {} MiB disk{commit} ({whose})",
+        session.cores, session.disk_mib
     );
+    println!("memory:   {}", need.memory.words());
     print!("{}", cap_report(&cap));
     if cap.cap == 0 {
         ExitCode::FAILURE

@@ -66,7 +66,7 @@ on standard error and exits 0, doing nothing, but those that need none:
     // field left out is its default.
     session: Option<(
         cores: u32,       // logical cores, default 2
-        memory_mib: u64,  // memory, default 4096
+        memory_mib: u64,  // memory; left out, learned here, or 4096
         disk_mib: u64,    // disk for a worktree and its build, default 10240
         // Committed memory, weighed against Windows' commit limit (ticket
         // 0220); left out, or on another system, that limit isn't weighed.
@@ -708,6 +708,8 @@ why, and whose need it used: the `shuyi-crew.ron` in the current
 folder's, or the default when there is no file or it sets no
 `session`).
 
+`session.memory_mib` left out is learned ([below](#the-memory-a-session-needs)).
+
 This repository's own `session.memory_mib` and `commit_mib` were measured
 once, phase by phase, alone and beside other workers:
 [`research/0187-worker-memory.md`](research/0187-worker-memory.md)
@@ -748,6 +750,33 @@ A run that takes no slot adds nothing: an idle one, one that only waits
 for its merge or the land lock, one that waits for the user's sign-off
 with its slot freed. With no run, or when no process can be listed, the
 cap is what is free alone.
+
+### The memory a session needs
+
+The memory is the first of these (ticket 0189): `session.memory_mib`; what
+was learned here; 4096 MiB. A `session` that sets only other fields
+leaves it to the last two. `cap` says which it is:
+
+```text
+memory:   3584 MiB, learned from 7 runs here
+```
+
+While `land` or `shuyi-crew checks` runs all the project's checks, Shuyi
+Crew reads once a second what the worktree's processes hold resident, and
+keeps the peak; a pass of the watcher reads each run at work too, which
+only raises the peak its checks leave. A run counts once, when its checks
+all passed. From 5 on, the need is the highest peak of the last 20 and a
+quarter, rounded up to 256 MiB. One that finds less than itself free still
+lets one session build where 4096 MiB would.
+
+With `land.host_checks`, `land` runs only the quick checks, which say too
+little: a landing there isn't counted, and `shuyi-crew checks` run by a
+worker is.
+
+The peaks are kept in the store's `session-need.json`, for this clone on
+this machine: with another system, core count or memory it starts over,
+and deleting it forgets them. A sample that fails is dropped, and changes
+nothing of the checks.
 
 ### The commit limit
 

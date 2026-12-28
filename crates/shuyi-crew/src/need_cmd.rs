@@ -1,0 +1,95 @@
+//! Where the memory a worker needs is learned and read back (ticket 0189):
+//! `land` and `checks` sample what a run's checks hold
+//! ([`Watched`]), a pass of the watcher what each run holds ([`observe`]),
+//! and the cap asks for the need in use ([`here`]).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use shuyi_crew::git;
+use shuyi_crew::machine::Machine;
+use shuyi_crew::need::{self, Need, Sampler};
+use shuyi_crew::process::key;
+
+use crate::config::Config;
+use crate::plan::{self, AtWork};
+use crate::store::{self, Event, Store, open_starts};
+
+/// The need in use in `root`, of the project of `config` when it has a
+/// file. A clone with no store has learned nothing, and none is made.
+pub fn here(root: &Path, config: Option<&Config>) -> Need {
+    let dir = git::common_dir(root).ok().map(|d| d.join(store::DIR));
+    Need::of(
+        config.and_then(Config::session_need),
+        config.is_some_and(Config::sets_memory),
+        &need::peaks(dir.as_deref()),
+    )
+}
+
+/// How the run of `start` is named among the peaks: its event's id, and
+/// when, as a clone that lost its journal counts from `E1` again.
+fn name(start: &Event) -> String {
+    format!("{}@{}", start.id, start.at)
+}
+
+/// The checks of a run, sampled while they run.
+pub struct Watched {
+    /// The store's folder.
+    dir: PathBuf,
+    run: String,
+    sampler: Sampler,
+}
+
+impl Watched {
+    /// Begins to sample the checks of the run on `branch`, in its worktree
+    /// `root`. With no open start it is `item`'s; with neither, no run's,
+    /// and nothing is sampled.
+    pub fn start(root: &Path, store: &Store, branch: &str, item: Option<&str>) -> Option<Self> {
+        let events = store.events().ok()?;
+        let run = open_starts(&events)
+            .into_iter()
+            .find(|s| s.branch.as_deref() == Some(branch))
+            .map(name)
+            .or_else(|| item.map(|item| format!("item {item}")))?;
+        let root = fs::canonicalize(root).ok()?;
+        let own = key(&root);
+        let mut trees = vec![root];
+        let others = plan::listed_worktrees(&trees[0]);
+        trees.extend(
+            others
+                .into_iter()
+                .filter(|t| key(&fs::canonicalize(t).unwrap_or_else(|_| t.clone())) != own),
+        );
+        Some(Self {
+            dir: store.dir().to_owned(),
+            run,
+            sampler: Sampler::start(trees),
+        })
+    }
+
+    /// The checks all ran and passed: the run counts, at its peak. One
+    /// dropped without it counts for nothing.
+    pub fn passed(self) {
+        let _ = need::keep(&self.dir, &[(self.run, self.sampler.peak())], true);
+    }
+}
+
+/// Keeps what each run of `root`'s clone that takes a slot holds now, read
+/// on `machine`: too rare to say what a run needs, it only raises the peak
+/// its checks leave.
+pub fn observe(machine: &impl Machine, root: &Path, store: &Store) {
+    let Ok(events) = store.events() else {
+        return;
+    };
+    let held: Vec<(String, u64)> = AtWork::of(root, &events, &[])
+        .memory(machine)
+        .into_iter()
+        .filter_map(|(start, mib)| {
+            let start = events.iter().find(|e| e.id == start)?;
+            Some((name(start), mib))
+        })
+        .collect();
+    if !held.is_empty() {
+        let _ = need::keep(store.dir(), &held, false);
+    }
+}

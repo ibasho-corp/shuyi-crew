@@ -22,7 +22,7 @@ In this order:
 | `groups`, `lines`, `unworded` | the conductor's groups in force, each with its items and its line; each item's own line; and each held item with no line, its own or its group's ([`live-state.md`](live-state.md#the-conductors-groups-and-lines), ticket 0045), so a compacted chat reads them back and sees what it hasn't worded |
 | `regroup` | what is out of balance in the groups ([`live-state.md`](live-state.md#groups-out-of-balance), ticket 0152), empty when nothing is: each row's `kind` (`ungrouped`, an item in no group once any is named; `alone`, a group of one item; `crowded`, a group far above the others; `many`, more than six groups), the `item`, the `group` and the `count` it is about, and its `line`, which the text prints after `regroup:` |
 | `charter` | the charter's digest and its rules' ids ([`charter.md`](charter.md)); never a read id |
-| `cap` | the run's cap, and what bound it (ticket 0003): `shuyi-crew cap`; `bound` is `agents`, `machine` or `usage` (the usage window, ticket 0050). With a usage reading in force, `usage` (each window's percentage, reset and the reading's age) and `why`, the bound in plain words |
+| `cap` | the run's cap, and what bound it (ticket 0003): `shuyi-crew cap`; `bound` is `agents`, `machine` or `usage` (the usage window, ticket 0050). With a usage reading in force, `usage` (each window's percentage, reset and the reading's age) and `why`, the bound in plain words. `memory` is what a session needs of it, in MiB, and whose number that is: `from` is `file`, `learned` (from `runs` runs) or `default` (ticket 0189) |
 | `prs` | for each open pull request of the course, whether it can be merged, as `shuyi-crew pr` says it (ticket 0185): read afresh by each call, side by side under one deadline, one not read in time `waiting`, and one whose checks depend on what merged since `needs a fix: take in the base` (ticket 0212). Left out when there is none, or when the project names no `land.pr_ready`; `--pane` never has it |
 | `owed` | what is owed and not closed ([`live-state.md`](live-state.md), ticket 0136), the due ones first: each `owed` event's `id`, `what`, `to`, `due` and `is_due`. Left out when there is none; in the digest, so `--since` says when a line comes due |
 | `follow_ups` | what became of the course's follow-ups ([`course.md`](course.md#follow-ups-join-it), ticket 0055), as the end report says it: each row's `kind` (`pending`, what a landed item left and no plan could take yet, `taken`, `held`, `left-out`, planned for another milestone, or `idea`), its `item` (left out for `pending` and `idea`), the landed item it came `from`, and its `line`. Left out when there is none |
@@ -166,7 +166,7 @@ at their widest.
 (`shuyi-crew/status/v1`); a test checks real answers against it:
 
 ```json
-{"schema":"shuyi-crew/status/v1","digest":"sha256:…","brief":"One pane for a whole game.","course":null,"mode":"attended","groups":[],"lines":[],"unworded":[],"regroup":[],"charter":{"digest":"sha256:…","rules":["D-2026-10-14.1"],"rule_count":1},"cap":{"cap":1,"agents":1,"sessions":8,"bound":"agents","sessions_bound":"cores"},"running":[{"item":"0001","branch":"t0001","claimed":["path:src/a.rs"],"last":"journal:E4","age":2}],"next_wave":{"run":[{"item":"0002","after":[],"last":null,"age":6}],"speculative":[],"held":[]},"blocked":[],"checks":[],"playtest":null,"questions":[],"problems":[],"next_action":"…","limits":{"budget_bytes":6144,"cut":[]},"clock":{"now":"2026-12-14T10:22:03Z","run":{"since":"journal:E1","seconds":620,"span":"10m20s"},"rows":[],"watch":null}}
+{"schema":"shuyi-crew/status/v1","digest":"sha256:…","brief":"One pane for a whole game.","course":null,"mode":"attended","groups":[],"lines":[],"unworded":[],"regroup":[],"charter":{"digest":"sha256:…","rules":["D-2026-10-14.1"],"rule_count":1},"cap":{"cap":1,"agents":1,"sessions":8,"bound":"agents","sessions_bound":"cores","memory":{"mib":4096,"from":"default","runs":3}},"running":[{"item":"0001","branch":"t0001","claimed":["path:src/a.rs"],"last":"journal:E4","age":2}],"next_wave":{"run":[{"item":"0002","after":[],"last":null,"age":6}],"speculative":[],"held":[]},"blocked":[],"checks":[],"playtest":null,"questions":[],"problems":[],"next_action":"…","limits":{"budget_bytes":6144,"cut":[]},"clock":{"now":"2026-12-14T10:22:03Z","run":{"since":"journal:E1","seconds":620,"span":"10m20s"},"rows":[],"watch":null}}
 ```
 
 Shuyi Studio's mod shows the status; `status --json` serves it to any
@@ -214,7 +214,7 @@ The answer, its schema
 
 | Field | What |
 |---|---|
-| `cap` | the run's cap and what bound it, as `status` gives it; with a usage reading in force, its `usage` and `why` (ticket 0050), outside the digest |
+| `cap` | the run's cap and what bound it, as `status` gives it, its `memory` too; with a usage reading in force, its `usage` and `why` (ticket 0050), outside the digest |
 | `goal` | the course's title in the user's words; `null` without a course or a title |
 | `level` | how much the user is asked (3710's `direction`): `null` until 3710 |
 | `runs` | each piece on the board (the course's items; none without a course, ticket 0110): its `item` (a key, never drawn), `title`, `group`, `state`, `reason`, `review`, `session` and `at_work`, and `preview` when it has one |
