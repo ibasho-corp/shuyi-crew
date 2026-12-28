@@ -1049,6 +1049,35 @@ fn a_project_without_the_commands_is_told_once_and_listens_for_nothing() {
     assert!(lines[0].contains("\"kind\":\"finish\""), "{out}");
 }
 
+/// Of two runs `land.pr_state` says merged by a squash, GitHub's answer for
+/// one can't be read: it stays a run and is said, and the other is closed.
+#[test]
+fn one_unread_pull_request_keeps_no_other_from_its_proof() {
+    let c = Course::new("one-unread", 2, "2", &hears());
+    for item in ["0001", "0002"] {
+        let at = c.worktree(item);
+        write(&at, &format!("{item}.txt"), "work\n");
+        git(&at, &["add", "."]);
+        git(&at, &["commit", "--quiet", "-m", "work"]);
+        git(&at, &["push", "--quiet", "origin", &branch(item)]);
+        c.pr(item, "merged");
+    }
+    let row = |item: &str| {
+        let tip = git(&c.worktree(item), &["rev-parse", "HEAD"]);
+        let pr = on_github::pr(7, &branch(item), &tip, "0");
+        on_github::merged(pr, "2099-01-01T00:00:00Z", "0")
+    };
+    let mut unread = row("0002");
+    unread["state"] = json!("NEW_WORD");
+    on_github::has(&c.dir, &[row("0001"), unread]);
+    let out = c.crew_in(&c.dir, &["status"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(c.landings("0001").len(), 1, "{out:?}");
+    assert_eq!(c.landings("0002").len(), 0, "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("GitHub's answer can't be read"), "{err}");
+}
+
 /// Ticket 0254: on GitHub, one that names neither has its merge proven and
 /// its run closed all the same, by Shuyi Crew's own reading, and the watcher
 /// says nothing of a missing command.

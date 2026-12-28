@@ -473,9 +473,18 @@ enum Merges {
 /// The verdict of the open `pr` of `repo`, where the project names no
 /// `land.pr_ready`, by `end`.
 pub fn verdict(root: &Path, repo: &str, pr: &Pr, end: Instant) -> Verdict {
-    judge(pr, &|| merges(root, pr, end), &|| {
+    let said = judge(pr, &|| merges(root, pr, end), &|| {
         quiet_for(root, repo, pr, end)
-    })
+    });
+    in_time(said, end)
+}
+
+/// `said`, but no `ready` once `end` has passed.
+fn in_time(said: Verdict, end: Instant) -> Verdict {
+    match (said, left(end)) {
+        (Verdict::Ready(_), Err(why)) => Verdict::Waiting(why),
+        (said, _) => said,
+    }
 }
 
 /// The rule. `merges` and `quiet`, how long ago the head was pushed, are
@@ -874,6 +883,18 @@ mod tests {
         assert_eq!(state("UNSTABLE"), Verdict::Ready(String::new()));
         assert_eq!(state("UNKNOWN"), Verdict::Unsettled);
         assert_eq!(state("NEW_WORD"), Verdict::Unsettled);
+    }
+
+    #[test]
+    fn nothing_is_ready_or_asked_once_the_time_is_up() {
+        let past = Instant::now();
+        let late = in_time(Verdict::Ready(String::new()), past);
+        assert!(matches!(late, Verdict::Waiting(why) if why.contains("no time")));
+        let fix = Verdict::Fix("lint failed".to_owned());
+        assert_eq!(in_time(fix.clone(), past), fix);
+        // The folder isn't there: a git that started would say so.
+        let asked = git::text_by(Path::new("no-such-folder"), &["ls-remote"], past);
+        assert!(asked.is_err_and(|why| why.contains("no time was left")));
     }
 
     #[test]

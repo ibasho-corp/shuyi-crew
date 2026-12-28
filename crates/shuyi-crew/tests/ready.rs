@@ -766,8 +766,65 @@ fn a_named_state_alone_leaves_the_verdict_to_github() {
     assert!(p.ok(&["status"]).contains("0001 #159: ready"));
     let draft = p.pr_with(&|r| r["isDraft"] = json!(true));
     assert_eq!(draft, "0001 #159: waiting: it is a draft");
+    // The host's list still has it open and green: the command wins.
+    p.github(&[p.pull("0001")]);
+    let says = |word: &str| {
+        git(&p.dir, &["config", "--file", "prs.cfg", &key, word]);
+        (p.pr("0001"), p.ok(&["status"]))
+    };
+    let (pr, status) = says("merged");
+    assert_eq!(pr, "0001 #159: merged");
+    assert!(!status.contains("0001 #159"), "{status}");
+    let (pr, status) = says("maybe");
+    assert!(pr.contains("waiting: couldn't read it"), "{pr}");
+    assert!(
+        status.contains("0001 #159: waiting: couldn't read it"),
+        "{status}"
+    );
+    git(&p.dir, &["config", "--file", "prs.cfg", "--unset", &key]);
+    let status = p.ok(&["status"]);
+    assert!(
+        status.contains("0001 #159: waiting: couldn't read it"),
+        "{status}"
+    );
+}
+
+/// `land.pr_state` gives no time, so with a worker at work `merged` may be
+/// an earlier run's of the branch.
+#[test]
+fn a_merged_answer_is_not_the_run_of_a_worker_at_work() {
+    let state = "git config --file prs.cfg state.{branch}";
+    let p = project("at-work-state", &format!("pr_state: Some({state:?})"));
+    let key = format!("state.{}", branch("0001"));
     git(&p.dir, &["config", "--file", "prs.cfg", &key, "merged"]);
-    assert_eq!(p.pr("0001"), "0001 #159: merged");
+    assert_eq!(p.pr("0001"), "0001: waiting: its worker is still at work");
+    p.hand_back("0001");
+    assert!(p.pr("0001").contains(": merged"));
+}
+
+/// A pull request into another branch is judged by what merged into that
+/// one, and not by what merged into the project's own.
+#[test]
+fn what_merged_since_is_read_on_the_pull_requests_own_base() {
+    let p = on_github("own-base", "host_checks: true");
+    let into = |base: &str, tip: &str| {
+        p.pr_with(&|r| {
+            r["baseRefName"] = json!(base);
+            r["potentialMergeCommit"]["parents"]["nodes"][0]["oid"] = json!(tip);
+        })
+    };
+    let main = git(&p.dir, &["rev-parse", "main"]);
+    git(&p.dir, &["push", "--quiet", "origin", "main:release"]);
+    assert_eq!(into("release", &main), "0001 #159: ready");
+    // `main` changes the file 0001 changes: nothing to `release`.
+    write(&p.dir, "one", "theirs\n");
+    git(&p.dir, &["add", "one"]);
+    git(&p.dir, &["commit", "--quiet", "-m", "theirs"]);
+    git(&p.dir, &["push", "--quiet", "origin", "main"]);
+    assert_eq!(into("release", &main), "0001 #159: ready");
+    git(&p.dir, &["push", "--quiet", "origin", "main:release"]);
+    let said = into("release", &git(&p.dir, &["rev-parse", "main"]));
+    assert!(said.contains("needs a fix: take in the base: "), "{said}");
 }
 
 /// A push: the old head's green checks are never the new one's.

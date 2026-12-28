@@ -59,9 +59,12 @@ pub fn finish(git: &mut Command, args: &[&str]) -> Result<Output, String> {
 /// The output of `git args` in `dir`, a network call, by `end` at the
 /// latest and never past its own deadline.
 pub fn text_by(dir: &Path, args: &[&str], end: Instant) -> Result<String, String> {
-    let left = end.saturating_duration_since(Instant::now()).as_secs();
-    let within = left.clamp(1, deadline::get().network_git.max(1));
     let name = format!("`git {}`", args.join(" "));
+    let left = end.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(format!("no time was left for {name}"));
+    }
+    let within = left.as_secs().clamp(1, deadline::get().network_git.max(1));
     let out = deadline::output(command(dir).args(args), within, &name)?;
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned());

@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use shuyi_crew::deadline;
 use shuyi_crew::fix::{PrState, pr_word};
 
-use crate::config::Config;
+use crate::config::{Config, Land};
 use crate::fix_cmd::plain_branch;
 use crate::github::{self, Pr, State};
 use crate::others::{self, Ended, Host};
@@ -384,11 +384,12 @@ fn verdict(
         return match pr {
             Some((repo, pr)) => {
                 let own = github::verdict(root, repo, pr, end).into();
-                // What merged since is read on the main branch alone.
-                if pr.base != config.land.main {
-                    return own;
-                }
-                on_the_base(root, config, &run.branch, own)
+                // Its own base, which may be another than the main branch.
+                let land = Land {
+                    main: pr.base.clone(),
+                    ..config.land.clone()
+                };
+                on_the_base(root, &land, &run.branch, own)
             }
             None => match pull::judged(root, config) {
                 Some(repo) => judged(root, config, &repo, run, end),
@@ -397,7 +398,7 @@ fn verdict(
         };
     };
     match asked(root, "land.pr_ready", template, &run.branch, end) {
-        Ok(out) => on_the_base(root, config, &run.branch, answer(&out)),
+        Ok(out) => on_the_base(root, &config.land, &run.branch, answer(&out)),
         Err(e) => Verdict::waiting(e),
     }
 }
@@ -406,17 +407,15 @@ fn verdict(
 /// ran (ticket 0212), where items land side by side: a `ready` whose checks
 /// depend on it needs the base taken in, and one it can't be told of waits.
 /// A fix that is a conflict is marked as one, for `step` to offer.
-fn on_the_base(root: &Path, config: &Config, branch: &str, verdict: Verdict) -> Verdict {
-    if !config.land.side_by_side() || verdict.word == WAITING {
+fn on_the_base(root: &Path, land: &Land, branch: &str, verdict: Verdict) -> Verdict {
+    if !land.side_by_side() || verdict.word == WAITING {
         return verdict;
     }
     if verdict.word == FIX {
-        let again = verdict.again || conflicts(root, config, branch);
+        let again = verdict.again || conflicts(root, land, branch);
         return Verdict { again, ..verdict };
     }
-    match rerun::tips(root, &config.land, branch)
-        .and_then(|tips| rerun::needed(root, &config.land, &tips))
-    {
+    match rerun::tips(root, land, branch).and_then(|tips| rerun::needed(root, land, &tips)) {
         Ok(None) => verdict,
         Ok(Some(why)) => Verdict {
             word: FIX,
@@ -455,7 +454,7 @@ pub(crate) fn now(root: &Path, config: &Config, branch: &str) -> Ready {
             let pending = out.split_whitespace().next() == Some("pending");
             let said = answer(&out);
             let green = said.word == READY;
-            match on_the_base(root, config, branch, said) {
+            match on_the_base(root, &config.land, branch, said) {
                 Verdict { word: READY, .. } => Ready::Yes,
                 Verdict {
                     why, again: true, ..
@@ -470,8 +469,8 @@ pub(crate) fn now(root: &Path, config: &Config, branch: &str) -> Ready {
 
 /// Whether `branch`, as pushed, conflicts with the base; false where that
 /// can't be told.
-pub(crate) fn conflicts(root: &Path, config: &Config, branch: &str) -> bool {
-    rerun::tips(root, &config.land, branch).is_ok_and(|tips| rerun::conflicts(root, &tips))
+pub(crate) fn conflicts(root: &Path, land: &Land, branch: &str) -> bool {
+    rerun::tips(root, land, branch).is_ok_and(|tips| rerun::conflicts(root, &tips))
 }
 
 /// What the command `template` of `field` prints for `branch`. Its standard
@@ -639,20 +638,24 @@ fn listed(
         })
         .collect();
     let one = |run: &Run| -> Option<PrLine> {
-        if open.is_none() && reader.reads() {
+        // Where the project says only where it stands, that is asked whatever
+        // the list has: Shuyi Crew's own verdict doesn't know it.
+        let own = config.land.pr_ready.is_none();
+        if reader.reads() && (own || open.is_none()) {
             let ask = |line: &str, branch: &str| asked(root, "land.pr_state", line, branch, end);
-            let said = reader
-                .said_of(root, &config.land.main, &run.branch, end, &ask)
-                .ok()
-                .and_then(|out| pr_word(&out));
-            let counts = match said {
-                Some(PrState::Open) => true,
+            let said = reader.said_of(root, &config.land.main, &run.branch, end, &ask);
+            match said.as_deref().map(pr_word) {
                 // Unread, only a run handed back is known to have one.
-                None | Some(PrState::Unknown(_)) => run.worker.is_none(),
-                Some(_) => false,
-            };
-            if !counts {
-                return None;
+                Ok(None | Some(PrState::Unknown(_))) | Err(_) if run.worker.is_some() => {
+                    return None;
+                }
+                Ok(None | Some(PrState::Unknown(_))) if own => {
+                    let why = "`land.pr_state` doesn't say where it stands";
+                    return Some(line(run, &Verdict::unread(why)));
+                }
+                Err(why) if own => return Some(line(run, &Verdict::unread(why))),
+                Ok(None | Some(PrState::Open | PrState::Unknown(_))) | Err(_) => {}
+                Ok(Some(_)) => return None,
             }
         }
         Some(line(run, &verdict(root, config, run, None, end)))
