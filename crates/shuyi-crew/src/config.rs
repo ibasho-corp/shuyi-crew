@@ -356,8 +356,10 @@ pub struct Land {
     pub mechanical: Option<String>,
     /// The state of the pull request of the branch `{branch}`: it prints
     /// `open`, `draft` (open, not to be merged yet), `merged` or `closed`
-    /// (any case). A lander that sees a
-    /// pushed lock runs it; without it, only `origin` is read.
+    /// (any case), or `none`. After `merged`, a second line `head <commit>`
+    /// names the pull request's commit that merged, by which `land` tells a
+    /// merge of a later push from one of an earlier (ticket 0252). A lander
+    /// that sees a pushed lock runs it; without it, only `origin` is read.
     #[serde(default)]
     pub pr_state: Option<String>,
     /// Whether the pull request of the branch `{branch}` can be merged now:

@@ -18,8 +18,9 @@ use std::time::{Duration, Instant};
 use shuyi_crew_plan::Lock;
 
 use super::{
-    Held, LAND_REF, Lander, PR_STATE_TIME, STOPPED, TAIL, Took, branch_name, capture,
-    changes_config, exited, fetch_main, free_landed, is_ancestor, pr_said, sleep,
+    Brought, Held, LAND_REF, Lander, PR_STATE_TIME, STOPPED, TAIL, Took, branch_name, brought,
+    capture, changes_config, exited, fetch_main, free_landed, is_ancestor, pr_answer, pr_said,
+    sleep,
 };
 use crate::config::{self, Config};
 use crate::ready::{self, Ready};
@@ -117,12 +118,42 @@ pub(super) fn settled(
     let limit = Instant::now() + PR_STATE_TIME;
     // One that can't be read settles nothing: the landing goes on, and its
     // own look says why.
-    let merged = pr_said(root, state, branch, limit)
-        .is_ok_and(|out| out.trim().eq_ignore_ascii_case("merged"));
+    // A merge that isn't shown to have `head` may be an earlier push's.
+    let merged = pr_said(root, state, branch, limit).is_ok_and(|out| {
+        let (word, at) = pr_answer(&out);
+        word == "merged" && not_shown(root, config, head, at.as_deref()).is_none()
+    });
     if merged {
         done(root, config, store, item, branch, head);
     }
     Ok(merged)
+}
+
+/// Why a pull request said merged, at the commit `at` when the host names
+/// it, isn't shown to have merged `head` (ticket 0252): `None` when `at` has
+/// it, or, with no `at`, when `main` does, its commit or its tree.
+fn not_shown(root: &Path, config: &Config, head: &str, at: Option<&str>) -> Option<Merged> {
+    let output = String::new();
+    let Some(at) = at else {
+        let main = format!("{}/{}", refs::REMOTE, config.land.main);
+        let shown =
+            fetch_main(root, &config.land.main).is_ok() && commit_on(root, &main, head).is_some();
+        return (!shown).then(|| {
+            let why = format!(
+                "its pull request is merged, but `land.pr_state` names no merged commit and `{main}` doesn't show {head}"
+            );
+            Merged::Unknown(why, output)
+        });
+    };
+    let brought = brought(root, head, at);
+    let why = format!(
+        "its pull request is merged, but {}",
+        brought.kept(at, head)?
+    );
+    Some(match brought {
+        Brought::Unread(_) => Merged::Unknown(why, output),
+        _ => Merged::Refused(why, output),
+    })
 }
 
 /// After the merge of `item`'s pull request, `head` its commit: its event,
@@ -355,8 +386,8 @@ impl Lander<'_> {
     /// Why the pull request isn't one to merge, by its state now: `None`
     /// for an open one that is no draft.
     fn not_open(&self) -> Option<String> {
-        let word = match self.pr_word_now() {
-            Ok(word) => word,
+        let word = match self.pr_now() {
+            Ok((word, _)) => word,
             Err(why) => return Some(format!("its pull request's state can't be read: {why}")),
         };
         Some(match word.as_str() {
@@ -408,11 +439,11 @@ impl Lander<'_> {
         course::signs_off(self.root, &self.config, self.item)
     }
 
-    /// The word `land.pr_state` says of the branch, in lower case.
-    fn pr_word_now(&self) -> Result<String, String> {
+    /// What `land.pr_state` says of the branch ([`pr_answer`]).
+    fn pr_now(&self) -> Result<(String, Option<String>), String> {
         let line = self.config.land.pr_state.as_deref().unwrap_or_default();
         let limit = Instant::now() + PR_STATE_TIME;
-        pr_said(self.root, line, &self.branch, limit).map(|out| out.trim().to_ascii_lowercase())
+        pr_said(self.root, line, &self.branch, limit).map(|out| pr_answer(&out))
     }
 
     /// Runs the project's merge command, once, and says whether the pull
@@ -444,13 +475,28 @@ impl Lander<'_> {
             }
             Err(why) => (Some(why), String::new()),
         };
-        let mut said = self.pr_word_now();
+        let mut said = self.pr_now();
         for _ in 1..LOOKS {
-            if said.as_deref() == Ok("merged") || sleep(LOOK_AGAIN).is_err() {
+            if matches!(&said, Ok((word, _)) if word == "merged") || sleep(LOOK_AGAIN).is_err() {
                 break;
             }
-            said = self.pr_word_now();
+            said = self.pr_now();
         }
+        // A merge of an earlier push isn't this one's (ticket 0252). A
+        // command that ended well, given the commit to merge, did merge it
+        // where the host names none.
+        if let Ok((word, at)) = &said
+            && word == "merged"
+            && (at.is_some() || how.is_some())
+            && let Some(not) = not_shown(self.root, &self.config, head, at.as_deref())
+        {
+            return match not {
+                Merged::Unknown(why, _) => Merged::Unknown(why, output),
+                Merged::Refused(why, _) => Merged::Refused(why, output),
+                Merged::Done => Merged::Done,
+            };
+        }
+        let said = said.map(|(word, _)| word);
         match (said.as_deref(), how) {
             (Ok("merged"), None) => Merged::Done,
             (Ok("merged"), Some(why)) => {

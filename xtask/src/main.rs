@@ -98,7 +98,8 @@ usage:
       repository's `land.pr_ready`, which `shuyi-crew pr` asks (0185)
   cargo xtask tickets pr-state <branch>
       where the branch's pull request stands: `open`, `draft`, `merged`,
-      `closed` or `none`: this repository's `land.pr_state` (0134)
+      `closed` or `none`: this repository's `land.pr_state` (0134); after
+      `merged`, a line `head <commit>`, its commit that merged (0252)
   cargo xtask tickets pr-wait <branch>
       wait until GitHub's event stream tells of a change to the branch's
       open pull request (its state, a push, a conflict, a check suite, a
@@ -180,7 +181,7 @@ fn main() -> ExitCode {
         ["tickets", "watch-own", rest @ ..] => watch_own(rest, &args),
         ["tickets", "pr-ready", branch] => pr_ready(branch),
         ["tickets", "pr-state", branch] => hosted(|root, runner| {
-            xtask::tickets::hosted::pr_state(root, branch, runner).map(|s| vec![s.to_owned()])
+            xtask::tickets::hosted::pr_state(root, branch, runner).map(|s| vec![s])
         }),
         ["tickets", "pr-wait", branch] => {
             xtask::tickets::hosted::stay_replaceable();
