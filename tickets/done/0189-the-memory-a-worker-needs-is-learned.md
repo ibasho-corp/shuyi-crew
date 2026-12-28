@@ -118,6 +118,31 @@ None.
   check; a state folder that can't be written.
 - `map.test.ts`: the studio's line for each source.
 
+## Progress
+
+Done: everything in Scope, pushed at a0ef285d as #223, Auto-fix on. The
+first push (e4ee4992) was green on every check; a0ef285d fixes two review
+findings, and its CI was still running at the hand-off. The report is in
+(E4949). This section is a local commit, not pushed, so that the running CI
+stands: drop it (`git reset --keep a0ef285d`) or push it with another fix.
+
+Next:
+
+1. Wait for #223's checks (`gh pr checks 223 --watch`). If only macOS's
+   `two_watchers_write_one_landing_and_release_once` fails, rerun it once
+   (0240).
+2. CodeRabbit's one review is used: never ask again. Its three inline
+   comments are answered. Three findings in the review's own text are
+   neither answered nor changed: `cap.memory` is a new field in a v1 schema
+   closed to unknown ones; deleting `session-need.json` while a run writes
+   it can bring the old peaks back; and where a learned need fits no
+   session but the default fits one, `cap` and `status` name the learned
+   number, not the one that let it build. Fix, answer once or ticket each.
+3. Then `shuyi-crew journal finish 0189 ended-unfinished --branch
+   t0189-the-memory-a-worker-needs-is-learned --waits merge --why "pushed
+   for pull request #223, checks green: waits on its merge"`. Never merge:
+   Nick does, and the studio's changed line needs his yes first.
+
 ## Completion notes
 
 The arithmetic, the file and the sampler are `need.rs`; what ties them to a
