@@ -752,6 +752,24 @@ fn a_merged_one_is_never_asked_of_the_projects_verdict() {
     assert!(says("maybe").contains("waiting: couldn't read it (`land.pr_state` printed `maybe`"));
 }
 
+/// Naming `land.pr_state` alone leaves the verdict to Shuyi Crew.
+#[test]
+fn a_named_state_alone_leaves_the_verdict_to_github() {
+    let state = "git config --file prs.cfg state.{branch}";
+    let p = on_github("own-verdict", &format!("pr_state: Some({state:?})"));
+    let open = json!([{"number": 159, "url": "#159", "state": "OPEN", "headRefName": branch("0001"),
+        "headRepository": {"name": "r"}, "headRepositoryOwner": {"login": "o"}}]);
+    write(&p.dir, "open.json", &open.to_string());
+    let key = format!("state.{}", branch("0001"));
+    git(&p.dir, &["config", "--file", "prs.cfg", &key, "open"]);
+    assert_eq!(p.pr("0001"), "0001 #159: ready");
+    assert!(p.ok(&["status"]).contains("0001 #159: ready"));
+    let draft = p.pr_with(&|r| r["isDraft"] = json!(true));
+    assert_eq!(draft, "0001 #159: waiting: it is a draft");
+    git(&p.dir, &["config", "--file", "prs.cfg", &key, "merged"]);
+    assert_eq!(p.pr("0001"), "0001 #159: merged");
+}
+
 /// A push: the old head's green checks are never the new one's.
 #[test]
 fn a_push_between_two_readings_never_shows_the_old_heads_checks() {
@@ -761,6 +779,12 @@ fn a_push_between_two_readings_never_shows_the_old_heads_checks() {
     push_item(&p, "0001", "more");
     // GitHub's answer is still all of the old head.
     p.github(std::slice::from_ref(&old));
+    assert!(p.pr("0001").contains(": waiting: "));
+    // Nor do the old head's failures become the new one's.
+    let mut failed = old.clone();
+    let head = old["headRefOid"].as_str().unwrap_or_default();
+    failed["commits"]["nodes"][0]["commit"] = on_github::commit(head, &[("lint", Some("FAILURE"))]);
+    p.github(&[failed]);
     assert!(p.pr("0001").contains(": waiting: "));
     // Then the new head, with the old one's checks beside it.
     let mut half = p.pull("0001");

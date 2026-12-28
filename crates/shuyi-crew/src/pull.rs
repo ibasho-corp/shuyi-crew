@@ -127,6 +127,14 @@ impl Reader {
     }
 }
 
+/// The `<owner>/<repo>` whose pull requests Shuyi Crew judges itself: on
+/// `github.com`, for a project that names no `land.pr_ready`, whoever reads
+/// where they stand.
+pub fn judged(root: &Path, config: &Config) -> Option<String> {
+    let own = config.land.pr_ready.is_none() && config.land.to == Target::PullRequest;
+    own.then(|| github::repo(root)).flatten()
+}
+
 /// Refuses a `land.merge` that can't be used: `land` merges only a pull
 /// request it can see is open and no draft. Only a call that knows `origin`
 /// can tell, so `checks` and `land` ask it, not the file's reading.

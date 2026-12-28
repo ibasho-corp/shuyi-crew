@@ -4,7 +4,8 @@
 //!
 //! A pull request's head commit and that commit's checks come from the same
 //! answer and stay together in [`Head`], so no caller can put one commit's
-//! checks on another. What can't be read, or isn't whole, is an error or a
+//! checks on another; the verdict takes them only once `origin`'s branch is
+//! read, after them, to be at that commit still. What can't be read, or isn't whole, is an error or a
 //! wait, never `open` and never ready.
 //!
 //! GitHub works out in the background whether a pull request merges, and
@@ -208,7 +209,7 @@ pub fn of_branch(root: &Path, repo: &str, branch: &str, end: Instant) -> Result<
 fn left(end: Instant) -> Result<u64, String> {
     let left = end.saturating_duration_since(Instant::now());
     if left.is_zero() {
-        return Err("no time was left to ask GitHub".to_owned());
+        return Err("no time was left to read it".to_owned());
     }
     Ok(left.as_secs().max(1))
 }
@@ -232,7 +233,8 @@ fn asked(root: &Path, repo: &str, branches: &[&str], end: Instant) -> Result<Str
 }
 
 /// The query for `count` branches, each a variable `h<n>` and its answer
-/// under `b<n>`.
+/// under `b<n>`, the newest, and `o<n>`, the open ones: one may be older
+/// than all of those.
 fn query(count: usize) -> String {
     use std::fmt::Write as _;
     let (mut head, mut body) = (String::new(), String::new());
@@ -241,7 +243,8 @@ fn query(count: usize) -> String {
         let _ = write!(
             body,
             "b{n}:pullRequests(headRefName:$h{n},first:{NEWEST},\
-             orderBy:{{field:CREATED_AT,direction:DESC}}){{...f}} "
+             orderBy:{{field:CREATED_AT,direction:DESC}}){{...f}} \
+             o{n}:pullRequests(headRefName:$h{n},states:OPEN,first:{NEWEST}){{...f}} "
         );
     }
     format!(
@@ -262,7 +265,18 @@ fn parse(text: &str, repo: &str, branches: &[&str]) -> Result<Read, String> {
         .iter()
         .enumerate()
         .map(|(n, branch)| {
-            let own = of_answer(&all[format!("b{n}")], repo, branch);
+            let of = |part: &str| of_answer(&all[format!("{part}{n}")], repo, branch);
+            let own = of("o").and_then(|mut own| {
+                let open: Vec<u64> = own.iter().map(|pr| pr.number).collect();
+                let newest = match of("b") {
+                    // An open one stands for its branch, whatever ended.
+                    Err(_) if !own.is_empty() => Vec::new(),
+                    newest => newest?,
+                };
+                own.extend(newest.into_iter().filter(|pr| !open.contains(&pr.number)));
+                own.sort_by_key(|pr| std::cmp::Reverse(pr.number));
+                Ok(own)
+            });
             ((*branch).to_owned(), own)
         })
         .collect())
@@ -450,6 +464,8 @@ enum Merges {
     Conflict,
     /// GitHub hasn't worked it out yet.
     Unsettled,
+    /// Its branch was pushed again since: what was read is an old commit's.
+    Moved,
     /// It couldn't be told: why.
     Unread(String),
 }
@@ -457,7 +473,9 @@ enum Merges {
 /// The verdict of the open `pr` of `repo`, where the project names no
 /// `land.pr_ready`, by `end`.
 pub fn verdict(root: &Path, repo: &str, pr: &Pr, end: Instant) -> Verdict {
-    judge(pr, &|| merges(root, pr), &|| quiet_for(root, repo, pr, end))
+    judge(pr, &|| merges(root, pr, end), &|| {
+        quiet_for(root, repo, pr, end)
+    })
 }
 
 /// The rule. `merges` and `quiet`, how long ago the head was pushed, are
@@ -471,11 +489,19 @@ fn judge(
     if pr.draft {
         return waits("it is a draft");
     }
+    // First whether its head is still the branch's: else its checks are an
+    // old commit's.
+    let merges = match merges() {
+        Merges::Moved => return Verdict::Unsettled,
+        Merges::Unread(why) => {
+            return Verdict::Waiting(format!("whether it merges can't be told: {why}"));
+        }
+        merges => merges,
+    };
     let checks = &pr.head.checks;
     if !checks.failed.is_empty() {
         return Verdict::Fix(format!("{} failed", named(&checks.failed)));
     }
-    let merges = merges();
     if merges == Merges::Conflict {
         return Verdict::Fix(format!("it conflicts with `{}`", pr.base));
     }
@@ -504,12 +530,8 @@ fn judge(
         "" | "APPROVED" => {}
         _ => return waits("it needs a review"),
     }
-    match merges {
-        Merges::Yes => {}
-        Merges::Unread(why) => {
-            return Verdict::Waiting(format!("whether it merges can't be told: {why}"));
-        }
-        Merges::Unsettled | Merges::Conflict => return Verdict::Unsettled,
+    if merges != Merges::Yes {
+        return Verdict::Unsettled;
     }
     // GitHub's own word on this base and head, as `merges` said so.
     match &pr.merge_state[..] {
@@ -534,15 +556,16 @@ fn named(names: &[String]) -> String {
     format!("{}{more}", some.join(", "))
 }
 
-/// Whether `pr` merges, against the tips `origin` has now, read after it.
-fn merges(root: &Path, pr: &Pr) -> Merges {
-    let tips = match rerun::tips_of(root, &pr.base, &pr.branch) {
+/// Whether `pr` merges, against the tips `origin` has now, read after it
+/// and by `end`.
+fn merges(root: &Path, pr: &Pr, end: Instant) -> Merges {
+    let tips = rerun::tips_of(root, &pr.base, &pr.branch, Some(end));
+    let tips = match tips.and_then(|tips| left(end).map(|_| tips)) {
         Ok(tips) => tips,
         Err(why) => return Merges::Unread(why),
     };
     if tips.branch != pr.head.commit {
-        // Pushed again since: what was read is an old commit's.
-        return Merges::Unsettled;
+        return Merges::Moved;
     }
     let tested = pr.tested.as_ref();
     let fresh = tested.is_some_and(|(base, head)| *base == tips.base && *head == tips.branch);
@@ -678,7 +701,10 @@ mod tests {
     }
 
     fn answer(count: u64, rows: &[Value]) -> String {
-        json!({"data": {"repository": {"b0": {"totalCount": count, "nodes": rows}}}}).to_string()
+        let open: Vec<&Value> = rows.iter().filter(|r| r["state"] == "OPEN").collect();
+        json!({"data": {"repository": {"b0": {"totalCount": count, "nodes": rows},
+            "o0": {"totalCount": open.len(), "nodes": open}}}})
+        .to_string()
     }
 
     /// What is read of the branch `t1` in `answer`.
@@ -712,6 +738,23 @@ mod tests {
         assert!(hidden.is_err_and(|e| e.contains("forks'")));
         let own = own(&answer(9, &[fork, row(&json!([]), &json!([]))]));
         assert_eq!(own.map(|prs| prs.len()), Ok(1));
+    }
+
+    #[test]
+    fn an_open_one_older_than_those_read_is_still_the_branchs() {
+        let mut closed = row(&json!([]), &json!([]));
+        closed["number"] = json!(12);
+        closed["state"] = json!("CLOSED");
+        let open = row(&json!([]), &json!([]));
+        let part = |count: u64, node: &Value| json!({"totalCount": count, "nodes": [node]});
+        let all = json!({"b0": part(9, &closed), "o0": part(1, &open)});
+        let text = json!({"data": {"repository": all}}).to_string();
+        let prs = own(&text).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(prs.len(), 2);
+        assert_eq!(current(&prs).map(|pr| pr.number), Some(7));
+        // The open ones left out are an answer that isn't whole.
+        let all = json!({"b0": part(9, &closed)});
+        assert!(own(&json!({"data": {"repository": all}}).to_string()).is_err());
     }
 
     #[test]
@@ -805,6 +848,8 @@ mod tests {
         });
         let fix = |why: &str| Verdict::Fix(why.to_owned());
         assert_eq!(yes(&failed), fix("a, b, c and 1 more failed"));
+        // Pushed again since: they failed on an old commit.
+        assert_eq!(judged(&failed, &Merges::Moved, 0), Verdict::Unsettled);
         let running = with(&|pr| pr.head.checks.running = vec!["test".to_owned()]);
         assert_eq!(yes(&running), waits("test still running"));
         let conflict = judged(&running, &Merges::Conflict, 0);

@@ -114,8 +114,15 @@ pub fn gh(dir: &Path) -> PathBuf {
 /// on.
 pub fn has(dir: &Path, rows: &[Value]) {
     let part = json!({"totalCount": rows.len(), "nodes": rows});
+    let open: Vec<&Value> = rows.iter().filter(|r| r["state"] == "OPEN").collect();
+    let open = json!({"totalCount": open.len(), "nodes": open});
     let all: serde_json::Map<String, Value> = (0..BRANCHES)
-        .map(|n| (format!("b{n}"), part.clone()))
+        .flat_map(|n| {
+            [
+                (format!("b{n}"), part.clone()),
+                (format!("o{n}"), open.clone()),
+            ]
+        })
         .collect();
     let answer = json!({"data": {"repository": all}});
     // Never a half-written one: a watcher may be reading.

@@ -13,6 +13,7 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::time::Instant;
 
 use shuyi_crew_plan::glob_matches;
 
@@ -39,19 +40,28 @@ pub struct Tips {
 ///
 /// `origin` can't be read, has no such branch, or a commit can't be had.
 pub fn tips(root: &Path, land: &Land, branch: &str) -> Result<Tips, String> {
-    tips_of(root, &land.main, branch)
+    tips_of(root, &land.main, branch, None)
 }
 
 /// [`tips`], the base `base`: a pull request's own, whatever the project
-/// lands on.
+/// lands on, read by `end` where there is one.
 ///
 /// # Errors
 ///
 /// As [`tips`].
-pub fn tips_of(root: &Path, base: &str, branch: &str) -> Result<Tips, String> {
+pub fn tips_of(
+    root: &Path,
+    base: &str,
+    branch: &str,
+    end: Option<Instant>,
+) -> Result<Tips, String> {
+    let text = |args: &[&str]| match end {
+        Some(end) => git::text_by(root, args, end),
+        None => git::text(root, args),
+    };
     let names = [base, branch].map(|b| format!("refs/heads/{b}"));
     let args = ["ls-remote", refs::REMOTE, &names[0], &names[1]];
-    let listed = git::text(root, &args)?;
+    let listed = text(&args)?;
     let of = |name: &str| {
         listed
             .lines()
@@ -66,21 +76,18 @@ pub fn tips_of(root: &Path, base: &str, branch: &str) -> Result<Tips, String> {
     };
     if !(here(root, &tips.base) && here(root, &tips.branch)) {
         // Whether it came is looked at below, whatever this says.
-        let _ = git::run(
-            root,
-            &[
-                "-c",
-                "maintenance.auto=false",
-                "fetch",
-                "--quiet",
-                "--no-tags",
-                "--no-write-fetch-head",
-                "--refmap=",
-                refs::REMOTE,
-                &tips.base,
-                &tips.branch,
-            ],
-        );
+        let _ = text(&[
+            "-c",
+            "maintenance.auto=false",
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--refmap=",
+            refs::REMOTE,
+            &tips.base,
+            &tips.branch,
+        ]);
     }
     present(root, &tips)?;
     Ok(tips)

@@ -250,6 +250,13 @@ None. The decision above is made; the rest is technical.
 - Read against GitHub itself once by hand, in a scratch clone with no
   `land.pr_*`: three open pull requests, each as GitHub shows it.
 
+- The open pull requests of a branch are asked for apart from its newest,
+  so one older than five others is still found.
+- A failed check too counts only once `origin`'s branch is read to be at
+  the commit it ran on.
+- After review, 0255's two timings, 0258's blockers (0256 too) and 0259's
+  words on other hosts were corrected here.
+
 Touched beyond **Touches**: `pull.rs`, `rerun.rs` (a base's and a branch's
 tips, for the in-memory merge), `docs/fix.md`, `docs/status.md`, and the
 tests' `on_github/mod.rs`, `course.rs` and `landed.rs`. Their `origin` was a

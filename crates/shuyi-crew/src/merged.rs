@@ -464,7 +464,9 @@ struct Listed {
     ended: Vec<EndedPr>,
     /// The branches with an open one.
     open: BTreeSet<String>,
-    /// Why a branch's weren't read, each reason once.
+    /// The branches whose weren't read.
+    unread: BTreeSet<String>,
+    /// Why they weren't, each reason once.
     failed: Vec<String>,
 }
 
@@ -482,6 +484,7 @@ fn by_github(root: &Path, repo: &str, branches: &[&str]) -> Listed {
         let prs = match prs {
             Ok(prs) => prs,
             Err(why) => {
+                listed.unread.insert(branch);
                 if !listed.failed.contains(&why) {
                     listed.failed.push(why);
                 }
@@ -555,11 +558,10 @@ fn by_pr_state(root: &Path, config: &Config, reader: &Reader, runs: &[Run]) -> F
             let runs: Vec<Run> = unproven.iter().map(|(run, _)| run.clone()).collect();
             by_github(root, &repo, &branches(&runs))
         });
-        if read.failed.is_empty() {
-            unproved(root, &main, unproven, &read.ended, &mut found);
-        } else {
-            found.failed.extend(read.failed);
-        }
+        // One that wasn't read keeps no other from its proof.
+        unproven.retain(|(run, _)| !read.unread.contains(&run.branch));
+        unproved(root, &main, unproven, &read.ended, &mut found);
+        found.failed.extend(read.failed);
     }
     found
 }

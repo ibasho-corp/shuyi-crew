@@ -32,7 +32,7 @@ use crate::fix_cmd::plain_branch;
 use crate::github::{self, Pr, State};
 use crate::others::{self, Ended, Host};
 use crate::prose::short;
-use crate::pull::Reader;
+use crate::pull::{self, Reader};
 use crate::rerun;
 use crate::run::{ProjectCommand, check_id};
 use crate::store::{
@@ -193,8 +193,12 @@ pub fn run(root: &Path, config: &Config, item: &str, wait: bool) -> Result<ExitC
             of_github(root, config, &repo, &mut run, read, start.at, end)
         }
         reader => {
-            let ended = stands(root, config, &reader, &run, end);
-            if config.land.pr_ready.is_some() && run.worker.is_none() {
+            // At work, `merged` may be an earlier run's: the command gives no
+            // time to tell it by.
+            let ended = (run.worker.is_none())
+                .then(|| stands(root, config, &reader, &run, end))
+                .flatten();
+            if answers(root, config) && run.worker.is_none() {
                 run.pr = others::open_prs(root, left(end))
                     .ok()
                     .and_then(|open| open.get(&run.branch).cloned());
@@ -275,11 +279,7 @@ fn stands(
             Some(Verdict::new(MERGED, at.unwrap_or_default()))
         }
         PrState::Closed => Some(Verdict::new(CLOSED, "without merging")),
-        // At work, it may have none yet.
-        PrState::Unknown(why) => Some(
-            run.worker
-                .map_or_else(|| Verdict::unread(&why), Verdict::waiting),
-        ),
+        PrState::Unknown(why) => Some(Verdict::unread(&why)),
         PrState::Open | PrState::Missing => None,
     }
 }
@@ -356,6 +356,18 @@ fn left(end: Instant) -> u64 {
         .max(1)
 }
 
+/// [`verdict`] by Shuyi Crew itself, of `run`'s branch in `repo`, where the
+/// project's `land.pr_state` says where it stands.
+fn judged(root: &Path, config: &Config, repo: &str, run: &Run, end: Instant) -> Verdict {
+    match github::of_branch(root, repo, &run.branch, end) {
+        Ok(prs) => match github::current(&prs).filter(|pr| pr.state == State::Open) {
+            Some(pr) => verdict(root, config, run, Some((repo, pr)), end),
+            None => Verdict::waiting("its branch has no pull request"),
+        },
+        Err(why) => Verdict::unread(&why),
+    }
+}
+
 /// The verdict of `run`, by `end`; `pr` is its open pull request and the
 /// repository, where Shuyi Crew read it itself.
 fn verdict(
@@ -372,9 +384,16 @@ fn verdict(
         return match pr {
             Some((repo, pr)) => {
                 let own = github::verdict(root, repo, pr, end).into();
+                // What merged since is read on the main branch alone.
+                if pr.base != config.land.main {
+                    return own;
+                }
                 on_the_base(root, config, &run.branch, own)
             }
-            None => Verdict::waiting("shuyi-crew.ron names no `land.pr_ready` to ask"),
+            None => match pull::judged(root, config) {
+                Some(repo) => judged(root, config, &repo, run, end),
+                None => Verdict::waiting("shuyi-crew.ron names no `land.pr_ready` to ask"),
+            },
         };
     };
     match asked(root, "land.pr_ready", template, &run.branch, end) {
@@ -642,8 +661,8 @@ fn listed(
 }
 
 /// Whether anybody says if this project's pull requests can be merged.
-fn answers(config: &Config, reader: &Reader) -> bool {
-    config.land.pr_ready.is_some() || matches!(reader, Reader::GitHub(_))
+fn answers(root: &Path, config: &Config) -> bool {
+    config.land.pr_ready.is_some() || pull::judged(root, config).is_some()
 }
 
 /// A line for each open pull request of the course, read afresh under one
@@ -651,7 +670,7 @@ fn answers(config: &Config, reader: &Reader) -> bool {
 /// `github.com`.
 pub fn lines(root: &Path, config: &Config, events: &[Event]) -> Vec<PrLine> {
     let reader = Reader::of(root, config);
-    if !answers(config, &reader) {
+    if !answers(root, config) {
         return Vec::new();
     }
     let runs = runs(config, events);
@@ -867,7 +886,7 @@ impl Watching {
     /// event when there is something to say, and says nothing itself. A
     /// project nobody [`answers`] for has none.
     pub fn pass(&mut self, root: &Path, config: &Config, store: &Store) -> Result<(), String> {
-        if !answers(config, &Reader::of(root, config)) {
+        if !answers(root, config) {
             return Ok(());
         }
         let began = *self.began.get_or_insert_with(Instant::now);
