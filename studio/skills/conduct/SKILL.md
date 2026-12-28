@@ -148,10 +148,10 @@ the conducting, so it stays fast and its compactions are rare:
     words: "#159 can still be merged: no conflict with #161. Its checks
     ran before #161 and did not run again."
 - **This chat compacts at about 400K tokens**, by Claude Code's own
-  auto-compaction. Shuyi Studio's mod asks for it at 400K too
-  (`studio/hooks/compact.ts`), but the Claude desktop app refuses that
-  call today, so don't count on it. You can't compact this chat
-  yourself: a user who set a larger window types `/compact` here. A
+  auto-compaction, and past 400K by Shuyi Studio's mod
+  (`studio/hooks/compact.ts`), but never in a course of chats, where that
+  could stop the app from starting the next ones. You can't compact this
+  chat yourself: there, a user who set a larger window types `/compact`. A
   compaction loses nothing the journal holds: start again from `status`
   (step 1).
 

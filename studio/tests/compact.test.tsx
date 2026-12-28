@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { CONDUCTOR_COMPACT_TOKENS, LONG_CHAT_LINE, asksForCompact, asksForNext, compactsNow, goesOn, isConductSkill } from '../hooks/compact'
+import { COMPACT_INSTRUCTIONS, CONDUCTOR_COMPACT_TOKENS, LONG_CHAT_LINE, asksForCompact, asksForNext, compactsNow, goesOn, isConductSkill, isUnavailable } from '../hooks/compact'
 import { SKETCH } from './fixtures'
 
 // Ticket 0122: the conductor's chat compacts at 400K tokens, and nothing
@@ -40,8 +40,12 @@ type Machine = {
   next?: string
   /** What the mod did for a chat's next item, in order (0238). */
   went?: string[]
-  /** Whether `/compact` fails (0238). */
-  failsToCompact?: boolean
+  /** Whether `/compact` fails (0238), and how: it throws, or a hook blocks it, which only answers with text (0244). */
+  failsToCompact?: boolean | 'blocked'
+  /** The compaction `/compact` makes, called from the test's own `$`, as the kit lets no stub call it (0244). */
+  compacts?: () => Promise<unknown>
+  /** What `shuyi-crew status --pane` answers, the sketch where unset; null: it fails (0244). */
+  pane?: object | null
 }
 
 /** Stands for the engine and the machine beneath the mod. */
@@ -67,10 +71,13 @@ function machine(on: any, m: Machine) {
     m.marks?.push([e.value, e.lasts])
     return next(e)
   })
-  on('command.run', { command: 'compact' }, (_: unknown, e: { args: string }) => {
+  on('command.run', { command: 'compact' }, async (_: unknown, e: { args: string }) => {
     m.went?.push(`compact: ${e.args}`)
+    if (m.failsToCompact === 'blocked') return { text: 'Compaction blocked by PreCompact hook' }
     if (m.failsToCompact) throw new Error('no')
-    return { text: '' }
+    // As Claude Code does, the compaction's own event comes before the answer.
+    await m.compacts?.()
+    return {}
   })
   on('prompt.submit', (_: unknown, e: { text: string; asUser?: boolean }) => {
     m.went?.push(`${e.asUser ? 'as the user' : 'as the plugin'}: ${e.text}`)
@@ -94,7 +101,8 @@ function machine(on: any, m: Machine) {
       m.went?.push(args.join(' '))
       return { value: { exitCode: 0, stdout: m.next ?? '', stderr: '' } }
     }
-    if (args[0] === 'status') return { value: { exitCode: 0, stdout: JSON.stringify(SKETCH), stderr: '' } }
+    if (args[0] === 'status' && m.pane === null) return { value: { exitCode: 1, stdout: '', stderr: 'no' } }
+    if (args[0] === 'status') return { value: { exitCode: 0, stdout: JSON.stringify(m.pane ?? SKETCH), stderr: '' } }
     return { value: { exitCode: 0, stdout: '', stderr: '' } }
   })
 }
@@ -212,8 +220,69 @@ test('a resumed chat that never ran the conduct skill, a worker among them, comp
   expect(await saysLong($)).toBe(false)
 })
 
-test('a call the app refuses is said in the band at that turn end, and goes once the chat is under the point', async ($, on) => {
-  const m: Machine = { tokens: 410_000, compacted: [], failure: REFUSAL }
+// Ticket 0244: where the app refuses the call, the mod runs `/compact`.
+
+/** A course whose workers are chats of their own, as Crew's snapshot says it. */
+const CHATS = { ...SKETCH, chats: true }
+
+test('where the app refuses the call the mod runs /compact with the same instructions, and the band says nothing', async ($, on) => {
+  const m: Machine = { tokens: 410_000, compacted: [], failure: REFUSAL, went: [] }
+  m.compacts = () => $.session.compact({ trigger: 'manual', messages: SHORT } as any)
+  machine(on, m)
+  await conduct($)
+  await turnEnds($, 'a-worker')
+  await settle()
+  expect(m.went).toEqual([])
+  await turnEnds($)
+  await settle()
+  expect(m.went).toEqual([`compact: ${COMPACT_INSTRUCTIONS}`])
+  expect(await saysLong($)).toBe(false)
+  // The size still reads as before the compaction: no second one.
+  await turnEnds($)
+  await settle()
+  expect(m.went?.length).toBe(1)
+  expect(await saysLong($)).toBe(false)
+})
+
+test('a call that fails in another way runs no /compact', async ($, on) => {
+  const m: Machine = { tokens: 410_000, compacted: [], failure: 'a turn is running', went: [] }
+  machine(on, m)
+  await conduct($)
+  await turnEnds($)
+  await settle()
+  expect(m.went).toEqual([])
+})
+
+for (const how of [true, 'blocked'] as const) {
+  test(`with the call refused and /compact failing (${how === true ? 'it throws' : 'a hook blocks it'}), the band says so at the second turn end`, async ($, on) => {
+    const m: Machine = { tokens: 410_000, compacted: [], failure: REFUSAL, went: [], failsToCompact: how }
+    machine(on, m)
+    await conduct($)
+    await turnEnds($)
+    await settle()
+    expect(await saysLong($)).toBe(false)
+    await turnEnds($)
+    await settle()
+    expect(m.went?.length).toBe(2)
+    expect(await saysLong($)).toBe(true)
+  })
+}
+
+test('in a course of chats, or where Crew does not say, the mod runs no /compact and the band asks for it', async ($, on) => {
+  const m: Machine = { tokens: 410_000, compacted: [], failure: REFUSAL, went: [], pane: CHATS }
+  machine(on, m)
+  await conduct($)
+  await turnEnds($)
+  await settle()
+  expect(await saysLong($)).toBe(true)
+  m.pane = null
+  await turnEnds($)
+  await settle()
+  expect(m.went).toEqual([])
+})
+
+test('a call the app refuses in a course of chats is said in the band at that turn end, and goes once the chat is under the point', async ($, on) => {
+  const m: Machine = { tokens: 410_000, compacted: [], failure: REFUSAL, pane: CHATS }
   machine(on, m)
   await conduct($)
   expect(await saysLong($)).toBe(false)
@@ -246,10 +315,12 @@ test('one failure of another kind says nothing, a second in a row does', async (
   expect(await saysLong($)).toBe(true)
   expect(asksForCompact('a turn is running', 1)).toBe(false)
   expect(asksForCompact(REFUSAL, 1)).toBe(true)
+  expect(isUnavailable(REFUSAL)).toBe(true)
+  expect(isUnavailable('a turn is running')).toBe(false)
 })
 
 test('the line hides at a press, stays hidden past the point, and comes back only for a new stretch', async ($, on) => {
-  const m: Machine = { tokens: 410_000, compacted: [], failure: REFUSAL }
+  const m: Machine = { tokens: 410_000, compacted: [], failure: REFUSAL, pane: CHATS }
   machine(on, m)
   await conduct($)
   await turnEnds($)
@@ -270,7 +341,7 @@ test('the line hides at a press, stays hidden past the point, and comes back onl
 })
 
 test("after the user's or Claude Code's own compaction the line goes at once, and the next turn end asks for no second one", async ($, on) => {
-  const m: Machine = { tokens: 410_000, compacted: [], failure: REFUSAL }
+  const m: Machine = { tokens: 410_000, compacted: [], failure: REFUSAL, pane: CHATS }
   machine(on, m)
   await conduct($)
   await turnEnds($)

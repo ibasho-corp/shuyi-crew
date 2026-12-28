@@ -216,6 +216,7 @@ The answer, its schema
 |---|---|
 | `cap` | the run's cap and what bound it, as `status` gives it, its `memory` too; with a usage reading in force, its `usage` and `why` (ticket 0050), outside the digest |
 | `goal` | the course's title in the user's words; `null` without a course or a title |
+| `chats` | `true` when the course's workers are chats of their own (`course --chats`, ticket 0244), left out otherwise: Shuyi Studio then never runs `/compact` in the conductor's chat ([`course.md`](course.md#the-conductors-own-context-0122)) |
 | `level` | how much the user is asked (3710's `direction`): `null` until 3710 |
 | `runs` | each piece on the board (the course's items; none without a course, ticket 0110): its `item` (a key, never drawn), `title`, `group`, `state`, `reason`, `review`, `session` and `at_work`, and `preview` when it has one |
 | `threads` | each pair of live runs with unread messages between them (ticket 0167): `runs`, their two items in order, and `unread`, how many messages of one the other hasn't read, both ways; by the pairs' items, `[]` when nothing is unread. A run's footprint is the one a command last read ([`messages.md`](messages.md#the-piggyback)) |

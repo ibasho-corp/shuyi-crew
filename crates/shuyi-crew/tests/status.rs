@@ -1139,6 +1139,22 @@ fn run_of(snapshot: &Value, item: &str) -> Value {
         .unwrap_or_else(|| panic!("no run of {item} in {snapshot}"))
 }
 
+/// Ticket 0244: the mod compacts no conductor of chats, and knows one by this.
+#[test]
+fn the_pane_says_a_course_of_chats_and_no_other() {
+    let dir = folder("pane-chats");
+    write(&dir, "shuyi-crew.ron", &failing_ron());
+    assert_eq!(pane(&dir, &[]).0.get("chats"), None);
+    course(&dir, &["0001"]);
+    assert_eq!(pane(&dir, &[]).0.get("chats"), None);
+    append(
+        &dir,
+        "main",
+        &json!({"kind": "course", "goal": "0001", "items": ["0001"], "fill": false, "chats": true}),
+    );
+    assert_eq!(pane(&dir, &[]).0["chats"], true);
+}
+
 #[test]
 fn the_pane_reads_the_store_alone_and_runs_no_project_command() {
     let dir = folder("pane-store-only");

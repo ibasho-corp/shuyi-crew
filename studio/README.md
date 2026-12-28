@@ -133,12 +133,13 @@ has run them yet, as installing it needs a sign-in (ticket 0162).
   for each answer (ticket 0097). While that chat waits for you,
   other workers' messages that don't concern its files are kept for its
   next turn. In a session that ran the `conduct`
-  skill, it asks Claude Code to compact the chat at 400K tokens, at the
-  end of the conductor's own turn (`hooks/compact.ts`), never a worker's
-  or a sub-agent's (ticket 0122). The Claude desktop app refuses that
-  call today. Claude Code's own auto-compaction does the job at about
-  that size; with a larger window, the band says once the chat is past
-  400K, and you type `/compact` yourself.
+  skill, it compacts the chat at 400K tokens, at the end of the
+  conductor's own turn (`hooks/compact.ts`), never a worker's or a
+  sub-agent's (ticket 0122); in the Claude desktop app, by running
+  `/compact` (ticket 0244). It doesn't where each worker has a chat of its
+  own, as the app might then start no more of them. There, or if it fails,
+  the band says once the chat is past 400K, and you type `/compact`
+  yourself.
 - **`plugin.json`, `mcp.json` and `hooks/codex.json`**, Codex's
   manifest, its MCP server and its hooks ([*In Codex*](#in-codex)).
 - **`.cursor-plugin/plugin.json` and `hooks/grok-build.json`**, Grok

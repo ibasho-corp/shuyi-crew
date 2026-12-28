@@ -134,7 +134,7 @@ import {
   whyClosed,
 } from './model'
 import type { BandSegment } from './model'
-import { COMPACT_INSTRUCTIONS, LONG_CHAT_LINE, SHELL_TOOLS, asksForCompact, asksForNext, compactsNow, goesOn, isConductSkill } from './compact'
+import { COMPACT_INSTRUCTIONS, LONG_CHAT_LINE, SHELL_TOOLS, asksForCompact, asksForNext, compactsNow, goesOn, isConductSkill, isUnavailable } from './compact'
 
 /** How long a toast about what needs the person stays (0208), in milliseconds: long enough to read a sentence. */
 const TOAST_MS = 8000
@@ -1314,7 +1314,8 @@ async function clearLongChat($: any): Promise<void> {
 /**
  * Compacts the conductor's chat (0122) at the end of a turn of its main
  * loop (`agentId` absent) once its context holds CONDUCTOR_COMPACT_TOKENS:
- * `/compact`'s call, on the main conversation alone. One that fails (a
+ * `/compact`'s call, on the main conversation alone, or the command itself
+ * where that call isn't available (0244). One that fails (a
  * turn already under way) is asked again at the next turn's end, and the
  * band says so once it can't be counted on (0190, `asksForCompact`).
  */
@@ -1337,6 +1338,7 @@ async function compactConductor($: any, agentId: string | undefined): Promise<vo
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
     }
+    if (error !== null && isUnavailable(error) && (await mayRunCompact($))) error = await runCompact($)
     if (error === null) return await clearLongChat($)
     failures += 1
     if (asksForCompact(error, failures)) await update($, longChat, (now: LongChat | null) => now ?? 'said')
@@ -1344,6 +1346,33 @@ async function compactConductor($: any, agentId: string | undefined): Promise<vo
     // The size or the mark didn't read: the next turn's end asks again.
   } finally {
     isCompacting = false
+  }
+}
+
+/**
+ * Whether the mod may run `/compact` in the conductor's chat (0244): never
+ * in a course of chats, whose chain of starts that turn would break, nor
+ * when Crew doesn't say. Asked afresh: the pane's own snapshot may be from
+ * before the course was set.
+ */
+async function mayRunCompact($: any): Promise<boolean> {
+  if (active?.crew !== 'runs') return false
+  try {
+    const ran = await $.process.run(['shuyi-crew', 'status', '--pane', '--json', '--whole'], { cwd: active.root, timeoutMs: READ_MS })
+    const now = ran.exitCode === 0 ? parseSnapshot(ran.stdout) : null
+    return now !== null && now !== 'unchanged' && now.chats !== true
+  } catch {
+    return false
+  }
+}
+
+/** Runs `/compact` (0244): null once the chat was compacted, else why not. One a hook blocks only answers with text. */
+async function runCompact($: any): Promise<string | null> {
+  try {
+    const ran = await $.command.run({ command: 'compact', args: COMPACT_INSTRUCTIONS })
+    return isJustCompacted ? null : `/compact shortened nothing: ${ran?.text ?? ''}`
+  } catch (err) {
+    return `/compact failed: ${err instanceof Error ? err.message : String(err)}`
   }
 }
 
