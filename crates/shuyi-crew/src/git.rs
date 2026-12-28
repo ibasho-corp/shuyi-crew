@@ -22,7 +22,7 @@ use crate::deadline;
 ///   a password, so a push that needs one fails instead of waiting. A
 ///   stalled connection is no prompt: [`finish`] runs it under a deadline.
 pub fn command(dir: &Path) -> Command {
-    let mut git = Command::new("git");
+    let mut git = crate::process::command("git");
     git.current_dir(dir)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")

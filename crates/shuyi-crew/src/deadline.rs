@@ -727,7 +727,7 @@ pub(crate) fn resident_table() -> Vec<Resident> {
 #[cfg(windows)]
 fn kill_each(procs: &[Proc]) {
     for some in procs.chunks(100) {
-        let mut kill = Command::new("taskkill.exe");
+        let mut kill = crate::process::command("taskkill.exe");
         kill.arg("/F").stdin(Stdio::null());
         for p in some {
             kill.args(["/PID", &p.pid.to_string()]);
@@ -827,7 +827,7 @@ mod group {
     }
 
     fn shell(line: &str) -> Option<Output> {
-        let mut sh = Command::new("sh");
+        let mut sh = crate::process::command("sh");
         sh.args(["-c", line]).stdin(Stdio::null());
         super::output(&mut sh, 30, "`sh`").ok()
     }
@@ -987,7 +987,7 @@ mod tests {
     #[test]
     fn no_child_is_waited_for_without_a_deadline() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let spawns_then_bounded = ["run.rs", "land.rs", "hosted.rs"];
+        let spawns_then_bounded = ["run.rs", "land.rs", "hosted.rs", "listen.rs"];
         let detached = [
             "command.spawn().map(drop).map_err(|e| e.to_string())",
             ".status();",

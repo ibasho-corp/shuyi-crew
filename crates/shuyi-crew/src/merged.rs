@@ -32,7 +32,7 @@
 //! 0195): its pull request closed unmerged, or merged without its tip. Such
 //! a run has work again, and the plan offers it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -43,9 +43,12 @@ use shuyi_crew_plan::Target;
 use crate::config::Config;
 use crate::course::target_main;
 use crate::fix_cmd::plain_branch;
+use crate::github::Sought;
 use crate::pull::Reader;
 use crate::run::ProjectCommand;
-use crate::store::{FinishBy, Kind, Outcome, Store, Waits, Writer, open_starts, start_item, waits};
+use crate::store::{
+    Event, FinishBy, Kind, Outcome, Store, Waits, Writer, open_starts, start_item, waits,
+};
 use crate::{git, github};
 
 /// An open start of this clone, with its branch's local tip.
@@ -83,6 +86,27 @@ pub struct EndedPr {
     pub merged_at: Option<u64>,
     /// The commit it merged as, when known.
     pub commit: Option<String>,
+}
+
+impl Run {
+    /// What its pull request is found by: its tip too, once it made one.
+    fn sought(&self) -> Sought<'_> {
+        let made = self.from.as_ref().is_some_and(|from| *from != self.tip);
+        Sought {
+            branch: &self.branch,
+            tip: made.then_some(self.tip.as_str()),
+        }
+    }
+}
+
+/// The branches runs of this clone were ever on: a pull request of one is
+/// that run's, never another's that has its tip.
+pub fn branches_of_runs(events: &[Event]) -> BTreeSet<&str> {
+    events
+        .iter()
+        .filter(|e| matches!(e.kind, Kind::Start { .. }))
+        .filter_map(|e| e.branch.as_deref())
+        .collect()
 }
 
 impl EndedPr {
@@ -219,6 +243,35 @@ pub fn close_with(root: &Path, config: &Config, late: &[Late]) -> Read {
     read
 }
 
+/// [`close_with`] by git alone, where `gh` can't be asked (ticket 0255):
+/// each run whose tip a merge commit made since it started brought into the
+/// main it lands on, as last fetched. A squash, or a branch the main was
+/// fast-forwarded to, proves nothing here.
+pub fn close_by_git(root: &Path, config: &Config, store: &Store, late: &[Late]) -> Vec<String> {
+    let runs = match store.events() {
+        Ok(events) => runs(root, &events, late),
+        Err(e) => return vec![unread(&e)],
+    };
+    let main = target_main(config);
+    let merged: Vec<(Run, String)> = runs
+        .into_iter()
+        .filter_map(|run| {
+            let (CameIn::Merged(at), commit) = brought_in(root, &run.tip, &main) else {
+                return None;
+            };
+            let name = run.branch.get(..200).unwrap_or(&run.branch);
+            let why = why(&format!("of `{name}`"), &run.tip, commit.as_deref());
+            (at >= run.at).then_some((run, why))
+        })
+        .collect();
+    if merged.is_empty() {
+        return Vec::new();
+    }
+    let notes = finish(root, store, &merged);
+    crate::landed::sweep(root, config);
+    notes
+}
+
 fn close_runs(root: &Path, config: &Config, late: &[Late]) -> Read {
     let failed = |e: &str| Read {
         notes: vec![unread(e)],
@@ -231,17 +284,19 @@ fn close_runs(root: &Path, config: &Config, late: &[Late]) -> Read {
         Ok(store) => store,
         Err(e) => return failed(&e),
     };
-    let runs = match store.events() {
-        Ok(events) => runs(root, &events, late),
+    let events = match store.events() {
+        Ok(events) => events,
         Err(e) => return failed(&e),
     };
+    let runs = runs(root, &events, late);
+    let taken = branches_of_runs(&events);
     if runs.is_empty() {
         return Read::default();
     }
     let reader = Reader::of(root, config);
     let found = match &reader {
-        Reader::Command(_) => by_pr_state(root, config, &reader, &runs),
-        Reader::GitHub(repo) => listed(&runs, &by_github(root, repo, &branches(&runs))),
+        Reader::Command(_) => by_pr_state(root, config, &reader, &runs, &taken),
+        Reader::GitHub(repo) => listed(&runs, &by_github(root, repo, &sought(&runs), &taken)),
         Reader::Nobody => return Read::default(),
     };
     let mut read = Read::default();
@@ -447,13 +502,18 @@ pub fn merge_of(why: &str) -> &str {
         .map_or(why, |(merge, _)| merge)
 }
 
-/// The URL of the pull request of `branch` that ended at `tip`, where `gh`
-/// can say.
-pub fn ended_at(root: &Path, branch: &str, tip: &str) -> Option<String> {
-    let read = by_github(root, &github::repo(root)?, &[branch]);
+/// The URL of the pull request `sought` that ended at `tip`, where `gh`
+/// can say; `taken` as [`github::read_runs`] has it.
+pub fn ended_at(
+    root: &Path,
+    sought: Sought<'_>,
+    tip: &str,
+    taken: &BTreeSet<&str>,
+) -> Option<String> {
+    let read = by_github(root, &github::repo(root)?, &[sought], taken);
     read.ended
         .into_iter()
-        .find(|pr| pr.branch == branch && pr.oid == tip)
+        .find(|pr| pr.branch == sought.branch && pr.oid == tip)
         .map(|pr| pr.url)
 }
 
@@ -470,17 +530,20 @@ struct Listed {
     failed: Vec<String>,
 }
 
-/// The branches of `runs`, each once.
-fn branches(runs: &[Run]) -> Vec<&str> {
-    let all: BTreeSet<&str> = runs.iter().map(|run| run.branch.as_str()).collect();
-    all.into_iter().collect()
+/// What the pull requests of `runs` are found by, each branch once.
+fn sought(runs: &[Run]) -> Vec<Sought<'_>> {
+    let all: BTreeMap<&str, Sought<'_>> = runs
+        .iter()
+        .map(|run| (run.branch.as_str(), run.sought()))
+        .collect();
+    all.into_values().collect()
 }
 
-/// The pull requests of `branches` in `repo`, by `gh`, in one read.
-fn by_github(root: &Path, repo: &str, branches: &[&str]) -> Listed {
+/// The pull requests `sought` in `repo`, by `gh`, in one read.
+fn by_github(root: &Path, repo: &str, sought: &[Sought<'_>], taken: &BTreeSet<&str>) -> Listed {
     let end = Instant::now() + Duration::from_secs(deadline::get().network_git);
     let mut listed = Listed::default();
-    for (branch, prs) in github::read(root, repo, branches, end) {
+    for (branch, prs) in github::read_runs(root, repo, sought, taken, end) {
         let prs = match prs {
             Ok(prs) => prs,
             Err(why) => {
@@ -518,7 +581,13 @@ fn by_github(root: &Path, repo: &str, branches: &[&str]) -> Listed {
 /// note. A run that waits for its merge waits no more once the answer is
 /// `closed`, or `merged` with its tip not proven to be in, unless the merge
 /// is one from before it started. Every look shares one network deadline.
-fn by_pr_state(root: &Path, config: &Config, reader: &Reader, runs: &[Run]) -> Found {
+fn by_pr_state(
+    root: &Path,
+    config: &Config,
+    reader: &Reader,
+    runs: &[Run],
+    taken: &BTreeSet<&str>,
+) -> Found {
     let main = target_main(config);
     let end = Instant::now() + Duration::from_secs(deadline::get().network_git);
     let mut found = Found::default();
@@ -556,7 +625,7 @@ fn by_pr_state(root: &Path, config: &Config, reader: &Reader, runs: &[Run]) -> F
     if !unproven.is_empty() {
         let read = github::repo(root).map_or_else(Listed::default, |repo| {
             let runs: Vec<Run> = unproven.iter().map(|(run, _)| run.clone()).collect();
-            by_github(root, &repo, &branches(&runs))
+            by_github(root, &repo, &sought(&runs), taken)
         });
         // One that wasn't read keeps no other from its proof.
         unproven.retain(|(run, _)| !read.unread.contains(&run.branch));

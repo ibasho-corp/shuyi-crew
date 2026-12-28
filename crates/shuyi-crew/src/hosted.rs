@@ -5,10 +5,12 @@
 //! The project's `land.pr_state` says where a branch's pull request stands
 //! and `land.pr_wait` blocks until something about it changes; without the
 //! first, Shuyi Crew reads the state itself where `origin` is on
-//! `github.com` ([`crate::pull`], ticket 0254). The watcher reads the state of every run
-//! it listens for at its start and at each timed pass, and keeps one
-//! `land.pr_wait` running beside each open pull request, whose exit means
-//! only "look now".
+//! `github.com` ([`crate::pull`], ticket 0254). The watcher reads the state
+//! of every run it listens for at its start and at each timed pass, and
+//! keeps one `land.pr_wait` running beside each open pull request, whose
+//! exit means only "look now". On GitHub, with no command named, it keeps
+//! listeners of its own ([`crate::listen`], ticket 0255), and tells of a
+//! conflict, a failed check and all checks finished too.
 //!
 //! Two holes a listener alone would have are closed here. A listener hears
 //! nothing from before it attached, so the state is read as it starts, and
@@ -24,7 +26,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::{Child, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use shuyi_crew::deadline;
 use shuyi_crew::fix::{PrState, pr_word};
@@ -32,14 +34,17 @@ use shuyi_crew_plan::Target;
 
 use crate::config::Config;
 use crate::fix_cmd::plain_branch;
+use crate::github::{self, Pr, Sought};
 use crate::landing::number;
+use crate::listen::{Listen, Open};
 use crate::pull::{self, Reader};
 use crate::ready::asked;
 use crate::run::ProjectCommand;
 use crate::store::{
-    Event, Kind, Store, Waits, Writer, landed_branches, open_starts, start_item, waits,
+    Event, Kind, Store, Waits, Watched, WatcherRecord, Writer, landed_branches, open_starts,
+    start_item, waits,
 };
-use crate::{claim, git, land, merged, refs};
+use crate::{claim, git, land, merged, refs, scope, watch};
 
 /// How long after a listener's exit the host's answer may be an old one.
 const FRESH: Duration = Duration::from_secs(90);
@@ -52,6 +57,22 @@ const PROOFS: u32 = 4;
 
 /// How often a wait looks at its listeners.
 const TICK: Duration = Duration::from_millis(200);
+
+/// The longest a wait goes without a look at whether another watcher takes
+/// over, and at what listeners ended.
+const CHECK: Duration = Duration::from_secs(2);
+
+/// How long every check must have been over, and no other begun, before all
+/// are said to have finished.
+const DONE: Duration = Duration::from_secs(10);
+
+/// When a read that failed is tried again.
+const UNREAD: Duration = Duration::from_secs(15);
+
+/// The words of a `pull-request-changed` event's change.
+const CONFLICT: &str = "conflict";
+const FAILED: &str = "check-failed";
+const FINISHED: &str = "checks-finished";
 
 /// The failures in a row after which a branch is only read on time.
 const FAILURES: u32 = 3;
@@ -76,6 +97,17 @@ pub struct Heard {
     open: bool,
     /// Whether it only waits for its pull request's merge.
     waits: bool,
+}
+
+impl Heard {
+    /// What its pull request is found by: its tip too, once it made one.
+    fn sought(&self) -> Sought<'_> {
+        let made = self.from.as_ref().is_some_and(|from| *from != self.tip);
+        Sought {
+            branch: &self.branch,
+            tip: made.then_some(self.tip.as_str()),
+        }
+    }
 }
 
 /// The runs to listen for: each of the course's items' last start on its
@@ -208,9 +240,48 @@ impl Listener {
     }
 }
 
+/// How a wait ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Woke {
+    /// Its time came.
+    Due,
+    /// Something was heard, or is to be read again: look now.
+    Look,
+    /// Another watcher waits to take over.
+    Replaced,
+}
+
+/// Something about an open pull request's head that is to be told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Change {
+    run: Heard,
+    pr: Pr,
+    kind: &'static str,
+    what: String,
+}
+
+/// When something is read again, and until when.
+type Again = (Instant, Instant);
+
 /// What a watcher keeps of the host from pass to pass.
 #[derive(Debug, Default)]
 pub struct Hosted {
+    /// Shuyi Crew's own listeners, on GitHub.
+    listen: Listen,
+    /// Each branch's open pull request as GitHub last had it, and its run.
+    open: BTreeMap<String, (Heard, Pr)>,
+    /// The branches that couldn't be read at the last look.
+    unread: BTreeSet<String>,
+    /// The heads whose checks all ended: how that is said, and since when.
+    done: BTreeMap<String, (String, Instant)>,
+    /// When to look again of itself, at the soonest.
+    next: Option<Instant>,
+    /// After a listener's word, as the host's answer may be an old one.
+    word: Option<Again>,
+    /// Whether it keeps listeners of its own, and doesn't only look once.
+    hears: bool,
+    /// Whether what a verdict hangs on may have changed.
+    stirred: bool,
     listeners: BTreeMap<String, Listener>,
     /// Each branch's last state read.
     last: BTreeMap<String, PrState>,
@@ -220,7 +291,7 @@ pub struct Hosted {
     /// run's.
     older: BTreeSet<(String, String)>,
     /// The branches whose state is read again: when next, and until when.
-    fresh: BTreeMap<String, (Instant, Instant)>,
+    fresh: BTreeMap<String, Again>,
     /// What was said on standard error, each once.
     said: BTreeSet<String>,
 }
@@ -237,17 +308,290 @@ impl Hosted {
     /// read's: journals what merged and what closed unmerged since the
     /// journal's last word, lets go of what a landed run held, and keeps a
     /// listener beside each pull request still open. Only the store's
-    /// errors end it.
+    /// errors end it. True when the journal has something new to wake for.
     pub fn pass(
         &mut self,
         root: &Path,
         config: &Config,
         store: &Store,
         timed: bool,
-    ) -> Result<(), String> {
-        let runs = self.look(root, config, store)?;
-        self.listen(root, config, &runs, timed);
+    ) -> Result<bool, String> {
+        let before = store.events()?.last().map_or(0, number);
+        let runs = if let Reader::GitHub(_) = Reader::of(root, config) {
+            self.hear(root, config, store)?
+        } else {
+            let runs = self.look(root, config, store)?;
+            self.listen(root, config, &runs, timed);
+            // What the project's own commands say may have changed any time.
+            self.stirred = true;
+            runs
+        };
+        // The watcher goes on without its record.
+        if let Err(e) = store.set_watcher_record(&self.record(&runs)) {
+            self.say(e);
+        }
+        Ok(!watch::after(&store.events()?, before).is_empty())
+    }
+
+    /// [`Self::pass`] on GitHub, by Shuyi Crew's own listeners: a merge and
+    /// a close first, then what changed about those still open.
+    fn hear(&mut self, root: &Path, config: &Config, store: &Store) -> Result<Vec<Heard>, String> {
+        let known = runs(root, &store.events()?, false);
+        if known.is_empty() {
+            self.open.clear();
+            self.listen.tend(root, store, Vec::new(), false);
+            return Ok(known);
+        }
+        self.hears = true;
+        self.listen.probe(root);
+        let mut runs = known;
+        if !self.listen.by_git() {
+            runs = self.look(root, config, store)?;
+            if !self.unread.is_empty() {
+                self.sooner(UNREAD);
+            }
+        }
+        if self.listen.by_git() {
+            self.by_git(root, config, store, &runs)?;
+        } else {
+            self.changes(root, store)?;
+            let open = self
+                .open
+                .values()
+                .map(|(_, pr)| Open {
+                    number: pr.number,
+                    url: pr.url.clone(),
+                    branch: pr.branch.clone(),
+                })
+                .collect();
+            let verdicts = config.land.pr_ready.is_some();
+            self.listen.tend(root, store, open, verdicts);
+        }
+        self.news(root, store)?;
+        Ok(runs)
+    }
+
+    /// Looks again in `span`, or before.
+    fn sooner(&mut self, span: Duration) {
+        let at = Instant::now() + span;
+        self.next = Some(self.next.map_or(at, |next| next.min(at)));
+    }
+
+    /// Says, and journals, that live watching stopped or is back.
+    fn news(&mut self, root: &Path, store: &Store) -> Result<(), String> {
+        if self.listen.news(&store.events()?).is_empty() {
+            return Ok(());
+        }
+        let writer = Writer::here(root);
+        let lock = store.lock()?;
+        for news in self.listen.news(&lock.events()?) {
+            eprintln!("shuyi-crew: {}", news.line);
+            let kind = Kind::Watching {
+                live: news.live,
+                why: news.why,
+                prs: news.prs,
+                line: news.line,
+            };
+            lock.append(kind, &writer)?;
+        }
         Ok(())
+    }
+
+    /// Journals what changed about the head of each open pull request, as
+    /// this look had it: once for a commit and a change, and only while that
+    /// commit is the head.
+    fn changes(&mut self, root: &Path, store: &Store) -> Result<(), String> {
+        let events = store.events()?;
+        let now = Instant::now();
+        let mut found: Vec<Change> = Vec::new();
+        self.done
+            .retain(|_, (_, since)| since.elapsed() < DONE * 30);
+        for (branch, (run, pr)) in &self.open {
+            // What an earlier look had says nothing of now.
+            if self.unread.contains(branch) {
+                continue;
+            }
+            let mut add = |kind: &'static str, what: String| {
+                let change = Change {
+                    run: run.clone(),
+                    pr: pr.clone(),
+                    kind,
+                    what,
+                };
+                if !told(&events, &change) {
+                    found.push(change);
+                }
+            };
+            if !was_told(&events, pr, CONFLICT)
+                && github::conflicts(root, pr, limit()) == Some(true)
+            {
+                add(CONFLICT, pr.base.clone());
+            }
+            let failed = pr.head.failed();
+            if let Some(failed) = &failed {
+                add(FAILED, failed.clone());
+            }
+            let head = format!("{} {}", pr.url, pr.head.commit());
+            let Some(count) = pr.head.finished() else {
+                self.done.remove(&head);
+                continue;
+            };
+            let count = match count {
+                1 => "1 check".to_owned(),
+                n => format!("{n} checks"),
+            };
+            let what = failed.map_or_else(
+                || format!("{count}, none failed"),
+                |failed| format!("{count}, failed: {failed}"),
+            );
+            let since = match self.done.get(&head) {
+                Some((was, since)) if *was == what => *since,
+                _ => now,
+            };
+            self.done.insert(head, (what.clone(), since));
+            if now.saturating_duration_since(since) >= DONE {
+                add(FINISHED, what);
+            }
+        }
+        if let Some(left) = self.confirming(&events) {
+            self.sooner(left);
+        }
+        if found.is_empty() {
+            return Ok(());
+        }
+        let heads = match heads(root, &found) {
+            Ok(heads) => heads,
+            Err(e) => {
+                self.say(format!("{e}: what changed is looked at again"));
+                self.sooner(AGAIN);
+                return Ok(());
+            }
+        };
+        let lock = store.lock()?;
+        let events = lock.events()?;
+        for change in found {
+            let commit = change.pr.head.commit();
+            if heads.get(&change.pr.branch).map(String::as_str) != Some(commit) {
+                // It was pushed again meanwhile: nothing is said of the old.
+                self.sooner(AGAIN);
+                continue;
+            }
+            // Another watcher may have written it while this one looked.
+            if told(&events, &change) {
+                continue;
+            }
+            let writer = Writer {
+                branch: Some(change.run.branch.clone()),
+                head: Some(commit.to_owned()),
+                unreadable: None,
+            };
+            let kind = Kind::PullRequestChanged {
+                item: change.run.item,
+                start: change.run.start,
+                pr: change.pr.url.clone(),
+                commit: commit.to_owned(),
+                change: change.kind.to_owned(),
+                what: change.what,
+            };
+            lock.append(kind, &writer)?;
+        }
+        Ok(())
+    }
+
+    /// How long until the checks of a head that all ended are looked at once
+    /// more, where that is still to be told.
+    fn confirming(&self, events: &[Event]) -> Option<Duration> {
+        self.open
+            .values()
+            .filter_map(|(_, pr)| {
+                let head = format!("{} {}", pr.url, pr.head.commit());
+                let (what, since) = self.done.get(&head)?;
+                // Its time may pass between two readings of the clock: it is
+                // over once it was told, or was never to be.
+                let waits = since.elapsed() < DONE * 3
+                    && last_told(events, pr, FINISHED) != Some(what.as_str());
+                waits.then(|| DONE.saturating_sub(since.elapsed()).max(TICK))
+            })
+            .min()
+    }
+
+    /// Whether the verdicts are to be read now: something they hang on may
+    /// have changed since they were last. While all checks are being seen
+    /// to have finished, that waits, so both are told in one wake.
+    pub fn verdicts_due(&mut self, store: &Store, asked: bool, news: bool) -> Result<bool, String> {
+        self.stirred |= asked;
+        if !self.stirred || (!news && self.confirming(&store.events()?).is_some()) {
+            return Ok(false);
+        }
+        self.stirred = false;
+        Ok(true)
+    }
+
+    /// Looks for merges with git alone, where `gh` can't be asked.
+    fn by_git(
+        &mut self,
+        root: &Path,
+        config: &Config,
+        store: &Store,
+        runs: &[Heard],
+    ) -> Result<(), String> {
+        let all: Vec<&Heard> = runs.iter().collect();
+        self.landed_by(root, config, store, &all, &|late| {
+            merged::close_by_git(root, config, store, late)
+        })
+    }
+
+    /// Deletes the subscriptions this clone's listeners made whose pull
+    /// request has ended.
+    pub fn tidy(&mut self, root: &Path, store: &Store) {
+        if !self.listen.by_git() {
+            self.listen.tidy(root, store);
+        }
+    }
+
+    /// Notes what this watcher's listeners subscribed to, before it ends.
+    pub fn finish(&mut self, root: &Path, store: &Store) {
+        self.listen.finish(root, store);
+    }
+
+    /// What this watcher says of itself: how each open pull request of
+    /// `runs` is watched.
+    fn record(&self, runs: &[Heard]) -> WatcherRecord {
+        let watched = |run: &Heard| {
+            let pr = self.open.get(&run.branch).map(|(_, pr)| pr);
+            let by_command = || match self.listeners.get(&run.branch) {
+                Some(listener) if listener.child.is_some() => ("live", None),
+                Some(_) => ("polled", Some("stream")),
+                None => ("polled", Some("no-listener")),
+            };
+            let (heard, why) = if let Some(off) = self.listen.off().filter(|_| self.listen.by_git())
+            {
+                ("polled", Some(off))
+            } else if self.unread.contains(&run.branch) {
+                ("no", Some("unread"))
+            } else if let Some(pr) = pr {
+                self.listen.how(pr.number)
+            } else if self.last.get(&run.branch) == Some(&PrState::Open) {
+                by_command()
+            } else {
+                return None;
+            };
+            Some(Watched {
+                item: run.item.clone(),
+                branch: run.branch.clone(),
+                pr: pr.map(|pr| pr.url.clone()),
+                heard: heard.to_owned(),
+                why: why.map(str::to_owned),
+            })
+        };
+        WatcherRecord {
+            session: scope::own_session(),
+            process: std::process::id(),
+            looked: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+            prs: runs.iter().filter_map(watched).collect(),
+        }
     }
 
     /// [`Self::look`], again a few times while a pull request the host calls
@@ -292,13 +636,14 @@ impl Hosted {
         }
         let events = store.events()?;
         let runs = runs(root, &events, matches!(reader, Reader::Command(_)));
-        let branches: Vec<&str> = runs.iter().map(|r| r.branch.as_str()).collect();
-        let states = states(root, config, &reader, &branches);
+        let states = self.states_of(root, config, &reader, &events, &runs);
         let mut merges: Vec<&Heard> = Vec::new();
         let now = Instant::now();
         for (run, state) in runs.iter().zip(states) {
             let was = self.last.get(&run.branch).cloned();
             match &state {
+                // What `gh` lacks is said once, by the listeners.
+                PrState::Unknown(_) if self.hears && self.listen.by_git() => continue,
                 PrState::Unknown(why) => {
                     self.say(format!("{}'s pull request wasn't read: {why}", run.item));
                     continue;
@@ -315,7 +660,7 @@ impl Hosted {
                     self.fresh.remove(&run.branch);
                     // One closed before the run opened its own isn't its.
                     if run.open {
-                        self.closed(root, store, run)?;
+                        self.closed(root, store, &events, run)?;
                     }
                 }
                 PrState::Open => {
@@ -332,10 +677,67 @@ impl Hosted {
         Ok(runs)
     }
 
+    /// Where the pull request of each of `runs` stands now, by `reader`:
+    /// GitHub's own answer is kept whole, for what it says of an open one.
+    fn states_of(
+        &mut self,
+        root: &Path,
+        config: &Config,
+        reader: &Reader,
+        events: &[Event],
+        runs: &[Heard],
+    ) -> Vec<PrState> {
+        let Reader::GitHub(repo) = reader else {
+            let branches: Vec<&str> = runs.iter().map(|r| r.branch.as_str()).collect();
+            return states(root, config, reader, &branches);
+        };
+        let sought: Vec<Sought<'_>> = runs.iter().map(Heard::sought).collect();
+        let taken = merged::branches_of_runs(events);
+        let mut read = github::read_runs(root, repo, &sought, &taken, limit());
+        let was = std::mem::take(&mut self.open);
+        self.unread.clear();
+        let mut states = Vec::new();
+        for run in runs {
+            let prs = read
+                .remove(&run.branch)
+                .unwrap_or_else(|| Err("GitHub's answer leaves it out".to_owned()));
+            let said = match prs {
+                Ok(prs) => {
+                    let pr = github::current(&prs);
+                    if let Some(pr) = pr.filter(|pr| pr.state == github::State::Open) {
+                        let now = (run.clone(), pr.clone());
+                        self.open.insert(run.branch.clone(), now);
+                    }
+                    Ok(pr.map_or_else(|| "none".to_owned(), |pr| pr.answer(&config.land.main)))
+                }
+                Err(e) => {
+                    // It is still listened for.
+                    if let Some(known) = was.get(&run.branch) {
+                        self.open.insert(run.branch.clone(), known.clone());
+                    }
+                    self.unread.insert(run.branch.clone());
+                    Err(e)
+                }
+            };
+            states.push(state(reader, said));
+        }
+        self.stirred |= was != self.open;
+        if self.hears && !self.unread.is_empty() {
+            self.listen.unread(root);
+        }
+        states
+    }
+
     /// Journals that `run`'s pull request closed, where it is its own: the
     /// run waits for its merge, it was seen open here, or it closed at a tip
     /// the run made, as when no watcher ran meanwhile.
-    fn closed(&mut self, root: &Path, store: &Store, run: &Heard) -> Result<(), String> {
+    fn closed(
+        &mut self,
+        root: &Path,
+        store: &Store,
+        events: &[Event],
+        run: &Heard,
+    ) -> Result<(), String> {
         let open_at = self.open_at.get(&run.branch).copied();
         let here = (run.branch.clone(), run.tip.clone());
         if known(&store.events()?, run, open_at.unwrap_or(0))
@@ -343,7 +745,8 @@ impl Hosted {
         {
             return Ok(());
         }
-        let pr = merged::ended_at(root, &run.branch, &run.tip);
+        let taken = merged::branches_of_runs(events);
+        let pr = merged::ended_at(root, run.sought(), &run.tip, &taken);
         let made = pr.is_some() && run.from.as_ref().is_some_and(|from| *from != run.tip);
         if run.waits || open_at.is_some() || made {
             return closed(store, run, open_at.unwrap_or(0), pr);
@@ -361,6 +764,21 @@ impl Hosted {
         store: &Store,
         merges: &[&Heard],
     ) -> Result<(), String> {
+        self.landed_by(root, config, store, merges, &|late| {
+            merged::close_with(root, config, late).notes
+        })
+    }
+
+    /// [`Self::landed`], `prove` writing each landing it can prove, given
+    /// the runs that were closed before.
+    fn landed_by(
+        &mut self,
+        root: &Path,
+        config: &Config,
+        store: &Store,
+        merges: &[&Heard],
+        prove: &dyn Fn(&[merged::Late]) -> Vec<String>,
+    ) -> Result<(), String> {
         if let Err(e) = git::fetch_main(root, refs::REMOTE, &config.land.main) {
             self.say(format!("{e}: a merge is looked for as last fetched"));
         }
@@ -372,7 +790,7 @@ impl Hosted {
                 tip: run.tip.clone(),
             })
             .collect();
-        for note in merged::close_with(root, config, &late).notes {
+        for note in prove(&late) {
             self.say(note);
         }
         let landed = landed_branches(&store.events()?);
@@ -421,9 +839,16 @@ impl Hosted {
         }
     }
 
-    /// Waits until `until`, holding nothing. True, at once, when a listener
-    /// exited or a fresh read says something new: look now.
-    pub fn wait(&mut self, root: &Path, config: &Config, until: Instant) -> bool {
+    /// Waits until `until`, holding nothing; ends at once when a listener
+    /// says something, when a fresh read does or is due, or when `replaced`
+    /// says that another watcher takes over.
+    pub fn wait(
+        &mut self,
+        root: &Path,
+        config: &Config,
+        until: Instant,
+        replaced: &dyn Fn() -> bool,
+    ) -> Woke {
         loop {
             let mut heard = false;
             let mut gave_up = Vec::new();
@@ -445,15 +870,54 @@ impl Hosted {
                      request is read every pass instead"
                 ));
             }
-            if heard || self.changed(root, config) {
-                return true;
+            if heard || self.changed(root, config) || self.own_word() {
+                return Woke::Look;
             }
-            let left = until.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return false;
+            if replaced() {
+                return Woke::Replaced;
             }
-            std::thread::sleep(left.min(TICK));
+            let now = Instant::now();
+            if until <= now {
+                return Woke::Due;
+            }
+            let own = [
+                self.next,
+                self.word.map(|(next, _)| next),
+                self.listen.due(),
+            ];
+            let soonest = own.into_iter().flatten().fold(until, Instant::min);
+            let span = soonest.saturating_duration_since(now);
+            if self.listeners.is_empty() {
+                // A listener of Shuyi Crew's own ends it by a word.
+                self.listen.wait(span.clamp(TICK / 10, CHECK));
+            } else {
+                std::thread::sleep(span.min(TICK));
+            }
         }
+    }
+
+    /// Whether to look now: one of Shuyi Crew's own listeners said something,
+    /// or a time this watcher set itself has come.
+    fn own_word(&mut self) -> bool {
+        let heard = self.listen.heard();
+        let now = Instant::now();
+        if heard.event {
+            self.stirred = true;
+            self.word = Some((now + AGAIN, now + FRESH));
+        }
+        let again = match &mut self.word {
+            Some((next, _)) if *next <= now => {
+                *next = now + AGAIN;
+                true
+            }
+            _ => false,
+        };
+        self.word = self.word.filter(|(next, until)| next < until);
+        let next = self.next.is_some_and(|at| at <= now);
+        if next {
+            self.next = None;
+        }
+        heard.look || again || next
     }
 
     /// Whether a branch read again now is no longer open: the host caught
@@ -471,7 +935,12 @@ impl Hosted {
         if due.is_empty() {
             return false;
         }
-        states(root, config, &Reader::of(root, config), &due)
+        let reader = Reader::of(root, config);
+        // One read by the look itself is as good as one before it.
+        if matches!(reader, Reader::GitHub(_)) {
+            return true;
+        }
+        states(root, config, &reader, &due)
             .iter()
             .any(|state| matches!(state, PrState::Merged | PrState::Closed))
     }
@@ -516,7 +985,8 @@ pub fn until_ended(root: &Path, config: &Config, branch: &str) -> Result<String,
         }
         hosted.last.insert(branch.to_owned(), PrState::Open);
         hosted.listen_to(root, config, std::iter::once(branch), timed);
-        timed = !hosted.wait(root, config, Instant::now() + EVERY);
+        let until = Instant::now() + EVERY;
+        timed = hosted.wait(root, config, until, &|| false) == Woke::Due;
     }
 }
 
@@ -532,17 +1002,68 @@ fn states(root: &Path, config: &Config, reader: &Reader, branches: &[&str]) -> V
     reader
         .said(root, &config.land.main, branches, end, &ask)
         .into_iter()
-        .map(|said| match said {
-            Ok(out) => pr_word(&out).unwrap_or_else(|| {
-                PrState::Unknown(format!(
-                    "{} printed `{}`, not `open`, `merged`, `closed` or `none`",
-                    reader.name(),
-                    crate::prose::short(&out, 60)
-                ))
-            }),
-            Err(e) => PrState::Unknown(e),
-        })
+        .map(|said| state(reader, said))
         .collect()
+}
+
+/// What `reader` said, as a state.
+fn state(reader: &Reader, said: Result<String, String>) -> PrState {
+    match said {
+        Ok(out) => pr_word(&out).unwrap_or_else(|| {
+            PrState::Unknown(format!(
+                "{} printed `{}`, not `open`, `merged`, `closed` or `none`",
+                reader.name(),
+                crate::prose::short(&out, 60)
+            ))
+        }),
+        Err(e) => PrState::Unknown(e),
+    }
+}
+
+/// What was last told of `change` for the head commit of `pr`.
+fn last_told<'e>(events: &'e [Event], pr: &Pr, change: &str) -> Option<&'e str> {
+    events.iter().rev().find_map(|e| match &e.kind {
+        Kind::PullRequestChanged {
+            pr: url,
+            commit,
+            change: was,
+            what,
+            ..
+        } if *url == pr.url && commit == pr.head.commit() && was == change => Some(what.as_str()),
+        _ => None,
+    })
+}
+
+fn was_told(events: &[Event], pr: &Pr, change: &str) -> bool {
+    last_told(events, pr, change).is_some()
+}
+
+/// Whether the journal has `change` already: checks that ran again on the
+/// same commit are told again where they ended otherwise.
+fn told(events: &[Event], change: &Change) -> bool {
+    match last_told(events, &change.pr, change.kind) {
+        Some(what) => change.kind != FINISHED || what == change.what,
+        None => false,
+    }
+}
+
+/// The commit each of the branches of `changes` has on `origin` now.
+fn heads(root: &Path, changes: &[Change]) -> Result<BTreeMap<String, String>, String> {
+    const HEADS: &str = "refs/heads/";
+    let names: BTreeSet<String> = changes
+        .iter()
+        .map(|c| format!("{HEADS}{}", c.pr.branch))
+        .collect();
+    let mut args = vec!["ls-remote", refs::REMOTE];
+    args.extend(names.iter().map(String::as_str));
+    let out = git::text_by(root, &args, limit())?;
+    Ok(out
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .filter_map(|(commit, name)| {
+            Some((name.strip_prefix(HEADS)?.to_owned(), commit.to_owned()))
+        })
+        .collect())
 }
 
 /// Whether the journal has the close of `run`'s pull request at its tip,

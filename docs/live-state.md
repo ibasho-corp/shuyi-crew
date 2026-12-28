@@ -1104,10 +1104,11 @@ the verdict of each open pull request of the course. It journals a
   pull request not seen before counts as not ready.
 
 After a merge the host needs a while to work out what still merges. A
-verdict that waits only on that is read again every 5 s for up to 90 s;
-another merge meanwhile starts the 90 s anew, and one event names both.
-Still unsettled then, its line says so, and its settled answer is one
-more event. A base that moved waits 15 s for its pull request to be
+verdict that waits only on that says so in its line, and its settled answer
+is one more event: the watcher never holds a merge back for it (ticket
+0255), and reads it again every 5 s for up to 90 s, then on time. `watch
+--now`, which looks only once, waits those 90 s; another merge meanwhile
+starts them anew, and one event names both. A base that moved waits 15 s for its pull request to be
 listed.
 
 The event is written before it is printed, under the store's lock, which
@@ -1164,7 +1165,8 @@ branch.
 - **When it looks**: as it starts, so a merge made while no watcher ran is
   seen at once; at each timed pass; and at each exit of a `land.pr_wait`,
   one kept running beside each open pull request. An exit has the verdicts
-  above read at once too.
+  above read at once too. On GitHub, with no command named, Shuyi Crew's own
+  listeners say when (below).
 - **A host may still say `open` just after it told of the merge.** After
   each exit the state is read again every 5 s for 90 s, with a new listener
   already beside it, so neither a late answer nor a second event is missed.
@@ -1174,11 +1176,58 @@ branch.
   lock where that push holds it; and ends, `step` run first: the worktree,
   the branch, `land.landed`, the plan and the next launches. The step says
   the landing in one line of at most 300 bytes (`landed`): the item, the
-  pull request, the commit, what started next. Two watchers write one
-  `finish`.
+  pull request, the commit, what started next.
+- **Merges close together are one wake** (ticket 0255): after the first news
+  it goes on looking until 3 s pass with nothing new, 10 s at most. The other
+  open pull requests' verdicts are read once with it: one the host hasn't
+  settled says so, and is told again in a later wake.
 - **On `closed`** it writes `pull-request-closed` and ends: nothing is
   released, since whether to reopen, work on or drop the item is a
   decision. Once per tip since it was last seen open.
+
+**On GitHub it hears them itself** (ticket 0255), with no `land.pr_*` named.
+Beside each open pull request it keeps one `gh event listen`, 32 at most, as
+long as the watcher lives. A pull request is found by its run's branch, or by
+its head commit where it was pushed under another name. A listener's line says
+only "look now", and so does each time it attaches, so a merge made while it
+didn't listen is told too. One that ends is started again after 1, 5 and 30 s.
+Beside a merge and a close, the watcher then writes `pull-request-changed`,
+once for a head commit and a change:
+
+- `conflict`: it conflicts with its base;
+- `check-failed`: a check failed, the first one, with others still running;
+- `checks-finished`: every check has ended, and none was added in the 10 s
+  after. It is written again where checks run again on that commit end
+  otherwise.
+
+Right before it is written, the branch's commit is read again: nothing is said
+of one that isn't the head any more.
+
+**Where it can't hear them live**, it says so in one line, once for each
+reason, on standard error and as a `watching` event, reads them every 15 s
+instead, and tries again every 10 minutes. That it is live again is said once
+too.
+
+| `why` | What | Then |
+|---|---|---|
+| `no-gh` | `gh` can't be started | `origin` is read with git: a merge commit is seen, but no squash, close, conflict or check |
+| `signed-out` | `gh` isn't signed in to `github.com` | the same |
+| `too-old` | `gh` is older than 2.105.0 | GitHub is read |
+| `not-enabled` | GitHub hasn't enabled live events for the account | GitHub is read |
+| `limit` | the account has as many subscriptions as it may | GitHub is read for the pull requests named |
+| `too-many` | more than 32 pull requests are open | the same |
+| `stream` | a pull request's stream failed three times in a row | the same |
+
+GitHub keeps a subscription for a day, also after its pull request ended, and
+an account has a limited number of them. So the watcher deletes those its
+clone's listeners made (`subscriptions.json` in the store) once their pull
+request ended, and never another's.
+
+**One watcher a clone.** `watch --until-event` holds `watcher.lock` while it
+lives. A second one takes over: the first ends with one line that says so.
+`watcher.json` beside it says which session started it, when it last looked,
+and for each open pull request whether it is heard `live`, `polled` and why,
+or `no`, not at all; without the lock held, it is what the last watcher said.
 
 No lock of the store is held while a command runs or between looks. The
 listeners are stopped as the watcher ends. A project by pull request that

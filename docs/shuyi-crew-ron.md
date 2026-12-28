@@ -482,6 +482,10 @@ branch to the timed read, with one note. It has no deadline: it should end
 by itself within minutes, and one still running after an hour is stopped
 and started again. `land.landed` runs under `command_secs`.
 
+On `github.com` neither is needed: with no `land.pr_state` named, Shuyi Crew
+listens by itself through `gh` 2.105.0 or later (ticket 0255). A project that
+names `land.pr_state` there and no `land.pr_wait` has only the timed read.
+
 This repository's are `cargo xtask tickets pr-state <branch>` and `pr-wait
 <branch>`, over GitHub's event stream (`gh event listen`, 15 minutes at
 most) for the six events that may change a verdict: the state, a push, a

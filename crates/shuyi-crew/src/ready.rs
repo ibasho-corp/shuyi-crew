@@ -29,15 +29,16 @@ use shuyi_crew::fix::{PrState, pr_word};
 
 use crate::config::{Config, Land};
 use crate::fix_cmd::plain_branch;
-use crate::github::{self, Pr, State};
+use crate::github::{self, Pr, Sought, State};
+use crate::merged::branches_of_runs;
 use crate::others::{self, Ended, Host};
 use crate::prose::short;
 use crate::pull::{self, Reader};
-use crate::rerun;
 use crate::run::{ProjectCommand, check_id};
 use crate::store::{
     Event, Kind, PrLine, Store, Waits, Writer, idle, open_starts, paused, start_item, waits,
 };
+use crate::{git, rerun};
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
@@ -186,10 +187,19 @@ pub fn run(root: &Path, config: &Config, item: &str, wait: bool) -> Result<ExitC
         branch: start.branch.clone().unwrap_or_default(),
         pr: None,
         worker,
+        from: start.head.clone(),
     };
     let verdict = match Reader::of(root, config) {
         Reader::GitHub(repo) => {
-            let read = github::of_branch(root, &repo, &run.branch, end);
+            let tip = run.tip(root);
+            let sought = Sought {
+                branch: &run.branch,
+                tip: tip.as_deref(),
+            };
+            let taken = branches_of_runs(&events);
+            let read = github::read_runs(root, &repo, &[sought], &taken, end)
+                .remove(&run.branch)
+                .unwrap_or_else(|| Err("GitHub's answer leaves it out".to_owned()));
             of_github(root, config, &repo, &mut run, read, start.at, end)
         }
         reader => {
@@ -298,6 +308,19 @@ struct Run {
     pr: Option<String>,
     /// Why its worker keeps it from being ready, if it does.
     worker: Option<&'static str>,
+    /// The commit it started at, when its start says.
+    from: Option<String>,
+}
+
+impl Run {
+    /// Its branch's tip here, once it made one: what a pull request pushed
+    /// under another name is found by (ticket 0255).
+    fn tip(&self, root: &Path) -> Option<String> {
+        let from = self.from.as_ref()?;
+        let name = format!("refs/heads/{}", self.branch);
+        let tip = git::text(root, &["rev-parse", "--verify", "--quiet", &name]).ok()?;
+        (tip != *from).then_some(tip)
+    }
 }
 
 /// Why the worker of the open run `start` keeps its pull request waiting:
@@ -340,6 +363,7 @@ fn runs(config: &Config, events: &[Event]) -> Vec<Run> {
             branch: branch.clone(),
             pr: None,
             worker: worker(config, events, start),
+            from: start.head.clone(),
         });
     }
     runs
@@ -567,21 +591,30 @@ fn line(run: &Run, verdict: &Verdict) -> PrLine {
     }
 }
 
-/// The lines of `runs` whose pull request is open, as `reader` says, read
+/// The lines of the runs of `events` whose pull request is open, as `reader` says, read
 /// side by side by `end`.
 fn read(
     root: &Path,
     config: &Config,
     reader: &Reader,
-    runs: Vec<Run>,
+    events: &[Event],
     open: Option<&BTreeMap<String, String>>,
     end: Instant,
 ) -> Vec<PrLine> {
+    let runs = runs(config, events);
     let Reader::GitHub(repo) = reader else {
         return listed(root, config, reader, runs, open, end);
     };
-    let branches: Vec<&str> = runs.iter().map(|r| r.branch.as_str()).collect();
-    let read = github::read(root, repo, &branches, end);
+    let tips: Vec<Option<String>> = runs.iter().map(|r| r.tip(root)).collect();
+    let sought: Vec<Sought<'_>> = runs
+        .iter()
+        .zip(&tips)
+        .map(|(run, tip)| Sought {
+            branch: &run.branch,
+            tip: tip.as_deref(),
+        })
+        .collect();
+    let read = github::read_runs(root, repo, &sought, &branches_of_runs(events), end);
     let of_run = |mut run: Run| -> Option<PrLine> {
         match read.get(&run.branch)? {
             Ok(prs) => {
@@ -676,8 +709,7 @@ pub fn lines(root: &Path, config: &Config, events: &[Event]) -> Vec<PrLine> {
     if !answers(root, config) {
         return Vec::new();
     }
-    let runs = runs(config, events);
-    if runs.is_empty() {
+    if runs(config, events).is_empty() {
         return Vec::new();
     }
     let end = deadline_from_now();
@@ -686,7 +718,7 @@ pub fn lines(root: &Path, config: &Config, events: &[Event]) -> Vec<PrLine> {
         Reader::GitHub(_) => None,
         _ => others::open_prs(root, left(end)).ok(),
     };
-    read(root, config, &reader, runs, open.as_ref(), end)
+    read(root, config, &reader, events, open.as_ref(), end)
 }
 
 /// The texts of `lines` as the conductor's prose, within a bound of their
@@ -824,12 +856,9 @@ impl Eyes for Real<'_> {
         let open = host.open.clone();
         let host = host.or(before);
         // The runs too, read anew: a worker hands back while this waits.
-        let runs = self
-            .store
-            .events()
-            .map_or_else(|_| Vec::new(), |e| runs(self.config, &e));
+        let events = self.store.events().unwrap_or_default();
         let end = deadline_from_now();
-        let lines = read(self.root, self.config, &reader, runs, open.as_ref(), end);
+        let lines = read(self.root, self.config, &reader, &events, open.as_ref(), end);
         Look { host, lines }
     }
 }
@@ -874,6 +903,13 @@ pub struct Watching {
     began: Option<Instant>,
     /// Its only look: no later one can say that a line settled too late.
     once: bool,
+    /// It waits for no host (ticket 0255): a merge is said at once, with what
+    /// the host has settled, and [`Self::again`] asks for the rest.
+    live: bool,
+    /// Since when the base has moved with no pull request named for it.
+    unnamed: Option<Duration>,
+    /// When a line of the last look waited only on the host.
+    settling: bool,
 }
 
 impl Watching {
@@ -883,6 +919,23 @@ impl Watching {
             once: true,
             ..Self::default()
         }
+    }
+
+    /// For a watcher that looks again by itself (`watch --until-event`).
+    pub fn live() -> Self {
+        Self {
+            live: true,
+            ..Self::default()
+        }
+    }
+
+    /// Whether to look again soon: the host has something to work out still,
+    /// and has had less than [`SETTLE`] for it.
+    pub fn again(&self) -> Option<Duration> {
+        let now = self.began.map_or(Duration::ZERO, |began| began.elapsed());
+        let young = |since: &Duration| now.saturating_sub(*since) < SETTLE;
+        (self.unnamed.is_some() || (self.settling && self.unsettled.values().any(young)))
+            .then_some(AGAIN)
     }
 
     /// One timed read (`watch --until-event`): journals a `pull-requests`
@@ -925,11 +978,31 @@ impl Watching {
 
     /// The event `look` calls for, if any.
     fn found(&mut self, eyes: &mut dyn Eyes, known: &Known, look: Look) -> Option<Kind> {
-        if News::of(known, &look.host).any() {
-            let (look, news) = settle(eyes, known, look);
+        self.settling = look.lines.iter().any(|l| l.settling);
+        let news = News::of(known, &look.host);
+        if news.any() {
+            let (look, news) = if self.live {
+                let now = eyes.now();
+                if news.ended.is_empty() && look.host.ended.is_some() {
+                    // What moved it is listed in a moment.
+                    let since = *self.unnamed.get_or_insert(now);
+                    if now.saturating_sub(since) < NAMED {
+                        return None;
+                    }
+                }
+                (look, news)
+            } else {
+                settle(eyes, known, look)
+            };
+            self.unnamed = None;
             self.unsettled.clear();
+            let now = eyes.now();
+            for line in look.lines.iter().filter(|l| l.settling) {
+                self.unsettled.insert(line.branch.clone(), now);
+            }
             return Some(event(known, &look.host, news, look.lines));
         }
+        self.unnamed = None;
         let now = eyes.now();
         let changed: Vec<PrLine> = look
             .lines
@@ -985,6 +1058,7 @@ mod tests {
             branch: format!("t{item}"),
             pr: Some(format!("#{item}")),
             worker: None,
+            from: None,
         }
     }
 
