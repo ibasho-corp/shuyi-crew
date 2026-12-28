@@ -5,7 +5,7 @@ lists `mcp__ccd_session__start_session` (ticket 0097). Every worker is a
 chat of its own there, linked to yours, which the user opens and answers
 in. **This page wins** over what `SKILL.md` and the other pages say about
 the watcher, a background command or a sub-agent: those hold for a course
-of sub-agents (the terminal, Codex, Grok Build, hands-off).
+of sub-agents (the terminal, Codex, Grok Build).
 
 ## The one rule everything here follows from
 

@@ -52,6 +52,13 @@ pub fn in_a_chat(events: &[Event], start: &Event) -> bool {
         && !owns_its_handle(events, start)
 }
 
+/// Whether the run of `start` is a conductor's, worked in a chat: one
+/// [`in_a_chat`], or one a chat took whose handle isn't recorded yet.
+pub fn conducted_chat(events: &[Event], start: &Event) -> bool {
+    in_a_chat(events, start)
+        || (session_of(events, start).is_none() && crate::adopt::is_the_apps(events, &start.id))
+}
+
 /// The open starts of the items of the course in force; `None` without one.
 pub fn open_runs(events: &[Event]) -> Option<Vec<&Event>> {
     let course = course::now(events)?;
