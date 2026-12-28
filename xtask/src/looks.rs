@@ -10,6 +10,8 @@
 
 use std::path::Path;
 
+use serde_json::Value;
+
 use crate::ticket_lint::{self, Ticket};
 use crate::touched;
 
@@ -25,19 +27,19 @@ const NO_LOOKS: [&str; 5] = [
 ];
 
 /// The keys of Studio's JSON files (its manifests, its hooks) whose text a
-/// harness shows. A changed line with none of them is wiring, or a
+/// harness shows. A change of anything else in one is wiring, or a
 /// release's `version`.
 const SHOWN: [&str; 10] = [
-    "\"name\"",
-    "\"displayName\"",
-    "\"description\"",
-    "\"shortDescription\"",
-    "\"longDescription\"",
-    "\"category\"",
-    "\"keywords\"",
-    "\"icon\"",
-    "\"logo\"",
-    "\"statusMessage\"",
+    "name",
+    "displayName",
+    "description",
+    "shortDescription",
+    "longDescription",
+    "category",
+    "keywords",
+    "icon",
+    "logo",
+    "statusMessage",
 ];
 
 /// Whether `path` is one of Studio's files that the user sees something of.
@@ -48,42 +50,55 @@ fn draws(path: &str) -> bool {
             .any(|n| path == *n || (n.ends_with('/') && path.starts_with(n)))
 }
 
-/// Whether `diff`, of one JSON file, changes a text a harness shows.
-fn shows(diff: &str) -> bool {
-    let mut in_hunk = false;
-    diff.lines().any(|line| {
-        in_hunk |= line.starts_with("@@ ");
-        in_hunk && line.starts_with(['+', '-']) && SHOWN.iter().any(|key| line.contains(key))
-    })
+/// What a harness shows of `value`: each [`SHOWN`] key and its value, at
+/// any depth.
+fn shown<'a>(value: &'a Value, found: &mut Vec<(&'a str, &'a Value)>) {
+    match value {
+        Value::Object(fields) => {
+            for (key, value) in fields {
+                if SHOWN.contains(&key.as_str()) {
+                    found.push((key, value));
+                } else {
+                    shown(value, found);
+                }
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| shown(item, found)),
+        _ => {}
+    }
+}
+
+/// Whether a harness shows the JSON file `new` as it showed `old`. One that
+/// can't be read is told apart.
+fn shows_the_same(old: &str, new: &str) -> bool {
+    let read = |text: &str| serde_json::from_str::<Value>(text).ok();
+    let (Some(old), Some(new)) = (read(old), read(new)) else {
+        return false;
+    };
+    let (mut was, mut is) = (Vec::new(), Vec::new());
+    shown(&old, &mut was);
+    shown(&new, &mut is);
+    was == is
 }
 
 /// The files of `paths`, changed at `root` since `from`, that change how
 /// Studio looks.
-fn changed(root: &Path, from: &str, paths: &[String]) -> Result<Vec<String>, String> {
-    let mut found = Vec::new();
-    for path in paths.iter().filter(|p| draws(p)) {
-        let is_json = Path::new(path).extension().is_some_and(|e| e == "json");
-        if is_json {
-            let args = [
-                "diff",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--no-color",
-                "--no-renames",
-                "--unified=0",
-                from,
-                "--",
-                path,
-            ];
-            let diff = touched::git(root, &args)?;
-            // An empty one is a file git doesn't track yet.
-            if !diff.is_empty() && !shows(&diff) {
-                continue;
-            }
+fn changed(root: &Path, from: &str, paths: &[String]) -> Vec<String> {
+    let same = |path: &str| {
+        if Path::new(path).extension().is_none_or(|e| e != "json") {
+            return false;
         }
-        found.push(path.clone());
-    }
-    Ok(found)
+        // A file new or gone reads as nothing shown.
+        let old = touched::git(root, &["show", &format!("{from}:{path}")]);
+        let new = std::fs::read_to_string(root.join(path));
+        let nothing = || "{}".to_owned();
+        shows_the_same(
+            &old.unwrap_or_else(|_| nothing()),
+            &new.unwrap_or_else(|_| nothing()),
+        )
+    };
+    let looks = paths.iter().filter(|p| draws(p) && !same(p));
+    looks.cloned().collect()
 }
 
 /// The error of a branch at `root` that changes how Studio looks since
@@ -96,7 +111,7 @@ fn changed(root: &Path, from: &str, paths: &[String]) -> Result<Vec<String>, Str
 pub fn check(root: &Path, base: &str, base_tree: &[String]) -> Result<Option<String>, String> {
     let from = touched::git(root, &["merge-base", "HEAD", base])?;
     let paths = touched::changed(root, base)?;
-    let looks = changed(root, from.trim(), &paths)?;
+    let looks = changed(root, from.trim(), &paths);
     let Some(first) = looks.first() else {
         return Ok(None);
     };
@@ -159,10 +174,17 @@ mod tests {
 
     #[test]
     fn a_json_file_counts_by_the_texts_a_harness_shows() {
-        let diff = |line: &str| format!("--- a/x\n+++ b/x\n@@ -3 +3 @@\n-{line}\n+{line}!\n");
-        assert!(!shows(&diff("  \"version\": \"0.3.1\",")));
-        assert!(!shows(&diff("  \"timeout\": 30")));
-        assert!(shows(&diff("  \"statusMessage\": \"Checking\"")));
-        assert!(shows(&diff("  \"description\": \"Studio\"")));
+        let file = |version: u8, keyword: &str, message: &str| {
+            format!(
+                "{{\"version\": {version}, \"keywords\": [\n\"a\",\n\"{keyword}\"\n], \
+                 \"hooks\": [{{\"timeout\": {version}, \"statusMessage\": \"{message}\"}}]}}"
+            )
+        };
+        let old = file(1, "b", "Checking");
+        assert!(shows_the_same(&old, &file(2, "b", "Checking")));
+        assert!(!shows_the_same(&old, &file(1, "c", "Checking")));
+        assert!(!shows_the_same(&old, &file(1, "b", "Reading")));
+        assert!(!shows_the_same("{}", &old));
+        assert!(!shows_the_same(&old, "not json"));
     }
 }

@@ -79,7 +79,7 @@ impl Said<'_> {
             return false;
         };
         let links = |word: &str| {
-            word.split(anchor)
+            word.split(self.url)
                 .skip(1)
                 .any(|after| !after.starts_with(|c: char| c.is_ascii_digit()))
         };
@@ -89,7 +89,7 @@ impl Said<'_> {
                 let said = line
                     .split_whitespace()
                     .filter(|w| !w.contains("://") && !w.contains(anchor))
-                    .filter(|w| w.chars().filter(|c| c.is_alphabetic()).count() > 1);
+                    .filter(|w| w.contains(char::is_alphabetic));
                 !line.starts_with('>') && links(line) && said.count() >= ANSWER_WORDS
             })
     }
@@ -219,6 +219,10 @@ mod tests {
             )),
             Vec::<String>::new()
         );
+        assert_eq!(
+            answer(&format!("[This]({URL}): I removed it.\n{MARK}")),
+            Vec::<String>::new()
+        );
         for (not, why) in [
             (format!("{URL}\n{MARK}"), "a link alone"),
             (format!("> {URL} fixed the colour again\n{MARK}"), "a quote"),
@@ -226,6 +230,10 @@ mod tests {
             (
                 format!("{URL}3 fixed the colour again\n{MARK}"),
                 "another's link",
+            ),
+            (
+                format!("#issuecomment-12 fixed the colour again\n{MARK}"),
+                "no address",
             ),
             (
                 format!("{URL} is next\n\nmy list of things\n{MARK}"),

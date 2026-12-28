@@ -35,12 +35,29 @@ const DONE: &str = "tickets/done/0001-a.md";
 const PANE: &str = "studio/hooks/register.tsx";
 const MANIFEST: &str = "studio/plugin.json";
 
+/// A folder of one run of one test, gone after it.
+struct Folder(PathBuf);
+
+impl std::ops::Deref for Folder {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 /// A repository whose `main` has a pane, a manifest and ticket 0001 to do,
 /// on a branch of it.
-fn branch(name: &str) -> PathBuf {
+fn branch(name: &str) -> Folder {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("looks")
-        .join(name);
+        .join(format!("{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
     git(&dir, &["init", "--quiet", "--initial-branch=main"]);
@@ -54,7 +71,7 @@ fn branch(name: &str) -> PathBuf {
     git(&dir, &["add", "."]);
     git(&dir, &["commit", "--quiet", "-m", "start"]);
     git(&dir, &["switch", "--quiet", "-c", "t0001-a"]);
-    dir
+    Folder(dir)
 }
 
 /// The branch finishes its ticket, which says it needs `need` of Nick.

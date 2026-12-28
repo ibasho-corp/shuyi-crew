@@ -219,7 +219,10 @@ Choices a reader wouldn't expect:
   hourly limit holds nothing.
 - `land/`, split from `land.rs` by 0131, counts as code that writes git
   state; `AGENTS.md` rule 10 says so now.
-- No changelog entry: only this repository changes.
+- `land` asks `land.pr_ready` last, after it looked at the branch on
+  `origin`, so a comment is seen until about a second before the merge.
+  GitHub takes no condition on comments, so that second stays open.
+- No changelog entry: only this repository changes, but for that order.
 - **The looks rule has no way out for a refactor**: Nick is shown it, and
   his yes ends it. `studio/`'s files count unless listed as drawing nothing
   (`xtask/src/looks.rs`), so a new one holds. The lint makes the ticket say

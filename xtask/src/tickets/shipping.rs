@@ -111,25 +111,28 @@ fn writes_state(path: &str) -> bool {
 enum At {
     #[default]
     Code,
-    /// After a `#[cfg(test)]` of the file's top level.
-    Marked,
-    /// In the module it marks.
-    Tests,
+    /// After a `#[cfg(test)]` indented so far.
+    Marked(usize),
+    /// In the module it marks, which ends at a `}` indented as far.
+    Tests(usize),
 }
 
 impl At {
     /// Takes `line` in; whether it is a test module's.
     fn is_test(&mut self, line: &str) -> bool {
-        let line = line.trim_end();
+        let text = line.trim();
+        let indent = line.len() - line.trim_start().len();
         match *self {
-            Self::Code if line == "#[cfg(test)]" => *self = Self::Marked,
+            Self::Code if text == "#[cfg(test)]" => *self = Self::Marked(indent),
             Self::Code => return false,
             // Another attribute of the module.
-            Self::Marked if line.starts_with("#[") => {}
-            Self::Marked if line.contains("mod ") && line.ends_with('{') => *self = Self::Tests,
-            Self::Marked => *self = Self::Code,
-            Self::Tests if line == "}" => *self = Self::Code,
-            Self::Tests => {}
+            Self::Marked(_) if text.starts_with("#[") => {}
+            Self::Marked(at) if text.contains("mod ") && text.ends_with('{') => {
+                *self = Self::Tests(at);
+            }
+            Self::Marked(_) => *self = Self::Code,
+            Self::Tests(at) if text == "}" && indent == at => *self = Self::Code,
+            Self::Tests(_) => {}
         }
         true
     }
@@ -223,6 +226,8 @@ mod tests {
     fn a_test_modules_lines_dont_count_and_the_code_around_it_does() {
         let lines = " fn a() {}\n+fn b() {}\n #[cfg(test)]\n mod tests {\n+    fn t() {}\n-    fn u() {}\n }\n+fn c() {}\n+#[cfg(test)]\n+mod more;\n-fn d() {}\n";
         assert_eq!(counted(&diff("xtask/src/a.rs", lines)).code, 3);
+        let nested = " mod a {\n     #[cfg(test)]\n     mod tests {\n+        fn t() {\n+        }\n     }\n+    fn b() {}\n }\n";
+        assert_eq!(counted(&diff("xtask/src/a.rs", nested)).code, 1);
     }
 
     #[test]

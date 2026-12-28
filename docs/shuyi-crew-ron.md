@@ -1014,8 +1014,8 @@ ticket lint, run by `land` and by CI, fails a branch that changes one of
 Studio's files the user sees something of while a ticket it works isn't
 `nick_input: sign-off`, or while it works none. Every file under `studio/`
 counts, a new one too, but for `skills/`, `tests/`, `types/`, `README.md`
-and `hooks/rail.sh`; a `.json` file counts only when a changed line has a
-text a harness shows (a name, a description, a `statusMessage`), so a
+and `hooks/rail.sh`; a `.json` file counts only when a text a harness
+shows of it changes (a name, a description, a `statusMessage`), so a
 release's version doesn't. A refactor has no way out: Nick is shown it like
 any other. Words the pane takes from `shuyi-crew`'s own answers aren't seen
 by this rule.
