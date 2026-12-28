@@ -40,7 +40,8 @@ None.
   worktree holds, with 0189's sampler, and raises that run's peak.
 - With `land.host_checks`, a run counts once its landing pushed (with or
   without a `land.checks`) and at least one command under `run` that took a minute or more
-  passed in it. Any other project counts as in 0189.
+  passed in it. A run whose `shuyi-crew checks` passed counts as in 0189,
+  landed or not, and any other project counts as there.
 - It fails open as 0189's: the command's streams, exit code and time stay
   its own.
 
@@ -56,15 +57,19 @@ None.
 
 ## Acceptance criteria
 
-- [ ] With `host_checks`, 5 runs that each built under `shuyi-crew run`
-      and landed teach the need; 5 that only landed don't.
+- [ ] With `host_checks`, 5 runs that each landed, with a command under
+      `shuyi-crew run` that took a minute or more and passed, teach the
+      need; 5 that only landed don't, nor 5 whose commands were shorter.
+- [ ] With `host_checks`, 5 runs whose `shuyi-crew checks` passed still
+      teach it, with no landing.
 - [ ] A command under `run` gives the same output and exit code with the
       sampler failing.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
-- `tests/need.rs`: both cases of the first criterion, and a state folder
+- `tests/need.rs`: each case of the first two criteria (the minute set
+  shorter for the test), and a state folder
   that can't be written.
 
 ## Completion notes

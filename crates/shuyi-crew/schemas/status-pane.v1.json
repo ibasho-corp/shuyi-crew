@@ -68,7 +68,7 @@
                 "bound": { "enum": ["agents", "machine", "usage"] },
                 "sessions_bound": { "enum": ["cores", "memory", "disk", "commit"] },
                 "memory": {
-                  "description": "The memory a building session needs, as the cap uses it (ticket 0189): `from` says whose number it is, the project's own `session.memory_mib` (`file`), what was learned from the last `runs` runs whose checks passed here (`learned`), or the default until 5 of them are in (`default`).",
+                  "description": "The memory a building session needs (ticket 0189), which the cap divides by; with less than a learned need free, one session still builds where the default would let it. `from` says whose number it is, the project's own `session.memory_mib` (`file`), what was learned from the last `runs` runs whose checks passed here (`learned`), or the default until 5 of them are in (`default`).",
                   "type": "object",
                   "additionalProperties": false,
                   "required": ["mib", "from", "runs"],

@@ -7,7 +7,7 @@ model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: done
 blocked_by: ["0187", "0188"]
-nick_input: none
+nick_input: sign-off
 completed: 2026-12-28
 ---
 
@@ -32,7 +32,8 @@ gets one integer, as today (`AGENTS.md` rule 7).
 
 ## Nick input
 
-None.
+Sign-off: the studio's line beside today's goal says something new when
+memory binds (`capLine` in `studio/hooks/model.ts`).
 
 ## Scope
 
@@ -120,28 +121,22 @@ None.
 
 ## Progress
 
-Done: everything in Scope, pushed at a0ef285d as #223, Auto-fix on. The
-first push (e4ee4992) was green on every check; a0ef285d fixes two review
-findings, and its CI was still running at the hand-off. The report is in
-(E4949). This section is a local commit, not pushed, so that the running CI
-stands: drop it (`git reset --keep a0ef285d`) or push it with another fix.
+Done: everything in Scope, pushed as #223, a draft until Nick has answered
+on the wording of the studio's line. CodeRabbit's one review is used and
+settled: never ask again.
 
 Next:
 
-1. Wait for #223's checks (`gh pr checks 223 --watch`). If only macOS's
+1. Nick's answer on the wording. The line is `capLine` in
+   `studio/hooks/model.ts`, its test in `studio/tests/map.test.ts`; the
+   last completion note and `changelog/0189.md` speak of it too.
+2. Push, `gh pr ready 223`, and wait for the checks
+   (`gh pr checks 223 --watch`). If only macOS's
    `two_watchers_write_one_landing_and_release_once` fails, rerun it once
    (0240).
-2. CodeRabbit's one review is used: never ask again. Its three inline
-   comments are answered. Three findings in the review's own text are
-   neither answered nor changed: `cap.memory` is a new field in a v1 schema
-   closed to unknown ones; deleting `session-need.json` while a run writes
-   it can bring the old peaks back; and where a learned need fits no
-   session but the default fits one, `cap` and `status` name the learned
-   number, not the one that let it build. Fix, answer once or ticket each.
-3. Then `shuyi-crew journal finish 0189 ended-unfinished --branch
+3. `shuyi-crew journal finish 0189 ended-unfinished --branch
    t0189-the-memory-a-worker-needs-is-learned --waits merge --why "pushed
-   for pull request #223, checks green: waits on its merge"`. Never merge:
-   Nick does, and the studio's changed line needs his yes first.
+   for pull request #223, checks green: waits on its merge"`. Never merge.
 
 ## Completion notes
 
@@ -166,6 +161,9 @@ What a reader wouldn't expect:
   a worker whose session runs in its worktree.
 - **Only checks run in the run's own worktree count**, not those of a
   project in a folder inside it: this repository's own tests run such ones.
+  Nor does such a project read what the enclosing one learned.
+- `cap.memory` is a new field of `status/v1`, its closed schema widened with
+  it, as `regroup` (0152), `owed` (0136) and `inbox` (0167) were.
 - A learned need larger than what is free takes what there is, for one
   session, wherever the default would let one build.
 - `cap`'s `session:` line no longer has the memory: its own `memory:` line

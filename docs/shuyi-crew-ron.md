@@ -775,7 +775,9 @@ worker is.
 
 The peaks are kept in the store's `session-need.json`, for this clone on
 this machine: with another system, core count or memory it starts over,
-and deleting it forgets them. A sample that fails is dropped, and changes
+and deleting it forgets them. Where a run writes it in that same moment,
+its old peaks can come back: `cap` says how many runs are in, and deleting
+it again forgets them. A sample that fails is dropped, and changes
 nothing of the checks.
 
 ### The commit limit

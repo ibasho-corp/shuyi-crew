@@ -330,7 +330,8 @@ pub struct CapLine {
     pub memory: Option<MemoryLine>,
 }
 
-/// The memory a building session needs, as the cap uses it (ticket 0189).
+/// The memory a building session needs, which the cap divides by (ticket
+/// 0189); with less than a learned need free, one session may still build.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MemoryLine {
     /// The need, in MiB.

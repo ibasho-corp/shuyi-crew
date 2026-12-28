@@ -15,13 +15,17 @@ use crate::config::Config;
 use crate::plan::{self, AtWork};
 use crate::store::{self, Event, Kind, Store, open_starts};
 
+/// Whether `root` is a whole worktree, and not a folder of one: a project
+/// in a folder of another's worktree neither teaches its need nor reads it.
+fn is_worktree(root: &Path) -> bool {
+    root.join(".git").exists()
+}
+
 /// The need in use in `root`, of the project of `config` when it has a
 /// file. A clone with no store has learned nothing, and none is made; nor
 /// has a project in a folder of a worktree, whose checks teach nothing.
 pub fn here(root: &Path, config: Option<&Config>) -> Need {
-    let dir = root
-        .join(".git")
-        .exists()
+    let dir = is_worktree(root)
         .then(|| git::common_dir(root).ok().map(|d| d.join(store::DIR)))
         .flatten();
     Need::of(
@@ -64,6 +68,9 @@ impl Watched {
     /// and nothing is sampled, nor for a project in a folder of the run's
     /// worktree, whose checks aren't the run's.
     pub fn start(root: &Path, store: &Store, branch: &str, item: Option<&str>) -> Option<Self> {
+        if !is_worktree(root) {
+            return None;
+        }
         let events = store.events().ok()?;
         let whole = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
         let tree = whole(root);
@@ -136,5 +143,20 @@ mod tests {
         assert_eq!(run_in(&start(None), here).as_deref(), Some("E7@9"));
         assert_eq!(run_in(&start(None), |_| false), None);
         assert_eq!(run_in(&start(Some("E1")), here), None);
+    }
+
+    /// Landed with no start of its own, too.
+    #[test]
+    fn a_project_in_a_folder_of_a_worktree_teaches_nothing() {
+        let dir = std::env::temp_dir().join(format!("shuyi-crew-inside-{}", std::process::id()));
+        let inside = dir.join("inside");
+        for folder in [dir.join(".git"), inside.clone()] {
+            fs::create_dir_all(folder).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let store = Store::at(dir.join("store")).unwrap_or_else(|e| panic!("{e}"));
+        let watched = |root: &Path| Watched::start(root, &store, "b", Some("0001"));
+        assert!(watched(&dir).is_some());
+        assert!(watched(&inside).is_none());
+        let _ = fs::remove_dir_all(&dir);
     }
 }
