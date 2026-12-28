@@ -644,6 +644,11 @@ pub enum Kind {
         /// 0097).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         chats: bool,
+        /// The milestones of the items the goal itself names (ticket 0248):
+        /// a follow-up with another one stays off the course. Empty when
+        /// they have none; `None` in an older journal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        milestones: Option<Vec<String>>,
     },
     /// Items the user added to the course in force (ticket 0120), each
     /// with every open item it waits on that the course didn't hold, and
@@ -681,7 +686,9 @@ pub enum Kind {
     /// The course took the follow-ups of `from`, one of its items that
     /// landed (ticket 0055): written once for a course and an item, by the
     /// first call that plans after the landing, from the item's last
-    /// report.
+    /// report. Another with nothing `added` takes off the course what
+    /// joined it from `from` and is planned for another milestone (ticket
+    /// 0248).
     CourseGrown {
         /// The `course` event of the course that grew.
         course: String,
@@ -701,6 +708,11 @@ pub enum Kind {
         /// doesn't list.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         outside: Vec<String>,
+        /// The follow-ups planned for another milestone than the course's
+        /// (ticket 0248): off the course from here on, until the user adds
+        /// one.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        left_out: Vec<LeftOut>,
     },
     /// The course was ended (ticket 3732): the plan goes back to every
     /// ready item.
@@ -1159,6 +1171,15 @@ pub struct HeldFollow {
     pub item: String,
     /// The plan's code for the hold.
     pub code: shuyi_crew_plan::Code,
+}
+
+/// A follow-up a course leaves out (ticket 0248).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftOut {
+    /// The item.
+    pub item: String,
+    /// The milestone the project plans it for.
+    pub milestone: String,
 }
 
 /// An item's branch, given when it joined the course (ticket 0120): the
@@ -4433,6 +4454,7 @@ mod tests {
                 agents: None,
                 harness: None,
                 chats: false,
+                milestones: None,
             },
             Kind::CourseEnded {},
             Kind::CourseGrown {
@@ -4446,6 +4468,7 @@ mod tests {
                 held: Vec::new(),
                 unknown: Vec::new(),
                 outside: Vec::new(),
+                left_out: Vec::new(),
             },
             Kind::CourseAdded {
                 items: vec![w()],

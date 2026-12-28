@@ -1316,6 +1316,7 @@ mod tests {
                     agents: None,
                     harness: None,
                     chats: false,
+                    milestones: None,
                 },
             )
         };

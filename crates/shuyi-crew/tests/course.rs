@@ -3018,6 +3018,73 @@ fn a_follow_up_joins_the_course_when_its_parent_lands_and_an_idea_does_not() {
     );
 }
 
+/// Ticket 0248: a follow-up planned for another milestone than the goal's
+/// items stays off the course, is said, and joins once the user adds it.
+#[test]
+fn a_follow_up_for_a_later_release_stays_off_the_course_until_added() {
+    let dir = folder("grown-later");
+    let first = json!({"items": [
+        {"id": "0001", "title": "the mesh format", "milestone": "0.4.0"},
+        {"id": "0002", "title": "the mesh viewer", "milestone": "0.4.0"},
+    ]});
+    project(&dir, &first, &["0001"]);
+    acked(&dir, &["course", "0001,0002"]);
+    let set = events(&dir)
+        .into_iter()
+        .find(|e| e["kind"] == "course")
+        .unwrap_or_default();
+    assert_eq!(set["milestones"], json!(["0.4.0"]));
+    let open = json!([
+        first["items"][1],
+        {"id": "0005", "title": "tidy the format", "milestone": "0.4.0"},
+        {"id": "0006", "title": "a faster format", "milestone": "0.4.1"},
+        {"id": "0007", "title": "a new format", "milestone": "Later"},
+    ]);
+    reports(&dir, "0001", &["0005", "0006", "0007"]);
+    lands(&dir, "0001", &open, &["0005", "0006", "0007"]);
+    let p = plan(&dir, "4");
+    assert_eq!(p["run"], json!(["0005"]), "{p}");
+    let written = grown(&dir);
+    assert_eq!(
+        written[0]["added"],
+        json!([{"item": "0005", "generation": 1}])
+    );
+    assert_eq!(
+        written[0]["left_out"],
+        json!([{"item": "0006", "milestone": "0.4.1"}, {"item": "0007", "milestone": "Later"}])
+    );
+    let lines = |report: &str| under(report, "Follow-ups left for another milestone:");
+    let report = ok(&dir, &["course", "--report"]);
+    assert_eq!(
+        lines(&report),
+        [
+            "- 0006 (a faster format), from 0001: it is planned for 0.4.1, so this course leaves it; `shuyi-crew course --add 0006` takes it in.",
+            "- 0007 (a new format), from 0001: it is planned for Later, so this course leaves it; `shuyi-crew course --add 0007` takes it in.",
+        ]
+    );
+    let status: Value =
+        serde_json::from_str(&ok(&dir, &["status", "--json"])).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(status["follow_ups"][1]["kind"], "left-out", "{status}");
+    let said = ok(&dir, &["status"]);
+    assert!(said.contains("follow-up    left out: 0006 "), "{said}");
+
+    // All of another's follow-ups left out: written once all the same.
+    let open = json!([open[2], open[3], {"id": "0008", "milestone": "Later"}]);
+    reports(&dir, "0005", &["0008"]);
+    lands(&dir, "0005", &open, &["0006", "0007", "0008"]);
+    plan(&dir, "4");
+    plan(&dir, "4");
+    let written = grown(&dir);
+    assert_eq!(written.len(), 2, "{written:?}");
+    assert_eq!(written[1]["added"], json!([]));
+
+    acked(&dir, &["course", "--add", "0006"]);
+    assert_eq!(plan(&dir, "4")["run"], json!(["0006"]));
+    let left = lines(&ok(&dir, &["course", "--report"]));
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert!(left.iter().all(|l| !l.contains("0006")), "{left:?}");
+}
+
 /// Ticket 0055: joining the course lifts no hold.
 #[test]
 fn a_parked_follow_up_and_one_that_needs_the_user_are_held_as_any_item() {

@@ -106,7 +106,11 @@ below that says background, watcher or sub-agent holds there.
   neither add nor drop one by hand, and put each in a group as any item
   that joins (`status`'s `regroup` names it). One held `follow-up-depth` is too
   far from the goal to run unasked: the end report names it, and on the
-  user's word you add it (`shuyi-crew course --add <id> --ack R<n>`). An
+  user's word you add it (`shuyi-crew course --add <id> --ack R<n>`). One
+  planned for another milestone than the goal's items stays off, unless
+  something on the course waits for it, and comes off if it had joined
+  (ticket 0248): the end report names it, and the same call takes it in
+  on the user's word. An
   idea with no ticket is only reported: ticket it if the user asks.
 
 ## Adding to it
