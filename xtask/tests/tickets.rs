@@ -273,8 +273,8 @@ fn assert_v1(name: &str, answer: &serde_json::Value) {
 
 #[test]
 fn graph_is_every_open_ticket_with_its_waits_need_and_hold() {
-    let answer =
-        graph(&fixture(), &Engine(&[]), &BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
+    let answer = graph(&fixture(), &Engine(&[]), &BTreeMap::new(), &Ok(Vec::new()))
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_v1("graph", &answer.value);
     // How `shuyi-crew step` starts each (ticket 0102): the branch `ticket
     // start` names, its model and effort, and its slots when given.
@@ -336,8 +336,13 @@ fn graph_is_every_open_ticket_with_its_waits_need_and_hold() {
 
 #[test]
 fn graph_drops_an_engine_blocker_done_and_keeps_one_it_cant_check() {
-    let done =
-        graph(&fixture(), &Engine(&["3757"]), &BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
+    let done = graph(
+        &fixture(),
+        &Engine(&["3757"]),
+        &BTreeMap::new(),
+        &Ok(Vec::new()),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     let item = |answer: &serde_json::Value| {
         answer["items"]
             .as_array()
@@ -345,8 +350,8 @@ fn graph_drops_an_engine_blocker_done_and_keeps_one_it_cant_check() {
             .unwrap_or_else(|| panic!("no 0008 in {answer}"))
     };
     assert_eq!(item(&done.value).get("waits_for"), None);
-    let unreadable =
-        graph(&fixture(), &Unreachable, &BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
+    let unreadable = graph(&fixture(), &Unreachable, &BTreeMap::new(), &Ok(Vec::new()))
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_v1("graph", &unreadable.value);
     assert_eq!(item(&unreadable.value)["waits_for"], json!(["engine#3757"]));
     assert!(
@@ -358,15 +363,45 @@ fn graph_drops_an_engine_blocker_done_and_keeps_one_it_cant_check() {
     );
 }
 
+/// Ticket 0132: `land` hears of a sign-off from the branch that finished
+/// the ticket, though `main`'s copy says `none` still.
+#[test]
+fn graph_lists_a_sign_off_ticket_this_branch_finished_until_it_is_on_main() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("finished/tickets");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("done")).unwrap_or_else(|e| panic!("{e}"));
+    for (id, need) in [("0001", "sign-off"), ("0002", "none")] {
+        let text = format!(
+            "---\nid: \"{id}\"\ntitle: A\nstatus: done\nblocked_by: []\nnick_input: {need}\n---\n"
+        );
+        std::fs::write(dir.join(format!("done/{id}-a.md")), text).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let of = |main: &Result<Vec<String>, String>| graph(&dir, &Unreachable, &BTreeMap::new(), main);
+    let here = of(&Ok(Vec::new())).unwrap_or_else(|e| panic!("{e}"));
+    assert_v1("graph", &here.value);
+    let items = here.value["items"].as_array().cloned().unwrap_or_default();
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["id"], "0001");
+    assert_eq!(items[0]["human"], "sign-off");
+    // Nobody starts it again.
+    assert_eq!(items[0]["reason"], "done here, not on `main` yet");
+    let landed = of(&Ok(vec!["0001".to_owned()])).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(landed.value, json!({"items": []}));
+    // Unknown is an error, never no sign-off.
+    assert!(of(&Err("no origin".to_owned())).is_err());
+}
+
 #[test]
 fn graph_answers_for_this_repositorys_own_tickets() {
     // Engine blockers read as not done: no network in a test.
-    let answer = graph(
-        &repository().join("tickets"),
-        &Unreachable,
-        &BTreeMap::new(),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
+    let tickets = repository().join("tickets");
+    let done = std::fs::read_dir(tickets.join("done"))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .flatten()
+        .filter_map(|f| f.file_name().to_string_lossy().get(..4).map(str::to_owned))
+        .collect();
+    let answer = graph(&tickets, &Unreachable, &BTreeMap::new(), &Ok(done))
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_v1("graph", &answer.value);
     assert!(
         !answer.value["items"].as_array().is_none_or(Vec::is_empty),

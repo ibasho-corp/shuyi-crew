@@ -327,14 +327,9 @@ impl Lander<'_> {
                 Err(failure) => return Err(failure.why),
             }
         }
-        match ready::now(self.root, &self.config, &self.branch) {
-            Ready::Yes => {}
-            Ready::Pending(why) => return Ok(Some(Hold::Pending(why))),
-            Ready::Behind(why) => return Ok(Some(Hold::Behind(why))),
-            Ready::No(why) => return waits(why),
-        }
-        // What was found ready is what this landing pushed and judged,
-        // never a commit pushed meanwhile.
+        // What is found ready is what this landing pushed and judged. A
+        // commit pushed after this look isn't merged: the command is given
+        // the one judged.
         let on_origin = refs::listed(self.root, &format!("refs/heads/{}", self.branch))?;
         if on_origin.as_deref() != Some(head.as_str()) {
             return waits(format!(
@@ -342,6 +337,14 @@ impl Lander<'_> {
                 self.branch,
                 refs::REMOTE
             ));
+        }
+        // Last, so that feedback given meanwhile is seen up to the merge
+        // (ticket 0132).
+        match ready::now(self.root, &self.config, &self.branch) {
+            Ready::Yes => {}
+            Ready::Pending(why) => return Ok(Some(Hold::Pending(why))),
+            Ready::Behind(why) => return Ok(Some(Hold::Behind(why))),
+            Ready::No(why) => return waits(why),
         }
         if STOPPED.load(Ordering::SeqCst) {
             return Err("stopped".to_owned());

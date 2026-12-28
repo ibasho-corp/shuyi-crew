@@ -160,7 +160,12 @@ it until Nick unparks it, which sets `status: todo` and removes
 - `decision`: the ticket asks Nick a product question.
 - `setup`: Nick must create an account, a key or a repository; the
   ticket lists the exact steps.
-- `sign-off`: Nick looks at the result and approves or comments.
+- `sign-off`: Nick looks at the result and approves or comments, and
+  `shuyi-crew land` merges nothing before his yes. A ticket that changes
+  how Shuyi Studio looks is always one, a refactor too: the ticket lint
+  fails a branch that changes a file Studio draws with while its ticket
+  isn't (0132; [`docs/shuyi-crew-ron.md`](../docs/shuyi-crew-ron.md#this-repositorys-own-profile)
+  names the files).
 
 ## A check over two tracked files
 

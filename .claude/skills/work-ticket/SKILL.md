@@ -252,7 +252,9 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    question that comes up, never a technical one. A conductor's worker
    asks for no sign-off: `shuyi-crew land` run again on the green pull
    request shows Nick the change itself, and he answers in the main chat
-   (ticket 0166, its brief says how it ends). Where there is a
+   (ticket 0166, its brief says how it ends). A change to how Shuyi Studio
+   looks is always a sign-off: where the ticket lint says so, set
+   `nick_input: sign-off` in the ticket (0132). Where there is a
    journal, run `shuyi-crew journal ask <NNNN>`, then end the turn on the
    question, in Nick's words (no id, branch or path). In a chat of the
    desktop app, show it in the app's card (`mcp__ccd_turn__wrap_up`, a
@@ -303,8 +305,8 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    merge. On `[shuyi-landed]` it merges `origin/main`, does the rest of
    its work if it has any (copy a file, regenerate one, adapt to a
    signature), runs step 4's checks, pushes, then `gh pr ready`, rather
-   than waiting to be told by the user. The user merges whatever is
-   green and never picks an order, so an agreed order holds only through
+   than waiting to be told by the user. `land` merges whatever is green
+   and no draft, and picks no order, so an agreed order holds only through
    the draft: its checks have only run against a `main` without the
    first.
    **Talk through the journal** (ticket 3730, `docs/messages.md`), where
@@ -412,14 +414,15 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    snag and opening this session meanwhile. The conductor only starts
    tracks: it neither lands an item nor handles its failed landing.
 
-   **Where the project names `land.merge`** in its `shuyi-crew.ron`
-   (ticket 0131; this repository doesn't, so Nick merges), `shuyi-crew
-   land` merges the pull request itself once it is ready. If none is
-   open, its first run pushes the branch and says so: open it, as a draft
-   with its `Waits on:` line when one applies, and run `land` again. On its
-   `[shuyi-landed]`, after `gh pr ready`, run `land` again, so it sees the
-   pull request open. Never merge one by hand: `land` is the only way an
-   agent merges.
+   **`shuyi-crew land` merges the pull request itself** once it is ready
+   (`land.merge`, tickets 0131 and 0132), under a conductor or not. If
+   none is open, its first run pushes the branch and says so: open it, as
+   a draft with its `Waits on:` line when one applies. Once its checks are
+   green, and step 7's review, when it gets one, is answered, run `land`
+   again. A draft is landed again once its wait's `[shuyi-landed]` came
+   and `gh pr ready` ran. Never merge one by hand: `land` is the only way an
+   agent merges. Nick merges only what `land` says it leaves to the user,
+   a change to `shuyi-crew.ron` for one.
 
    **Waited on** (ticket 0076): the publisher's half of step 1's wait.
    - **A `waits for yours to land`** from another ticket's session: add
@@ -436,7 +439,7 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
      com.github.pull_request.state.changed.v1`), reads the state on each
      event (`gh pr view --json state,mergeCommit`), listens again while
      it is open, and polls as `wait-landed` does where `gh` has no
-     `event listen`. Its exit wakes you when the user merges the PR on
+     `event listen`. Its exit wakes you when the PR is merged on
      GitHub, which wakes no session on its own: it prints `landed
      <sha>`, `dropped`, or `unknown: <why>` (exit 3).
      A conductor's worker runs none and leaves its pull request to the
@@ -460,8 +463,8 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    ticket 0114). A failure is a check that fails on `main`, on
    another open PR, or on this branch because of another PR's change.
    Every other pair of PRs (two features, a feature and a refactor, a PR
-   that only reads another's code) merges in whatever order the user
-   merges them, once each is green.
+   that only reads another's code) merges in whatever order they are
+   green and landed.
    - **Green features** that agreed no order: no message to another
      session about which merges first; the ones that agreed an order
      follow step 3. Overlapping files are a merge to resolve on the
@@ -503,7 +506,18 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
      `landed` line and 3731's wake will.
 7. **CodeRabbit**, only for a PR with 300 or more changed lines of
    shipping code, or 100 or more in the code that writes git state
-   (`AGENTS.md` rule 10 says what counts): once the last planned push is in and the
+   (`AGENTS.md` rule 10 says what counts, and `land` says when one is
+   due): once the last planned push is in and the
    checks are green, post `@coderabbitai review`, once. Never `resume`,
    never again after a fix push, no retry when the limit is reached.
-   Its comments are advice: fix, answer once, or ticket.
+   Its comments are advice: fix, answer once, or ticket, and resolve each
+   thread: `land` merges nothing with one open.
+8. **A person's comment is answered** (ticket 0132): `land` merges nothing
+   while one in the pull request's conversation, or in a review's text, has
+   no answer. Do what it asks, or say why not, then comment once, with a
+   line for each: its address, and what was done, in three words or more.
+   Never answer one you haven't dealt with. End every comment you
+   write on a pull request with the line `<!-- shuyi-crew: agent -->`: you post
+   from Nick's account, and without it yours is taken for his and holds the
+   merge. Never edit a comment, and never put that line under his words.
+   A review that asks for changes is its writer's to end.
