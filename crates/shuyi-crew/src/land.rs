@@ -2668,6 +2668,8 @@ fn see(
             let fetched = fetch_main(root, main).is_ok();
             let on_main = fetched && merged(root, &on_origin, pushed);
             let (pr, head) = pr_state(root, config, record, deadline, say);
+            // The project's command names a merge into its own main.
+            let head = head.filter(|_| *main == config.land.main);
             // A later push of the branch merged brought the recorded one in,
             // squashed too, which leaves neither its commit nor its tree on
             // `main` (ticket 0252): the host's word for what merged, else
@@ -2787,7 +2789,8 @@ fn has_commit(root: &Path, commit: &str) -> bool {
 /// Whether `main` (a remote branch) has, squashed or rebased, a push of
 /// `branch` later than `pushed`: a commit since its base with the tree of a
 /// commit that descends from the push, on `origin`'s `branch`. One already
-/// in that commit's own history is no merge of it. Any doubt is a no.
+/// in that commit's own history is no merge of it, and a tree the branch had
+/// before the push too may be an earlier push's. Any doubt is a no.
 fn later_push_on(root: &Path, main: &str, branch: &str, pushed: &Pushed) -> bool {
     let name = format!("refs/heads/{branch}");
     let Ok(Some(tip)) = refs::listed(root, &name) else {
@@ -2803,7 +2806,15 @@ fn later_push_on(root: &Path, main: &str, branch: &str, pushed: &Pushed) -> bool
     let Ok(later) = git::text(root, &["log", "--ancestry-path", "--format=%T %H", &range]) else {
         return false;
     };
-    let later: Vec<_> = later.lines().filter_map(|l| l.split_once(' ')).collect();
+    let range = format!("{}..{}", pushed.base, pushed.head);
+    let Ok(before) = git::text(root, &["log", "--format=%T", &range]) else {
+        return false;
+    };
+    let later: Vec<_> = later
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .filter(|(tree, _)| !before.lines().any(|b| b == *tree))
+        .collect();
     since(root, main, &pushed.base, "%T %H").is_ok_and(|on_main| {
         on_main
             .lines()
@@ -3049,10 +3060,15 @@ fn pr_answer(out: &str) -> (String, Option<String>) {
     let said = out.trim().to_ascii_lowercase();
     let head = said.split_once('\n').and_then(|(word, rest)| {
         let head = rest.trim().strip_prefix("head ")?.trim();
-        let commit = matches!(head.len(), 40 | 64) && head.bytes().all(|b| b.is_ascii_hexdigit());
-        commit.then(|| (word.trim().to_owned(), Some(head.to_owned())))
+        is_id(head).then(|| (word.trim().to_owned(), Some(head.to_owned())))
     });
     head.unwrap_or((said, None))
+}
+
+/// Whether `text` is an object's whole id: nothing git reads as an option or
+/// a refspec, whoever wrote it.
+fn is_id(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// The state `word`, a `land.pr_state`'s ([`pr_answer`]), says.
@@ -3979,12 +3995,13 @@ impl Record {
                     .map(|v| v.trim().to_owned())
             })
         };
+        let id = |key: &str| field(key).filter(|v| is_id(v));
         let pushed = match field("State")?.as_str() {
             "taken" => None,
             "pushed" => Some(Pushed {
-                base: field("Base")?,
-                head: field("Head")?,
-                tree: field("Tree")?,
+                base: id("Base")?,
+                head: id("Head")?,
+                tree: id("Tree")?,
             }),
             _ => return None,
         };
@@ -4598,9 +4615,9 @@ mod tests {
         let old = refs::commit_with(&dir, &taken.message()).unwrap_or_else(|e| panic!("{e}"));
         let pushed = Record {
             pushed: Some(Pushed {
-                base: "b".to_owned(),
-                head: "h".to_owned(),
-                tree: "t".to_owned(),
+                base: "b".repeat(40),
+                head: "c".repeat(40),
+                tree: "d".repeat(40),
             }),
             ..taken
         };
@@ -4633,9 +4650,9 @@ mod tests {
         assert_eq!(Record::parse(&old.message()), Some(old));
         let pushed = Record {
             pushed: Some(Pushed {
-                base: "b".to_owned(),
-                head: "h".to_owned(),
-                tree: "t".to_owned(),
+                base: "b".repeat(40),
+                head: "c".repeat(40),
+                tree: "d".repeat(40),
             }),
             ..taken
         };
@@ -4652,9 +4669,14 @@ mod tests {
         assert!(pushed.describe().contains("pushed"));
         assert_eq!(Record::parse("Claim refs/x\n\nResource: r\n"), None);
         assert_eq!(
-            Record::parse(&pushed.message().replace("Tree: t\n", "")),
+            Record::parse(&pushed.message().replace("Tree: d", "Three: d")),
             None
         );
+        // What git would read as more than a commit is no push of `land`'s.
+        for bad in ["+refs/heads/main:refs/heads/keep", "--output=x", "ccc"] {
+            let record = pushed.message().replace(&"c".repeat(40), bad);
+            assert_eq!(Record::parse(&record), None, "{bad}");
+        }
     }
 
     #[test]

@@ -139,7 +139,11 @@ after that takes it anew when it lands again: no change.
 - `land`'s look for a merge it was cut off in (`settled`) had the same
   fault the other way: it took the merge of an earlier push for the one of
   its last push. It compares the commits now
-  (`a_merge_of_an_earlier_push_is_no_merge_of_the_last`).
+  (`a_merge_of_an_earlier_push_is_no_merge_of_the_last`), and so does the
+  look after a merge command
+  (`a_merge_at_an_earlier_push_seen_after_the_merge_command_is_refused`).
+- A record's commits are read only as whole ids, since they are now given
+  to `git fetch`.
 
 Looked at and left as it is: a pull request closed frees the lock at the
 next look, and one reopened later takes it again when its item lands; a

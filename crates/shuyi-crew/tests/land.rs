@@ -2125,6 +2125,20 @@ fn a_squash_of_a_later_push_origin_shows_frees_the_lock() {
     }
 }
 
+/// A later push that takes the branch back to an earlier one's tree isn't
+/// what merged when `main` has that tree: the earlier push is (ticket 0252).
+#[test]
+fn a_later_push_back_to_an_earlier_ones_tree_doesnt_free_the_lock() {
+    let (one, two, earlier, _) = pushed_again("later-back", None);
+    ok(&one, &["land", "0001"]);
+    squash(&one, &earlier);
+    git(&one, &["revert", "--no-edit", "HEAD"]);
+    git(&one, &["push", "--quiet", "origin", "a"]);
+    let tree = |rev: &str| git(&one, &["rev-parse", &format!("{rev}^{{tree}}")]);
+    assert_eq!(tree("HEAD"), tree(&earlier));
+    kept(&two, "0003", "1");
+}
+
 /// What can't be told, or is a real earlier push, keeps the lock, and says
 /// what frees it.
 #[test]
@@ -4368,6 +4382,39 @@ fn started(clone: &Path, item: &str) {
     ok(clone, &["report", item, "--file", &file.to_string_lossy()]);
 }
 
+/// A merge command that fails while the pull request is merged at an earlier
+/// push merged nothing of this one (ticket 0252).
+#[test]
+fn a_merge_at_an_earlier_push_seen_after_the_merge_command_is_refused() {
+    for (name, named, kind, what) in [
+        ("merge/now", true, "merge-refused", "an earlier push"),
+        (
+            "merge/now-word",
+            false,
+            "merge-unknown",
+            "names no merged commit",
+        ),
+    ] {
+        let (one, host) = merging(name, SIDE_BY_SIDE, true);
+        let earlier = git(&one, &["rev-parse", "HEAD"]);
+        commit_file(&one, "notes/a", "fix\n");
+        let dir = host.0.to_string_lossy().replace('\\', "/");
+        let head = if named {
+            format!("head {earlier}")
+        } else {
+            String::new()
+        };
+        let script = format!("printf 'merged\\n{head}\\n' > '{dir}/state'\nexit 1\n");
+        fs::write(host.0.join("merge.sh"), script).unwrap_or_else(|e| panic!("{e}"));
+        let out = crew(&one, &["land", "0001"]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let events = merge_events(&one);
+        let (was, why) = events.last().unwrap_or_else(|| panic!("no merge event"));
+        assert_eq!(was, kind);
+        assert!(why.contains(what), "{why}");
+    }
+}
+
 /// The merge events of `clone`'s journal: each one's kind and `why`.
 fn merge_events(clone: &Path) -> Vec<(String, String)> {
     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
@@ -4584,24 +4631,33 @@ fn a_merge_command_that_fails_after_it_merged_is_a_merge() {
 /// one, which `land` looks for after a merge that failed (ticket 0252).
 #[test]
 fn a_merge_of_an_earlier_push_is_no_merge_of_the_last() {
-    let (one, host) = merging("merge/earlier", SIDE_BY_SIDE, true);
-    host.set("how", "no");
-    let refused = || {
+    for (name, named) in [("merge/earlier", true), ("merge/earlier-word", false)] {
+        let (one, host) = merging(name, SIDE_BY_SIDE, true);
+        host.set("how", "no");
+        let refused = || {
+            let out = crew(&one, &["land", "0001"]);
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            git(&one, &["rev-parse", "HEAD"])
+        };
+        let earlier = refused();
+        commit_file(&one, "notes/a", "fix\n");
+        assert_ne!(earlier, refused());
+        let said = if named {
+            format!("merged\nhead {earlier}")
+        } else {
+            "merged".to_owned()
+        };
+        host.set("state", &said);
         let out = crew(&one, &["land", "0001"]);
-        assert_eq!(out.status.code(), Some(1), "{out:?}");
-        git(&one, &["rev-parse", "HEAD"])
-    };
-    let earlier = refused();
-    commit_file(&one, "notes/a", "fix\n");
-    let last = refused();
-    assert_ne!(earlier, last);
-    host.set("state", &format!("merged\nhead {earlier}"));
-    crew(&one, &["land", "0001"]);
-    let events = merge_events(&one);
-    assert!(
-        events.iter().all(|(kind, _)| kind != "merge-done"),
-        "{events:?}"
-    );
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let events = merge_events(&one);
+        let (_, why) = events.last().unwrap_or_else(|| panic!("no merge event"));
+        assert!(why.contains("merged already"), "{events:?}");
+        assert!(
+            events.iter().all(|(kind, _)| kind != "merge-done"),
+            "{events:?}"
+        );
+    }
 }
 
 /// A run that waits on an item hears it landed from the `land` that merges

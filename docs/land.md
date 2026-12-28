@@ -659,8 +659,9 @@ When may a lock whose holder crashed be taken, and by whom (ticket
   on another machine). Shuyi Crew calls no host's API itself: what a
   pull request is, the project says by the command it names,
   `land.pr_state` (ticket 0011; [`shuyi-crew-ron.md`](shuyi-crew-ron.md)),
-  such as `gh pr view {branch} --json state,headRefOid --jq '.state,
-  "head " + .headRefOid'`. A lander that
+  such as `gh pr view {branch} --json state,baseRefName,headRefOid --jq
+  '.state, (select(.state == "MERGED" and .baseRefName == "main") |
+  "head " + .headRefOid)'`. A lander that
   sees a pushed lock runs it, `{branch}` the lock's branch, and reads
   one word, any case, and the commit a second line `head <commit>` names
   (whether a pull request can be merged is another
@@ -671,8 +672,10 @@ When may a lock whose holder crashed be taken, and by whom (ticket
     push: `origin`'s `main` has it, as above, or the commit `head` names is
     it or descends from it, since a branch may be pushed to again after
     `land` recorded its push, and squashed (ticket 0252). A commit this
-    clone doesn't have is fetched by its id. With no `head`, a later push
-    on `origin`'s branch whose tree `main` has says it. A pull request the
+    clone doesn't have is fetched by its id. `head` counts only for a lock
+    whose main branch is the one `land.main` names. With no `head`, a later push
+    on `origin`'s branch whose tree `main` has says it, unless the
+    branch had that tree by the recorded push already. A pull request the
     host merged while a landing of its item was taking the lock over (a
     fix on top) merged an earlier push: the lock is kept, as when the two
     commits can't be compared, and `land` says why and what frees it;
@@ -701,6 +704,8 @@ When may a lock whose holder crashed be taken, and by whom (ticket
   has squashed among it: a pull request
   closed with its branch kept holds the lock until the branch is
   deleted.
+A freeing that fails (offline) leaves the lock as it was: the next `land`
+that needs the lock looks again and frees it, whoever's item it is.
 Each freeing with the item not on `main` (`closed`, `holder-gone`,
 `broken`) is a `land-released`; a merge's is a `land-lock` `release`
 (`merged`).
