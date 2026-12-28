@@ -21,6 +21,7 @@ use std::path::Path;
 use serde::Deserialize;
 use shuyi_crew::ids::repo_of;
 
+use super::feedback::{self, Author};
 use super::sessions::Runner;
 use super::shipping;
 
@@ -44,9 +45,14 @@ orderBy:{field:CREATED_AT,direction:DESC}){nodes{number state isDraft mergeable 
 mergeStateStatus baseRefName headRefOid headRepository{nameWithOwner} \
 baseRef{target{... on Commit{committedDate}}} \
 potentialMergeCommit{parents(first:2){nodes{oid}}} \
+author{__typename login} \
 reviewThreads(first:100){totalCount nodes{isResolved}} \
-comments(last:100){nodes{createdAt updatedAt body author{login}}} \
-reviews(last:100){nodes{submittedAt author{login}}} \
+comments(last:100){totalCount nodes{url createdAt updatedAt lastEditedAt body \
+author{__typename login}}} \
+reviews(last:100){totalCount nodes{url state submittedAt lastEditedAt body \
+author{__typename login}}} \
+latestOpinionatedReviews(first:100){totalCount nodes{url state submittedAt lastEditedAt body \
+author{__typename login}}} \
 commits(last:10){nodes{commit{statusCheckRollup{contexts(first:100){totalCount nodes{\
 __typename ... on CheckRun{name status conclusion startedAt \
 checkSuite{workflowRun{event workflow{name}}}} \
@@ -65,11 +71,6 @@ struct Nodes<T> {
     nodes: Vec<T>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-struct Author {
-    login: String,
-}
-
 /// Whether `author` is the reviewer: GraphQL drops the `[bot]` REST adds.
 fn is_reviewer(author: Option<&Author>) -> bool {
     author.is_some_and(|a| a.login.trim_end_matches("[bot]") == REVIEWER)
@@ -77,18 +78,25 @@ fn is_reviewer(author: Option<&Author>) -> bool {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Comment {
-    created_at: String,
+pub(super) struct Comment {
+    pub(super) url: String,
+    pub(super) created_at: String,
     updated_at: String,
-    body: String,
-    author: Option<Author>,
+    pub(super) last_edited_at: Option<String>,
+    pub(super) body: String,
+    pub(super) author: Option<Author>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Review {
-    submitted_at: Option<String>,
-    author: Option<Author>,
+pub(super) struct Review {
+    pub(super) url: String,
+    pub(super) state: String,
+    /// `None` for one begun and not sent.
+    pub(super) submitted_at: Option<String>,
+    pub(super) last_edited_at: Option<String>,
+    pub(super) body: String,
+    pub(super) author: Option<Author>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -231,9 +239,12 @@ struct Pr {
     head_repository: Option<Repository>,
     base_ref: Option<Ref>,
     potential_merge_commit: Option<TestMerge>,
+    author: Option<Author>,
     review_threads: Nodes<Thread>,
     comments: Nodes<Comment>,
     reviews: Nodes<Review>,
+    /// Each reviewer's last review that approved or asked for changes.
+    latest_opinionated_reviews: Nodes<Review>,
     commits: Nodes<CommitNode>,
 }
 
@@ -271,7 +282,15 @@ impl Pr {
             .last()
             .and_then(|c| c.commit.status_check_rollup.as_ref())
             .map_or(0, |r| r.contexts.total_count);
-        checks <= ROWS && self.review_threads.total_count <= ROWS
+        [
+            checks,
+            self.review_threads.total_count,
+            self.comments.total_count,
+            self.reviews.total_count,
+            self.latest_opinionated_reviews.total_count,
+        ]
+        .iter()
+        .all(|rows| *rows <= ROWS)
     }
 
     /// The last comment that asks for a review.
@@ -433,6 +452,12 @@ fn judge(pr: &Pr, tip: &str, merge: &mut dyn FnMut() -> Merge) -> Verdict {
         1 => fixes.push("1 unresolved review thread".to_owned()),
         n => fixes.push(format!("{n} unresolved review threads")),
     }
+    fixes.extend(feedback::open(
+        pr.author.as_ref(),
+        &pr.comments.nodes,
+        &pr.reviews.nodes,
+        &pr.latest_opinionated_reviews.nodes,
+    ));
     if pr.merge_state_status == "BEHIND" {
         fixes.push(format!(
             "take in the base: {base} moved, and the host asks for it"
@@ -456,7 +481,7 @@ fn judge(pr: &Pr, tip: &str, merge: &mut dyn FnMut() -> Merge) -> Verdict {
     }
     if !pr.whole() {
         waits.push(format!(
-            "over {ROWS} checks or review threads, not all read"
+            "over {ROWS} checks, review threads, comments or reviews, not all read"
         ));
     }
     if current && waits.is_empty() {
@@ -708,9 +733,11 @@ mod tests {
             "headRepository": {"nameWithOwner": "o/r"},
             "baseRef": {"target": {"committedDate": "2026-12-23T10:00:00Z"}},
             "potentialMergeCommit": {"parents": {"nodes": [{"oid": TIP}, {"oid": HEAD}]}},
+            "author": author("nick"),
             "reviewThreads": {"totalCount": 1, "nodes": [{"isResolved": true}]},
-            "comments": {"nodes": []},
-            "reviews": {"nodes": []},
+            "comments": {"totalCount": 0, "nodes": []},
+            "reviews": {"totalCount": 0, "nodes": []},
+            "latestOpinionatedReviews": {"totalCount": 0, "nodes": []},
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {
                 "totalCount": 1, "nodes": [check("test", "SUCCESS", "2026-12-23T11:00:00Z")]
             }}}}]},
@@ -728,7 +755,19 @@ mod tests {
     }
 
     fn comment(login: &str, body: &str, at: &str) -> Value {
-        json!({"createdAt": at, "updatedAt": at, "body": body, "author": {"login": login}})
+        json!({"url": format!("https://github.com/o/r/pull/159#issuecomment-{}", body.len()),
+               "createdAt": at, "updatedAt": at, "lastEditedAt": null, "body": body,
+               "author": author(login)})
+    }
+
+    fn author(login: &str) -> Value {
+        let kind = if login == REVIEWER { "Bot" } else { "User" };
+        json!({"login": login, "__typename": kind})
+    }
+
+    fn review(login: &str, state: &str, body: &str, at: &str) -> Value {
+        json!({"url": "https://github.com/o/r/pull/159#pullrequestreview-1", "state": state,
+               "submittedAt": at, "lastEditedAt": null, "body": body, "author": author(login)})
     }
 
     fn checks(pr: &mut Value, more: Value) {
@@ -863,8 +902,39 @@ mod tests {
         );
         assert_eq!(
             said(|pr| pr["reviewThreads"]["totalCount"] = json!(101)),
-            "pending over 100 checks or review threads, not all read"
+            "pending over 100 checks, review threads, comments or reviews, not all read"
         );
+    }
+
+    /// Feedback outside the threads (ticket 0132): a green pull request
+    /// isn't ready with any of it open, or with an answer it can't read.
+    #[test]
+    fn feedback_outside_the_threads_keeps_it_from_ready() {
+        let late = "2026-12-23T12:00:00Z";
+        assert_eq!(
+            said(|pr| pr["comments"]["nodes"] = json!([comment("nick", "Not yet.", late)])),
+            "not-ready a comment by nick isn't answered: \
+             https://github.com/o/r/pull/159#issuecomment-8"
+        );
+        let asks = review("ann", "CHANGES_REQUESTED", "", late);
+        assert_eq!(
+            said(|pr| pr["latestOpinionatedReviews"]["nodes"] = json!([asks])),
+            "not-ready changes requested by ann"
+        );
+        for list in ["comments", "reviews", "latestOpinionatedReviews"] {
+            assert_eq!(
+                said(|pr| pr[list]["totalCount"] = json!(101)),
+                "pending over 100 checks, review threads, comments or reviews, not all read"
+            );
+            let mut pr = good();
+            pr[list] = Value::Null;
+            assert!(run(Path::new("."), "t0159-x", &Fake::new(pr)).is_err());
+        }
+        let mut pr = good();
+        let mut unknown = comment("nick", "Not yet.", late);
+        unknown["author"] = json!({"login": "nick"});
+        pr["comments"]["nodes"] = json!([unknown]);
+        assert!(run(Path::new("."), "t0159-x", &Fake::new(pr)).is_err());
     }
 
     /// `CodeRabbit` reports a skipped check within seconds of a push, before
@@ -914,8 +984,8 @@ mod tests {
             said(|pr| {
                 ask(pr);
                 pr["reviews"]["nodes"] = json!([
-                    {"submittedAt": "2026-12-23T11:30:00Z", "author": {"login": "coderabbitai"}},
-                    {"submittedAt": after, "author": {"login": "nick"}},
+                    review(REVIEWER, "COMMENTED", "", "2026-12-23T11:30:00Z"),
+                    review("nick", "COMMENTED", "", after),
                 ]);
                 checks(pr, check("CodeRabbit", "SKIPPED", after));
             }),
@@ -926,8 +996,7 @@ mod tests {
         assert_eq!(
             said(|pr| {
                 ask(pr);
-                pr["reviews"]["nodes"] =
-                    json!([{"submittedAt": after, "author": {"login": "coderabbitai"}}]);
+                pr["reviews"]["nodes"] = json!([review(REVIEWER, "COMMENTED", "", after)]);
             }),
             "ready"
         );
@@ -966,7 +1035,7 @@ mod tests {
         assert!(run(Path::new("."), "t0159-x", &fake).is_err());
         fake.adds = Some(300);
         fake.pr["reviews"]["nodes"] =
-            json!([{"submittedAt": "2026-12-23T12:20:00Z", "author": {"login": "coderabbitai"}}]);
+            json!([review(REVIEWER, "COMMENTED", "", "2026-12-23T12:20:00Z")]);
         assert_eq!(fake.says(), "ready");
         // Its open thread waits for the worker's answer.
         fake.pr["reviewThreads"]["nodes"] = json!([{"isResolved": false}]);

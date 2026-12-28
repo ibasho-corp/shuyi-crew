@@ -92,7 +92,9 @@ sub-agent that does (the `conduct` skill, *Off the thread*; ticket 0122).
 4. **A product question** (a name, a license, what goes public, what
    starts) is Nick's: `nick_input: decision`, and the question in
    *Nick input*. Technical questions are yours: decide them in the
-   ticket.
+   ticket. A ticket that changes how Shuyi Studio looks is `nick_input:
+   sign-off` (`tickets/README.md`, *Nick input*): the lint fails its
+   branch otherwise.
 5. **Keep to `AGENTS.md`**: no ticket plans an engine dependency, a parse
    of a project's own files, or a PR or an issue on another project.
 6. Commit it alone as `Ticket NNNN: <title>`, or with the work that found

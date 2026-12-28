@@ -32,7 +32,10 @@ course with the `conduct` skill.
    merges one any other way, nor turns on GitHub's auto-merge. Nick
    merges only what `land` leaves to him: a change to `shuyi-crew.ron`,
    and a pull request of no run. A sign-off ticket waits for his yes,
-   and a draft for what its `Waits on:` line names.
+   and a change to how Shuyi Studio looks always is one. A draft waits for
+   what its `Waits on:` line names, and any pull request for an answer to
+   each person's comment. An agent ends each comment it writes there with
+   `<!-- shuyi-crew: agent -->`, as it posts from Nick's account.
 2. **No unticketed work.** Found something else to do? Write a ticket
    (`write-ticket` skill). A standing rule Nick gives in chat is work
    too: it goes into the repository by a ticket, to a check, a hook, a

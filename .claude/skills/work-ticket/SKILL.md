@@ -252,7 +252,9 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    question that comes up, never a technical one. A conductor's worker
    asks for no sign-off: `shuyi-crew land` run again on the green pull
    request shows Nick the change itself, and he answers in the main chat
-   (ticket 0166, its brief says how it ends). Where there is a
+   (ticket 0166, its brief says how it ends). A change to how Shuyi Studio
+   looks is always a sign-off: where the ticket lint says so, set
+   `nick_input: sign-off` in the ticket (0132). Where there is a
    journal, run `shuyi-crew journal ask <NNNN>`, then end the turn on the
    question, in Nick's words (no id, branch or path). In a chat of the
    desktop app, show it in the app's card (`mcp__ccd_turn__wrap_up`, a
@@ -510,3 +512,12 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    never again after a fix push, no retry when the limit is reached.
    Its comments are advice: fix, answer once, or ticket, and resolve each
    thread: `land` merges nothing with one open.
+8. **A person's comment is answered** (ticket 0132): `land` merges nothing
+   while one in the pull request's conversation, or in a review's text, has
+   no answer. Do what it asks, or say why not, then comment once, with a
+   line for each: its address, and what was done, in three words or more.
+   Never answer one you haven't dealt with. End every comment you
+   write on a pull request with the line `<!-- shuyi-crew: agent -->`: you post
+   from Nick's account, and without it yours is taken for his and holds the
+   merge. Never edit a comment, and never put that line under his words.
+   A review that asks for changes is its writer's to end.

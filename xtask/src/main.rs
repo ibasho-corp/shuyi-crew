@@ -564,6 +564,12 @@ fn held(root: &Path) -> std::collections::BTreeMap<String, xtask::ticket::Hold> 
     }
 }
 
+/// The tickets of `dir`, in the checkout `root`, as graph v1.
+fn graph(dir: &Path, root: &Path) -> Result<xtask::tickets::Answer<serde_json::Value>, String> {
+    let on_main = xtask::tickets::done(root, &xtask::tickets::sessions::System);
+    xtask::tickets::graph(dir, &GhEngineTickets::default(), &held(root), &on_main)
+}
+
 /// `cargo xtask tickets ...`; `None` on bad usage.
 fn tickets(rest: &[&str]) -> Option<ExitCode> {
     use xtask::tickets;
@@ -599,8 +605,7 @@ fn tickets(rest: &[&str]) -> Option<ExitCode> {
             };
             (lines, a.warnings, true)
         }),
-        ["graph"] => tickets::graph(&dir, &GhEngineTickets::default(), &held(&root))
-            .map(|a| (vec![a.value.to_string()], a.warnings, true)),
+        ["graph"] => graph(&dir, &root).map(|a| (vec![a.value.to_string()], a.warnings, true)),
         ["footprint", id] if is_id(id) => tickets::footprint(&dir, &root, id)
             .map(|a| (vec![a.value.to_string()], a.warnings, true)),
         ["item", id] if is_id(id) => {
@@ -863,8 +868,18 @@ fn ticket_lint(lint: &LintArgs) -> ExitCode {
                 // Ticket 0079: what the PR adds and finishes, against its
                 // base (where `HEAD` left `main` in a local run).
                 let base = lint.base.clone().map_or_else(|| origin.merge_base(), Ok);
-                match base.and_then(|rev| origin.tree(&rev)) {
-                    Ok(tree) => report.errors.extend(ticket_lint::landing(&tickets, &tree)),
+                match base.and_then(|rev| Ok((origin.tree(&rev)?, rev))) {
+                    Ok((tree, rev)) => {
+                        report.errors.extend(ticket_lint::landing(&tickets, &tree));
+                        // A change to how Studio looks is Nick's to see
+                        // (ticket 0132).
+                        match xtask::looks::check(root, &rev, &tree) {
+                            Ok(found) => report.errors.extend(found),
+                            Err(e) => report.errors.push(format!(
+                                "whether this branch changes how Studio looks can't be told: {e}"
+                            )),
+                        }
+                    }
                     Err(e) if lint.base.is_some() => report
                         .errors
                         .push(format!("the base's tickets can't be read: {e}")),

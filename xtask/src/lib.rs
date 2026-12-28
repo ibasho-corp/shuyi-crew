@@ -26,6 +26,7 @@ pub mod changelog;
 pub mod copies;
 pub mod crew;
 pub mod ids;
+pub mod looks;
 pub mod marketplace;
 pub mod ticket;
 pub mod ticket_lint;

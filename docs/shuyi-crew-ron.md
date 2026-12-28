@@ -340,7 +340,8 @@ commit status passed or skipped and one of the code's own passed, the last
 `CodeRabbit` review asked for delivered or refused at its limit, one asked
 for where `AGENTS.md` rule 10 gives the change one (it counts the lines of
 shipping code, ticket 0132), no review
-thread unresolved, and no conflict **with the base as it is now**. GitHub
+thread unresolved, no feedback of a person open outside them (*Feedback
+outside the threads*, below), and no conflict **with the base as it is now**. GitHub
 works a merge out in the background, so its answer counts only when the
 pull request's test merge commit has the base's tip on `origin` as its
 first parent; for any other answer, `CONFLICTING` too, git merges the two
@@ -1008,6 +1009,49 @@ course by themselves now (ticket 0055). The merge is a plain one that `land`
 decides on, never GitHub's auto-merge. A change to `shuyi-crew.ron` and a
 sign-off ticket stay his, as everywhere ([`land.md`](land.md#merging-a-green-pull-request)).
 
+**A change to how Studio looks is always a sign-off** (ticket 0132). The
+ticket lint, run by `land` and by CI, fails a branch that changes one of
+Studio's files the user sees something of while a ticket it works isn't
+`nick_input: sign-off`, or while it works none. Every file under `studio/`
+counts, a new one too, but for `skills/`, `tests/`, `types/`, `README.md`
+and `hooks/rail.sh`; a `.json` file counts only when a changed line has a
+text a harness shows (a name, a description, a `statusMessage`), so a
+release's version doesn't. A refactor has no way out: Nick is shown it like
+any other. Words the pane takes from `shuyi-crew`'s own answers aren't seen
+by this rule.
+
+### Feedback outside the threads
+
+`tickets pr-ready` answers `not-ready`, naming the first, while on the pull
+request (ticket 0132)
+
+- a person's last review asks for changes: only their approval, or its
+  dismissal, ends that;
+- a review is begun and not sent;
+- a person's comment in the conversation, or the text of a person's
+  review, isn't answered.
+
+A comment is **answered** by a later one of an agent's with a line that
+links it (its address, `…#issuecomment-…` or `…#pullrequestreview-…`) and
+says in three words or more what was done. A quoted line doesn't count, and
+a comment edited after its answer is open again. What GitHub calls a bot,
+and a comment that only asks CodeRabbit for a review, hold nothing.
+
+**Nick's comments and the agents' come from one account**, and GitHub shows
+no difference between them. So an agent ends each comment it writes with
+this line, which GitHub doesn't display:
+
+```text
+<!-- shuyi-crew: agent -->
+```
+
+A comment without it is a person's, and so is one from another account than
+the pull request's, or one edited since: a forgotten mark holds the merge
+and never lets one through. An answer of GitHub's that can't be read, or
+that has more than 100 of any of these, is never `ready`.
+
+### The harness's own check
+
 Claude Code's auto mode refuses an agent's own merge of a pull request no
 person approved. It let the one `land` runs through on 2026-12-27, in a
 repository made for the test, without a pull request to merge. If it ever
@@ -1018,6 +1062,8 @@ Nick adds:
 ```json
 "Bash(shuyi-crew land *)"
 ```
+
+### Its commands
 
 - `tickets ready` lists the ready tickets by `tickets/README.md`'s
   *Blockers*, or `No ticket is ready.`, leaving out a ticket another
@@ -1052,7 +1098,9 @@ Nick adds:
   ordinary.
 - `tickets conflicts` answers no pair: each is planned on its
   footprints alone, with `plan`'s warning saying so.
-- `tickets graph` is every open ticket as graph v1 (ticket 0075), from
+- `tickets graph` is every open ticket as graph v1 (ticket 0075), and each
+  sign-off ticket done here and not on `origin/main` yet, so `land` hears
+  of a sign-off the branch itself wrote (ticket 0132), from
   its frontmatter: `waits_for` is its `blocked_by` ids not done, read as
   `tickets ready` reads them (an `engine#` id stays as written until
   Shuyi Engine's `main` has it done; one that can't be checked waits,

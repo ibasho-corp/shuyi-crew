@@ -119,6 +119,18 @@ completion notes say so with what was observed.
   a sign-off ticket, a draft he readies). The draft with its `Waits on:`
   line stays the only order (ticket 0114).
 
+**Amended (Nick, 2026-12-27, before he merged it: "this is as long as all
+feedback has been addressed etc right? not just green on CI but green on
+the design if it needs me?", then "Add both fixes"):**
+- **A change to how Studio looks always waits for Nick's yes**, even when
+  its ticket's writer forgot `nick_input: sign-off`: told from the files the
+  pull request changes, in `xtask`, never from the ticket's prose.
+- **Feedback outside the review threads holds the merge:** `pr-ready` isn't
+  `ready` while a person's review asks for changes, or a person's comment
+  in the conversation or in a review's body is unanswered. Nick's account
+  posts for the agents too, so his comments are told from theirs, or held.
+  A bot's notice holds nothing; an answer that can't be read is no `ready`.
+
 **Out (do not do):**
 - GitHub's auto-merge toggle: `--auto`, or turning on "Allow
   auto-merge" in the repository's settings.
@@ -157,6 +169,13 @@ completion notes say so with what was observed.
       Claude Code settings file.
 - [x] No skill or `AGENTS.md` line still says Nick merges every pull
       request.
+- [x] A branch that changes a file Studio draws with fails the ticket lint
+      while its ticket isn't `sign-off`, and `graph` tells `land` of a
+      sign-off the branch wrote (a test each, the forgotten one included).
+- [x] `pr_ready` is `not-ready` with changes requested by a person, and
+      with a person's comment or review text unanswered; a bot's notice
+      holds nothing, and an answer that can't be read is no `ready` (a test
+      each).
 - [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
@@ -201,6 +220,19 @@ Choices a reader wouldn't expect:
 - `land/`, split from `land.rs` by 0131, counts as code that writes git
   state; `AGENTS.md` rule 10 says so now.
 - No changelog entry: only this repository changes.
+- **The looks rule has no way out for a refactor**: Nick is shown it, and
+  his yes ends it. `studio/`'s files count unless listed as drawing nothing
+  (`xtask/src/looks.rs`), so a new one holds. The lint makes the ticket say
+  `sign-off`; `land` holds as it did.
+- `tickets graph` lists a sign-off ticket its branch has finished: without
+  that, `land` read `main`'s copy, where the writer had forgotten it.
+- **Nick's comments and the agents' are told apart by a mark** that agents
+  leave (`xtask/src/tickets/feedback.rs`), as GitHub gives no difference.
+  Without it a comment is a person's, so a mistake holds.
+- Not covered: words the pane takes from `shuyi-crew`'s own answers, and
+  the texts of the conduct skill; what CodeRabbit writes in its review's
+  body beside its threads; a person's thread that somebody resolved without
+  doing what it asks.
 
 For Nick: merging this pull request turns it on. The next item's `land`
 after that merges its own.

@@ -944,6 +944,13 @@ fn no_skill_or_brief_merges_by_hand_and_no_profile_arms_a_merge() {
             );
         }
     }
+    // An agent told nothing of the mark would hold its own merges.
+    for file in [AGENTS, WORK_TICKET, "docs/shuyi-crew-ron.md"] {
+        assert!(
+            read(&root.join(file)).contains(xtask::tickets::feedback::MARK),
+            "{file} no longer has the line an agent ends its comments with (0132)"
+        );
+    }
     let engine = read(&root.join("docs/profiles/shuyi-engine.ron"));
     assert!(
         !engine.lines().any(|l| l.trim().starts_with("merge:")),

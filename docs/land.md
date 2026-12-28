@@ -524,7 +524,10 @@ After its push, `land` checks, in this order:
 5. `land.pr_state` says `open`. A draft waits for its `Waits on:` line or
    for the user; so does a branch with no pull request yet.
 6. `land.pr_ready` says `ready`, and `origin` still has the branch at the
-   commit this landing pushed.
+   commit this landing pushed. What counts as open feedback is the
+   project's to say there. Here, a change to how Studio looks is always a
+   sign-off, and a person's unanswered comment is no `ready`
+   ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#this-repositorys-own-profile)).
 
 Side by side, it checks the pause and `land.pr_state` again once it has the lock. Then it
 runs `land.merge`, once, with the commit it judged as `{head}`, so a branch that moved merges nothing, and reads `land.pr_state` again, a few
