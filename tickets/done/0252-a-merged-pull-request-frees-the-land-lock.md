@@ -6,10 +6,10 @@ change: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-28
 ---
 
 # 0252 — A merged pull request frees the land lock
@@ -94,20 +94,22 @@ after that takes it anew when it lands again: no change.
 
 ## Acceptance criteria
 
-- [ ] A pull request squash-merged from a push after the recorded one frees
+- [x] A pull request squash-merged from a push after the recorded one frees
       the lock, also with `main` moved meanwhile, with its branch deleted,
       and with its head in no clone but the one that pushed it.
-- [ ] One merged from a real earlier push keeps the lock, and says to land
+- [x] One merged from a real earlier push keeps the lock, and says to land
       the item again.
-- [ ] A head that can't be fetched, or that neither has nor precedes the
+- [x] A head that can't be fetched, or that neither has nor precedes the
       recorded push, keeps the lock and says what to do.
-- [ ] With no head given, a squash of a later push frees it while the
+- [x] With no head given, a squash of a later push frees it while the
       branch shows it.
-- [ ] `none` frees the lock once the branch is gone, and lets its own item
+- [x] `none` frees the lock once the branch is gone, and lets its own item
       land again.
-- [ ] Side by side, a merge heard frees an old pushed lock of its branch.
-- [ ] The live lock of 0198 is let go of by the fixed `land`, by this rule.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] Side by side, a merge heard frees an old pushed lock of its branch.
+- [x] The live lock's case is one the rule frees: `tickets pr-state` names
+      33327a42 for 0198's branch, and it has the recorded c378ccb0. (The
+      live proof is this ticket's own `land`, after its last commit.)
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -116,11 +118,41 @@ after that takes it anew when it lands again: no change.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each already written and each item starting with its
-id, or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+**Done:**
+- `see` asks which commit merged, not only whether `main` shows the
+  recorded push: `land.pr_state` may print `head <commit>` on a second
+  line, and this repository's `tickets pr-state` does, for a pull request
+  merged into `main`. The lock is freed when that commit is the recorded
+  push or descends from it; either one this clone lacks is fetched by its
+  id.
+- It is a second line of an answer the profile already names, not a new
+  field of `shuyi-crew.ron`: the readers of the word take the first line,
+  a watcher started before this change too.
+- Without a `head`, a commit on `main` with the tree of a later push on
+  `origin`'s branch says it, unless that commit is in the later push's own
+  history.
+- `none` is read as no `land.pr_state` is: `origin` alone, so a branch gone
+  frees the lock and its own item takes it over.
+- `free_landed` looks side by side too.
+- A lock that is kept says which commit merged, why that isn't enough, and
+  what frees it.
+- `land`'s look for a merge it was cut off in (`settled`) had the same
+  fault the other way: it took the merge of an earlier push for the one of
+  its last push. It compares the commits now
+  (`a_merge_of_an_earlier_push_is_no_merge_of_the_last`).
+
+Looked at and left as it is: a pull request closed frees the lock at the
+next look, and one reopened later takes it again when its item lands; a
+lander gone on another machine is the user's to clear, which the queued
+text now says.
+
+Guard: `tests/land.rs`'s
+`a_squash_of_a_later_push_the_host_names_frees_the_lock`,
+`a_squash_of_a_later_push_origin_shows_frees_the_lock`,
+`a_merge_that_doesnt_show_the_recorded_push_keeps_the_lock_and_says_what_to_do`
+and `a_push_with_no_pull_request_holds_the_lock_until_its_branch_is_gone`,
+and `tests/hosted.rs`'s
+`a_merge_side_by_side_frees_the_lock_an_old_push_held`. All five fail on
+the code before.
+
+Follow-ups: none

@@ -4580,6 +4580,30 @@ fn a_merge_command_that_fails_after_it_merged_is_a_merge() {
     }
 }
 
+/// A pull request merged at an earlier push isn't the merge of the last
+/// one, which `land` looks for after a merge that failed (ticket 0252).
+#[test]
+fn a_merge_of_an_earlier_push_is_no_merge_of_the_last() {
+    let (one, host) = merging("merge/earlier", SIDE_BY_SIDE, true);
+    host.set("how", "no");
+    let refused = || {
+        let out = crew(&one, &["land", "0001"]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        git(&one, &["rev-parse", "HEAD"])
+    };
+    let earlier = refused();
+    commit_file(&one, "notes/a", "fix\n");
+    let last = refused();
+    assert_ne!(earlier, last);
+    host.set("state", &format!("merged\nhead {earlier}"));
+    crew(&one, &["land", "0001"]);
+    let events = merge_events(&one);
+    assert!(
+        events.iter().all(|(kind, _)| kind != "merge-done"),
+        "{events:?}"
+    );
+}
+
 /// A run that waits on an item hears it landed from the `land` that merges
 /// it, and from the one that finds an earlier merge done and lands nothing
 /// again (tickets 0131 and 3752): one `landed` event, never a second.
