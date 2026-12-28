@@ -94,19 +94,6 @@ test('the cap says the usage window when it binds, and the count otherwise', asy
   expect(capLine(null)).toBe(null)
 })
 
-test('the cap says what a worker takes, and whose number that is, when memory binds (0189)', async () => {
-  const cap = { ...SKETCH.cap!, cap: 6, bound: 'machine', sessions_bound: 'memory' } as const
-  const says = (mib: number, from: 'file' | 'learned' | 'default') => capLine({ ...cap, memory: { mib, from, runs: 5 } })
-  expect(says(3072, 'learned')).toBe('Automatic, up to 6 at once: a worker here uses about 3 GB')
-  expect(says(5888, 'file')).toBe('Automatic, up to 6 at once: about 6 GB a worker, as this project sets')
-  expect(says(4096, 'default')).toBe('Automatic, up to 6 at once: guessing about 4 GB a worker')
-  expect(says(256, 'learned')).toBe('Automatic, up to 6 at once: a worker here uses under 1 GB')
-  const memory = { mib: 3072, from: 'learned', runs: 5 } as const
-  // Another limit binds: the memory says nothing of the count.
-  expect(capLine({ ...cap, sessions_bound: 'cores', memory })).toBe('Automatic, up to 6 at once')
-  expect(capLine({ ...cap, cap: 3, agents: 3, bound: 'agents', memory })).toBe('Up to 3 at once, as you asked')
-})
-
 test('the level names its stop, and none until one is set', async () => {
   expect(levelIndex('director')).toBe(2)
   expect(levelIndex(null)).toBe(-1)

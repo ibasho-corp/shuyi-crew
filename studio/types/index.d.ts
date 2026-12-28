@@ -57,8 +57,6 @@ export type Cap = {
   sessions: number
   bound: 'agents' | 'machine' | 'usage'
   sessions_bound: 'cores' | 'memory' | 'disk' | 'commit'
-  /** The memory a worker needs, in MiB, and whose number that is (0189). */
-  memory?: { mib: number; from: 'file' | 'learned' | 'default'; runs: number }
   why?: string
 }
 

@@ -120,11 +120,37 @@ fn memory_line(dir: &Path) -> String {
         .to_owned()
 }
 
-/// What the pane's snapshot says of it.
-fn pane_memory(dir: &Path) -> Value {
-    let out = crew(dir, &["status", "--pane", "--json"]);
-    let pane: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e} {out:?}"));
-    pane["cap"]["memory"].clone()
+/// What `status` says of it, with an item ready: with none it reads no cap.
+fn status_memory(dir: &Path) -> Value {
+    let (file, footprint) = (dir.join("shuyi-crew.ron"), dir.join("footprint.json"));
+    let was = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}"));
+    let print = if cfg!(windows) {
+        "type footprint.json & rem {id}"
+    } else {
+        "cat footprint.json # {id}"
+    };
+    let ready = was
+        .replace("items: \"exit 0\"", "items: \"echo 9999\"")
+        .replace("x {id}", print);
+    assert_ne!(ready, was);
+    let write = |path: &Path, text: &str| {
+        fs::write(path, text).unwrap_or_else(|e| panic!("{e}"));
+    };
+    write(&footprint, r#"{"paths": [], "resources": []}"#);
+    write(&file, &ready);
+    let memory = cap_in(dir, &["status", "--json"])["memory"].clone();
+    write(&file, &was);
+    fs::remove_file(&footprint).unwrap_or_else(|e| panic!("{e}"));
+    memory
+}
+
+/// The cap in the JSON answer of `args`.
+fn cap_in(dir: &Path, args: &[&str]) -> Value {
+    let out = crew(dir, args);
+    let answer: Value =
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e} {out:?}"));
+    assert!(answer["cap"].is_object(), "{answer}");
+    answer["cap"].clone()
 }
 
 fn kept(main: &Path) -> PathBuf {
@@ -140,7 +166,7 @@ fn five_landings_teach_the_need_and_the_projects_own_number_still_wins() {
             line.starts_with(&format!("4096 MiB, the default; {} of the 5 runs", n - 1)),
             "{line}"
         );
-        assert_eq!(pane_memory(&main)["from"], "default");
+        assert_eq!(status_memory(&main)["from"], "default");
         let item = format!("000{n}");
         let dir = worktree(&main, &item);
         let out = land(&dir, &item);
@@ -155,12 +181,15 @@ fn five_landings_teach_the_need_and_the_projects_own_number_still_wins() {
     // The check's own, a quarter and at most a step, with room for the few
     // small programs beside it.
     assert!((HOLDS * 5 / 4..=1024).contains(&mib), "{line}");
-    let pane = pane_memory(&main);
-    assert_eq!(pane["mib"], mib, "{pane}");
+    let status = status_memory(&main);
+    assert_eq!(status["mib"], mib, "{status}");
     assert_eq!(
-        (&pane["from"], &pane["runs"]),
+        (&status["from"], &status["runs"]),
         (&"learned".into(), &5.into())
     );
+    // The studio's line says nothing of it, so the pane's answer doesn't.
+    let pane = cap_in(&main, &["status", "--pane", "--json"]);
+    assert_eq!(pane.get("memory"), None, "{pane}");
 
     // A project in a folder of this one has learned nothing.
     let inside = main.join("inside");
@@ -178,7 +207,7 @@ fn five_landings_teach_the_need_and_the_projects_own_number_still_wins() {
         set("session: Some((memory_mib: 777))"),
         format!("777 MiB, shuyi-crew.ron's; {mib} MiB learned from 5 runs here")
     );
-    assert_eq!(pane_memory(&main)["from"], "file");
+    assert_eq!(status_memory(&main)["from"], "file");
     assert_eq!(set("session: Some((cores: 1))"), line);
 
     // Damaged, from another machine, or gone: the default, and no error.

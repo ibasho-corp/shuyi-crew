@@ -931,7 +931,12 @@ fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
         }
     };
     let note = cap.as_ref().and_then(|c| UsageNote::of(c, false));
-    let snapshot = pane_snapshot(root, cap.map(cap_line))?;
+    // The studio's line doesn't say what a worker takes (ticket 0189).
+    let cap = cap.map(|cap| CapLine {
+        memory: None,
+        ..cap_line(cap)
+    });
+    let snapshot = pane_snapshot(root, cap)?;
     if !args.json {
         let why = note.as_ref().map(|n| n.why.as_str());
         let has_course = crate::course::now(&events).is_some();

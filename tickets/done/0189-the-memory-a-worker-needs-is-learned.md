@@ -7,7 +7,7 @@ model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: done
 blocked_by: ["0187", "0188"]
-nick_input: sign-off
+nick_input: none
 completed: 2026-12-28
 ---
 
@@ -32,12 +32,11 @@ gets one integer, as today (`AGENTS.md` rule 7).
 
 ## Nick input
 
-Sign-off: the studio's line beside today's goal says something new when
-memory binds (`capLine` in `studio/hooks/model.ts`).
+None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/need.rs`, `crates/shuyi-crew/src/need_cmd.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/lib.rs`, `crates/shuyi-crew/src/cap.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/run.rs`, `crates/shuyi-crew/src/deadline.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/plan.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew-plan/src/status.rs`, `crates/shuyi-crew/schemas/status.v1.json`, `crates/shuyi-crew/schemas/status-pane.v1.json`, `crates/shuyi-crew/tests/need.rs`, `studio/hooks/model.ts`, `studio/types/index.d.ts`, `studio/tests/map.test.ts`, `docs/shuyi-crew-ron.md`, `docs/live-state.md`, `docs/status.md`, `changelog/0189.md`
+**Touches:** `crates/shuyi-crew/src/need.rs`, `crates/shuyi-crew/src/need_cmd.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/lib.rs`, `crates/shuyi-crew/src/cap.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/run.rs`, `crates/shuyi-crew/src/deadline.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/plan.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew-plan/src/status.rs`, `crates/shuyi-crew/schemas/status.v1.json`, `crates/shuyi-crew/tests/need.rs`, `docs/shuyi-crew-ron.md`, `docs/live-state.md`, `docs/status.md`, `changelog/0189.md`
 
 **In:**
 - **What it observes.** While `land` or `shuyi-crew checks` runs the
@@ -66,11 +65,8 @@ memory binds (`capLine` in `studio/hooks/model.ts`).
 - **The user sees it.** `shuyi-crew cap` prints the memory need in use,
   whose it is (the file's, learned from how many runs, or the default
   with how many of the 5 are in) and, when the file's is in use, what
-  was learned beside it. `status` and the pane's snapshot carry the need
-  and its source. The studio's line adds it in plain words when memory
-  binds: "Automatic, up to 6 at once: a worker here uses about 3 GB".
-  The user's own limit (0193) still caps the answer, and its line, "Up
-  to 3 at once, as you asked", stays as it is.
+  was learned beside it. `status` carries the need and its source. The
+  user's own limit (0193) still caps the answer.
 - **It fails open.** A sample that can't be taken or written is dropped
   without a word on the check's result, its output or its time limit.
 
@@ -79,6 +75,10 @@ memory binds (`capLine` in `studio/hooks/model.ts`).
 - A command that runs builds to measure, or any setting to switch the
   learning on.
 - Sharing figures between machines, clones or projects.
+- Any change to the studio's line on the limit, or to the pane's snapshot,
+  which would feed it. Nick, shown a longer line: "dont think it should
+  change the wording... I like the current Automatic, up to 6 at once
+  wording..."
 - Changing the default, or removing this repository's own value (0187).
 
 ## Implementation steps
@@ -88,7 +88,7 @@ memory binds (`capLine` in `studio/hooks/model.ts`).
 2. The sampler, on its own thread beside the wait for a check, and the
    sample in `watch`, outside the store's lock.
 3. Which number wins, in the one function 0188 leaves for the cap.
-4. `cap`, `status`, the pane and the docs.
+4. `cap`, `status` and the docs.
 
 ## Acceptance criteria
 
@@ -100,8 +100,8 @@ memory binds (`capLine` in `studio/hooks/model.ts`).
 - [x] A run whose checks failed adds no peak.
 - [x] A state file from another machine, a damaged one and a missing one
       each give the default and no error.
-- [x] `shuyi-crew cap`, `status` and the pane each say the need and its
-      source.
+- [x] `shuyi-crew cap` and `status` each say the need and its source; the
+      pane's snapshot and the studio are as they were.
 - [x] Checks give the same result, output and exit code with the sampler
       failing.
 - [x] Here, the learned number after 5 landings is within a quarter of
@@ -117,24 +117,19 @@ memory binds (`capLine` in `studio/hooks/model.ts`).
 - `tests/need.rs`: a project whose check holds a known amount of memory
   for a few seconds, landed 5 times, on each system in CI; a failing
   check; a state folder that can't be written.
-- `map.test.ts`: the studio's line for each source.
 
 ## Progress
 
-Done: everything in Scope, pushed as #223, a draft until Nick has answered
-on the wording of the studio's line. CodeRabbit's one review is used and
-settled: never ask again.
+Done: everything in Scope, pushed as #223. CodeRabbit's one review is used
+and settled: never ask again.
 
 Next:
 
-1. Nick's answer on the wording. The line is `capLine` in
-   `studio/hooks/model.ts`, its test in `studio/tests/map.test.ts`; the
-   last completion note and `changelog/0189.md` speak of it too.
-2. Push, `gh pr ready 223`, and wait for the checks
+1. Push, `gh pr ready 223`, and wait for the checks
    (`gh pr checks 223 --watch`). If only macOS's
    `two_watchers_write_one_landing_and_release_once` fails, rerun it once
    (0240).
-3. `shuyi-crew journal finish 0189 ended-unfinished --branch
+2. `shuyi-crew journal finish 0189 ended-unfinished --branch
    t0189-the-memory-a-worker-needs-is-learned --waits merge --why "pushed
    for pull request #223, checks green: waits on its merge"`. Never merge.
 
@@ -170,7 +165,10 @@ What a reader wouldn't expect:
   does, since the two may now be from different places.
 - A sample takes about 50 ms of one core here, once a second. Where it takes
   long, the pause grows, so it stays under a tenth of a core.
-- The studio's line for the two other sources: "about 6 GB a worker, as this
-  project sets" and "guessing about 4 GB a worker".
+- **The studio says nothing of it.** The ticket first had its line on the
+  limit name what a worker takes; Nick, 2026-12-27: "dont think it should
+  change the wording... I like the current Automatic, up to 6 at once
+  wording...". So the pane's snapshot has no `memory` either, and `cap`
+  and `status` say it in the terminal.
 
 Follow-ups: 0251 (a host-checked project's builds teach the need).
