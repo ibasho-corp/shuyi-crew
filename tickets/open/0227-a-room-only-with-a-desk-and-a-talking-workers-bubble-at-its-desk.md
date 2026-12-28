@@ -120,20 +120,21 @@ workers it talks with, which go as the pointer leaves.
 
 ## Acceptance criteria
 
-- [ ] No room without a desk, in any mix of states, and every group with a
+- [x] No room without a desk, in any mix of states, and every group with a
       desk has its room.
-- [ ] With no desk anywhere the ring stands alone, centred.
-- [ ] At most one bubble a worker, at its own desk, never more bubbles
+- [x] With no desk anywhere the ring stands alone, centred.
+- [x] At most one bubble a worker, at its own desk, never more bubbles
       than workers drawn and never one alone, with several pairs talking
       at once and some of them to a run without a desk.
-- [ ] A hovered worker's lines are exactly its pairs, a desk at both ends;
+- [x] A hovered worker's lines are exactly its pairs, a desk at both ends;
       a worker without a bubble has none.
-- [ ] No count of messages and no "unread" on the map, its hovers or its
+- [x] No count of messages and no "unread" on the map, its hovers or its
       legend.
-- [ ] At rest nothing is drawn between two desks, and messages change neither the
+- [x] At rest nothing is drawn between two desks, and messages change neither the
       map's size nor a desk's place.
-- [ ] Nick signed off on the live pane.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [ ] Nick signed off on the live pane. (`shuyi-crew land` asks him
+      once the checks are green, and merges nothing before his yes.)
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -142,4 +143,23 @@ workers it talks with, which go as the pointer leaves.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+A group has a room only while it has a desk. Two workers that talk each
+have a speech bubble at their own desk, and hovering one shows its lines,
+a ring round each partner's bubble, and a small card with its name and
+state.
+
+In a pane so narrow that no place on the map is free for the card, the
+pane keeps a strip for it under the map, only while someone talks.
+
+Looked at before the sign-off, drawn in a browser from the map's own code
+at 240, 340 and 620 px, with a pair in one room, a pair across rooms and
+fuller boards: each line starts and ends at its two desks, and nothing
+stays once the pointer leaves. Two bars that met at a corner could end a
+pixel apart, which is fixed.
+
+Guard: `studio/tests/map.test.ts`, the tests that name 0227, over every
+fixture board at the narrowest and the usual width: no room without a
+desk, at most one bubble a worker, a line's two ends at its pair's desks
+and over nothing drawn, and its corners flush.
+
+Follow-ups: none

@@ -1233,9 +1233,11 @@ function talkHover(snapshot: Snapshot, place: MapPlace, worker: PlacedWorker, ma
     columns: Math.ceil(size.width / CELL_PX),
     ...size,
   })
+  // Both ends of a bar round as every other bar's do, so two bars that meet at a corner end flush.
+  const edge = (at: number) => Math.round(at * k - thick / 2)
   const bar = (p: Point, q: Point): Box => {
-    const [x, y] = [Math.round(Math.min(p.x, q.x) * k - thick / 2), Math.round(Math.min(p.y, q.y) * k - thick / 2)]
-    return { x, y, w: Math.round(Math.abs(p.x - q.x) * k) + thick, h: Math.round(Math.abs(p.y - q.y) * k) + thick }
+    const [x, y] = [edge(Math.min(p.x, q.x)), edge(Math.min(p.y, q.y))]
+    return { x, y, w: edge(Math.max(p.x, q.x)) + thick - x, h: edge(Math.max(p.y, q.y)) + thick - y }
   }
   const workers = place.rooms.flatMap(r => r.workers)
   const seats = new Map(workers.map(w => [w.item, w]))

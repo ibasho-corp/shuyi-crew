@@ -1185,6 +1185,15 @@ for (const width of [MAP_MIN, USUAL]) {
         const bars = lines.map(boxOf)
         const bare = ways.flatMap(w => w.way).filter(p => !bars.some(o => o.x <= p.x * k + 1 && o.x + o.w >= p.x * k - 1 && o.y <= p.y * k + 1 && o.y + o.h >= p.y * k - 1))
         expect([name, b.item, bare]).toEqual([name, b.item, []])
+        // Each corner is flush: the bar along and the bar down that meet there end on one pixel.
+        const isEnd = (at: number, from: number, size: number, thick: number) => Math.abs(from - at) < 0.01 || Math.abs(from + size - thick - at) < 0.01
+        const thick = Math.min(...lines.map(p => Math.min(p.width, p.height)))
+        const loose = ways.flatMap(({ way }) => way.slice(1, -1)).filter(p => {
+          const [x, y] = [p.x, p.y].map(v => Math.round(v * k - thick / 2)) as [number, number]
+          const ends = bars.filter(o => isEnd(x, o.x, o.w, thick) && isEnd(y, o.y, o.h, thick))
+          return !ends.some(o => o.w > thick + 0.01) || !ends.some(o => o.h > thick + 0.01)
+        })
+        expect([name, b.item, loose]).toEqual([name, b.item, []])
         // A drawn Box takes the pointer over all it spans, so none is more than a thin bar.
         expect([name, Math.max(...lines.map(p => Math.min(p.width, p.height))) <= 9 * Math.max(1, k)]).toEqual([name, true])
         expect(lines.every(p => p.source.includes(`fill="${TALK_LINE}"`) && Number.isInteger(p.width) && Number.isInteger(p.height))).toBe(true)
