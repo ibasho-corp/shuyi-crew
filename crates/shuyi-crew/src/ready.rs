@@ -18,8 +18,11 @@
 //! the ended pull requests, so a watcher that starts later goes on from it.
 //! The reads and the wait for the host to settle ([`settle`]) hold no lock
 //! of the store.
+//!
+//! A pull request with no item (ticket 0256) is put on the course by its
+//! number ([`add`]), and its line has `#<n>` and its title for the item.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::{ExitCode, Stdio};
 use std::time::{Duration, Instant};
@@ -38,7 +41,7 @@ use crate::run::{ProjectCommand, check_id};
 use crate::store::{
     Event, Kind, PrLine, Store, Waits, Writer, idle, open_starts, paused, start_item, waits,
 };
-use crate::{git, rerun};
+use crate::{git, refusal, rerun};
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
@@ -49,11 +52,20 @@ pub const HELP: &str = "\
                                   afresh; `merged` or `closed` once it is; a
                                   run whose worker is still at work is never
                                   `ready`
+  shuyi-crew pr <number>          the same of a pull request, whatever its run;
+                                  a number that is an item's id is that item,
+                                  \"#<number>\" and a URL never are
   shuyi-crew pr <item> --wait
                                   block until that pull request merged or
                                   closed, by the project's `land.pr_state`,
                                   else by GitHub, and print which: for the background of a
                                   worker's own chat (ticket 0097)
+  shuyi-crew pr --add <number>    put a pull request that has no item, such as
+                                  one that only adds tickets, on the course in
+                                  force, by its number or URL: the watcher
+                                  hears it as any other until it merges or
+                                  closes; on github.com alone
+  shuyi-crew pr --drop <number>   take it off again
 ";
 
 /// The words of a verdict, in a line and in the journal.
@@ -67,6 +79,9 @@ pub const FIX: &str = "needs a fix";
 const MERGED: &str = "merged";
 /// It closed unmerged.
 const CLOSED: &str = "closed";
+
+/// The most bytes of a title in a line.
+pub const TITLE: usize = 100;
 
 /// The most bytes of a line.
 const LINE_BYTES: usize = 300;
@@ -138,23 +153,284 @@ impl From<github::Verdict> for Verdict {
     }
 }
 
-/// `pr <item>`'s argument and whether it waits (`--wait`, ticket 0097), or
-/// `None` when `words` aren't its.
-pub fn parse(words: &[&str]) -> Option<Result<(String, bool), String>> {
+/// A pull request as a caller names it: `7`, `#7` or its URL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    number: u64,
+    /// The `<owner>/<repo>` of its URL; empty for a URL on another host.
+    repo: Option<String>,
+}
+
+impl Named {
+    fn parse(text: &str) -> Option<Self> {
+        let number = |text: &str| {
+            let plain = !text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit());
+            plain.then(|| text.parse().ok()).flatten()
+        };
+        let Some((_, rest)) = text.split_once("://") else {
+            let number = number(text.strip_prefix('#').unwrap_or(text))?;
+            return Some(Self { number, repo: None });
+        };
+        let path = rest.split(['?', '#']).next()?;
+        let mut parts = path.split('/').skip(1);
+        let (owner, name) = (parts.next()?, parts.next()?);
+        if parts.next()? != "pull" {
+            return None;
+        }
+        let number = number(parts.next()?)?;
+        let ours = github::host_of(text).as_deref() == Some(github::HOST);
+        let repo = if ours {
+            format!("{owner}/{name}")
+        } else {
+            String::new()
+        };
+        Some(Self {
+            number,
+            repo: Some(repo),
+        })
+    }
+}
+
+impl Named {
+    /// Refused where its URL is of another repository than `repo`, this one
+    /// on `github.com`.
+    fn is_of(&self, repo: Option<&str>) -> Result<(), String> {
+        let Some(other) = &self.repo else {
+            return Ok(());
+        };
+        if repo.is_some_and(|repo| repo.eq_ignore_ascii_case(other)) {
+            return Ok(());
+        }
+        let other = if other.is_empty() {
+            "another host"
+        } else {
+            other
+        };
+        let repo = repo.unwrap_or("not on github.com");
+        Err(refusal::text(&format!(
+            "that pull request is on {other}, and this repository is {repo}.\nGive one of this \
+             repository"
+        )))
+    }
+}
+
+/// `pr`'s arguments, checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Args {
+    /// An item, or a number that is no item's id, and whether it waits
+    /// (`--wait`, ticket 0097).
+    Item(String, bool),
+    /// A pull request, whatever its run (ticket 0256).
+    Pr(Named),
+    /// `--add`.
+    Add(Named),
+    /// `--drop`.
+    Drop(Named),
+}
+
+/// `pr`'s arguments, or `None` when `words` aren't its.
+pub fn parse(words: &[&str]) -> Option<Result<Args, String>> {
+    let named = |text: &str| {
+        Named::parse(text)
+            .ok_or_else(|| format!("`{text}` is no pull request: give its number or its URL"))
+    };
     match words {
         ["pr", "--wait"] | ["pr", "--wait", _] => {
             Some(Err("`pr <item> --wait`: the item first".to_owned()))
         }
-        ["pr", item] => Some(check_id(item).map(|()| ((*item).to_owned(), false))),
-        ["pr", item, "--wait"] => Some(check_id(item).map(|()| ((*item).to_owned(), true))),
+        ["pr", "--add", pr] => Some(named(pr).map(Args::Add)),
+        ["pr", "--drop", pr] => Some(named(pr).map(Args::Drop)),
+        ["pr", "--add" | "--drop", ..] => {
+            Some(Err("`pr --add` and `pr --drop` take one number".to_owned()))
+        }
+        ["pr", pr] if pr.starts_with('#') || pr.contains("://") => Some(named(pr).map(Args::Pr)),
+        ["pr", item] => Some(check_id(item).map(|()| Args::Item((*item).to_owned(), false))),
+        ["pr", item, "--wait"] => {
+            Some(check_id(item).map(|()| Args::Item((*item).to_owned(), true)))
+        }
         ["pr", ..] => Some(Err("`pr` takes one item, and `--wait`".to_owned())),
         _ => None,
     }
 }
 
-/// Runs `pr <item>` in `root`; with `wait`, until its pull request merged or
-/// closed ([`crate::hosted::until_ended`]).
-pub fn run(root: &Path, config: &Config, item: &str, wait: bool) -> Result<ExitCode, String> {
+/// Runs `pr` in `root`.
+pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
+    match args {
+        Args::Item(item, wait) => return of_item(root, config, item, *wait),
+        Args::Pr(named) => {
+            let events = Store::open(root)?.events()?;
+            println!("{}", of_number(root, config, &events, named)?);
+        }
+        Args::Add(named) => println!("{}", add(root, config, named)?),
+        Args::Drop(named) => println!("{}", drop_added(root, named)?),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The pull request `named` as GitHub has it now, and its repository.
+/// Refused where a pull request isn't read by its number, for one of
+/// another repository, and for a number that is none's.
+fn read_named(
+    root: &Path,
+    config: &Config,
+    named: &Named,
+    end: Instant,
+) -> Result<(String, Pr), String> {
+    let number = named.number;
+    let repo = match Reader::of(root, config) {
+        Reader::GitHub(repo) => repo,
+        Reader::Command(_) => {
+            return Err(refusal::text(&format!(
+                "`land.pr_state` takes a branch, not a number, so #{number} can't be read.\n\
+                 On github.com, Shuyi Crew reads it itself once shuyi-crew.ron doesn't name \
+                 `land.pr_state`"
+            )));
+        }
+        Reader::Nobody => {
+            return Err(refusal::text(&format!(
+                "#{number} can't be read: a pull request is read by its number only on \
+                 github.com, for a project that lands by pull request.\nLook at it on its host"
+            )));
+        }
+    };
+    named.is_of(Some(&repo))?;
+    match github::of_number(root, &repo, number, end)? {
+        Some(pr) => Ok((repo, pr)),
+        None => Err(refusal::text(&format!(
+            "{repo} has no pull request #{number}.\nGive the number of one that is open"
+        ))),
+    }
+}
+
+/// `pr #<n>`: the line of the pull request `named`, read afresh.
+fn of_number(
+    root: &Path,
+    config: &Config,
+    events: &[Event],
+    named: &Named,
+) -> Result<String, String> {
+    let end = deadline_from_now();
+    let (repo, pr) = read_named(root, config, named, end)?;
+    // A run at work on its branch keeps it from being ready, as its item's.
+    let start = open_starts(events)
+        .into_iter()
+        .find(|s| own_run(s) && s.branch.as_ref() == Some(&pr.branch) && !pr.fork);
+    let run = Run {
+        item: format!("#{}", pr.number),
+        added: Some((pr.number, pr.title.clone())),
+        branch: pr.branch.clone(),
+        pr: Some(format!("#{}", pr.number)),
+        worker: start.and_then(|s| worker(config, events, s)),
+        from: None,
+    };
+    let verdict = if pr.fork && pr.state == State::Open {
+        // Its branch is there: one of the same name here says nothing of it.
+        Verdict::waiting("its branch is in a fork, which isn't read here")
+    } else {
+        stood(root, config, &repo, &run, &pr, end)
+    };
+    Ok(line(&run, &verdict).line)
+}
+
+/// `pr --add`: puts the pull request `named` on the course in force, and
+/// says so; one that is on it writes nothing.
+fn add(root: &Path, config: &Config, named: &Named) -> Result<String, String> {
+    let store = Store::open(root)?;
+    let events = store.events()?;
+    let no_course = || {
+        refusal::text(
+            "no course is in force for it to join.\nSet one first (`shuyi-crew course`), then add \
+             it",
+        )
+    };
+    if crate::course::now(&events).is_none() {
+        return Err(no_course());
+    }
+    let (repo, pr) = read_named(root, config, named, deadline_from_now())?;
+    let named = format!("#{} {}", pr.number, short(&pr.title, TITLE));
+    let ended = match pr.state {
+        State::Open => None,
+        State::Merged => Some("merged"),
+        State::Closed => Some("closed"),
+    };
+    if let Some(ended) = ended {
+        return Err(refusal::text(&format!(
+            "{named} is {ended}.\nOnly an open pull request can be added"
+        )));
+    }
+    if pr.fork {
+        return Err(refusal::text(&format!(
+            "{named} comes from another repository, a fork.\nOnly one whose branch is in this \
+             repository can be added"
+        )));
+    }
+    if let Some(item) = crate::hosted::item_of(root, &repo, &events, &pr)? {
+        return Ok(format!(
+            "{named} is {item}'s, which the course has already."
+        ));
+    }
+    let writer = Writer::here(root);
+    let lock = store.lock()?;
+    let events = lock.events()?;
+    if crate::course::now(&events).is_none() {
+        return Err(no_course());
+    }
+    let added = crate::course::added(&events);
+    if added.iter().any(|a| a.number == pr.number) {
+        return Ok(format!("{named} is on the course already."));
+    }
+    let kind = Kind::PullRequestAdded {
+        number: pr.number,
+        title: pr.title,
+        pr_branch: pr.branch,
+    };
+    lock.append(kind, &writer)?;
+    Ok(format!("{named} is on the course."))
+}
+
+/// `pr --drop`: takes the pull request `named` off the course.
+fn drop_added(root: &Path, named: &Named) -> Result<String, String> {
+    if named.repo.is_some() {
+        named.is_of(github::repo(root).as_deref())?;
+    }
+    let number = named.number;
+    let store = Store::open(root)?;
+    let writer = Writer::here(root);
+    let lock = store.lock()?;
+    let added = crate::course::added(&lock.events()?);
+    let Some(pr) = added.into_iter().find(|a| a.number == number) else {
+        return Ok(format!(
+            "#{number} wasn't added to the course: nothing to drop."
+        ));
+    };
+    let said = format!("#{number} {} is off the course.", short(&pr.title, TITLE));
+    let kind = Kind::PullRequestDropped {
+        number,
+        title: pr.title,
+        ended: None,
+    };
+    lock.append(kind, &writer)?;
+    Ok(said)
+}
+
+/// Whether `id` is an item's, on the course or listed by the project.
+fn is_item(root: &Path, config: &Config, events: &[Event], id: &str) -> Result<bool, String> {
+    if crate::course::now(events).is_some_and(|c| c.items.iter().any(|i| i == id)) {
+        return Ok(true);
+    }
+    if let Some(listing) = crate::course::listing(root, config)? {
+        return Ok(listing.items.iter().any(|i| i.id == id));
+    }
+    let commands = &config.commands;
+    let command = ProjectCommand::new("commands.items", &commands.items, &[]);
+    let items = command.items(root, commands.items_none.as_deref())?;
+    Ok(items.iter().any(|i| i.id == id))
+}
+
+/// `pr <item>`; with `wait`, until its pull request merged or closed
+/// ([`crate::hosted::until_ended`]). A number that is no item's id is a pull
+/// request's.
+fn of_item(root: &Path, config: &Config, item: &str, wait: bool) -> Result<ExitCode, String> {
     let events = Store::open(root)?.events()?;
     let open = open_starts(&events);
     // The open run, else the item's last one: a run that landed may still
@@ -170,7 +446,14 @@ pub fn run(root: &Path, config: &Config, item: &str, wait: bool) -> Result<ExitC
                 .rev()
                 .find(|s| own_run(s) && start_item(s).is_some_and(|i| i == item))
         })
-        .ok_or_else(|| format!("no run of `{item}` is in this clone's journal"))?;
+        .ok_or_else(|| format!("no run of `{item}` is in this clone's journal"));
+    if let (Err(_), false, Some(named)) = (&start, wait, Named::parse(item))
+        && !is_item(root, config, &events, item)?
+    {
+        println!("{}", of_number(root, config, &events, &named)?);
+        return Ok(ExitCode::SUCCESS);
+    }
+    let start = start?;
     if wait {
         let branch = start.branch.clone().unwrap_or_default();
         println!("{}", crate::hosted::until_ended(root, config, &branch)?);
@@ -184,6 +467,7 @@ pub fn run(root: &Path, config: &Config, item: &str, wait: bool) -> Result<ExitC
     let end = deadline_from_now();
     let mut run = Run {
         item: item.to_owned(),
+        added: None,
         branch: start.branch.clone().unwrap_or_default(),
         pr: None,
         worker,
@@ -194,6 +478,7 @@ pub fn run(root: &Path, config: &Config, item: &str, wait: bool) -> Result<ExitC
             let tip = run.tip(root);
             let sought = Sought {
                 branch: &run.branch,
+                number: None,
                 tip: tip.as_deref(),
             };
             let taken = branches_of_runs(&events);
@@ -243,6 +528,11 @@ fn of_github(
         return Verdict::waiting(why);
     };
     run.pr = Some(format!("#{}", pr.number));
+    stood(root, config, repo, run, pr, end)
+}
+
+/// The verdict of `run`, whose pull request is `pr`, or how that ended.
+fn stood(root: &Path, config: &Config, repo: &str, run: &Run, pr: &Pr, end: Instant) -> Verdict {
     match pr.state {
         State::Open => verdict(root, config, run, Some((repo, pr)), end),
         State::Merged => merged(pr.commit.as_deref()),
@@ -299,10 +589,13 @@ fn own_run(event: &Event) -> bool {
     matches!(event.kind, Kind::Start { parent: None, .. }) && event.branch.is_some()
 }
 
-/// A run whose pull request is read.
+/// A run whose pull request is read, or a pull request with no item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Run {
+    /// Its item, or `#<n>`.
     item: String,
+    /// The number and the title of one read by its number (ticket 0256).
+    added: Option<(u64, String)>,
     branch: String,
     /// Its pull request, `#<n>`, when it is known.
     pr: Option<String>,
@@ -313,6 +606,15 @@ struct Run {
 }
 
 impl Run {
+    /// What GitHub's answer for it is given under.
+    fn key(&self) -> &str {
+        if self.added.is_some() {
+            &self.item
+        } else {
+            &self.branch
+        }
+    }
+
     /// Its branch's tip here, once it made one: what a pull request pushed
     /// under another name is found by (ticket 0255).
     fn tip(&self, root: &Path) -> Option<String> {
@@ -360,10 +662,21 @@ fn runs(config: &Config, events: &[Event]) -> Vec<Run> {
         }
         runs.push(Run {
             item: item.clone(),
+            added: None,
             branch: branch.clone(),
             pr: None,
             worker: worker(config, events, start),
             from: start.head.clone(),
+        });
+    }
+    for pr in crate::course::added(events) {
+        runs.push(Run {
+            item: pr.id(),
+            pr: Some(pr.id()),
+            added: Some((pr.number, pr.title)),
+            branch: pr.branch,
+            worker: None,
+            from: None,
         });
     }
     runs
@@ -568,10 +881,11 @@ fn answer(out: &str) -> Verdict {
 
 /// The line of `run` with `verdict`, at most [`LINE_BYTES`].
 fn line(run: &Run, verdict: &Verdict) -> PrLine {
-    let pr = run
-        .pr
-        .as_ref()
-        .map_or_else(String::new, |pr| format!(" {pr}"));
+    let pr = match (&run.added, &run.pr) {
+        (Some((_, title)), _) => format!(" {}", short(title, TITLE)),
+        (None, Some(pr)) => format!(" {pr}"),
+        (None, None) => String::new(),
+    };
     let head = format!("{}{pr}: {}", run.item, verdict.word);
     let text = match (verdict.word, verdict.why.as_str()) {
         (_, "") => head,
@@ -601,8 +915,10 @@ fn read(
     open: Option<&BTreeMap<String, String>>,
     end: Instant,
 ) -> Vec<PrLine> {
-    let runs = runs(config, events);
+    let mut runs = runs(config, events);
     let Reader::GitHub(repo) = reader else {
+        // No command is given a number.
+        runs.retain(|run| run.added.is_none());
         return listed(root, config, reader, runs, open, end);
     };
     let tips: Vec<Option<String>> = runs.iter().map(|r| r.tip(root)).collect();
@@ -610,13 +926,23 @@ fn read(
         .iter()
         .zip(&tips)
         .map(|(run, tip)| Sought {
-            branch: &run.branch,
+            branch: run.key(),
+            number: run.added.as_ref().map(|(number, _)| *number),
             tip: tip.as_deref(),
         })
         .collect();
     let read = github::read_runs(root, repo, &sought, &branches_of_runs(events), end);
+    // One an item has now has that item's line alone.
+    let items: BTreeSet<u64> = (runs.iter())
+        .filter(|run| run.added.is_none())
+        .filter_map(|run| github::current(read.get(run.key())?.as_ref().ok()?))
+        .filter(|pr| pr.state == State::Open)
+        .map(|pr| pr.number)
+        .collect();
+    let own = |run: &Run| (run.added.as_ref()).is_none_or(|(number, _)| !items.contains(number));
+    let runs: Vec<Run> = runs.iter().filter(|run| own(run)).cloned().collect();
     let of_run = |mut run: Run| -> Option<PrLine> {
-        match read.get(&run.branch)? {
+        match read.get(run.key())? {
             Ok(prs) => {
                 let pr = github::current(prs).filter(|pr| pr.state == State::Open)?;
                 run.pr = Some(format!("#{}", pr.number));
@@ -784,7 +1110,7 @@ fn known(events: &[Event]) -> Known {
             known.base.clone_from(base);
             known.seen.clone_from(seen);
             for pr in prs {
-                known.last.insert(pr.branch.clone(), pr.clone());
+                known.last.insert(pr.key().to_owned(), pr.clone());
             }
         }
     }
@@ -1000,7 +1326,7 @@ impl Watching {
             self.unsettled.clear();
             let now = eyes.now();
             for line in look.lines.iter().filter(|l| l.settling) {
-                self.unsettled.insert(line.branch.clone(), now);
+                self.unsettled.insert(line.key().to_owned(), now);
             }
             return Some(event(known, &look.host, news, look.lines));
         }
@@ -1009,7 +1335,7 @@ impl Watching {
         let changed: Vec<PrLine> = look
             .lines
             .into_iter()
-            .filter(|l| self.changed(known.last.get(&l.branch), l, now))
+            .filter(|l| self.changed(known.last.get(l.key()), l, now))
             .collect();
         // The first look at the base or at the list wakes nobody, and is
         // written for the next one to be compared with.
@@ -1025,10 +1351,10 @@ impl Watching {
     fn changed(&mut self, was: Option<&PrLine>, now: &PrLine, at: Duration) -> bool {
         let was_ready = was.is_some_and(|w| w.verdict == READY);
         if now.settling {
-            let since = *self.unsettled.entry(now.branch.clone()).or_insert(at);
+            let since = *self.unsettled.entry(now.key().to_owned()).or_insert(at);
             return was_ready && (self.once || at.saturating_sub(since) >= SETTLE);
         }
-        self.unsettled.remove(&now.branch);
+        self.unsettled.remove(now.key());
         was.is_some_and(|w| w.settling) || was_ready != (now.verdict == READY)
     }
 }
@@ -1057,6 +1383,7 @@ mod tests {
     fn run_of(item: &str) -> Run {
         Run {
             item: item.to_owned(),
+            added: None,
             branch: format!("t{item}"),
             pr: Some(format!("#{item}")),
             worker: None,

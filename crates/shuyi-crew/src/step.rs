@@ -1106,7 +1106,7 @@ fn pull_requests(
     let prs = crate::ready::lines(root, config, events);
     let again = prs
         .iter()
-        .filter(|pr| pr.again)
+        .filter(|pr| pr.again && !pr.item.starts_with('#'))
         .filter_map(|pr| {
             let start = merging
                 .iter()

@@ -2247,3 +2247,232 @@ fn a_second_watcher_takes_over_and_the_first_says_so() {
     second.ended();
     c.let_go("0001");
 }
+
+/// Ticket 0256. A course of 0001, still at work with no pull request, and
+/// the pull request #20 of no item beside it, open.
+fn no_item(name: &str) -> (Course, Value) {
+    let c = Course::new(name, 1, "1", "");
+    let at = c.worktree(OTHER);
+    let to = at.to_string_lossy().into_owned();
+    let new = branch(OTHER);
+    git(&c.dir, &["worktree", "add", "--quiet", "-b", &new, &to]);
+    write(&at, "ticket.md", "a ticket\n");
+    git(&at, &["add", "."]);
+    git(&at, &["commit", "--quiet", "-m", "a ticket"]);
+    git(&at, &["push", "--quiet", "origin", &new]);
+    let row = c.open(OTHER, 20, NONE);
+    on_github::has(&c.dir, std::slice::from_ref(&row));
+    (c, row)
+}
+
+/// Stands for the item in the name of a branch that has none.
+const OTHER: &str = "tickets";
+
+impl Course {
+    /// `args` refused, and why.
+    fn refused(&self, args: &[&str]) -> String {
+        let out = self.crew_in(&self.dir, args);
+        assert_eq!(out.status.code(), Some(3), "{args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    }
+
+    /// Nothing is left of #20 but its journal, and no run was made of it.
+    fn is_off(&self) {
+        assert_eq!(self.of_kind("finish"), Vec::<Value>::new());
+        assert_eq!(self.of_kind("start").len(), 1);
+        assert!(!self.ok(&["status"]).contains("#20"));
+        let on = self.count("on.20");
+        let mut watcher = self.watch("600");
+        let process = watcher.child.id();
+        watcher.until("its record", || self.record()["process"] == process);
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(watcher.at_work(), "{}", watcher.said());
+        assert_eq!(self.record()["prs"], json!([]));
+        assert_eq!(self.count("on.20"), on, "it is listened for still");
+    }
+}
+
+/// What a watcher printed but for where the next one starts: with no step
+/// run, nothing else.
+fn only(out: &str) -> Vec<&str> {
+    let mut said: Vec<&str> = out.lines().collect();
+    let last = said.pop().unwrap_or_default();
+    assert!(last.starts_with("Handled through E"), "{out}");
+    said
+}
+
+#[test]
+fn a_pull_request_with_no_item_added_meanwhile_is_heard_until_it_merges() {
+    let (c, _) = no_item("no-item-merged");
+    let mut watcher = c.watch_with("600", &c.last(), &["--prose"]);
+    let process = watcher.child.id();
+    watcher.until("its record", || c.record()["process"] == process);
+    let said = c.ok(&["pr", "--add", "20"]);
+    assert_eq!(said, "#20 change 20 is on the course.\n");
+    let added = Instant::now();
+    watcher.until("a listener for it", || c.count("up.20") == 1);
+    // Nothing but the timed pass, minutes away, would have it else.
+    assert!(added.elapsed() < Duration::from_secs(120));
+    watcher.until("its record has it", || {
+        c.record()["prs"][0]["heard"] == "live"
+    });
+    let seen = &c.record()["prs"][0];
+    assert_eq!(seen["item"], "#20");
+    assert_eq!(seen["branch"], branch(OTHER));
+    on_github::has(&c.dir, &[c.merged(OTHER, 20, true).0]);
+    c.event(20);
+    let (out, _) = watcher.ended();
+    assert_eq!(only(&out), ["#20 change 20 merged."]);
+    let dropped = &c.of_kind("pull-request-dropped")[0];
+    assert_eq!(dropped["ended"], "merged", "{dropped}");
+    c.is_off();
+}
+
+#[test]
+fn a_pull_request_with_no_item_that_closes_wakes_the_watcher() {
+    let (c, row) = no_item("no-item-closed");
+    c.ok(&["pr", "--add", "#20"]);
+    let watcher = listening(&c, 20);
+    on_github::has(&c.dir, &[on_github::closed(row, "2099-01-01T00:00:00Z")]);
+    c.event(20);
+    let (out, _) = watcher.ended();
+    assert_eq!(only(&out), ["#20 change 20 was closed unmerged."]);
+    assert_eq!(c.of_kind("pull-request-closed"), Vec::<Value>::new());
+    c.is_off();
+}
+
+#[test]
+fn a_failed_check_of_a_pull_request_with_no_item_wakes_the_watcher() {
+    let (c, _) = no_item("no-item-failed");
+    c.ok(&["pr", "--add", "https://github.com/O/r/pull/20/files"]);
+    let watcher = listening(&c, 20);
+    let checks = [("lint", Some("FAILURE")), ("test", None)];
+    on_github::has(&c.dir, &[c.open(OTHER, 20, &checks)]);
+    c.event(20);
+    let (out, _) = watcher.ended();
+    assert_eq!(only(&out), ["A check failed on #20 change 20: lint."]);
+    let event = &c.of_kind("pull-request-changed")[0];
+    assert_eq!(event["item"], "#20");
+    assert_eq!(event["start"], c.of_kind("pull-request-added")[0]["id"]);
+    // Dropped while a watcher runs, its listener ends too.
+    let mut watcher = listening(&c, 20);
+    c.ok(&["pr", "--drop", "20"]);
+    watcher.until("it is let go of", || c.record()["prs"] == json!([]));
+    c.event(20);
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(c.dir.join("event.20").exists(), "its listener still runs");
+    assert!(watcher.at_work(), "{}", watcher.said());
+    drop(watcher);
+    c.is_off();
+}
+
+#[test]
+fn a_pull_request_with_no_item_that_merged_before_the_watcher_is_told_at_its_start() {
+    let (c, _) = no_item("no-item-before");
+    c.ok(&["pr", "--add", "20"]);
+    let after = c.last();
+    on_github::has(&c.dir, &[c.merged(OTHER, 20, true).0]);
+    // A course set anew keeps it.
+    c.acked(&["course", "0001", "--harness", "claude-code"]);
+    let (out, _) = c.watch_with("600", &after, &["--prose"]).ended();
+    assert_eq!(only(&out), ["#20 change 20 merged."]);
+    c.is_off();
+}
+
+#[test]
+fn adding_a_pull_request_is_refused_with_why_or_writes_nothing_twice() {
+    let (c, row) = no_item("no-item-refused");
+    let number = |mut row: Value, number: u32| {
+        row["number"] = json!(number);
+        row
+    };
+    let mut fork = number(row.clone(), 23);
+    fork["headRepositoryOwner"]["login"] = json!("someone");
+    let at = "2099-01-01T00:00:00Z";
+    let tip = c.push("0001");
+    let own = c.open("0001", 7, NONE);
+    assert_eq!(own["headRefOid"], tip.as_str());
+    let rows = [
+        row.clone(),
+        on_github::merged(number(row.clone(), 21), at, "0"),
+        on_github::closed(number(row.clone(), 22), at),
+        fork,
+        own,
+    ];
+    on_github::has(&c.dir, &rows);
+    for (pr, why) in [
+        ("99", "o/r has no pull request #99"),
+        ("https://github.com/o/other/pull/20", "on o/other"),
+        ("https://example.org/o/r/pull/20", "on another host"),
+        ("21", "#21 change 20 is merged"),
+        ("22", "#22 change 20 is closed"),
+        ("23", "a fork"),
+    ] {
+        let said = c.refused(&["pr", "--add", pr]);
+        assert!(said.contains(why), "{pr}: {said}");
+    }
+    let says = |args: &[&str]| c.ok(args).trim_end().to_owned();
+    // An item's own.
+    let own = says(&["pr", "--add", "7"]);
+    assert_eq!(own, "#7 change 7 is 0001's, which the course has already.");
+    assert_eq!(c.of_kind("pull-request-added").len(), 0);
+    c.ok(&["pr", "--add", "20"]);
+    let again = says(&["pr", "--add", "20"]);
+    assert_eq!(again, "#20 change 20 is on the course already.");
+    assert_eq!(c.of_kind("pull-request-added").len(), 1);
+    // Its line, with the items', for as long as the course lasts.
+    let other = c.refused(&["pr", "--drop", "https://github.com/o/other/pull/20"]);
+    assert!(other.contains("on o/other"), "{other}");
+    assert_eq!(c.of_kind("pull-request-dropped").len(), 0);
+    let line = "#20 change 20: waiting";
+    assert!(c.ok(&["status"]).contains(line));
+    let dropped = says(&["pr", "--drop", "21"]);
+    assert_eq!(dropped, "#21 wasn't added to the course: nothing to drop.");
+    c.acked(&["course", "--end"]);
+    assert!(!c.ok(&["status"]).contains(line));
+    let said = c.refused(&["pr", "--add", "20"]);
+    assert!(said.contains("no course is in force"), "{said}");
+
+    // Where a command reads a branch, and on another host.
+    let c = Course::new("no-item-command", 1, "1", &hears());
+    let said = c.refused(&["pr", "--add", "20"]);
+    assert!(said.contains("`land.pr_state` takes a branch"), "{said}");
+    let c = Course::new("no-item-elsewhere", 1, "1", "");
+    c.elsewhere();
+    let said = c.refused(&["pr", "--add", "20"]);
+    assert!(said.contains("only on github.com"), "{said}");
+}
+
+/// Two pull requests of one branch, into two bases, and then an item on that
+/// branch: it has the newer one, and the other stays watched.
+#[test]
+fn an_item_that_takes_up_a_branch_hides_only_its_own_pull_request() {
+    let c = Course::new("no-item-shared", 1, "1", "");
+    c.push("0001");
+    let mut older = c.open("0001", 20, NONE);
+    older["baseRefName"] = json!("release");
+    let newer = c.open("0001", 21, NONE);
+    on_github::has(&c.dir, &[newer.clone(), older.clone()]);
+    let own = c.ok(&["pr", "--add", "21"]);
+    assert!(own.contains("is 0001's"), "{own}");
+    let other = c.ok(&["pr", "--add", "20"]);
+    assert_eq!(other, "#20 change 20 is on the course.\n");
+    // As one added before the item began would be.
+    let mut event = c.of_kind("pull-request-added")[0].clone();
+    event["id"] = json!(next_id(&c));
+    event["number"] = json!(21);
+    append(&c, &event);
+    let status = c.ok(&["status"]);
+    assert!(status.contains("0001 #21: "), "{status}");
+    assert!(status.contains("#20 change 20: "), "{status}");
+    assert!(!status.contains("#21 change 21"), "{status}");
+    let watcher = listening(&c, 20);
+    let on: Vec<Value> = c.record()["prs"].as_array().cloned().unwrap_or_default();
+    let on: Vec<&str> = on.iter().filter_map(|p| p["item"].as_str()).collect();
+    assert!(on.iter().all(|i| ["0001", "#20"].contains(i)), "{on:?}");
+    let older = on_github::closed(older, "2099-01-01T00:00:00Z");
+    on_github::has(&c.dir, &[newer, older]);
+    c.event(20);
+    let (out, _) = watcher.ended();
+    assert!(out.contains("#20 change 20 was closed unmerged."), "{out}");
+}

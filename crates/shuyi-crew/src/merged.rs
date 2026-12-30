@@ -101,6 +101,7 @@ impl Run {
     fn sought(&self) -> Sought<'_> {
         Sought {
             branch: &self.branch,
+            number: None,
             tip: self.made().then_some(self.tip.as_str()),
         }
     }
