@@ -134,6 +134,11 @@ impl Head {
         (!self.checks.failed.is_empty()).then(|| named(&self.checks.failed))
     }
 
+    /// Whether a check of it still runs.
+    pub fn running(&self) -> bool {
+        !self.checks.running.is_empty()
+    }
+
     /// How many checks it has, once there is one and every one has ended:
     /// `None` while one runs, or where not all of them are known.
     pub fn finished(&self) -> Option<usize> {

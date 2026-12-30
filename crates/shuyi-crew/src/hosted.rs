@@ -69,6 +69,10 @@ const DONE: Duration = Duration::from_secs(10);
 /// When a read that failed is tried again.
 const UNREAD: Duration = Duration::from_secs(15);
 
+/// Between two reads while a check runs: GitHub tells of a suite that ended,
+/// and of no check that failed before that.
+const RUNNING: Duration = Duration::from_secs(15);
+
 /// The words of a `pull-request-changed` event's change.
 const CONFLICT: &str = "conflict";
 const FAILED: &str = "check-failed";
@@ -455,6 +459,9 @@ impl Hosted {
         }
         if let Some(left) = self.confirming(&events) {
             self.sooner(left);
+        }
+        if self.open.values().any(|(_, pr)| pr.head.running()) {
+            self.sooner(RUNNING);
         }
         if found.is_empty() {
             return Ok(());

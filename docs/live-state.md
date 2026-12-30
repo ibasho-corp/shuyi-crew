@@ -1195,7 +1195,9 @@ Beside a merge and a close, the watcher then writes `pull-request-changed`,
 once for a head commit and a change:
 
 - `conflict`: it conflicts with its base;
-- `check-failed`: a check failed, the first one, with others still running;
+- `check-failed`: a check failed, the first one, with others still running.
+  GitHub tells only of a whole suite that ended, so GitHub is read every 15 s
+  while a check runs;
 - `checks-finished`: every check has ended, and none was added in the 10 s
   after. It is written again where checks run again on that commit end
   otherwise.

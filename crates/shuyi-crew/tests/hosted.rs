@@ -1538,8 +1538,9 @@ fn a_run_started_while_a_landed_branch_is_released_keeps_its_claims() {
 
 // ---- Shuyi Crew's own listeners (ticket 0255) ------------------------------
 
-/// A check that runs: nothing of the pull request is to be told yet.
-const RUNS: &[(&str, Option<&str>)] = &[("lint", None)];
+/// No check yet: nothing is to be told of the pull request, and nothing but
+/// its listener has it read before the next timed pass.
+const NONE: &[(&str, Option<&str>)] = &[];
 
 /// A course on GitHub that names no `land.pr_*`, `count` items at work, each
 /// pushed and its pull request open, numbered from 7.
@@ -1549,7 +1550,7 @@ fn live(name: &str, count: u32) -> (Course, Vec<Value>) {
         .map(|n| {
             let item = format!("{:04}", n + 1);
             c.push(&item);
-            c.open(&item, 7 + n, RUNS)
+            c.open(&item, 7 + n, NONE)
         })
         .collect();
     on_github::has(&c.dir, &rows);
@@ -1594,13 +1595,13 @@ fn a_pull_request_pushed_with_plain_git_is_watched() {
     // Under a name of its pusher's own, found by its commit.
     let to = format!("{first}:refs/heads/someone/else");
     git(&c.dir, &["push", "--quiet", "origin", &to]);
-    let mut renamed = c.open("0001", 7, RUNS);
+    let mut renamed = c.open("0001", 7, NONE);
     renamed["headRefName"] = json!("someone/else");
     on_github::has(&c.dir, std::slice::from_ref(&renamed));
     let mut watcher = c.watch_with("2", &c.last(), &["--prose"]);
     watcher.until("a listener for the first", || c.count("up.7") == 1);
     // One opened since gets its own, with nobody asking.
-    let second = c.open("0002", 8, RUNS);
+    let second = c.open("0002", 8, NONE);
     on_github::has(&c.dir, &[second, renamed.clone()]);
     watcher.until("a listener for the second", || c.count("up.8") == 1);
     assert_eq!(c.count("on.7"), 1);
@@ -1730,6 +1731,23 @@ fn a_failed_check_wakes_once_and_names_the_pull_request() {
     std::thread::sleep(Duration::from_secs(5));
     assert!(watcher.at_work(), "{}", watcher.said());
     assert_eq!(c.changes().len(), 1, "{:?}", c.changes());
+}
+
+/// GitHub tells of no check, only of a whole suite: while one runs it is
+/// read every 15 s, so one that fails is told with no event.
+#[test]
+fn a_check_that_fails_while_others_run_is_told_with_no_event() {
+    let (c, _) = live("no-event", 1);
+    on_github::has(
+        &c.dir,
+        &[c.open("0001", 7, &[("lint", None), ("test", None)])],
+    );
+    let watcher = listening(&c, 7);
+    std::thread::sleep(Duration::from_secs(3));
+    let checks = [("lint", Some("FAILURE")), ("test", None)];
+    on_github::has(&c.dir, &[c.open("0001", 7, &checks)]);
+    let (out, _) = watcher.ended();
+    assert!(out.contains("A check failed on 0001's"), "{out}");
 }
 
 #[test]
