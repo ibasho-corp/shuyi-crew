@@ -62,10 +62,10 @@ impl ProjectCommand {
 
     /// The shell command running it, on its share when it [`builds`].
     pub fn shell(&self) -> Command {
-        let shell = self
-            .share
-            .as_ref()
-            .map_or_else(|| Command::new(SHELL), |share| share.command(SHELL));
+        let shell = self.share.as_ref().map_or_else(
+            || shuyi_crew::process::command(SHELL),
+            |share| share.command(SHELL),
+        );
         with_line(shell, &self.line)
     }
 

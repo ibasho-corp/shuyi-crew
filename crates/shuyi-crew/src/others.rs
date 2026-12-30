@@ -12,14 +12,16 @@
 //! branches: the journal and messaging stay per clone.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::git;
 use crate::refs::{self, REMOTE};
 use crate::run::ProjectCommand;
 use shuyi_crew::deadline;
 use shuyi_crew::ids::repo_of;
+use shuyi_crew::process;
 
 /// How a side that is another clone's run is named in the journal:
 /// `origin/<branch>`, its remote-tracking branch.
@@ -449,14 +451,12 @@ fn parse_ended(text: &str) -> Result<Vec<Ended>, String> {
 /// What `gh args` prints in `root` within `secs`; `name` is how an error
 /// names it. The tests put their own `gh` in `SHUYI_CREW_GH`.
 pub fn gh(root: &Path, args: &[&str], secs: u64, name: &str) -> Result<String, String> {
-    let program = std::env::var_os("SHUYI_CREW_GH").unwrap_or_else(|| "gh".into());
-    let mut command = Command::new(program);
+    let mut command = process::command(gh_program());
     command
         .args(args)
         .current_dir(root)
         .env("GH_PROMPT_DISABLED", "1")
         .stdin(Stdio::null());
-    no_window(&mut command);
     let out = deadline::output(&mut command, secs, name)?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
@@ -469,18 +469,10 @@ pub fn gh(root: &Path, args: &[&str], secs: u64, name: &str) -> Result<String, S
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Has `command` open no console window on Windows, where this process has
-/// none of its own to share.
-#[cfg(windows)]
-fn no_window(command: &mut Command) {
-    use std::os::windows::process::CommandExt as _;
-    /// `CREATE_NO_WINDOW`.
-    const NO_WINDOW: u32 = 0x0800_0000;
-    command.creation_flags(NO_WINDOW);
+/// GitHub's `gh`, or the one a test puts in its place.
+pub fn gh_program() -> OsString {
+    std::env::var_os("SHUYI_CREW_GH").unwrap_or_else(|| "gh".into())
 }
-
-#[cfg(not(windows))]
-fn no_window(_: &mut Command) {}
 
 /// `gh pr list --json number,url,state,mergedAt,mergeCommit,headRefName,headRefOid,
 /// headRepository,headRepositoryOwner`'s answer read: the pull requests whose head's

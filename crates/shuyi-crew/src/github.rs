@@ -16,7 +16,7 @@
 //! conflict it finds is one, a clean merge only means that GitHub hasn't
 //! caught up.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -128,6 +128,24 @@ impl Head {
     pub fn commit(&self) -> &str {
         &self.commit
     }
+
+    /// The checks of it that failed, as a line names them; `None` with none.
+    pub fn failed(&self) -> Option<String> {
+        (!self.checks.failed.is_empty()).then(|| named(&self.checks.failed))
+    }
+
+    /// Whether a check of it still runs.
+    pub fn running(&self) -> bool {
+        !self.checks.running.is_empty()
+    }
+
+    /// How many checks it has, once there is one and every one has ended:
+    /// `None` while one runs, or where not all of them are known.
+    pub fn finished(&self) -> Option<usize> {
+        let checks = &self.checks;
+        (checks.count > 0 && checks.running.is_empty() && checks.unread.is_none())
+            .then_some(checks.count)
+    }
 }
 
 /// A pull request, as one answer of GitHub's had it.
@@ -170,6 +188,16 @@ impl Pr {
     }
 }
 
+/// What the pull request of a run is found by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sought<'a> {
+    /// Its branch here.
+    pub branch: &'a str,
+    /// The branch's tip here, where the run made it: one pushed under
+    /// another name is found by it.
+    pub tip: Option<&'a str>,
+}
+
 /// The one of `prs`, newest first, that stands for their branch: the open
 /// one, else the newest.
 pub fn current(prs: &[Pr]) -> Option<&Pr> {
@@ -205,6 +233,40 @@ pub fn of_branch(root: &Path, repo: &str, branch: &str, end: Instant) -> Result<
         .unwrap_or_else(|| Err("GitHub's answer leaves it out".to_owned()))
 }
 
+/// [`read`], and for each of `sought` whose branch's name no pull request
+/// has, the ones whose head is its tip (ticket 0255): it was pushed under
+/// another name. Never one of a branch in `taken`, another run's: a run may
+/// start at the tip of that one's.
+pub fn read_runs(
+    root: &Path,
+    repo: &str,
+    sought: &[Sought<'_>],
+    taken: &BTreeSet<&str>,
+    end: Instant,
+) -> Read {
+    let branches: Vec<&str> = sought.iter().map(|s| s.branch).collect();
+    let mut found = read(root, repo, &branches, end);
+    let missing: Vec<(&str, &str)> = sought
+        .iter()
+        .filter(|s| matches!(found.get(s.branch), Some(Ok(prs)) if prs.is_empty()))
+        .filter_map(|s| Some((s.branch, s.tip?)))
+        .collect();
+    for some in missing.chunks(BRANCHES) {
+        // Unread, whether they have one isn't known, whatever their names
+        // say.
+        match asked_by_tip(root, repo, some, end) {
+            Ok(text) => found.extend(parse_tips(&text, repo, some, taken)),
+            Err(why) => {
+                found.extend(
+                    some.iter()
+                        .map(|(b, _)| ((*b).to_owned(), Err(why.clone()))),
+                );
+            }
+        }
+    }
+    found
+}
+
 /// The whole seconds left until `end`; an error with none.
 fn left(end: Instant) -> Result<u64, String> {
     let left = end.saturating_duration_since(Instant::now());
@@ -215,6 +277,43 @@ fn left(end: Instant) -> Result<u64, String> {
 }
 
 fn asked(root: &Path, repo: &str, branches: &[&str], end: Instant) -> Result<String, String> {
+    ask(root, repo, ("h", branches), &query(branches.len()), end)
+}
+
+/// GitHub's answer for the commits of `missing`, a branch and its tip each.
+fn asked_by_tip(
+    root: &Path,
+    repo: &str,
+    missing: &[(&str, &str)],
+    end: Instant,
+) -> Result<String, String> {
+    use std::fmt::Write as _;
+    let tips: Vec<&str> = missing.iter().map(|(_, tip)| *tip).collect();
+    let (mut head, mut body) = (String::new(), String::new());
+    for n in 0..tips.len() {
+        let _ = write!(head, ",$t{n}:GitObjectID!");
+        let _ = write!(
+            body,
+            "c{n}:object(oid:$t{n}){{... on Commit{{\
+             associatedPullRequests(first:{NEWEST}){{...f}}}}}} "
+        );
+    }
+    let query = format!(
+        "query($owner:String!,$name:String!{head}){{\
+         repository(owner:$owner,name:$name){{{body}}}}} {FIELDS}"
+    );
+    ask(root, repo, ("t", &tips), &query, end)
+}
+
+/// What GitHub answers `query`, whose variables are `values`, each named by
+/// the letter and its place.
+fn ask(
+    root: &Path,
+    repo: &str,
+    (letter, values): (&str, &[&str]),
+    query: &str,
+    end: Instant,
+) -> Result<String, String> {
     let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
     let mut args: Vec<String> = ["api", "graphql", "--hostname", HOST]
         .map(str::to_owned)
@@ -224,10 +323,10 @@ fn asked(root: &Path, repo: &str, branches: &[&str], end: Instant) -> Result<Str
         |key: &str, value: &str| args.extend(["-f".to_owned(), format!("{key}={value}")]);
     field("owner", owner);
     field("name", name);
-    for (n, branch) in branches.iter().enumerate() {
-        field(&format!("h{n}"), branch);
+    for (n, value) in values.iter().enumerate() {
+        field(&format!("{letter}{n}"), value);
     }
-    field("query", &query(branches.len()));
+    field("query", query);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     others::gh(root, &args, left(end)?, "`gh api graphql`")
 }
@@ -282,22 +381,52 @@ fn parse(text: &str, repo: &str, branches: &[&str]) -> Result<Read, String> {
         .collect())
 }
 
+/// The pull requests of `missing` in GitHub's answer for their tips, newest
+/// first: none for a commit GitHub hasn't, and an error for what can't be
+/// read.
+fn parse_tips(text: &str, repo: &str, missing: &[(&str, &str)], taken: &BTreeSet<&str>) -> Read {
+    let value: Value = serde_json::from_str(text.trim()).unwrap_or_default();
+    let of = |n: usize, tip: &str| {
+        let unread = || "GitHub's answer for its commit can't be read".to_owned();
+        let all = value["data"]["repository"].as_object().ok_or_else(unread)?;
+        let commit = all.get(&format!("c{n}")).ok_or_else(unread)?;
+        if commit.is_null() {
+            return Ok(Vec::new());
+        }
+        let nodes = commit["associatedPullRequests"]["nodes"].as_array();
+        let mut own = nodes
+            .ok_or_else(unread)?
+            .iter()
+            .filter(|node| own_repo(node, repo))
+            .map(|node| pr(node).ok_or_else(unread))
+            .collect::<Result<Vec<Pr>, String>>()?;
+        own.retain(|pr| pr.head.commit == tip && !taken.contains(pr.branch.as_str()));
+        own.sort_by_key(|pr| std::cmp::Reverse(pr.number));
+        Ok(own)
+    };
+    let each = |(n, (branch, tip)): (usize, &(&str, &str))| ((*branch).to_owned(), of(n, tip));
+    missing.iter().enumerate().map(each).collect()
+}
+
+/// Whether the head of `node`, a pull request, is a branch of `repo`: a
+/// fork's isn't, nor one whose fork is gone.
+fn own_repo(node: &Value, repo: &str) -> bool {
+    let (owner, name) = (
+        node["headRepositoryOwner"]["login"].as_str(),
+        node["headRepository"]["name"].as_str(),
+    );
+    owner
+        .zip(name)
+        .is_some_and(|(owner, name)| format!("{owner}/{name}").eq_ignore_ascii_case(repo))
+}
+
 /// The pull requests of `branch` in its part of the answer.
 fn of_answer(part: &Value, repo: &str, branch: &str) -> Result<Vec<Pr>, String> {
     let unread = || "GitHub's answer can't be read".to_owned();
     let nodes = part["nodes"].as_array().ok_or_else(unread)?;
     let mut own = Vec::new();
     for node in nodes {
-        let (Some(owner), Some(name)) = (
-            node["headRepositoryOwner"]["login"].as_str(),
-            node["headRepository"]["name"].as_str(),
-        ) else {
-            // Its fork is gone: none of this repository's.
-            continue;
-        };
-        if format!("{owner}/{name}").eq_ignore_ascii_case(repo)
-            && node["headRefName"].as_str() == Some(branch)
-        {
+        if own_repo(node, repo) && node["headRefName"].as_str() == Some(branch) {
             own.push(pr(node).ok_or_else(unread)?);
         }
     }
@@ -586,6 +715,20 @@ fn merges(root: &Path, pr: &Pr, end: Instant) -> Merges {
     }
 }
 
+/// Whether `pr` conflicts with its base as that is now, by [`merges`]'s
+/// rule: `None` where that can't be told, or its branch was pushed again.
+pub fn conflicts(root: &Path, pr: &Pr, end: Instant) -> Option<bool> {
+    // Asked only where GitHub thinks so: its event comes once it does.
+    if pr.mergeable != "CONFLICTING" {
+        return Some(false);
+    }
+    match merges(root, pr, end) {
+        Merges::Conflict => Some(true),
+        Merges::Yes | Merges::Unsettled => Some(false),
+        Merges::Moved | Merges::Unread(_) => None,
+    }
+}
+
 /// How long ago `pr` last could have been given checks: since its head was
 /// pushed, or since it was opened if that is later.
 fn quiet_for(root: &Path, repo: &str, pr: &Pr, end: Instant) -> Result<Duration, String> {
@@ -688,6 +831,28 @@ mod tests {
                 host.as_deref() != Some(HOST) && host.as_deref() != Some(SSH_HOST),
                 "{url}: {host:?}"
             );
+        }
+    }
+
+    /// A commit GitHub hasn't has no pull request; an answer without its
+    /// part, or with no list in it, says nothing (ticket 0255).
+    #[test]
+    fn an_unread_answer_for_a_tip_is_never_none() {
+        let of = |answer: &Value| {
+            let missing = [("t1", "c7")];
+            parse_tips(&answer.to_string(), "o/r", &missing, &BTreeSet::new()).remove("t1")
+        };
+        let none = json!({"data": {"repository": {"c0": null}}});
+        assert_eq!(of(&none), Some(Ok(Vec::new())));
+        let nodes = json!({"associatedPullRequests": {"nodes": []}});
+        let none = json!({"data": {"repository": {"c0": nodes}}});
+        assert_eq!(of(&none), Some(Ok(Vec::new())));
+        for unread in [
+            json!({"data": {"repository": null}}),
+            json!({"data": {"repository": {}}}),
+            json!({"data": {"repository": {"c0": {"associatedPullRequests": null}}}}),
+        ] {
+            assert!(matches!(of(&unread), Some(Err(_))), "{unread}");
         }
     }
 

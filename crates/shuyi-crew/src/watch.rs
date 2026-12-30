@@ -30,12 +30,15 @@ mod overlap;
 /// (a failed one is its to fix; a session that ends on it writes the
 /// `finish` that wakes), a `land-queued`, a non-blocking `problem`
 /// ([`after`]), an `ask` or `answered`, a peer's message.
-pub const ACTS_ON: [&str; 16] = [
+pub const ACTS_ON: [&str; 17] = [
     // The course's open pull requests answered for (ticket 0185); one with
     // no line in it is the watcher's own note ([`after`]).
     "pull-requests",
     // The host closed an item's pull request unmerged (ticket 0134).
     "pull-request-closed",
+    // One conflicts, a check of it failed, or all have finished (ticket
+    // 0255).
+    "pull-request-changed",
     "conflict",
     "cleared",
     // Two runs on one resource before a commit (ticket 0126); its
@@ -221,6 +224,7 @@ pub fn wake_prose_in(
     let events: Vec<&&Event> = events
         .iter()
         .filter(|e| !matches!(e.kind, Kind::PullRequests { .. }) && !told.contains(&e.id))
+        .filter(|e| !is_ready(events, e))
         .collect();
     let lines: Vec<String> = events.iter().map(|e| said(e)).collect();
     let left = bytes.saturating_sub(next.len() + 1);
@@ -239,6 +243,19 @@ pub fn wake_prose_in(
     said.extend(prs);
     said.push(next);
     said
+}
+
+/// Whether `e` says that an item's checks have all finished, where `events`
+/// has its verdict, `ready`: that line says it all.
+fn is_ready(events: &[&Event], e: &Event) -> bool {
+    let Kind::PullRequestChanged { item, change, .. } = &e.kind else {
+        return false;
+    };
+    change == "checks-finished"
+        && events.iter().any(|e| {
+            matches!(&e.kind, Kind::PullRequests { prs, .. }
+                if prs.iter().any(|p| p.item == *item && p.verdict == crate::ready::READY))
+        })
 }
 
 /// An event's kind word.
@@ -274,6 +291,27 @@ fn preview_said(e: &Kind) -> String {
             "{item}'s change couldn't be shown to the user: {}.",
             crate::prose::short(why.as_deref().unwrap_or("no reason was given"), 200)
         ),
+    }
+}
+
+/// What `said` says of a `pull-request-changed` event.
+fn changed(kind: &Kind) -> String {
+    use crate::prose::short;
+    let Kind::PullRequestChanged {
+        item,
+        pr,
+        change,
+        what,
+        ..
+    } = kind
+    else {
+        return String::new();
+    };
+    let (pr, what) = (short(pr, 150), short(what, 200));
+    match change.as_str() {
+        "conflict" => format!("{item}'s pull request {pr} conflicts with `{what}`."),
+        "check-failed" => format!("A check failed on {item}'s pull request {pr}: {what}."),
+        _ => format!("Every check has finished on {item}'s pull request {pr}: {what}."),
     }
 }
 
@@ -329,6 +367,7 @@ fn said(e: &Event) -> String {
             pr.as_ref()
                 .map_or_else(String::new, |pr| format!(" {}", short(pr, 150)))
         ),
+        kind @ Kind::PullRequestChanged { .. } => changed(kind),
         Kind::Landed { item, pr, .. } => format!(
             "{item} landed{}, and a run waits on it: `shuyi-crew woke` says whom to wake.",
             pr.as_ref()

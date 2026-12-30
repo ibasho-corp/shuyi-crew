@@ -12,6 +12,7 @@ use crate::charter;
 use crate::claim;
 use crate::config::{Commands, Config};
 use crate::git;
+use crate::hosted::{Hosted, Woke};
 use crate::now::Now;
 use crate::others;
 use crate::owed::{self, Owe};
@@ -178,7 +179,10 @@ pub const HELP: &str = "\
                                   starts, never later (ticket 0193);
                                   --prose: the conductor's form, a line of
                                   prose an event and the step's prose,
-                                  bounded (ticket 0122). Refused (exit 3)
+                                  bounded (ticket 0122); on GitHub it hears
+                                  the course's pull requests live (ticket
+                                  0255). One a clone: a second one takes
+                                  over, and the first ends. Refused (exit 3)
                                   while a worker of the course is a chat of
                                   its own, whose course calls --now
   shuyi-crew watch --now [--after E<n>] [--base <ref>] [--fetch]
@@ -993,10 +997,24 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
     if until.is_some() {
         crate::now::not_beside_chats(&store.events()?)?;
     }
-    let mut watching = crate::ready::Watching::default();
-    let mut hosted = crate::hosted::Hosted::default();
+    // One watcher a clone (ticket 0255), for as long as this process lives.
+    let _one = if until.is_some() {
+        let Some(lock) = store.watcher()? else {
+            println!("{REPLACED}");
+            return Ok(());
+        };
+        Some(lock)
+    } else {
+        None
+    };
+    let replaced = || until.is_some() && store.watcher_is_replaced();
+    let mut watching = crate::ready::Watching::live();
+    let mut hosted = Hosted::default();
     let mut timed = true;
+    let mut tidied = false;
     let mut due = Instant::now();
+    // When the verdicts are read again, the host having more to work out.
+    let mut verdicts: Option<Instant> = None;
     loop {
         // The conductor's last handled event, for the stop hook (ticket
         // 3732): what it waits past is what it has handled.
@@ -1033,17 +1051,112 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
             // The host, read with no lock held: what merged is journaled
             // as landed and let go of (ticket 0134), then the course's
             // open pull requests are answered for (ticket 0185).
-            hosted.pass(root, config, store, timed)?;
-            watching.pass(root, config, store)?;
+            let news = hosted.pass(root, config, store, timed)?;
+            if news && !gather(root, config, store, &mut hosted, &replaced) {
+                hosted.finish(root, store);
+                println!("{REPLACED}");
+                break;
+            }
+            let asked = timed || news || verdicts.is_some_and(|at| at <= Instant::now());
+            if hosted.verdicts_due(store, asked, news)? {
+                // What isn't read by then, the next watcher tells.
+                let all = news.then(|| shuyi_crew::deadline::share(Instant::now() + VERDICTS));
+                match watching.pass(root, config, store) {
+                    Err(e) if news => eprintln!("shuyi-crew: {e}"),
+                    read => read?,
+                }
+                drop(all);
+                verdicts = watching.again().map(|span| Instant::now() + span);
+            } else if asked {
+                verdicts = None;
+            }
+            if !watch::after(&store.events()?, n).is_empty() {
+                hosted.finish(root, store);
+            }
             if tell(root, config, store, live, n)? {
                 break;
+            }
+            if !tidied {
+                hosted.tidy(root, store);
+                tidied = true;
             }
         }
         // A listener that heard something is looked at once, the branches
         // merged again only on time.
-        timed = !hosted.wait(root, config, due);
+        let until = verdicts.map_or(due, |at| at.min(due));
+        match hosted.wait(root, config, until, &replaced) {
+            Woke::Due | Woke::Look => timed = due <= Instant::now(),
+            Woke::Replaced => {
+                hosted.finish(root, store);
+                println!("{REPLACED}");
+                break;
+            }
+        }
     }
     Ok(())
+}
+
+/// What a watcher that another one took over from ends with.
+const REPLACED: &str = "A newer `shuyi-crew watch` of this clone took over from this one. There \
+                        is nothing to do here.";
+
+/// How long nothing new must have come before the conductor is woken.
+const QUIET: Duration = Duration::from_secs(3);
+
+/// The longest that waits.
+const GATHERED: Duration = Duration::from_secs(10);
+
+/// The longest the ready lines are read for, where something else already
+/// waits to be told.
+const VERDICTS: Duration = Duration::from_secs(15);
+
+/// Goes on looking after the first news until [`QUIET`] passed with nothing
+/// new, so merges close together are one wake (ticket 0255). False when
+/// another watcher takes over: it tells what this one journaled.
+fn gather(
+    root: &Path,
+    config: &Config,
+    store: &Store,
+    hosted: &mut Hosted,
+    replaced: &dyn Fn() -> bool,
+) -> bool {
+    // Whatever is asked meanwhile, and by whom: no call is given longer.
+    let all = shuyi_crew::deadline::share(Instant::now() + GATHERED);
+    let gathered = gather_by(root, config, store, hosted, replaced);
+    drop(all);
+    hosted.gathered();
+    // What came before is told all the same.
+    gathered.unwrap_or_else(|e| {
+        eprintln!("shuyi-crew: {e}");
+        true
+    })
+}
+
+fn gather_by(
+    root: &Path,
+    config: &Config,
+    store: &Store,
+    hosted: &mut Hosted,
+    replaced: &dyn Fn() -> bool,
+) -> Result<bool, String> {
+    let end = Instant::now() + GATHERED;
+    let mut quiet = Instant::now() + QUIET;
+    // In time that is waited anyway.
+    hosted.tidy(root, store);
+    loop {
+        let woke = hosted.wait(root, config, quiet.min(end), replaced);
+        if woke == Woke::Replaced {
+            return Ok(false);
+        }
+        if shuyi_crew::deadline::is_spent() {
+            return Ok(true);
+        }
+        if hosted.pass(root, config, store, false)? {
+            quiet = Instant::now() + QUIET;
+        } else if woke == Woke::Due {
+            return Ok(true);
+        }
+    }
 }
 
 /// Whether a watcher waiting past `E<n>` is done, having printed what woke

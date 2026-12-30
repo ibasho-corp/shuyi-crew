@@ -421,7 +421,7 @@ pub fn is_conductor(store: &Store, session: &str) -> bool {
     !session.is_empty() && conductor.trim() == session
 }
 
-fn own_session() -> Option<String> {
+pub fn own_session() -> Option<String> {
     std::env::var(SESSION).ok().filter(|s| !s.trim().is_empty())
 }
 
