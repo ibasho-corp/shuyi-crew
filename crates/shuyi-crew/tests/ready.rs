@@ -319,7 +319,7 @@ fn an_answer_that_is_missing_late_or_unreadable_is_never_ready() {
     );
     let failed = p.pr("0001");
     assert!(
-        failed.starts_with("0001 #159: waiting: `land.pr_ready` failed"),
+        failed.starts_with("0001 #159: waiting: couldn't read it (`land.pr_ready` failed"),
         "{failed}"
     );
 

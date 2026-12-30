@@ -436,6 +436,15 @@ fn a_long_outage_is_said_once_each_and_its_end_only_where_it_tells_something() {
     );
     let ready = [both_wait(), vec![is(5, "ready", ""), lost(6)]].concat();
     assert!(holds(&ready, &[is(7, "ready", "")]), "ready after all");
+    // Read while the host works it out: no news, but a read all the same.
+    let mut settling = pr("0001", A, "waiting", "the host");
+    settling["settling"] = json!(true);
+    let settling = verdicts(7, &[settling]);
+    assert!(!holds(&ready, std::slice::from_ref(&settling)));
+    assert!(holds(&ready, &[settling.clone(), lost(8)]), "a second one");
+    assert!(holds(&ready, &[settling.clone(), is(8, "ready", "")]));
+    let handled = [ready, vec![settling]].concat();
+    assert!(holds(&handled, &[is(8, "ready", "")]), "ready is said");
 }
 
 /// What the host says of a pull request: a conflict is its worker's while

@@ -747,7 +747,7 @@ fn verdict(
     };
     match asked(root, "land.pr_ready", template, &run.branch, end) {
         Ok(out) => on_the_base(root, &config.land, &run.branch, answer(&out)),
-        Err(e) => Verdict::failed(e),
+        Err(e) => Verdict::unread(&e),
     }
 }
 
@@ -1427,7 +1427,7 @@ impl Watching {
         let was_ready = was.is_some_and(|w| w.verdict == READY);
         if now.settling {
             let since = *self.unsettled.entry(now.key().to_owned()).or_insert(at);
-            return (was_ready || was_lost) && (self.once || at.saturating_sub(since) >= SETTLE);
+            return was_lost || (was_ready && (self.once || at.saturating_sub(since) >= SETTLE));
         }
         self.unsettled.remove(now.key());
         was_lost || was.is_some_and(|w| w.settling) || was_ready != (now.verdict == READY)
@@ -1905,7 +1905,8 @@ mod tests {
     fn a_second_long_outage_is_said_again() {
         let failed = line(&run_of("0159"), &Verdict::unread("No server"));
         let unread = look("b1", &[OLD], std::slice::from_ref(&failed));
-        for (n, between) in ["pending a review", "not-ready lint"].iter().enumerate() {
+        let reads = ["pending a review", "not-ready lint", "pending x\nsettling"];
+        for (n, between) in reads.iter().enumerate() {
             let folder = Folder::new(&format!("second-outage-{n}"));
             let store = folder.store();
             let (mut watching, mut eyes) = begun(&store);

@@ -460,7 +460,8 @@ fn differs(told: Option<&Said>, now: &Said, read: bool) -> bool {
     if now.lost {
         return !lost || read;
     }
-    let Some(now) = &now.verdict else {
+    // The host's own work, right after: what it settles on is said.
+    let Some(now) = now.verdict.as_ref().filter(|pr| !(lost && pr.settling)) else {
         return false;
     };
     let Some(told) = told.and_then(|told| told.verdict.as_ref()) else {
