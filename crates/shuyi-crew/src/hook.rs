@@ -220,6 +220,7 @@ pub fn every_user_text() -> Vec<String> {
     let mut texts = claim::every_user_text();
     texts.push(NOT_CLAIMED_USER.to_owned());
     texts.push(DENIED_USER.to_owned());
+    texts.push(crate::unwatched::a_let_go());
     // Shuyi Studio's status line for Codex (ticket 0048).
     texts.extend(crate::mcp::every_user_text());
     for answer in [unreadable("x"), failure_line("x")] {
@@ -405,19 +406,10 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
         | Event::PostToolUse
         | Event::SubagentStart
         | Event::SubagentStop => lifecycle(harness, event, &place, &session, &input),
-        Event::Stop => stophook::wakes_on_background_exit(harness.word()).and_then(|wakes| {
-            // A harness that wakes the session on a background exit holds
-            // no turn: the conductor's watcher wakes it (ticket 0098), but a
-            // chat waiting on its question ends on its line (ticket 0097).
-            let active = input["stop_hook_active"].as_bool().unwrap_or(false);
-            if wakes {
-                let said = input["last_assistant_message"].as_str();
-                return stophook::waiting_line(&root, said.filter(|_| !active))
-                    .map(|line| line.map_or(Answer::Nothing, Answer::Continue));
-            }
-            stophook::answer_in(&root, &session, active)
-                .map(|next| next.map_or(Answer::Nothing, Answer::Continue))
-        }),
+        Event::Stop => {
+            let sub_agent = agent_of(&input).is_some();
+            stophook::answer(harness.word(), &root, &config, &session, sub_agent, &input)
+        }
         Event::BeforeShell => call.shell(input["command"].as_str().unwrap_or_default()),
         Event::PermissionRequest => permission(&root, &session, &input),
         // Answered above, before the project's file is read.

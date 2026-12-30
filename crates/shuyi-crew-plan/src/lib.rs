@@ -123,8 +123,8 @@ pub use pack::{
 };
 pub use pane::{
     Change, Group, GroupCount, Grouping, LastPlan, LineFor, Pane, PaneInput, PaneItem, PaneRun,
-    Preview, PreviewState, Reviews, Row, RunState, Signals, Tally, Thread, counts, merge, pane,
-    run_state, tally, window,
+    Preview, PreviewState, Reviews, Row, RunState, Signals, Tally, Thread, UnwatchedPr, counts,
+    merge, pane, run_state, tally, window,
 };
 pub use plain::check as check_plain;
 pub use plan::{WHY_BYTES, no_footprint, plan};

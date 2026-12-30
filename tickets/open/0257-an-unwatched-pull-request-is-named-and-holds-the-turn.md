@@ -134,6 +134,44 @@ None. What Studio draws of it is 0260's, with his sign-off.
 
 **Estimated size:** medium, about 450 lines of code.
 
+## Progress
+
+Checkpoint of the first worker, whose chat was compacted. Nothing is
+pushed but the claim, and no pull request is open.
+
+**Done:** the code (`src/unwatched.rs` is new and holds the rules and the
+words), the three schemas, the docs, `changelog/0257.md`, and six tests at
+the end of `tests/hosted.rs`. Clippy and fmt pass. Of `tests/hosted.rs`'s
+72 tests, 68 passed in a whole run; the 4 that failed were new ones, and
+the 6 new tests all passed after their fix.
+
+**Next:**
+- Tests still missing: a course of chats holds nothing; Codex gets the
+  reason beside its others; a watcher of another session, and one whose
+  last look is over 3 minutes old, count as none; a failing check says its
+  line; the pane's planner field (`shuyi-crew-plan`).
+- `step.v1.json`, `status.v1.json` and `status-pane.v1.json`: look over
+  their diff once, they were written by a script.
+- `cargo xtask crew`, then rule 9's checks but clippy and fmt: no
+  `test-touched`, doc test, `cargo deny` or later ticket lint has run.
+- Add to Touches, or name in the notes: `unwatched.rs`, `store.rs`,
+  `live.rs`, `listen.rs`, `kept.rs`, `mcp.rs`, `main.rs`, `endreport.rs`,
+  the planner's `lib.rs`, `status.v1.json`, `tests/hosted.rs` (the tests
+  are there, as the fixture with a real watcher is).
+- Completion notes, `ticket done`, the report, `land`, the pull request.
+
+**Learned:**
+- One criterion needs a real conductor's chat on Claude Code held once and
+  let go, seen by hand: a sub-agent can't do it, and nobody has.
+- `--after` in the command is the last handled event, not the last printed
+  one, so news is told at least once.
+- With a watcher alive, a pull request its record doesn't list yet isn't
+  named: its next look finds it.
+- Where nothing can read the project's pull requests, nothing is named and
+  no turn is held.
+- Tests set `CLAUDE_CODE_SESSION_ID` themselves: run inside Claude Code
+  they would inherit it.
+
 ## Completion notes
 
 *(Filled in by the session that completes the ticket.)*

@@ -142,6 +142,21 @@
               "bytes": { "$ref": "#/$defs/used" }
             }
           }
+        },
+        "unwatched": {
+          "description": "The course's open pull requests that aren't watched live, each with why (ticket 0257); absent when none.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["item", "number", "title", "why"],
+            "properties": {
+              "item": { "type": "string", "description": "Its item, or `#<n>` of one that has none." },
+              "number": { "type": ["integer", "null"], "minimum": 1, "description": "Null where nothing said it yet." },
+              "title": { "type": ["string", "null"] },
+              "why": { "type": "string", "description": "In plain words: `no watcher runs`, or how it is checked instead and why." }
+            }
+          }
         }
       }
     },

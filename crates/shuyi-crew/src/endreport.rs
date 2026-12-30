@@ -96,6 +96,7 @@ pub fn render(input: &Input<'_>) -> String {
     out.push_str(&follow_ups(input));
     out.push_str(&owed(input));
     out.push_str(&problems(input));
+    out.push_str(&unwatched(input));
     out.push_str(&redone(input));
     out.push_str(&assumed(input));
     out.push_str(
@@ -413,6 +414,37 @@ fn problems(input: &Input<'_>) -> String {
                 title_of(input, item)
             );
         }
+    }
+    out
+}
+
+/// What the user was told of open pull requests that nobody watched, since
+/// the course began (ticket 0257).
+fn unwatched(input: &Input<'_>) -> String {
+    if input.course.is_none() {
+        return String::new();
+    }
+    let ended = |e: &Event| matches!(e.kind, Kind::CourseEnded {});
+    let from = input.events.iter().rposition(ended).map_or(0, |at| at + 1);
+    let mut lines: Vec<&str> = Vec::new();
+    for e in &input.events[from..] {
+        if let Kind::Watching {
+            why: Some(why),
+            line,
+            ..
+        } = &e.kind
+            && why == crate::stophook::NO_WATCHER
+            && !lines.contains(&line.as_str())
+        {
+            lines.push(line);
+        }
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+    let mut out = "\nSaid as nothing was watching for a merge or a failed check:\n".to_owned();
+    for line in lines {
+        let _ = writeln!(out, "- {line}");
     }
     out
 }

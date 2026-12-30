@@ -1292,6 +1292,7 @@ too.
 | `limit` | the account has as many subscriptions as it may | GitHub is read for the pull requests named |
 | `too-many` | more than 32 pull requests are open | the same |
 | `stream` | a pull request's stream failed three times in a row | the same |
+| `no-watcher` | no watcher ran as the conductor's turn ended (ticket 0257), said by the `Stop` hook | nothing is read until one runs |
 
 GitHub keeps a subscription for a day, also after its pull request ended, and
 an account has a limited number of them. So the watcher deletes those its
@@ -1300,7 +1301,8 @@ request ended, and never another's.
 
 **One watcher a clone.** `watch --until-event` holds `watcher.lock` while it
 lives. A second one takes over: the first ends with one line that says so.
-`watcher.json` beside it says which session started it, when it last looked,
+`watcher.json` beside it says which session started it, when it last looked
+(as it starts, that it did: each pull request it knows of is `starting`),
 and for each open pull request whether it is heard `live`, `polled` and why,
 or `no`, not at all; without the lock held, it is what the last watcher said.
 

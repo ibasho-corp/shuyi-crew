@@ -447,6 +447,19 @@ pub struct PaneInput {
     pub conductor: Option<String>,
     /// The pairs of live runs with unread messages (ticket 0167).
     pub threads: Vec<Thread>,
+    /// The course's open pull requests that aren't watched live (ticket 0257).
+    pub unwatched: Vec<UnwatchedPr>,
+}
+
+/// An open pull request of the course that isn't watched live (ticket 0257).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct UnwatchedPr {
+    /// Its number, `null` where nothing said it yet.
+    pub number: Option<u64>,
+    /// Its title, `null` when there is none or it isn't plain.
+    pub title: Option<String>,
+    /// Why it isn't.
+    pub why: String,
 }
 
 /// One run on the board.
@@ -532,6 +545,10 @@ pub struct Pane {
     /// The harness's id of the session that conducts (ticket 0262): a key,
     /// never drawn; `null` when none is noted.
     pub conductor: Option<String>,
+    /// The open pull requests that aren't watched live, each with why
+    /// (ticket 0257); left out when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unwatched: Vec<UnwatchedPr>,
 }
 
 /// Whether a worker is at work on the item `s` says (tickets 0089, 0186):
@@ -621,6 +638,14 @@ pub fn pane(input: &PaneInput) -> Pane {
         plan_age: input.plan_age,
         me,
         conductor: input.conductor.clone(),
+        unwatched: input
+            .unwatched
+            .iter()
+            .map(|pr| UnwatchedPr {
+                title: plain(pr.title.as_deref()),
+                ..pr.clone()
+            })
+            .collect(),
     }
 }
 

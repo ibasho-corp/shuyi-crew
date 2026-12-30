@@ -36,6 +36,12 @@
 //! waiting line ([`waiting_line`]). The app quotes a chat's last message in
 //! the conductor's, which holds no more of a question than its card.
 //!
+//! The other, on every harness with the hook (ticket 0257): the conductor's
+//! own chat, while a pull request of the course is open and no watcher runs
+//! that would wake it ([`unwatched`]). It is held [`HOLDS`] times a turn at
+//! most, then let go with a line to the user, which the journal keeps for
+//! the end report.
+//!
 //! It acts only on the chat of the conductor that set the course (its
 //! worktree), and only while a course is set. It fails open (`AGENTS.md`
 //! rule 6): without a `shuyi-crew.ron` it prints nothing, and on an error
@@ -43,16 +49,20 @@
 //! and the turn ends.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use shuyi_crew::conduct::{QUESTION_CARD, WAITING_LINE};
 use shuyi_crew::harness::{self, Row};
 
-use crate::config;
+use crate::config::{self, Config};
 use crate::course;
 use crate::git;
+use crate::hook::Answer;
 use crate::plan;
-use crate::store::{self, Event, Kind, Store};
+use crate::scope;
+use crate::store::{self, Event, Kind, Store, Writer};
+use crate::unwatched::{self, Unwatched, Watcher};
 use crate::watch::question::{self, Asking};
 
 /// The help lines of this subcommand.
@@ -72,11 +82,23 @@ pub fn wakes_on_background_exit(name: &str) -> Result<bool, String> {
         .has(Row::NotifiesOnBackgroundExit))
 }
 
+/// How often one turn is held for unwatched pull requests.
+const HOLDS: usize = 3;
+
+/// How long a watcher just started has to take its lock.
+const STARTS: Duration = Duration::from_secs(3);
+
+/// What the journal has as the `why` of a turn let go so.
+pub const NO_WATCHER: &str = "no-watcher";
+
+/// The key of that reason in the record, each hold with its number.
+const UNWATCHED: &str = "unwatched:";
+
 /// One reason to continue the turn: its key in the record, and the next
 /// action it gives the conductor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reason {
-    /// `event:E<n>` or `item:<id>`.
+    /// `event:E<n>`, `item:<id>` or `unwatched:<n>`.
     pub key: String,
     /// What the conductor does next.
     pub action: String,
@@ -89,29 +111,162 @@ struct Record {
     continued: Vec<String>,
 }
 
+impl Record {
+    /// The one kept in `store` for `session`: none for a turn that ends for
+    /// the first time, not `active`.
+    fn of(store: &Store, session: &str, active: bool) -> Self {
+        let kept: Self = serde_json::from_str(&store.stop_hook_record()).unwrap_or_default();
+        if active && kept.session == session {
+            return kept;
+        }
+        Self {
+            session: session.to_owned(),
+            continued: Vec::new(),
+        }
+    }
+
+    fn keep(&self, store: &Store) -> Result<(), String> {
+        store.set_stop_hook_record(&serde_json::to_string(self).map_err(|e| e.to_string())?)
+    }
+
+    /// How often this turn was held for unwatched pull requests.
+    fn holds(&self) -> usize {
+        let of_them = |key: &&String| key.starts_with(UNWATCHED);
+        self.continued.iter().filter(of_them).count()
+    }
+}
+
+/// The answer to `harness`'s `Stop` hook in the worktree `root`, its `input`
+/// of the chat `session`, a sub-agent's or not.
+pub fn answer(
+    harness: &str,
+    root: &Path,
+    config: &Config,
+    session: &str,
+    sub_agent: bool,
+    input: &serde_json::Value,
+) -> Result<Answer, String> {
+    let active = input["stop_hook_active"].as_bool().unwrap_or(false);
+    // A harness that wakes the session on a background exit holds no turn,
+    // as the conductor's watcher wakes it (ticket 0098), but two: a chat
+    // waiting on its question ends on its line (ticket 0097), and the
+    // conductor's needs that watcher while a pull request is open (0257).
+    if !wakes_on_background_exit(harness)? {
+        return answer_in(root, session, active);
+    }
+    let said = input["last_assistant_message"].as_str();
+    if let Some(line) = waiting_line(root, said.filter(|_| !active))? {
+        return Ok(Answer::Continue(line));
+    }
+    if sub_agent {
+        return Ok(Answer::Nothing);
+    }
+    watched_in(root, config, session, active)
+}
+
+/// The answer on a harness that wakes its session as a background command
+/// exits, in the worktree `root`: its one reason to hold the conductor's turn
+/// (ticket 0257).
+fn watched_in(root: &Path, config: &Config, session: &str, active: bool) -> Result<Answer, String> {
+    let store = Store::open(root)?;
+    // First, and with little read: most turns are another chat's.
+    if !scope::is_conductor(&store, session) {
+        return Ok(Answer::Nothing);
+    }
+    let events = store.events()?;
+    let mut record = Record::of(&store, session, active);
+    let Some(open) = unwatched(root, config, &store, &events) else {
+        if !active {
+            record.keep(&store)?;
+        }
+        return Ok(Answer::Nothing);
+    };
+    let held = record.holds();
+    if held >= HOLDS {
+        return let_go(root, &store, &open);
+    }
+    record.continued.push(format!("{UNWATCHED}{}", held + 1));
+    record.keep(&store)?;
+    Ok(Answer::Continue(open.action(true)))
+}
+
+/// The open pull requests of the course that nothing would wake the
+/// conductor for, once a watcher just started had its time to begin.
+/// `None` when there is none, when no course is in force or the user paused
+/// each of its open runs, and where its workers are chats, beside which no
+/// watcher runs.
+fn unwatched(root: &Path, config: &Config, store: &Store, events: &[Event]) -> Option<Unwatched> {
+    let runs = || matches!(unwatched::watcher(store), Watcher::Runs(_));
+    let course = course::now(events)?;
+    let open = store::open_starts(events);
+    let mut own = open
+        .iter()
+        .filter(|s| store::start_item(s).is_some_and(|item| course.items.contains(item)))
+        .peekable();
+    let paused = own.peek().is_some() && own.all(|s| store::paused(events, s).is_some());
+    if paused || crate::now::not_beside_chats(events).is_err() || runs() {
+        return None;
+    }
+    let found = unwatched::now(root, config, store, events);
+    found.command.as_ref()?;
+    let end = Instant::now() + STARTS;
+    while Instant::now() < end {
+        if runs() {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Some(found)
+}
+
+/// Lets the turn go, with a line to the user, journaled once for each pull
+/// request until it is watched live again.
+fn let_go(root: &Path, store: &Store, open: &Unwatched) -> Result<Answer, String> {
+    let line = open.let_go();
+    let prs = open.numbers();
+    let writer = Writer::here(root);
+    let lock = store.lock()?;
+    let said = crate::listen::said(&lock.events()?);
+    let is_said = |pr: &str| said.contains(&(NO_WATCHER.to_owned(), pr.to_owned()));
+    let known = if prs.is_empty() {
+        is_said("")
+    } else {
+        prs.iter().all(|pr| is_said(pr))
+    };
+    if !known {
+        let kind = Kind::Watching {
+            live: false,
+            why: Some(NO_WATCHER.to_owned()),
+            prs,
+            line: line.clone(),
+        };
+        lock.append(kind, &writer)?;
+    }
+    Ok(Answer::Context {
+        agent: String::new(),
+        user: Some(line),
+    })
+}
+
 /// The next action to continue with, if any, for the conductor's chat in
 /// the worktree `root`, the hook's `session_id` and `stop_hook_active`.
 /// `shuyi-crew hook`'s `Stop` case (ticket 0044) found the root, read the
 /// input and answers in the harness's JSON; an error is its failure line.
-pub fn answer_in(
-    root: &Path,
-    session_id: &str,
-    stop_hook_active: bool,
-) -> Result<Option<String>, String> {
+fn answer_in(root: &Path, session_id: &str, stop_hook_active: bool) -> Result<Answer, String> {
     let root = root.to_path_buf();
     let Some(config) = config::load(&root)? else {
-        return Ok(None);
+        return Ok(Answer::Nothing);
     };
     shuyi_crew::deadline::set(config.deadlines.get());
     let store = Store::open(&root)?;
     let events = store.events()?;
     let Some(now) = course::now(&events) else {
-        return Ok(None);
+        return Ok(Answer::Nothing);
     };
     if let Some(conductor) = &now.worktree
         && !same_path(&git::toplevel(&root)?, conductor)
     {
-        return Ok(None);
+        return Ok(Answer::Nothing);
     }
     let after = store
         .last_handled()
@@ -120,20 +275,33 @@ pub fn answer_in(
     let mut reasons = unhandled(&events, &Asking::of(&root, &config, &store, after));
     let planned = plan::wave(&root, &config, None, None, None)?;
     reasons.extend(admitted(&planned.plan));
-    let record: Record = serde_json::from_str(&store.stop_hook_record()).unwrap_or_default();
-    let had = if record.session == session_id {
-        record.continued
+    let mut record = Record::of(&store, session_id, stop_hook_active);
+    // Last, and only where nothing else goes on: its look takes a while.
+    // Where the harness names no session, none is noted as the conductor's.
+    let held = record.holds();
+    let own = scope::conductor(&store).is_none_or(|c| c == session_id);
+    let nothing_else = reasons.iter().all(|r| record.continued.contains(&r.key));
+    let open = if own && nothing_else {
+        unwatched(&root, &config, &store, &events)
     } else {
-        Vec::new()
+        None
     };
-    let (pick, continued) = decide(&reasons, stop_hook_active, had);
-    let record = Record {
-        session: session_id.to_owned(),
-        continued,
-    };
-    let text = serde_json::to_string(&record).map_err(|e| e.to_string())?;
-    store.set_stop_hook_record(&text)?;
-    Ok(pick.map(|i| reasons[i].action.clone()))
+    if let Some(open) = &open
+        && held < HOLDS
+    {
+        reasons.push(Reason {
+            key: format!("{UNWATCHED}{}", held + 1),
+            action: open.action(false),
+        });
+    }
+    let (pick, continued) = decide(&reasons, stop_hook_active, record.continued);
+    record.continued = continued;
+    record.keep(&store)?;
+    match (pick, open) {
+        (Some(i), _) => Ok(Answer::Continue(reasons[i].action.clone())),
+        (None, Some(open)) => let_go(&root, &store, &open),
+        (None, None) => Ok(Answer::Nothing),
+    }
 }
 
 /// What a worker's chat in the worktree `root` is told when it ends a turn
@@ -141,7 +309,7 @@ pub fn answer_in(
 /// [`WAITING_LINE`] alone, whatever opened the turn. `None` for one that
 /// did, for a run with no open question, and for one no conductor started
 /// as a chat: nobody else's chat quotes it.
-pub fn waiting_line(root: &Path, said: Option<&str>) -> Result<Option<String>, String> {
+fn waiting_line(root: &Path, said: Option<&str>) -> Result<Option<String>, String> {
     let Some(said) = said else {
         return Ok(None);
     };

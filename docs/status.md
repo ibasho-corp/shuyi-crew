@@ -146,6 +146,34 @@ clock        backstop 0003: 412 of 500 tool calls
 In `--json` they are `clock.kept` (with `bytes`), `clock.kept_more`,
 `clock.detached` and `clock.backstops`, each left out when empty.
 
+### Pull requests that aren't watched live (0257)
+
+`status`, `status --pane` and `step` name each open pull request of the
+course that no watcher hears live, and why; nothing when all are:
+
+```text
+unwatched    Not watched live: #12, #14 (no watcher runs). Run in the background: `shuyi-crew watch --until-event --after E57 --harness claude-code --prose --fetch`
+unwatched    Not watched live: #12 (checked every 15 seconds: GitHub allows no more live connections)
+```
+
+- **Watched live** means: a watcher holds its lock, it looked less than 3
+  minutes ago, the conductor's own session started it, and its record says
+  `live` for that pull request. One of another chat wakes nobody here, so
+  it counts as none.
+- With no watcher it is one line, which ends with the command to run. In a
+  course of chats, where that one is refused, it is `watch --now`.
+- With no watcher, `status` and `step` ask the host which are open, for 5 s
+  at most; where it doesn't say, and always in `--pane`, the last watcher's
+  record and the journal do. One opened since the watcher's last look is
+  named, or not, after its next one.
+- Where nothing can read the project's pull requests (no `land.pr_state`,
+  and `origin` on another host) nothing is said: no watcher would hear them.
+- `step` as a watcher runs it says nothing of them: that watcher ends.
+
+In `--json` they are `clock.unwatched` here, and `unwatched` in the pane's
+and in `step`'s, whose lines are `watching`: each its `number`, `title` and
+`why`, and its `item` but in the pane's. Left out when empty.
+
 The subscription's usage window, where the harness reports it
 ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#the-usage-window)), shows the
 same way, outside the digest since its times move: in text, a `usage`
@@ -225,6 +253,7 @@ The answer, its schema
 | `groups` | one per group the conductor named, in its order, `{name, ready, running, waiting, landed, line}`: the course's items in it queued in the last plan, with a worker at work, held in the last plan or their open run paused or with no worker at work, and landed since the course's event; the items in no group count under `name: null`. `[]` without a course |
 | `plan_age` | the journal events since the last plan was written; `null` when none was |
 | `me` | the `item` of the open run on the branch of the worktree the command runs in; `null` on `main`, on a detached `HEAD` or on a branch with no open run (ticket 0080). A key, never drawn |
+| `unwatched` | each open pull request of the course that isn't watched live, `{number, title, why}` ([above](#pull-requests-that-arent-watched-live-0257)); `number` is `null` where nothing said it yet. From the store alone; left out when there is none |
 | `conductor` | the harness's id of the session that conducts, the one that last ran `shuyi-crew step` ([`scope.md`](scope.md#what-is-kept)); `null` when none is noted (ticket 0262). A key, never drawn, and in the digest. The mod marks its own chat as the conductor's by it, so the mark outlives a resume, a compaction, a restart of the app and an update of the mod |
 
 **A run's `session`** (ticket 0086) is the journal's handle for the

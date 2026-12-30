@@ -20,6 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 mod on_github;
+mod trace;
 
 use on_github::GH;
 
@@ -49,6 +50,10 @@ const READY_SH: &str = "n=0\nwhile [ -e hold ] && [ $n -lt 400 ]; do\n\
 
 /// Its `land.landed`: each call kept.
 const LANDED: &str = "git config --file landed.cfg --add landed.item {item}";
+
+/// What names the calling session, and the one that conducts here.
+const SESSION: &str = "CLAUDE_CODE_SESSION_ID";
+const MAIN: &str = "main-chat";
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -291,6 +296,7 @@ impl Course {
             .args(args)
             .current_dir(dir)
             .env("SHUYI_CREW_GH", self.dir.join(GH))
+            .env(SESSION, MAIN)
             .output()
             .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"))
     }
@@ -618,6 +624,7 @@ impl Course {
             .current_dir(dir)
             .env("SHUYI_CREW_GH", gh)
             .env("SHUYI_CREW_LISTEN_RETRY", "3")
+            .env(SESSION, MAIN)
             .stdout(to(&out))
             .stderr(to(&err))
             .spawn()
@@ -635,8 +642,13 @@ impl Course {
 
 /// `line`, a step's answer, checked against its schema.
 fn answer(line: &str) -> Value {
+    checked(line, "step")
+}
+
+/// `line`, an answer, checked against the schema of `what`.
+fn checked(line: &str, what: &str) -> Value {
     let value: Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}"));
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("schemas/step.v1.json");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("schemas/{what}.v1.json"));
     let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("{e}"));
     let schema: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}"));
     let validator = jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("{e}"));
@@ -2475,4 +2487,274 @@ fn an_item_that_takes_up_a_branch_hides_only_its_own_pull_request() {
     c.event(20);
     let (out, _) = watcher.ended();
     assert!(out.contains("#20 change 20 was closed unmerged."), "{out}");
+}
+
+// ---- What isn't watched is named, and holds the turn (ticket 0257) ---------
+
+impl Course {
+    /// What `claude-code`'s `Stop` hook answers as the chat `session` ends a
+    /// turn, `active` when a hook held it already; its `gh` is `gh`'s.
+    fn stop_by(&self, input: &Value, gh: &Path, trace: Option<&trace::Trace>) -> Value {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"));
+        if let Some(trace) = trace {
+            trace.on(&mut command);
+        }
+        let mut child = command
+            .args(["hook", "claude-code", "Stop"])
+            .current_dir(&self.dir)
+            .env("SHUYI_CREW_GH", gh)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|e| panic!("{e}"));
+        let mut stdin = child.stdin.take().unwrap_or_else(|| panic!("no stdin"));
+        std::io::Write::write_all(&mut stdin, input.to_string().as_bytes())
+            .unwrap_or_else(|e| panic!("{e}"));
+        drop(stdin);
+        let out = child.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
+        assert!(out.status.success(), "{out:?}");
+        let said = String::from_utf8_lossy(&out.stdout);
+        if said.trim().is_empty() {
+            return Value::Null;
+        }
+        serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}"))
+    }
+
+    fn input(&self, session: &str, active: bool) -> Value {
+        json!({"session_id": session, "hook_event_name": "Stop",
+            "cwd": self.dir.to_string_lossy(), "stop_hook_active": active,
+            "last_assistant_message": "Done."})
+    }
+
+    /// The main chat ends its turn.
+    fn stop(&self, active: bool) -> Value {
+        self.stop_by(&self.input(MAIN, active), &self.dir.join(GH), None)
+    }
+
+    /// `status`, `status --pane` and `step`, as prose.
+    fn told_of(&self) -> [String; 3] {
+        [
+            self.ok(&["status"]),
+            self.ok(&["status", "--pane"]),
+            self.ok(&["step", "--prose"]),
+        ]
+    }
+
+    /// The `unwatched` of the same three, as JSON.
+    fn unwatched(&self) -> [Value; 3] {
+        let status = checked(self.ok(&["status", "--json"]).trim_end(), "status");
+        let pane = self.ok(&["status", "--pane", "--json"]);
+        [
+            status["clock"]["unwatched"].clone(),
+            checked(pane.trim_end(), "status-pane")["unwatched"].clone(),
+            self.step(&[])["unwatched"].clone(),
+        ]
+    }
+
+    /// Waits until the watcher's record has `heard` of its first one.
+    fn until_heard(&self, watcher: &mut Watcher, heard: &str, why: &Value) {
+        watcher.until("its record says how", || {
+            let pr = self.record()["prs"][0].clone();
+            pr["heard"] == heard && pr["why"] == *why
+        });
+    }
+}
+
+/// The command a line or a reason ends with.
+fn command_in(text: &str) -> Vec<String> {
+    let command = text.trim_end().trim_end_matches('`').rsplit('`').next();
+    let mut words = command.unwrap_or_default().split_whitespace();
+    assert_eq!(words.next(), Some("shuyi-crew"), "{text}");
+    words.map(str::to_owned).collect()
+}
+
+const UNWATCHED: &str = "Not watched live: #7, #8 (no watcher runs). Run in the background: \
+                         `shuyi-crew watch --until-event --after E";
+
+/// The second half of Nick's third test of 2026-12-28.
+#[test]
+fn a_killed_watcher_shows_up_in_status() {
+    let (c, _) = live("killed-watcher", 2);
+    let mut watcher = c.watch_with("600", &c.last(), &["--prose"]);
+    watcher.until("both are heard", || {
+        let record = c.record();
+        let prs = record["prs"].as_array().cloned().unwrap_or_default();
+        prs.len() == 2 && prs.iter().all(|pr| pr["heard"] == "live")
+    });
+    for said in c.told_of() {
+        assert!(!said.contains("Not watched"), "{said}");
+    }
+    assert_eq!(c.unwatched(), [Value::Null, Value::Null, Value::Null]);
+    drop(watcher);
+    for said in c.told_of() {
+        let line = said.lines().find(|l| l.contains("Not watched"));
+        let line = line.unwrap_or_else(|| panic!("not named: {said}"));
+        assert!(line.contains(UNWATCHED), "{line}");
+        command_in(line);
+    }
+    for rows in c.unwatched() {
+        assert_eq!(rows[0]["number"], 7, "{rows}");
+        assert_eq!(rows[1]["number"], 8, "{rows}");
+        assert_eq!(rows[1]["why"], "no watcher runs", "{rows}");
+    }
+}
+
+/// The pane reads the store alone: what is said there with no watcher comes
+/// from its record and the journal.
+#[test]
+fn the_pane_names_the_unwatched_and_asks_nobody() {
+    let (c, _) = live("pane-offline", 1);
+    let gh = c.count("asked");
+    let trace = trace::Trace::new(&c.dir.with_file_name("trace"));
+    let out = trace
+        .on(&mut Command::new(env!("CARGO_BIN_EXE_shuyi-crew")))
+        .args(["status", "--pane", "--json"])
+        .current_dir(&c.dir)
+        .env("SHUYI_CREW_GH", c.dir.join(GH))
+        .output()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let said = String::from_utf8_lossy(&out.stdout);
+    let pane = checked(said.trim_end(), "status-pane");
+    // Its number was never read: only its worker's word that it is open.
+    assert_eq!(pane["unwatched"][0]["number"], Value::Null, "{pane}");
+    assert_eq!(pane["unwatched"][0]["why"], "no watcher runs", "{pane}");
+    assert_eq!(c.count("asked"), gh, "GitHub was asked");
+    no_network(&trace);
+}
+
+/// No git of `trace` reached a remote.
+fn no_network(trace: &trace::Trace) {
+    for git in trace.all() {
+        let remote = ["fetch", "ls-remote", "push", "pull"];
+        let reached = git.line.split_whitespace().any(|w| remote.contains(&w));
+        assert!(!reached, "{}", git.line);
+    }
+}
+
+/// Nick's test of 2026-12-28.
+#[test]
+fn the_stop_hook_refuses_to_end_a_turn_with_an_open_unwatched_pull_request() {
+    let (c, _) = live("held", 1);
+    let held = c.stop(false);
+    assert_eq!(held["decision"], "block", "{held}");
+    let reason = held["reason"].as_str().unwrap_or_default();
+    assert!(
+        reason.contains("#7") && reason.contains("in the background"),
+        "{reason}"
+    );
+    let command = command_in(reason);
+    let args: Vec<&str> = command.iter().map(String::as_str).collect();
+    let mut watcher = c.at_work(&c.dir, &args);
+    // At once: it has a few seconds to begin.
+    assert_eq!(c.stop(true), Value::Null, "{}", watcher.said());
+    c.until_heard(&mut watcher, "live", &Value::Null);
+
+    // Answered from this computer alone, and soon.
+    let other = c.dir.with_file_name("other-gh");
+    fs::create_dir_all(&other).unwrap_or_else(|e| panic!("{e}"));
+    let gh = on_github::gh(&other);
+    let trace = trace::Trace::new(&c.dir.with_file_name("trace"));
+    assert_eq!(
+        c.stop_by(&c.input(MAIN, false), &gh, Some(&trace)),
+        Value::Null
+    );
+    no_network(&trace);
+    assert!(!other.join("asked").exists(), "GitHub was asked");
+    let soonest = (0..10).map(|_| {
+        let began = Instant::now();
+        assert_eq!(c.stop(false), Value::Null);
+        began.elapsed()
+    });
+    let soonest = soonest.min().unwrap_or_default();
+    assert!(soonest < Duration::from_millis(300), "{soonest:?}");
+
+    // Its watcher gone, the next turn is held.
+    drop(watcher);
+    assert_eq!(c.stop(false)["decision"], "block");
+}
+
+#[test]
+fn a_turn_is_held_three_times_then_let_go_with_a_line_attended_or_not() {
+    let (c, _) = live("let-go", 2);
+    let line = "These pull requests aren't watched: #7, #8.";
+    for mode in ["attended", "hands-off"] {
+        c.acked(&["mode", mode]);
+        for active in [false, true, true] {
+            assert_eq!(c.stop(active)["decision"], "block", "{mode}");
+        }
+        assert_eq!(c.stop(true), json!({"systemMessage": line}), "{mode}");
+    }
+    // Said again, and journaled once.
+    assert_eq!(c.watching(false).len(), 1, "{:?}", c.watching(false));
+    let report = c.ok(&["course", "--report"]);
+    assert_eq!(report.matches(line).count(), 1, "{report}");
+}
+
+#[test]
+fn the_stop_hook_holds_nobody_else_and_nothing_with_nothing_to_wait_for() {
+    let (c, rows) = live("not-held", 1);
+    let gh = c.dir.join(GH);
+    // Another chat in the same folder, a worker's, and a sub-agent.
+    for session in ["another-chat", "worker-0001"] {
+        assert_eq!(c.stop_by(&c.input(session, false), &gh, None), Value::Null);
+    }
+    let mut worker = c.input("worker-0001", false);
+    worker["cwd"] = json!(c.worktree("0001").to_string_lossy());
+    assert_eq!(c.stop_by(&worker, &gh, None), Value::Null);
+    let mut sub_agent = c.input(MAIN, false);
+    sub_agent["agent_id"] = json!("a1");
+    assert_eq!(c.stop_by(&sub_agent, &gh, None), Value::Null);
+
+    // Merged on the host, with nothing here that knows it yet.
+    let merged = on_github::merged(rows[0].clone(), "2099-01-01T00:00:00Z", "1");
+    on_github::has(&c.dir, &[merged]);
+    assert_eq!(c.stop(false), Value::Null);
+    on_github::has(&c.dir, &rows);
+
+    // The host doesn't answer: what was last known counts.
+    take(&c.dir, "github.json");
+    assert_eq!(c.stop(false)["decision"], "block");
+    on_github::has(&c.dir, &rows);
+
+    // Every open run paused by the user, and one resumed.
+    c.acked(&["journal", "pause", "0001"]);
+    assert_eq!(c.stop(false), Value::Null);
+    c.acked(&["journal", "resume", "0001"]);
+    assert_eq!(c.stop(false)["decision"], "block");
+
+    // Its own check fails: said once, and the turn ends.
+    let journal = c.dir.join(".git/shuyi-crew/journal.jsonl");
+    let kept = text(&journal);
+    write(&c.dir, ".git/shuyi-crew/journal.jsonl", "not a journal\n");
+    let failed = c.stop(false);
+    assert_eq!(failed["decision"], Value::Null, "{failed}");
+    assert!(failed["systemMessage"].is_string(), "{failed}");
+    assert_eq!(c.stop(false), Value::Null);
+    fs::write(&journal, kept).unwrap_or_else(|e| panic!("{e}"));
+
+    // No `shuyi-crew.ron`.
+    let config = text(&c.dir.join("shuyi-crew.ron"));
+    take(&c.dir, "shuyi-crew.ron");
+    assert_eq!(c.stop(false), Value::Null);
+    write(&c.dir, "shuyi-crew.ron", &config);
+    assert_eq!(c.stop(false)["decision"], "block");
+
+    // The course over.
+    c.acked(&["course", "--end"]);
+    assert_eq!(c.stop(false), Value::Null);
+}
+
+/// Where live watching can't work, the watcher is wanted, not the stream.
+#[test]
+fn a_watcher_that_only_polls_holds_no_turn_and_status_says_why() {
+    let (c, _) = live("only-polls", 1);
+    write(&c.dir, "signed-out", "");
+    let mut watcher = c.watch("600");
+    c.until_heard(&mut watcher, "polled", &json!("signed-out"));
+    assert_eq!(c.stop(false), Value::Null);
+    let said = c.ok(&["status", "--pane"]);
+    let line = "(checked every 15 seconds: `gh` isn't signed in)";
+    assert!(said.contains(line), "{said}");
+    assert!(!said.contains("Run in the background"), "{said}");
 }
