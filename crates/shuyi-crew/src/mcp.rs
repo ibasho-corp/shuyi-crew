@@ -435,6 +435,7 @@ pub fn every_user_text() -> Vec<String> {
     let pane = Pane {
         cap: None,
         goal: Some("E12 on t0001-x".to_owned()),
+        chats: false,
         level: None,
         runs,
         threads: Vec::new(),
@@ -502,6 +503,7 @@ mod tests {
         Pane {
             cap: None,
             goal: Some("3D rendering".to_owned()),
+            chats: false,
             level: None,
             runs,
             threads: Vec::new(),

@@ -1111,6 +1111,7 @@ pub fn pane_snapshot(root: &Path, cap: Option<CapLine>) -> Result<shuyi_crew_pla
     let input = PaneInput {
         cap,
         goal: course.as_ref().and_then(|c| c.title.clone()),
+        chats: course.as_ref().is_some_and(|c| c.chats),
         items,
         // No course, no piece on the board and no group (ticket 0110).
         grouping: if course.is_some() {
