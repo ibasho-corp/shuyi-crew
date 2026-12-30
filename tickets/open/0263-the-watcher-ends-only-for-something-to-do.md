@@ -7,7 +7,7 @@ milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
-blocked_by: ["?one-watcher-hears-every-pull-request-live"]
+blocked_by: ["0255"]
 nick_input: none
 completed:
 ---
@@ -45,10 +45,7 @@ starts `watch` again. Dropping every conflict is more than is safe. The
 rule belongs here, tested.
 
 It waits for 0255, which rewrites when the watcher looks and adds events,
-on the same files; 0259 says in the skill who runs the watcher. Both are
-in pull request #228, not on `main` as this is written, so `blocked_by`
-holds 0255's slug as a placeholder: put `"0255"` in its place once #228
-has landed.
+on the same files; 0259 says in the skill who runs the watcher.
 
 ## Nick input
 
