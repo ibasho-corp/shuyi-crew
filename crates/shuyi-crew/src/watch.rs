@@ -467,6 +467,15 @@ fn changed(kind: &Kind) -> String {
     }
 }
 
+/// What `said` says of an event it has no words for.
+fn other(e: &Event) -> String {
+    if e.kind == Kind::Unknown {
+        return "An event this Shuyi Crew is too old to know: `shuyi-crew journal` has it."
+            .to_owned();
+    }
+    format!("A {} event.", kind_of(e))
+}
+
 /// One event the conductor acts on, as a line of prose.
 fn said(e: &Event) -> String {
     use crate::prose::short;
@@ -566,10 +575,7 @@ fn said(e: &Event) -> String {
             list(resources),
             holder_item.as_deref().unwrap_or(holder_branch)
         ),
-        Kind::Unknown => {
-            "An event this Shuyi Crew is too old to know: `shuyi-crew journal` has it.".to_owned()
-        }
-        _ => format!("A {} event.", kind_of(e)),
+        _ => other(e),
     }
 }
 

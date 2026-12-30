@@ -130,6 +130,16 @@ fn every_kind_is_acted_on_or_quiet() {
     }
 }
 
+/// What a table row holds: its name, the journal before, the event, and
+/// whether that one ends the wait.
+type Row = (&'static str, Vec<Event>, Event, bool);
+
+fn check(rows: Vec<Row>) {
+    for (name, before, e, want) in rows {
+        assert_eq!(holds(&before, &[e]), want, "{name}");
+    }
+}
+
 #[test]
 fn what_holds_something_for_the_conductor() {
     let unfinished = |waits: Value| {
@@ -140,14 +150,7 @@ fn what_holds_something_for_the_conductor() {
         }
         event(9, A, e)
     };
-    let one_waits = &both_wait()[..3];
-    let mut a_pause = both_wait();
-    a_pause.push(event(
-        5,
-        A,
-        json!({"kind": "paused", "item": "0001", "start": "E1"}),
-    ));
-    let cases: Vec<(&str, Vec<Event>, Event, bool)> = vec![
+    check(vec![
         (
             "a session ended with work left",
             runs(),
@@ -208,6 +211,19 @@ fn what_holds_something_for_the_conductor() {
             event(9, A, json!({"kind": "from-later"})),
             true,
         ),
+    ]);
+}
+
+#[test]
+fn a_pair_holds_something_only_where_a_run_is_there_to_tell() {
+    let one_waits = &both_wait()[..3];
+    let mut a_pause = both_wait();
+    a_pause.push(event(
+        5,
+        A,
+        json!({"kind": "paused", "item": "0001", "start": "E1"}),
+    ));
+    check(vec![
         (
             "a conflict, both at work",
             runs(),
@@ -267,6 +283,12 @@ fn what_holds_something_for_the_conductor() {
             pair(9, "conflict", A, "main"),
             true,
         ),
+    ]);
+}
+
+#[test]
+fn a_first_verdict_holds_something_unless_it_only_waits() {
+    check(vec![
         (
             "a first ready",
             both_wait(),
@@ -299,10 +321,7 @@ fn what_holds_something_for_the_conductor() {
             ),
             true,
         ),
-    ];
-    for (name, before, e, want) in cases {
-        assert_eq!(holds(&before, &[e]), want, "{name}");
-    }
+    ]);
 }
 
 #[test]
