@@ -6,10 +6,10 @@ change: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-30
 ---
 
 # 0265 — One refused fetch is said once
@@ -49,7 +49,7 @@ that failed.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/note.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/land/merge.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/tests/land.rs`, `tickets/open/0225-the-0-4-0-release.md`
+**Touches:** `crates/shuyi-crew/src/note.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/land/merge.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/tests/land.rs`, `changelog/0265.md`, `tickets/open/0225-the-0-4-0-release.md`
 
 **In:**
 - What `land` says while it waits, and what the watcher says, is told apart
@@ -71,12 +71,12 @@ that failed.
 
 ## Acceptance criteria
 
-- [ ] A `land` whose looks have one fetch refused in two wordings says it
+- [x] A `land` whose looks have one fetch refused in two wordings says it
       once, git's first reason in it.
-- [ ] The watcher says such a refusal once too.
-- [ ] Two different commits that can't be read are still two messages.
-- [ ] 0252's test is unchanged.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The watcher says such a refusal once too.
+- [x] Two different commits that can't be read are still two messages.
+- [x] 0252's test is unchanged.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -86,4 +86,23 @@ that failed.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+**Done:**
+- A message is a `Note` (`note.rs`): its text, and what it is about, which
+  leaves out git's reason. `Said` says each once by what it is about, and
+  both `land` and the watcher use it. git's messages are never read, so
+  another wording, or git in another language, changes nothing.
+- A cost, on purpose: a fetch that fails for another reason later (offline
+  first, refused next) isn't said again either, since what holds the lock
+  and what frees it are the same.
+- In the watcher this covers the lock's messages, the fetch of `main` and
+  the look at the land lock.
+- 0252's test is unchanged.
+
+Guard: `tests/land.rs`'s `a_fetch_refused_in_two_wordings_is_said_once`
+has git refuse one fetch in its two protocols, whose words differ on every
+system, instead of waiting for the race; `hosted.rs`'s
+`a_refusal_is_said_once_however_git_words_it` and `note.rs`'s
+`a_note_is_new_once_whatever_the_reason_says`. All three fail when a
+message is told apart by its whole text, as before.
+
+Follow-ups: none

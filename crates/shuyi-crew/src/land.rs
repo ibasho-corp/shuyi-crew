@@ -36,6 +36,7 @@ use crate::config::{self, Config};
 use crate::course;
 use crate::git;
 use crate::need_cmd::Watched;
+use crate::note::{Note, Said};
 use crate::patch;
 use crate::process;
 use crate::pull::Reader;
@@ -349,7 +350,7 @@ fn land(
         logs,
         mutated: false,
         published: false,
-        said: Vec::new(),
+        said: Said::default(),
         already: false,
         mark: std::cell::Cell::new(std::time::Instant::now()),
         guarded: None,
@@ -1116,7 +1117,7 @@ struct Lander<'a> {
     /// after that puts the branch back.
     published: bool,
     /// What it said already while it waited for the lock, each said once.
-    said: Vec<String>,
+    said: Said,
     /// Whether `origin` had the branch as it is, so nothing was pushed.
     already: bool,
     /// When the step now running began: the last step's event, or the
@@ -1595,8 +1596,8 @@ impl Lander<'_> {
     /// look has to say said once.
     fn see(&mut self, record: &Record, me: &Me, deadline: Option<Instant>) -> LockHeld {
         let said = &mut self.said;
-        see(self.root, &self.config, record, me, deadline, &mut |what| {
-            say_once(said, what);
+        see(self.root, &self.config, record, me, deadline, &mut |note| {
+            said.say(note);
         })
     }
 
@@ -2652,14 +2653,6 @@ fn restore(root: &Path, adopting: &str, earlier: &str) -> String {
     }
 }
 
-/// Says `what` on standard error, unless `said` has it already.
-fn say_once(said: &mut Vec<String>, what: String) {
-    if !said.contains(&what) {
-        eprintln!("shuyi-crew: {what}");
-        said.push(what);
-    }
-}
-
 /// What a lander (`me`) of the project's `config` sees of the land ref
 /// `record`, changing nothing: a landing and [`look`] read it alike. `say`
 /// is given what a person should hear of it.
@@ -2669,7 +2662,7 @@ fn see(
     record: &Record,
     me: &Me,
     deadline: Option<Instant>,
-    say: &mut dyn FnMut(String),
+    say: &mut dyn FnMut(Note),
 ) -> LockHeld {
     match &record.pushed {
         None => {
@@ -2712,7 +2705,7 @@ fn see(
                         refs::REMOTE,
                         pushed.head,
                         Reader::of(root, config).name()
-                    )),
+                    ).into()),
                 ),
                 (PrState::Merged, None) => (true, None),
                 (PrState::Unnamed, _) => (later(), None),
@@ -2728,9 +2721,9 @@ fn see(
                 );
             if let Some(why) = kept {
                 let (item, branch) = (&record.item, &record.branch);
-                say(format!(
+                say(why.within(|why| format!(
                     "{item}'s pull request is merged, but {why}: the land lock is kept. What frees it: `shuyi-crew land {item}` from `{branch}`, which takes it over and lands what is left, or a new pull request of `{branch}`, merged or closed"
-                ));
+                )));
             }
             let adopting = record
                 .adopter
@@ -2762,18 +2755,21 @@ enum Brought {
 
 impl Brought {
     /// Why the merge of `head` doesn't show the push `push` merged.
-    fn kept(&self, head: &str, push: &str) -> Option<String> {
+    fn kept(&self, head: &str, push: &str) -> Option<Note> {
         match self {
             Self::In => None,
-            Self::Earlier => Some(format!(
-                "at {head}, an earlier push than the recorded one ({push})"
-            )),
-            Self::Apart => Some(format!(
-                "at {head}, which doesn't have the recorded push ({push}) in its history"
-            )),
-            Self::Unread(why) => Some(format!(
-                "whether what merged ({head}) has the recorded push ({push}) can't be read: {why}"
-            )),
+            Self::Earlier => {
+                Some(format!("at {head}, an earlier push than the recorded one ({push})").into())
+            }
+            Self::Apart => Some(
+                format!("at {head}, which doesn't have the recorded push ({push}) in its history")
+                    .into(),
+            ),
+            Self::Unread(why) => Some(Note::because(why, |why| {
+                format!(
+                    "whether what merged ({head}) has the recorded push ({push}) can't be read: {why}"
+                )
+            })),
         }
     }
 }
@@ -2863,7 +2859,7 @@ fn pr_state(
     config: &Config,
     record: &Record,
     deadline: Option<Instant>,
-    say: &mut dyn FnMut(String),
+    say: &mut dyn FnMut(Note),
 ) -> (PrState, Option<String>) {
     let reader = Reader::of(root, config);
     if !reader.reads() {
@@ -2878,7 +2874,7 @@ fn pr_state(
             "`land.pr_state` isn't run for the branch `{}`, which isn't a plain branch name: its lock is read by {} alone",
             record.branch,
             refs::REMOTE
-        ));
+        ).into());
         return (PrState::Unnamed, None);
     }
     let limit = Instant::now() + PR_STATE_TIME;
@@ -2901,12 +2897,12 @@ fn pr_state(
                 record.item,
                 record.branch,
                 refs::REMOTE
-            ));
+            ).into());
             (PrState::Unnamed, None)
         }
         Ok(said) => said,
         Err(why) => {
-            say(format!("{why}: the land lock is kept"));
+            say(format!("{why}: the land lock is kept").into());
             (PrState::Unread, None)
         }
     }
@@ -3022,8 +3018,8 @@ pub fn look(
                     "{LAND_REF} at {commit}, which isn't a land lock this program reads"
                 )),
                 Some(record) => {
-                    let held = see(root, config, &record, &me(), None, &mut |what| {
-                        notes.push(what);
+                    let held = see(root, config, &record, &me(), None, &mut |note| {
+                        notes.push(note.to_string());
                     });
                     Seen::Ref(Box::new(record), held)
                 }
@@ -3047,7 +3043,7 @@ pub fn free_landed(
     config: &Config,
     store: &Store,
     branches: &std::collections::BTreeSet<String>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<Note>, String> {
     // Side by side too: a push made before the project had its host run the
     // checks still holds the lock (ticket 0252). A landing's own lock there
     // names no push, and is left to it.
@@ -3067,8 +3063,8 @@ pub fn free_landed(
         return Ok(None);
     }
     let mut said = Vec::new();
-    let held = see(root, config, &record, &me(), None, &mut |what| {
-        said.push(what);
+    let held = see(root, config, &record, &me(), None, &mut |note| {
+        said.push(note);
     });
     if verdict(held, false) != LockVerdict::Free(Freed::Merged) {
         return Ok(said.pop());
@@ -3084,11 +3080,12 @@ pub fn free_landed(
         },
         &Writer::here(root),
     )?;
-    Ok(Some(format!(
+    let freed = format!(
         "let go of the land lock of {}: {}",
         record.item,
         Freed::Merged.word()
-    )))
+    );
+    Ok(Some(freed.into()))
 }
 
 /// What `out`, a `land.pr_state`'s output, says: its word, in lower case,
