@@ -38,7 +38,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/ready.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/tests/ready.rs`, `crates/shuyi-crew/tests/hosted.rs`, `crates/shuyi-crew/src/github.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/merged.rs`, `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/tests/on_github/mod.rs`, `studio/skills/conduct/references/journal-events.md`, `docs/live-state.md`, `docs/course.md`, `changelog/0256.md`
+**Touches:** `crates/shuyi-crew/src/ready.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/tests/ready.rs`, `crates/shuyi-crew/tests/hosted.rs`, `crates/shuyi-crew/src/github.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/merged.rs`, `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/tests/on_github/mod.rs`, `studio/skills/conduct/references/journal-events.md`, `docs/live-state.md`, `docs/course.md`, `changelog/0256.md`
 
 **In:**
 - **`shuyi-crew pr --add <number>`** (a pull request's URL works too)
@@ -95,37 +95,10 @@ None.
 
 ## Progress
 
-PR #236 is open and was green at cbef0a4e. CodeRabbit's one review of it
-left 8 findings, and all 8 are real. None is answered or resolved yet.
-
-Done, committed and not pushed:
-
-- `ready.rs:307`: an open pull request of a fork reads `waiting`, and
-  takes nothing from a branch of its name here.
-- `ready.rs:414`: a number the project lists as an item is never taken for
-  a pull request's (`is_item`).
-- `hosted.rs:190`, and the same filter in `ready.rs`: an added pull request
-  is hidden only where an item's run has that same number, once GitHub was
-  read. `item_of` compares numbers too.
-- `hosted.rs:596`: a change of one dropped meanwhile isn't journaled.
-- `ready.rs:242`: `--drop` refuses a URL of another repository.
-- `store.rs:2354`: the watcher starts at the last whole line (`journal_end`).
-- `journal-events.md:67` and `:68`: both rows say what to tell the user.
-- `step.rs`: a line of a pull request with no item isn't among those it
-  answers for again. This file isn't in the run's claims.
-
-Clippy passes. The tests are written and never run: one in `store.rs`, one
-in `tests/hosted.rs` (and a line in an older one), two in `tests/ready.rs`.
-
-Next:
-
-1. `cargo xtask crew`, then the four tests, then `cargo xtask test-touched`
-   and the other checks. Look hardest at the shared-branch test.
-2. Read the `step.rs` change again, and claim the file or take it out. Bring
-   `docs/live-state.md` and the completion notes in line with the above.
-3. Merge `origin/main` if it moved, then push once, through `land`.
-4. Answer each of the 8 threads once and resolve it. No second review.
-5. Once green, `land` again until it says merged.
+PR #236 is open. The 8 findings of CodeRabbit's one review are all fixed,
+each new test passes, and `step.rs` is claimed. Next: push once through
+`land`, answer and resolve each thread, and `land` again once green. No
+second review.
 
 ## Completion notes
 
@@ -146,6 +119,9 @@ What a reader wouldn't expect:
   `pull-request-added` event as its `start`: a build that knows the kind
   from 0255 still reads it.
 - A wake that is only about such pull requests runs no `step`.
+- One is hidden only where an item's run has that same number, so `step.rs`
+  leaves such lines out of those it answers for again: a line of a pull
+  request that shares an item's branch is not that item's.
 - A watcher learns of one added by looking, every 2 s, at whether the
   journal grew, and reads only what is new.
 - Without `gh` one isn't heard: git alone knows no pull request by its number.

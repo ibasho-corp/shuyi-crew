@@ -1227,9 +1227,12 @@ shuyi-crew pr --drop <number>
   worktree and no step. Without `gh` it isn't heard at all.
 - `--drop` takes it off, and so does `course --end`; a course set anew keeps
   it.
+- An item that takes up its branch hides it only where the item's own pull
+  request is that number: another one of the branch, into another base, stays.
 - `shuyi-crew pr <number>` answers for any pull request of the repository. A
-  number that is also an item's id is the item; `"#<number>"`, quoted for the
-  shell, is always the pull request.
+  number that is also an item's id, on the course or listed by the project, is
+  the item; `"#<number>"`, quoted for the shell, is always the pull request.
+  An open one of a fork is always `waiting`: its branch isn't read here.
 
 **Where it can't hear them live**, it says so in one line, once for each
 reason, on standard error and as a `watching` event, reads them every 15 s
