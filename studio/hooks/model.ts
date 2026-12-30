@@ -40,9 +40,6 @@ export const COLOR: Record<RunState, string> = {
   queued: '#5F5E5A',
 }
 
-/** The talking thread's colour: a dashed purple line. */
-export const TALK = '#AFA9EC'
-
 /** The states in the legend's order, with the legend's words. */
 export const LEGEND: [RunState, string][] = [
   ['working', 'at work'],

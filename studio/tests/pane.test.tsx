@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, columnsFor, hitMap, knobProps, legendItems, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
+import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, columnsFor, hitButtons, hitMap, knobProps, legendItems, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
 import { BAND_MIN, LEVELS, arrival, bandColumns, bandRow, canMeet, gitFolders, nextAsking, ownFiles, peerNote, previewFolder, rowColumns, textColumns } from '../hooks/model'
 import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
@@ -1796,7 +1796,10 @@ test('a worker\'s hover card is hidden, beside its button, outside the card, a c
   const tree = elements(await ui.drawn())
   const mapWidth = mapWidthFor(83)
   const place = placeMap(CLICKS, mapWidth)
-  for (const { item, hit } of hitMap(CLICKS, mapWidth).filter(h => LISTED.includes(sessionOf(h.item)))) {
+  // A talking worker has lines and a label instead (0227).
+  const talking = hitButtons(CLICKS, mapWidth, Math.round(mapWidth * mapAspect(CLICKS, mapWidth))).filter(b => b.talk !== null).map(b => b.item)
+  expect(talking.length).toBe(2)
+  for (const { item, hit } of hitMap(CLICKS, mapWidth).filter(h => LISTED.includes(sessionOf(h.item)) && !talking.includes(h.item))) {
     const card = tree.find(el => el.props.display === 'none' && el.path.at(-1) === `worker-${item}`)
     // Drawn hidden (the kit's tree carries no `hover`, which the surface applies).
     expect(card).not.toBe(undefined)
@@ -1822,6 +1825,29 @@ test('a worker\'s hover card is hidden, beside its button, outside the card, a c
     expect(gap).toBeGreaterThanOrEqual(7.5 - 1e-6)
   }
   await ui.unmount()
+})
+
+test('a talking worker\'s lines and label hang hidden on its own keyed Box, as a hover card does, and only on the desktop (0227)', async ($, on) => {
+  const m = clicks()
+  machine(on, m)
+  await start($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 83 } } as any)
+  const tree = elements(await ui.drawn())
+  const mapWidth = mapWidthFor(83)
+  const talking = hitButtons(CLICKS, mapWidth, Math.round(mapWidth * mapAspect(CLICKS, mapWidth))).filter(b => b.talk !== null)
+  expect(talking.map(b => b.item).sort()).toEqual(['0103', '0104'])
+  for (const { item, talk } of talking) {
+    const hidden = tree.filter(el => el.props.display === 'none' && el.path.at(-1) === `worker-${item}`)
+    const pieces = [...talk!.lines, talk!.label]
+    expect(hidden.map(el => [el.props.position, el.props.left, el.props.top, el.props.width])).toEqual(pieces.map(p => ['absolute', p.left, p.top, p.columns]))
+    expect(hidden.map(el => elements(el.children).find(c => c.type === 'Svg')?.props.source)).toEqual(pieces.map(p => p.source))
+  }
+  // A Box with a key is its own hover scope: hidden, no pointer is ever on it.
+  expect(tree.filter(el => el.props.display === 'none' && el.key !== undefined).map(el => el.key)).toEqual([])
+  await ui.unmount()
+  const code = await $.ui.mount({ ...PANE, surface: 'vscode' } as any)
+  expect(elements(await code.drawn()).some(el => el.path.some(k => k.startsWith('worker-')))).toBe(false)
+  await code.unmount()
 })
 
 test('on the terminal a press on a run\'s dot opens its worker, and a toast says how to come back', async ($, on) => {
