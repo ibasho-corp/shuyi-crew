@@ -76,7 +76,7 @@ pub const ACTS_ON: [&str; 18] = [
 
 /// Every other kind: it needs nothing of the conductor. One in neither
 /// list, a newer Shuyi Crew's say, is told all the same (ticket 0263).
-pub const QUIET: [&str; 53] = [
+pub const QUIET: [&str; 54] = [
     "intent",
     "reply",
     "waits",
@@ -130,6 +130,8 @@ pub const QUIET: [&str; 53] = [
     "retry",
     "failed-cleared",
     "done-refused",
+    // Kept from the conductor's chat as it needs nothing (ticket 0262).
+    "notice-held",
 ];
 
 /// The events after `E<after>` of a kind not in [`QUIET`], whoever wrote

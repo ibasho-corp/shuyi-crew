@@ -221,6 +221,12 @@ Say whether that one line is fine.
   and 15.1 s (`prompt.submit`) for a `$` call were still heard. `--by` keeps
   a late Crew from counting what got through, and `letThrough` keeps why one
   did ([`course.md`](../../docs/course.md)).
+- **Merged with 0263, a held notice woke the main chat through the watcher**:
+  0263 ends a wait on any kind not in `QUIET` (`watch.rs`), and `notice-held`
+  was not in it. It is now, and it is the only kind this ticket adds. It is
+  left out of the watcher's count, as `journal held` counts it. 0263's
+  `every_kind_is_acted_on_or_quiet` fails for a kind in neither list; #231's
+  checks had run before 0263 was on `main`.
 - A preview loads the mod alone, so `land` and `preview` say when the
   branch changes Shuyi Crew too.
 
