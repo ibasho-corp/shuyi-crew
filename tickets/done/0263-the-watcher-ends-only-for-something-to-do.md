@@ -128,6 +128,40 @@ None: nothing Studio draws changes.
 - The table test in `watch.rs`; the replays in `tests/watch.rs` and
   `tests/ready.rs`; the Stop hook's in `tests/wake.rs`.
 
+## Progress
+
+Implemented, pushed at `a4576cd5` as pull request #237, every CI check
+green there. CodeRabbit's one review is in and used up: ask for no other.
+Its four findings were read against the code and look right. None is fixed
+yet. Next: fix them in one push, with a test for each that fails without
+its fix.
+
+1. `watch/question.rs` near line 296, `Verdicts::of`, first in weight: the
+   lines remembered in `told.json` win over newer journal verdicts between
+   `told.through` and `asking.after` (the `Stop` hook's say moves the
+   cursor), so a pull request ready again may never be said. Apply the
+   journal up to `through`, then the remembered lines, then the journal in
+   `through+1..=after`. `Told::printed` needs the same replay before it
+   adds what it prints, so it needs the events (`live::say`, called from
+   `live.rs` and `now.rs`).
+2. `watch/question.rs` near line 81, `Told::printed`: skip the step's
+   `unread` lines, so the verdict told before stands.
+3. `ready.rs` near line 1388, `Watching::found`: when the base moves, all
+   of `look.lines` is written, unread ones too. Pass those through the
+   unread rule of `changed`, and keep the base and ended information.
+4. `ready.rs` near line 1412, `Watching::changed`: once a long outage is
+   written, a good read that isn't `ready` is not, so a second long outage
+   is never said. Idea: count a good read after `is_unread_long(was)` as
+   news. Then check that `differs` in `question.rs` neither wakes for that
+   recovery nor swallows the second outage's line.
+
+2 to 4 are one class: an unread answer never replaces a known verdict.
+
+Then: merge `origin/main`, run the checks, push once, answer and resolve
+the three threads (the finding on line 1388 is only in the review's
+summary), wait for green, file the report again, a fresh `charter` id, and
+`shuyi-crew land 0263 --ack R<n>`. Not tried on a live course.
+
 ## Completion notes
 
 - The question is `ask` in `crates/shuyi-crew/src/watch/question.rs`: a
