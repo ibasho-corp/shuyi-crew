@@ -137,7 +137,7 @@ import {
 } from './model'
 import type { BandSegment } from './model'
 import { COMPACT_INSTRUCTIONS, LONG_CHAT_LINE, SHELL_TOOLS, asksForCompact, asksForNext, compactsNow, goesOn, isConductSkill } from './compact'
-import { HELD_MS, NONE_HELD, droppedLine, hasRoom, isConducting, isDot, noReview, noReviewLine, noticeWords, onlyWaits, without } from './notices'
+import { HELD_MS, NONE_HELD, droppedLine, hasRoom, isConducting, isDot, noReview, noReviewLine, noticeWords, onlyWaits, reported, without } from './notices'
 
 /** How long a toast about what needs the person stays (0208), in milliseconds: long enough to read a sentence. */
 const TOAST_MS = 8000
@@ -1096,13 +1096,13 @@ async function canHold($: any, text: string): Promise<boolean> {
  * while a course or a run is on, and only once Crew has counted it. In
  * doubt it isn't, and the notice gets through.
  */
-async function keepNotice($: any, kind: 'worker-waits' | 'no-review', from: string, text: string): Promise<boolean> {
+async function keepNotice($: any, kind: 'worker-waits' | 'worker-reported' | 'no-review', from: string, text: string): Promise<boolean> {
   if (active?.crew !== 'runs' || !(await read($, isConductor)) || !isConducting(await read($, snapshot))) return false
   if (!hasRoom(await read($, heldNotices), text)) return false
   const ran = await $.process.run(['shuyi-crew', 'journal', 'held', kind, '--from', from], { cwd: active.root, timeoutMs: HELD_MS })
   if (ran.exitCode !== 0) return false
   const add = (held: HeldNotices): HeldNotices =>
-    kind === 'no-review' ? { ...held, events: [...held.events, text] } : { ...held, waits: [...held.waits, text] }
+    kind === 'worker-waits' ? { ...held, waits: [...held.waits, text] } : { ...held, events: [...held.events, text] }
   await update($, heldNotices, add, { lasts: 'transcript' })
   return true
 }
@@ -1717,14 +1717,17 @@ export const register: Register = on => {
     return <Box />
   })
 
-  // The app's event for CodeRabbit's comment that it won't review takes no
-  // turn in the conductor's chat (0262). Beside any other prompt go the
+  // The app's event for CodeRabbit's comment that it won't review, and the
+  // notice of an agent whose report came before it, take no turn in the
+  // conductor's chat (0262). Beside any other prompt go the
   // messages (0097) and notices kept.
   on('prompt.submit', async ($, e, next) => {
     // A command may never reach the model.
     if (active === null || e.command !== undefined) return next(e)
     const pr = noReview(e)
-    if (pr !== null && (await keepNotice($, 'no-review', `#${pr}`, e.text))) return { drop: noReviewLine(pr) }
+    if (pr !== null && (await keepNotice($, 'no-review', `#${pr}`, noReviewLine(pr)))) return { drop: noReviewLine(pr) }
+    const told = reported(e)
+    if (told !== null && (await keepNotice($, 'worker-reported', told.agentId, told.line))) return { drop: told.line }
     const held: string[] = await read($, heldPeers)
     const notices: HeldNotices = await read($, heldNotices)
     const words = noticeWords(notices)

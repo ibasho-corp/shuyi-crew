@@ -854,7 +854,7 @@ pub enum Kind {
     /// conductor's chat (ticket 0262), so it took no turn there. It wakes
     /// nobody.
     NoticeHeld {
-        /// Which notice: `worker-waits` or `no-review`.
+        /// Which notice: `worker-waits`, `worker-reported` or `no-review`.
         notice: String,
         /// What it came from: the agent's id, or `#<pull request>`.
         from: String,

@@ -150,7 +150,7 @@ export type LongChat = 'said' | 'hidden'
 
 /**
  * The notices kept from the conductor's chat until its next prompt (0262):
- * the agent of each that only waits, and the whole text of each event.
+ * the agent of each that only waits, and one line for each event.
  */
 export type HeldNotices = { waits: string[]; events: string[] }
 

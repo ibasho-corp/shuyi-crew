@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HELD_CHARS, NONE_HELD, WAITS, droppedLine, hasRoom, isConducting, isDot, noReview, noticeWords, onlyWaits, without } from '../hooks/notices'
+import { HELD_CHARS, NONE_HELD, WAITS, droppedLine, hasRoom, isConducting, isDot, noReview, noticeWords, onlyWaits, reported, without } from '../hooks/notices'
 import type { Snapshot } from '../types'
 import { SKETCH } from './fixtures'
 
@@ -67,6 +67,18 @@ const ENDED = REMINDER('The session "Lights" you started (local_a) finished a tu
 
 const SDK = { kind: 'sdk' }
 
+// Claude Code's notice of an agent whose report came before it, as it came on
+// 2026-12-30 (2.1.358), the ids and the name replaced.
+const TASK = { kind: 'task-notification' }
+const FINISHED = 'A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.'
+const WAITING = 'This agent stopped with background work of its own still running. It may resume on its own when that work completes or reports, and the same task-id notifies again if it does; the result below may be interim.'
+const DELIVERED = 'This agent\'s report was delivered to you as a message from "a1" (its SubagentHandback call). Read it there; it is not repeated here.'
+const notice = (summary: string, note: string, result = DELIVERED) =>
+  `<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>t1</tool-use-id>\n<output-file>C:\\tasks\\a1.output</output-file>\n<status>completed</status>\n<summary>Agent "0007: lights &amp; &quot;shadows&quot;" ${summary}</summary>\n<note>${note}</note>\n<result>${result}\n</result>\n<usage><subagent_tokens>1</subagent_tokens><tool_uses>7</tool_uses><duration_ms>9</duration_ms></usage>\n</task-notification>`.replace(/&quot;/g, '"')
+const REPORTED = notice('finished', FINISHED)
+const REPORTED_WAITS = notice('is waiting on its own background work', WAITING)
+const LATE = " One or more messages sent to this agent arrived after this run's last step, too late for the result below. The agent is being resumed with them and will notify again. Wait for that notification before resending."
+
 /** Each prompt that gets through, and what it is. */
 const THROUGH: [string, { text: string; origin?: { kind: string }; attachments?: unknown[] }][] = [
   ["the event's text typed by a person", { text: EMPTY, origin: { kind: 'composer' } }],
@@ -92,6 +104,14 @@ const THROUGH: [string, { text: string; origin?: { kind: string }; attachments?:
   ['words after the event', { text: `${EMPTY}\nAnd stop the course.` }],
   ['a chat that waits for the person, before the event', { text: `${ENDED}${LINKED}\n${EMPTY}` }],
   ['any reminder before the event', { text: `${LINKED}\n${EMPTY}` }],
+  ['a report in the notice itself', { text: notice('finished', FINISHED, 'The lights work.'), origin: TASK }],
+  ['a second report that was refused', { text: notice('finished', FINISHED, `${DELIVERED}\n\nThis agent called SubagentHandback again after that report and was refused (one report per result), so anything new in that call has not reached you through it.`), origin: TASK }],
+  ['a message that came too late for the report', { text: notice('finished', FINISHED + LATE), origin: TASK }],
+  ['a report under a security warning', { text: notice('finished', FINISHED, DELIVERED.replace('call).', 'call), under a SECURITY WARNING from auto mode; the warning above the report says why.')), origin: TASK }],
+  ["another agent's report", { text: notice('finished', FINISHED, DELIVERED.replace('"a1"', '"a2"')), origin: TASK }],
+  ['a failed agent whose report came', { text: REPORTED.replace('completed', 'failed'), origin: TASK }],
+  ["that notice's text typed by a person", { text: REPORTED, origin: { kind: 'composer' } }],
+  ['words after that notice', { text: `${REPORTED}\nAnd stop.`, origin: TASK }],
   ['an image beside it', { text: EMPTY, attachments: [{ type: 'image' }] }],
 ]
 
@@ -101,6 +121,15 @@ test('only the whole event of the one comment that CodeRabbit reviews nothing is
   // One delivered into a running turn starts none.
   expect(noReview({ text: EMPTY, origin: SDK, turnId: 't' })).toBe(null)
   expect(noReview({ text: EMPTY })).toBe(null)
+})
+
+test('only the whole notice of an agent whose report came before it is empty', () => {
+  const line = '"0007: lights & "shadows"" reported and'
+  expect(reported({ text: REPORTED, origin: TASK })).toEqual({ agentId: 'a1', line: `${line} ended.` })
+  expect(reported({ text: REPORTED_WAITS.replace('<tool-use-id>t1</tool-use-id>\n', ''), origin: TASK })?.line).toBe(`${line} is waiting on its own background work.`)
+  for (const [, prompt] of THROUGH) expect(reported({ origin: SDK, ...prompt })).toBe(null)
+  expect(reported({ text: REPORTED, origin: TASK, turnId: 't' })).toBe(null)
+  expect(droppedLine(`Prompt dropped by a hook: ${line} ended.`)).toBe(`${line} ended.`)
 })
 
 /** An agent's report. */
@@ -265,6 +294,17 @@ test('a chat that Crew says conducts holds both back, the skill not loaded since
   expect(marks).toEqual([[true, 'transcript']])
 })
 
+test('an agent whose report came before its notice takes no second turn; the report itself is never held', async ($, on) => {
+  const m = await chat($, on)
+  expect((await $.agent.report(report({ text: 'The lights work.' }))).text).toBe('The lights work.')
+  await submit($, '<agent-message from="a1">\nThe lights work.\n</agent-message>', { origin: { kind: 'peer' } })
+  expect((await submit($, REPORTED, { origin: TASK })).drop).toContain('reported and ended.')
+  expect(m.counted).toEqual(['worker-reported --from a1'])
+  await submit($, 'Hello', { origin: { kind: 'composer' } })
+  expect(m.entered).toHaveLength(2)
+  expect((m.entered[1]!.context ?? []).join('\n')).toContain('"0007: lights & "shadows"" reported and ended.')
+})
+
 test('CodeRabbit that reviews nothing takes no turn; its text goes once with the next prompt that enters', async ($, on) => {
   const m = await chat($, on)
   expect((await submit($, EMPTY)).drop).toBe("CodeRabbit won't review #7.")
@@ -282,8 +322,9 @@ test('CodeRabbit that reviews nothing takes no turn; its text goes once with the
   await submit($, 'Thanks', { origin: { kind: 'composer' } })
   expect(m.entered.map(e => e.text)).toEqual(['The lights work.', 'Thanks'])
   const beside = (m.entered[0]!.context ?? []).join('\n')
-  expect(beside).toContain(EMPTY)
-  expect(beside).toContain(event(9, DRAFT))
+  expect(beside).toContain("CodeRabbit won't review #7.\nCodeRabbit won't review #9.")
+  // Not the events' own text, which is some 90 lines each.
+  expect(beside).not.toContain('ci-monitor-event')
   expect(beside).toContain('1 worker ended')
   expect(beside).toContain("not the user's words")
   expect(m.entered[1]!.context ?? []).toEqual([])
@@ -293,10 +334,10 @@ test('CodeRabbit that reviews nothing takes no turn; its text goes once with the
 test('what was kept before the mod loaded again goes with the next prompt', async ($, on) => {
   const m = machine(on)
   // Stands for the engine, which has put the kept value back by `session.start`.
-  on('state.get', HELD, () => ({ value: { value: { shape: 'heldNotices-1', value: { waits: [], events: [EMPTY] } }, version: 1 } }))
+  on('state.get', HELD, () => ({ value: { value: { shape: 'heldNotices-1', value: { waits: [], events: ["CodeRabbit won't review #7."] } }, version: 1 } }))
   await $.session.start({ cwd: `${ROOT}/src`, surface: 'desktop', isInteractive: true })
   await submit($, 'Hello', { origin: { kind: 'composer' } })
-  expect((m.entered[0]!.context ?? []).join('\n')).toContain(EMPTY)
+  expect((m.entered[0]!.context ?? []).join('\n')).toContain("CodeRabbit won't review #7.")
 })
 
 for (const [what, prompt] of THROUGH) {

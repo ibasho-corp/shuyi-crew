@@ -597,11 +597,15 @@ hook loops in its workflow script or skill only.
 Some notices start a turn of the conductor's chat with nothing to do in
 it, and each such turn reads the whole chat again to answer "·". In the chat
 that conducts, while a course has a title or a run is open, Shuyi Studio's
-mod holds back two of them (ticket 0262,
+mod holds back three of them (ticket 0262,
 `studio/hooks/notices.ts`):
 
 - `worker-waits`: Claude Code's notice that an agent "is waiting on its own
   background work". The agent's report, when it comes, gets through.
+- `worker-reported`: Claude Code's notice that an agent stopped, when all it
+  says is that the agent's report came as a message before it. One that
+  tells of a refused second report, or of a message that came too late,
+  gets through.
 - `no-review`: the desktop app's event for CodeRabbit's comment that it
   won't review a pull request, when that comment is all the event tells of.
   The chat shows one line, `CodeRabbit won't review #228.`
@@ -612,7 +616,8 @@ person's message. Before it holds one, the mod counts it with `shuyi-crew
 journal held <kind> --from <agent id or #pull request>`, a `notice-held`
 event that ends no watcher and continues no turn; if that fails or takes
 over 3 seconds, the notice gets through. What was held goes to the model
-beside the next prompt that enters. `shuyi-crew journal held` prints how
+beside the next prompt that enters, one line for each event and one for
+the workers that wait. `shuyi-crew journal held` prints how
 many of each kind were held since the course began.
 
 The chat that conducts is the one that ran the conduct skill since the mod

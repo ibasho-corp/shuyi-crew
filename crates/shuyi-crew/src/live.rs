@@ -105,6 +105,7 @@ pub const HELP: &str = "\
                                   they said, never a secret value or a file's
                                   contents
   shuyi-crew journal held worker-waits --from <agent id>
+  shuyi-crew journal held worker-reported --from <agent id>
   shuyi-crew journal held no-review --from #<pull request>
                                   a notice that needs nothing was kept from
                                   starting a turn in the conductor's chat:
@@ -518,7 +519,7 @@ fn finish_flags(item: String, outcome: &str, mut flags: &[&str]) -> Result<Live,
 }
 
 /// The notices `journal held` counts (ticket 0262).
-const HELD: [&str; 2] = ["worker-waits", "no-review"];
+const HELD: [&str; 3] = ["worker-waits", "worker-reported", "no-review"];
 
 /// `journal held`'s arguments.
 fn held_flags(flags: &[&str]) -> Result<Live, String> {
@@ -526,14 +527,14 @@ fn held_flags(flags: &[&str]) -> Result<Live, String> {
         return match flags {
             [] => Ok(Live::Held(None)),
             _ => Err(
-                "`journal held` takes nothing, or `worker-waits --from <agent id>`, or \
-                 `no-review --from #<pull request>`"
+                "`journal held` takes nothing, `worker-waits --from <agent id>`, \
+                 `worker-reported --from <agent id>` or `no-review --from #<pull request>`"
                     .to_owned(),
             ),
         };
     };
     let known = match *notice {
-        "worker-waits" => {
+        "worker-waits" | "worker-reported" => {
             (1..=128).contains(&from.len())
                 && from
                     .chars()
@@ -545,13 +546,13 @@ fn held_flags(flags: &[&str]) -> Result<Live, String> {
         _ => {
             return Err(format!(
                 "`journal held` counts {}, not `{notice}`",
-                HELD.join(" and ")
+                HELD.join(", ")
             ));
         }
     };
     if !known {
         return Err(
-            "`--from` is the id of the agent that waits, or for `no-review` the pull request, \
+            "`--from` is the id of the agent, or for `no-review` the pull request, \
              `#<number>`"
                 .to_owned(),
         );

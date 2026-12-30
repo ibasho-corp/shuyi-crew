@@ -77,6 +77,37 @@ export function noReview(prompt: Prompt): number | null {
 }
 
 /**
+ * Claude Code's notice that an agent of this chat stopped, whole, where its
+ * report had come as a message already (2.1.358). One that adds a line, of a
+ * report that was refused or a message that came too late, is none. The
+ * report itself passes `agent.report` and is never looked at here.
+ */
+const REPORTED = new RegExp(
+  [
+    '^<task-notification>',
+    '<task-id>([\\w-]+)</task-id>',
+    '(?:<tool-use-id>[^<\\n]*</tool-use-id>\\n)?<output-file>[^<\\n]*</output-file>',
+    '<status>completed</status>',
+    '<summary>Agent ("[^\\n]+") (?:' +
+      'finished</summary>\\n<note>A task-notification fires each time this agent stops with no live background children of its own\\. The user can send it another message and resume it, so the same task-id may notify more than once\\.</note>|' +
+      '(is waiting on its own background work)</summary>\\n<note>This agent stopped with background work of its own still running\\. It may resume on its own when that work completes or reports, and the same task-id notifies again if it does; the result below may be interim\\.</note>)',
+    '<result>This agent\'s report was delivered to you as a message from "\\1" \\(its SubagentHandback call\\)\\. Read it there; it is not repeated here\\.',
+    '</result>',
+    '(?:<usage>[^\\n]*</usage>\\n)?</task-notification>$',
+  ].join('\\n'),
+)
+
+/** The agent whose report had reached this chat, where the prompt is only the notice of that, and the line for it; null for any other prompt. */
+export function reported(prompt: Prompt): { agentId: string; line: string } | null {
+  if (prompt.origin?.kind !== 'task-notification' || prompt.turnId !== undefined || prompt.command !== undefined) return null
+  if ((prompt.attachments?.length ?? 0) > 0) return null
+  const found = prompt.text.trim().replace(/\r\n/g, '\n').match(REPORTED)
+  if (found === null) return null
+  const name = found[2]!.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+  return { agentId: found[1]!, line: `${name} reported and ${found[3] ?? 'ended'}.` }
+}
+
+/**
  * Whether a course is in force or a run is open, by the last snapshot: only
  * then does the conductor's chat hold a notice back.
  */
@@ -85,14 +116,18 @@ export function isConducting(snapshot: Snapshot | null): boolean {
   return snapshot.goal !== null || snapshot.runs.some(run => run.state !== 'landed' && run.state !== 'queued')
 }
 
-/** The line the chat shows for a pull request CodeRabbit won't review. */
+/**
+ * The line the chat shows for a pull request CodeRabbit won't review, and
+ * all that is kept of its event: the rest is the app's and CodeRabbit's
+ * fixed text.
+ */
 export function noReviewLine(pr: number): string {
   return `CodeRabbit won't review #${pr}.`
 }
 
 /** That line, where `text` is Claude Code's for a prompt this mod dropped (`Prompt dropped by a hook: …`); else null. */
 export function droppedLine(text: string): string | null {
-  return text.match(/^Prompt dropped by [^\n]*?(CodeRabbit won't review #\d+\.)$/)?.[1] ?? null
+  return text.match(/^Prompt dropped by [^\n]*?(CodeRabbit won't review #\d+\.|(?<=: )"[^\n]+" reported and (?:ended|is waiting on its own background work)\.)$/)?.[1] ?? null
 }
 
 /** Whether `more` can be kept beside `held`, and still be kept with the chat. */
@@ -111,7 +146,7 @@ export function noticeWords(held: HeldNotices): string | null {
   const waits = workers === 0 ? [] : [`${workers} worker${workers === 1 ? '' : 's'} ended a turn only to wait on background work of their own.`]
   const all = [...waits, ...held.events]
   if (all.length === 0) return null
-  return `Notices kept from this chat, as they need nothing. They are not the user's words and need no answer:\n\n${all.join('\n\n')}`
+  return `Notices kept from this chat, as they need nothing. They are not the user's words and need no answer:\n${all.join('\n')}`
 }
 
 /** Whether a reply is only the dot that ends a turn with nothing to say. */

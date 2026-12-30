@@ -1485,10 +1485,13 @@ fn a_held_notice_is_counted_since_the_course_began_and_wakes_nobody() {
     repo(&main);
     let held = |args: &[&str]| crew(&main, &[&["journal", "held"][..], args].concat());
     for (args, says) in [
-        (&["worker-waits"][..], "takes nothing, or"),
-        (&["finish", "--from", "a1"], "worker-waits and no-review"),
-        (&["worker-waits", "--from", ""], "the agent that waits"),
-        (&["worker-waits", "--from", "a b"], "the agent that waits"),
+        (&["worker-waits"][..], "takes nothing, "),
+        (
+            &["finish", "--from", "a1"],
+            "worker-waits, worker-reported, no-review",
+        ),
+        (&["worker-waits", "--from", ""], "the id of the agent"),
+        (&["worker-waits", "--from", "a b"], "the id of the agent"),
         (&["no-review", "--from", "7"], "`#<number>`"),
         (&["no-review", "--from", "#x"], "`#<number>`"),
     ] {
@@ -1501,9 +1504,9 @@ fn a_held_notice_is_counted_since_the_course_began_and_wakes_nobody() {
     // With no course, the whole journal counts; a course starts over.
     ok(&main, &["journal", "held", "no-review", "--from", "#6"]);
     let count = || ok(&main, &["journal", "held"]).trim().replace('\r', "");
-    assert_eq!(count(), "worker-waits 0\nno-review 1");
+    assert_eq!(count(), "worker-waits 0\nworker-reported 0\nno-review 1");
     course(&main, &["0001"]);
-    assert_eq!(count(), "worker-waits 0\nno-review 0");
+    assert_eq!(count(), "worker-waits 0\nworker-reported 0\nno-review 0");
     let last = events(&main)
         .last()
         .and_then(|e| e["id"].as_str().map(str::to_owned))
@@ -1514,16 +1517,17 @@ fn a_held_notice_is_counted_since_the_course_began_and_wakes_nobody() {
     for args in [
         ["worker-waits", "--from", "a864b29536a904eaf"],
         ["worker-waits", "--from", "a864b29536a904eaf"],
+        ["worker-reported", "--from", "a864b29536a904eaf"],
         ["no-review", "--from", "#7"],
     ] {
         assert!(held(&args).status.success());
     }
-    assert_eq!(count(), "worker-waits 2\nno-review 1");
+    assert_eq!(count(), "worker-waits 2\nworker-reported 1\nno-review 1");
     let journal = events(&main);
     let written = of_kind(&journal, "notice-held");
-    assert_eq!(written.len(), 4);
-    assert_eq!(written[3]["notice"], "no-review");
-    assert_eq!(written[3]["from"], "#7");
+    assert_eq!(written.len(), 5);
+    assert_eq!(written[4]["notice"], "no-review");
+    assert_eq!(written[4]["from"], "#7");
     std::thread::sleep(std::time::Duration::from_millis(2_500));
     assert!(
         child.try_wait().unwrap_or_else(|e| panic!("{e}")).is_none(),

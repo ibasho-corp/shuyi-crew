@@ -202,6 +202,15 @@ Say whether that one line is fine.
   the session that last ran `step` (`conductor`), and the mod marks its own
   chat by it at each reading. The session is used and not the course's
   `worktree`, as a second chat may be open in that folder.
+- **A third notice is held**: that an agent stopped whose report had come as a
+  message before it. The main chat had 391 of them to 30 December, each
+  agent's first behind the report itself; 161 of the 379 held took a turn. It comes by
+  `prompt.submit` (`task-notification`), as `agent.report` has the report's
+  own text there, seen in a throwaway session of Claude Code 2.1.353. The
+  12 that also told of a refused second report or a late message get
+  through.
+- One line goes with the next prompt for each event held, and not its whole
+  text of some 90 lines as Scope had it: the rest is fixed text.
 - A preview loads the mod alone, so `land` and `preview` say when the
   branch changes Shuyi Crew too.
 
