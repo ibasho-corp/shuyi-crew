@@ -95,6 +95,10 @@
           "description": "The course's title in the user's words (ticket 3732); null with no course, or a course with no title.",
           "$ref": "#/$defs/words"
         },
+        "chats": {
+          "description": "True when the course's workers are chats of their own (`course --chats`), left out otherwise (ticket 0244): Shuyi Studio then has Claude Code compact the conductor's chat inside a turn, and never runs `/compact` there, as that turn would break the chain in which the desktop app starts chats.",
+          "const": true
+        },
         "level": {
           "description": "How much the user is asked (3710's `direction`): null until 3710.",
           "type": ["string", "null"]

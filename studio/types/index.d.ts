@@ -66,6 +66,8 @@ export type Snapshot = {
   digest: string
   cap: Cap | null
   goal: string | null
+  /** The course's workers are chats of their own (0244); absent when they aren't, and from a CLI before it. */
+  chats?: boolean
   level: string | null
   runs: Run[]
   threads: Thread[]
@@ -199,9 +201,9 @@ declare module 'claude-code' {
       asksAutoUpdate: boolean
       /** Whether the desktop knob's region failed since this load (0109): the pane draws the stops' buttons in its place. */
       isKnobDown: boolean
-      /** Whether this chat conducts: it ran the conduct skill, or Crew names it as the one that runs the course (0262). The mod asks for its compaction at 400K tokens (0122). Kept with the chat, so a resume brings it back (0190). */
+      /** Whether this chat conducts: it ran the conduct skill, or Crew names it as the one that runs the course (0262). The mod compacts it at 400K tokens (0122). Kept with the chat, so a resume brings it back (0190). */
       isConductor: boolean
-      /** Whether the band asks for `/compact`, as the mod's call can't shorten the chat, or the person hid that line; null under the point (0190). */
+      /** Whether the band asks for `/compact`, as the mod can't shorten the chat, or the person hid that line; null under the point (0190). */
       longChat: Shaped<LongChat | null>
     }
   }

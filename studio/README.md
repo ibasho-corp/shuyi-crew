@@ -133,12 +133,14 @@ has run them yet, as installing it needs a sign-in (ticket 0162).
   for each answer (ticket 0097). While that chat waits for you,
   other workers' messages that don't concern its files are kept for its
   next turn. In a session that ran the `conduct`
-  skill, it asks Claude Code to compact the chat at 400K tokens, at the
-  end of the conductor's own turn (`hooks/compact.ts`), never a worker's
-  or a sub-agent's (ticket 0122). The Claude desktop app refuses that
-  call today. Claude Code's own auto-compaction does the job at about
-  that size; with a larger window, the band says once the chat is past
-  400K, and you type `/compact` yourself. In that same chat, while a
+  skill, it compacts the chat at 400K tokens, at the end of the
+  conductor's own turn (`hooks/compact.ts`), never a worker's or a
+  sub-agent's (ticket 0122); in the Claude desktop app, by running
+  `/compact` (ticket 0244). Where each worker has a chat of its own, it sets
+  Claude Code's own compaction point to 400K for that one chat instead, as
+  the app might start no more workers after a `/compact`. If it fails,
+  the band says once the chat is past 400K, and you type `/compact`
+  yourself. In that same chat, while a
   course or a run is on, two notices that need nothing start no turn: a
   worker that only waits on its own background work, and CodeRabbit's
   comment that it won't review a pull request, which leaves one line. Both

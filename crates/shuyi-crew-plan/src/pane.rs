@@ -426,6 +426,8 @@ pub struct PaneInput {
     pub cap: Option<CapLine>,
     /// The course's title in the user's words, if a course is in force.
     pub goal: Option<String>,
+    /// Whether the course's workers are chats of their own (ticket 0244).
+    pub chats: bool,
     /// The board's items: the course's, and none without a course in force
     /// (ticket 0110).
     pub items: Vec<PaneItem>,
@@ -506,6 +508,10 @@ pub struct Pane {
     pub cap: Option<CapLine>,
     /// The course's title in the user's words, `null` without one.
     pub goal: Option<String>,
+    /// Whether the course's workers are chats of their own (ticket 0244);
+    /// left out when they aren't.
+    #[serde(skip_serializing_if = "core::ops::Not::not")]
+    pub chats: bool,
     /// How much the user is asked (3710's `direction`): `null` until 3710.
     pub level: Option<String>,
     /// The board's runs.
@@ -605,6 +611,7 @@ pub fn pane(input: &PaneInput) -> Pane {
     Pane {
         cap: input.cap.clone(),
         goal: plain(input.goal.as_deref()),
+        chats: input.chats,
         level: None,
         runs,
         threads: input.threads.clone(),
