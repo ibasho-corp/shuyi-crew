@@ -6,10 +6,10 @@ change: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: ["0255"]
 nick_input: none
-completed:
+completed: 2026-12-30
 ---
 
 # 0261 — This repository runs on the built-in watching
@@ -63,8 +63,8 @@ None, but the merge: it changes `shuyi-crew.ron`.
 - [ ] `shuyi-crew check` passes, and a real merge here is told within
       seconds, with the times in the completion notes.
 - [ ] `land` still merges a green item by itself, on the reading it has now.
-- [ ] No unused command or test of the two is left.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] No unused command or test of the two is left.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -74,4 +74,24 @@ None, but the merge: it changes `shuyi-crew.ron`.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+**Done:**
+- `shuyi-crew.ron` names no `land.pr_state` and no `land.pr_wait`;
+  `land.pr_ready`, `land.merge` and `land.landed` are as they were.
+- `cargo xtask tickets pr-state` and `pr-wait` are gone with their tests, and
+  so is `stay_replaceable`, which only `pr-wait` used. Nothing else in the
+  repository ran either: the other uses of the two names are of the config's
+  fields, which other hosts still use.
+
+**Compared before the removal**, 2026-12-30: for #227 and #231 both readings
+said open and no draft; for #232 both said merged. The heads weren't compared:
+neither command prints an open pull request's.
+
+**Not shown yet, so not ticked:**
+- *A real merge told within seconds.* `shuyi-crew check` passes, but no pull
+  request merged here while this was worked. `shuyi-crew pr 0262 --wait` and
+  `pr 0244 --wait` ran on this branch's `shuyi-crew.ron` meanwhile.
+- *`land` merges a green item on its own reading.* `land` reads the opt-in from
+  `main`, so it is first seen on the next item after this one merges. 0254's
+  `land_merge_needs_no_pr_state_on_github_and_is_refused_elsewhere` covers it.
+
+Follow-ups: none
