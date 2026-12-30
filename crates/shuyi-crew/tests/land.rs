@@ -2207,6 +2207,59 @@ fn a_merge_that_doesnt_show_the_recorded_push_keeps_the_lock_and_says_what_to_do
     says(&earlier, "an earlier push than the recorded one");
 }
 
+/// Ticket 0265: git words one refused fetch in two ways, and `land` says it
+/// once. Which way a refusal goes is a race on `origin`'s side; here each
+/// look speaks the other of git's two protocols, whose words for a commit
+/// `origin` lacks differ on every system.
+#[test]
+fn a_fetch_refused_in_two_wordings_is_said_once() {
+    let root = folder("two-wordings");
+    let missing = "1".repeat(40);
+    let script = root.join("pr-state.sh");
+    let looks = root.join("looks");
+    let text = format!(
+        "echo look >> '{}'\nif [ \"$(git config protocol.version)\" = 0 ]\n\
+         then git config protocol.version 2\nelse git config protocol.version 0\nfi\n\
+         echo merged\necho 'head {missing}'\n",
+        looks.to_string_lossy().replace('\\', "/")
+    );
+    let (_one, two, _, _) = pushed_again("two-wordings", Some(&pr_script(&script)));
+    fs::write(&script, text).unwrap_or_else(|e| panic!("{e}"));
+
+    // The recorded push is here, so only the merged commit is fetched.
+    git(&two, &["fetch", "--quiet", "origin", "a"]);
+    let refusal = |version: &str| {
+        let version = format!("protocol.version={version}");
+        let out = Command::new("git")
+            .args(["-c", &version, "fetch", "--quiet", "origin", &missing])
+            .current_dir(&two)
+            .output()
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(!out.status.success(), "{out:?}");
+        stderr(&out)
+    };
+    assert_ne!(refusal("0"), refusal("2"));
+
+    let mut wait = READ_WAIT;
+    for _ in 0..5 {
+        let _ = fs::remove_file(&looks);
+        let out = kept(&two, "0003", &wait.to_string());
+        let what = "can't be read: `git fetch";
+        assert!(said(&out, what) <= 1, "{out:?}");
+        // Only the last look may be cut short by `--wait`: of three, two
+        // were refused, one in each wording.
+        if fs::read_to_string(&looks).is_ok_and(|l| l.lines().count() >= 3) {
+            assert_eq!(said(&out, what), 1, "{out:?}");
+            return;
+        }
+        wait *= 2;
+    }
+    panic!(
+        "in five runs, the last with a --wait of {}s, `land` never looked three times",
+        wait / 2
+    );
+}
+
 /// No pull request (`none`): the lock goes by `origin`, its own item lands
 /// again, and the branch gone frees it.
 #[test]
