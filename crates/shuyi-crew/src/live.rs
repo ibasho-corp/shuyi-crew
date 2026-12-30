@@ -18,11 +18,13 @@ use crate::others;
 use crate::owed::{self, Owe};
 use crate::report;
 use crate::run::{ProjectCommand, check_id};
+use crate::step::StepV1;
 use crate::store::{
     Event, FinishBy, Kind, Locked, Outcome, StartWith, Store, WAITS_UNFINISHED, WHY_BYTES, Waits,
     Writer, session_of,
 };
 use crate::watch;
+use crate::watch::question::{self, Asking, Holds, Told};
 
 /// The help lines of these subcommands.
 pub const HELP: &str = "\
@@ -1137,6 +1139,7 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
     let mut due = Instant::now();
     // When the verdicts are read again, the host having more to work out.
     let mut verdicts: Option<Instant> = None;
+    let mut passing = Passing::default();
     loop {
         // The conductor's last handled event, for the stop hook (ticket
         // 3732): what it waits past is what it has handled.
@@ -1169,7 +1172,7 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
         if once {
             break;
         }
-        if let Some(n) = until {
+        if until.is_some() {
             // The host, read with no lock held: what merged is journaled
             // as landed and let go of (ticket 0134), then the course's
             // open pull requests are answered for (ticket 0185).
@@ -1192,10 +1195,7 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
             } else if asked {
                 verdicts = None;
             }
-            if !watch::after(&store.events()?, n).is_empty() {
-                hosted.finish(root, store);
-            }
-            if tell(root, config, store, live, n)? {
+            if tell(root, config, store, live, &mut hosted, &mut passing)? {
                 break;
             }
             if !tidied {
@@ -1205,7 +1205,8 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
         }
         // A listener that heard something is looked at once, the branches
         // merged again only on time.
-        let until = verdicts.map_or(due, |at| at.min(due));
+        let sooner = verdicts.into_iter().chain(passing.due);
+        let until = sooner.fold(due, Instant::min);
         match hosted.wait(root, config, Some(store), until, &replaced) {
             Woke::Due | Woke::Look => timed = due <= Instant::now(),
             Woke::Replaced => {
@@ -1281,27 +1282,75 @@ fn gather_by(
     }
 }
 
+/// What a watcher keeps of what it passed over (ticket 0263).
+#[derive(Default)]
+struct Passing {
+    /// The last event a step ran for.
+    stepped: u64,
+    /// The answer of the steps that ended no wait.
+    step: Option<StepV1>,
+    /// When something passed over is to be told by itself.
+    due: Option<Instant>,
+}
+
 /// Whether a watcher waiting past `E<n>` is done, having printed what woke
 /// it: first the bookkeeping the events call for, so the session wakes with
 /// the launches ready (ticket 0102). A landing Shuyi Crew journaled itself
 /// is one of them, whatever its step left to do (ticket 0134): the
-/// conductor tells the runs that wait for it.
-fn tell(root: &Path, config: &Config, store: &Store, live: &Live, n: u64) -> Result<bool, String> {
-    let Live::Watch { step, prose, .. } = live else {
+/// conductor tells the runs that wait for it. Events that hold nothing for
+/// the conductor, nor does the step run once for them, end no wait
+/// ([`question`]).
+fn tell(
+    root: &Path,
+    config: &Config,
+    store: &Store,
+    live: &Live,
+    hosted: &mut Hosted,
+    passing: &mut Passing,
+) -> Result<bool, String> {
+    let Live::Watch {
+        step,
+        prose,
+        until: Some(n),
+        ..
+    } = live
+    else {
         return Ok(true);
     };
+    let n = *n;
     let events = store.events()?;
     let new = watch::after(&events, n);
-    if new.is_empty() {
+    passing.due = None;
+    let Some(last) = new.last().map(|e| crate::landing::number(e)) else {
+        return Ok(false);
+    };
+    let asking = Asking::of(root, config, store, n);
+    let mut holds = question::ask(&events, &asking, None);
+    let mut answer = None;
+    if holds.any() || last > passing.stepped {
+        let stepping = Stepping {
+            given: step.as_ref(),
+            kept: crate::pull::Reader::of(root, config).reads(),
+            prose: *prose,
+        };
+        answer = stepping.step(root, config, &events, &new, n);
+        holds = question::ask(&events, &asking, answer.as_ref());
+        passing.stepped = last;
+    }
+    let answer = match (answer, passing.step.take()) {
+        (Some(answer), Some(earlier)) => Some(answer.after(earlier)),
+        (answer, earlier) => answer.or(earlier.filter(StepV1::did_any)),
+    };
+    if !holds.any() {
+        passing.step = answer;
+        passing.due = holds
+            .due
+            .map(|at| Instant::now() + Duration::from_secs(at.saturating_sub(asking.now).max(1)));
         return Ok(false);
     }
-    let stepping = Stepping {
-        given: step.as_ref(),
-        kept: crate::pull::Reader::of(root, config).reads(),
-        prose: *prose,
-    };
+    hosted.finish(root, store);
     let next = |_| watch::next_watcher(&new);
-    say(root, config, &events, &new, stepping, n, &next)?;
+    say(root, store, answer, &holds, &events, *prose, n, &next)?;
     Ok(true)
 }
 
@@ -1316,37 +1365,33 @@ pub struct Stepping<'a> {
     pub prose: bool,
 }
 
-/// Says `new`, the events after `E<n>`, then the answer of the step run
-/// first, as `stepping` has it; in prose, `next`, given whether that step
-/// failed, ends the events' lines. Returns the ids of the landings the
-/// step's lines told of, and whether it failed.
-pub fn say(
-    root: &Path,
-    config: &Config,
-    events: &[Event],
-    new: &[&Event],
-    Stepping { given, kept, prose }: Stepping<'_>,
-    n: u64,
-    next: &dyn Fn(bool) -> String,
-) -> Result<(BTreeSet<String>, bool), String> {
-    let course = crate::course::now(events);
-    // The course keeps both once it is in force, and may have been given
-    // others since this watcher started (tickets 0193, 0134).
-    let args = match given {
-        // Nothing for a step to do (ticket 0256).
-        _ if !new.is_empty() && new.iter().all(|e| watch::has_no_item(e)) => None,
-        Some((harness, agents)) => Some(crate::step::Args {
-            harness: course.is_none().then(|| harness.clone()),
-            agents: crate::course::for_a_step(events, *agents),
-            ..crate::step::Args::default()
-        }),
-        None => {
-            (kept && course.is_some_and(|c| c.harness.is_some())).then(crate::step::Args::default)
-        }
-    };
-    let answer = args.map(|args| {
+impl Stepping<'_> {
+    /// Runs the step for `new`, the events after `E<n>`; `None` where there
+    /// is none to run.
+    pub fn step(
+        self,
+        root: &Path,
+        config: &Config,
+        events: &[Event],
+        new: &[&Event],
+        n: u64,
+    ) -> Option<StepV1> {
+        let course = crate::course::now(events);
+        // The course keeps both once it is in force, and may have been given
+        // others since this watcher started (tickets 0193, 0134).
+        let args = match self.given {
+            // Nothing for a step to do (ticket 0256).
+            _ if !new.is_empty() && new.iter().all(|e| watch::has_no_item(e)) => None,
+            Some((harness, agents)) => Some(crate::step::Args {
+                harness: course.is_none().then(|| harness.clone()),
+                agents: crate::course::for_a_step(events, *agents),
+                ..crate::step::Args::default()
+            }),
+            None => (self.kept && course.is_some_and(|c| c.harness.is_some()))
+                .then(crate::step::Args::default),
+        }?;
         let args = crate::step::Args {
-            prose,
+            prose: self.prose,
             // Said once, by the event, not again by the step.
             answered: new
                 .iter()
@@ -1354,31 +1399,47 @@ pub fn say(
             since: Some(n),
             ..args
         };
-        crate::step::after(root, config, &args).0
-    });
+        Some(crate::step::after(root, config, &args).0)
+    }
+}
+
+/// Says what `holds` has of those of `events` after `E<n>`, then `answer`,
+/// the step's, run first; in prose, `next`, given whether that step failed,
+/// ends the events' lines. Notes in `store` what was told. Returns the ids
+/// of the landings the step's lines told of, and whether it failed.
+#[allow(clippy::too_many_arguments)]
+pub fn say(
+    root: &Path,
+    store: &Store,
+    answer: Option<StepV1>,
+    holds: &Holds<'_>,
+    events: &[Event],
+    prose: bool,
+    n: u64,
+    next: &dyn Fn(bool) -> String,
+) -> Result<(BTreeSet<String>, bool), String> {
     // A landing is one line, the step's, never an event line beside it.
     let told: BTreeSet<String> = answer
         .iter()
         .flat_map(|a| a.landed.iter().map(|l| l.finish.clone()))
         .collect();
     let failed = answer.as_ref().is_some_and(|a| a.error.is_some());
-    let stepped = answer.map(|answer| crate::step::said(root, &answer, prose));
+    let stepped = answer
+        .as_ref()
+        .map(|answer| crate::step::said(root, answer, prose));
     let lines = if prose {
         // The step's prose shares the bound (ticket 0122).
         let left =
             crate::prose::limit().saturating_sub(stepped.as_ref().map_or(0, |s| s.len() + 1));
-        watch::wake_prose_in(new, &told, left, next(failed))
+        watch::end_prose_in(holds, &told, left, n, next(failed))
     } else {
-        let rest: Vec<&Event> = new
-            .iter()
-            .copied()
-            .filter(|e| !told.contains(&e.id))
-            .collect();
-        watch::wake_lines(&rest)?
+        watch::end_lines(holds, &told, n)?
     };
     for line in lines.into_iter().chain(stepped) {
         println!("{line}");
     }
+    let prs = answer.map_or_else(Vec::new, |a| a.prs);
+    Told::read(store).printed(store, n, events, &prs)?;
     Ok((told, failed))
 }
 

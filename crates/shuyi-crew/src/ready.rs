@@ -113,6 +113,8 @@ struct Verdict {
     settling: bool,
     /// It needs the base taken in ([`PrLine::again`]).
     again: bool,
+    /// The read failed: it is no verdict.
+    unread: bool,
 }
 
 impl Verdict {
@@ -122,6 +124,7 @@ impl Verdict {
             why: why.into(),
             settling: false,
             again: false,
+            unread: false,
         }
     }
 
@@ -131,7 +134,15 @@ impl Verdict {
 
     /// Of a pull request whose state couldn't be read.
     fn unread(why: &str) -> Self {
-        Self::waiting(format!("couldn't read it ({why})"))
+        Self::failed(format!("couldn't read it ({why})"))
+    }
+
+    /// [`Self::waiting`] on a read that failed.
+    fn failed(why: impl Into<String>) -> Self {
+        Self {
+            unread: true,
+            ..Self::waiting(why)
+        }
     }
 }
 
@@ -736,7 +747,7 @@ fn verdict(
     };
     match asked(root, "land.pr_ready", template, &run.branch, end) {
         Ok(out) => on_the_base(root, &config.land, &run.branch, answer(&out)),
-        Err(e) => Verdict::waiting(e),
+        Err(e) => Verdict::unread(&e),
     }
 }
 
@@ -755,12 +766,10 @@ fn on_the_base(root: &Path, land: &Land, branch: &str, verdict: Verdict) -> Verd
     match rerun::tips(root, land, branch).and_then(|tips| rerun::needed(root, land, &tips)) {
         Ok(None) => verdict,
         Ok(Some(why)) => Verdict {
-            word: FIX,
-            why,
-            settling: false,
             again: true,
+            ..Verdict::new(FIX, why)
         },
-        Err(why) => Verdict::waiting(format!(
+        Err(why) => Verdict::failed(format!(
             "whether its checks depend on what merged since can't be told: {why}"
         )),
     }
@@ -853,25 +862,13 @@ fn answer(out: &str) -> Verdict {
     let why = why.trim();
     let or = |other: &str| if why.is_empty() { other } else { why }.to_owned();
     match word {
-        "ready" => Verdict {
-            word: READY,
-            why: why.to_owned(),
-            settling: false,
-            again: false,
-        },
+        "ready" => Verdict::new(READY, why),
         "pending" if lines.next() == Some("settling") => Verdict {
-            word: WAITING,
-            why: UNSETTLED.to_owned(),
             settling: true,
-            again: false,
+            ..Verdict::waiting(UNSETTLED)
         },
         "pending" => Verdict::waiting(or("`land.pr_ready` doesn't say on what")),
-        "not-ready" => Verdict {
-            word: FIX,
-            why: or("`land.pr_ready` doesn't say which"),
-            settling: false,
-            again: false,
-        },
+        "not-ready" => Verdict::new(FIX, or("`land.pr_ready` doesn't say which")),
         _ => Verdict::waiting(format!(
             "`land.pr_ready` printed `{}`, not `ready`, `pending` or `not-ready`",
             short(first, 60)
@@ -902,6 +899,56 @@ fn line(run: &Run, verdict: &Verdict) -> PrLine {
         line: short(&text, LINE_BYTES - 3),
         settling: verdict.settling,
         again: verdict.again,
+        unread: verdict.unread,
+    }
+}
+
+/// What a line says once a pull request couldn't be read for
+/// [`UNREAD_LONG`].
+const UNREAD_WORDS: &str = "couldn't be read for 10 minutes";
+
+/// The reads that failed for so many seconds are said, once.
+const UNREAD_LONG: u64 = 600;
+
+/// Whether `line` says that its pull request couldn't be read for
+/// [`UNREAD_LONG`].
+pub fn is_unread_long(line: &PrLine) -> bool {
+    line.verdict == WAITING && line.line.contains(UNREAD_WORDS)
+}
+
+/// The store's file of the pull requests that couldn't be read, each with
+/// since when, in seconds since the Unix epoch: a watcher that ends
+/// meanwhile starts no count anew.
+const UNREAD: &str = "unread.json";
+
+/// Counts, in `store`, since when each of `lines` couldn't be read at `now`,
+/// and words those that couldn't for [`UNREAD_LONG`].
+fn unread_since(store: &Store, lines: &mut [PrLine], now: u64) {
+    let path = store.dir().join(UNREAD);
+    let was: BTreeMap<String, u64> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    let mut is = BTreeMap::new();
+    for line in lines.iter_mut().filter(|l| l.unread) {
+        let since = was.get(line.key()).copied().unwrap_or(now);
+        is.insert(line.key().to_owned(), since);
+        if now.saturating_sub(since) >= UNREAD_LONG {
+            let head = format!(": {WAITING}: ");
+            line.line = short(
+                &line
+                    .line
+                    .replacen(&head, &format!("{head}{UNREAD_WORDS}: "), 1),
+                LINE_BYTES - 3,
+            );
+        }
+    }
+    if is != was
+        && let Err(e) = serde_json::to_string(&is)
+            .map_err(|e| e.to_string())
+            .and_then(|text| std::fs::write(&path, text).map_err(|e| e.to_string()))
+    {
+        eprintln!("shuyi-crew: {}: {e}", path.display());
     }
 }
 
@@ -1023,7 +1070,7 @@ fn listed(
 }
 
 /// Whether anybody says if this project's pull requests can be merged.
-fn answers(root: &Path, config: &Config) -> bool {
+pub fn answers(root: &Path, config: &Config) -> bool {
     config.land.pr_ready.is_some() || pull::judged(root, config).is_some()
 }
 
@@ -1154,6 +1201,8 @@ struct Look {
 trait Eyes {
     fn now(&mut self) -> Duration;
     fn sleep(&mut self, span: Duration);
+    /// The time, in seconds since the Unix epoch.
+    fn clock(&mut self) -> u64;
     /// A fresh look; what the host doesn't answer is as in `before`.
     fn look(&mut self, before: &Host) -> Look;
 }
@@ -1172,6 +1221,10 @@ impl Eyes for Real<'_> {
 
     fn sleep(&mut self, span: Duration) {
         std::thread::sleep(span);
+    }
+
+    fn clock(&mut self) -> u64 {
+        crate::watch::question::now()
     }
 
     fn look(&mut self, before: &Host) -> Look {
@@ -1288,7 +1341,11 @@ impl Watching {
         writer: &dyn Fn() -> Writer,
     ) -> Result<(), String> {
         let known = known(&store.events()?);
-        let look = eyes.look(&Host::default());
+        let mut look = eyes.look(&Host::default());
+        // Cut short, it couldn't be read for want of time alone.
+        if !shuyi_crew::deadline::is_spent() {
+            unread_since(store, &mut look.lines, eyes.clock());
+        }
         let found = self.found(eyes, &known, look);
         // Cut short, it may call a ready one unready: the next look tells.
         let Some(kind) = found.filter(|_| !shuyi_crew::deadline::is_spent()) else {
@@ -1309,7 +1366,13 @@ impl Watching {
         self.settling = look.lines.iter().any(|l| l.settling);
         let news = News::of(known, &look.host);
         if news.any() {
-            let (look, news) = if self.live {
+            // With none of them read, there is nothing to answer with: the
+            // next look has the same news, and tells it with the verdicts.
+            if !any_said(known, &look.lines) {
+                self.unnamed = None;
+                return None;
+            }
+            let (mut look, news) = if self.live {
                 let now = eyes.now();
                 if news.ended.is_empty() && look.host.ended.is_some() {
                     // What moved it is listed in a moment.
@@ -1323,6 +1386,11 @@ impl Watching {
                 settle(eyes, known, look)
             };
             self.unnamed = None;
+            if !any_said(known, &look.lines) {
+                return None;
+            }
+            look.lines
+                .retain(|l| !l.unread || is_lost(known.last.get(l.key()), l));
             self.unsettled.clear();
             let now = eyes.now();
             for line in look.lines.iter().filter(|l| l.settling) {
@@ -1348,15 +1416,36 @@ impl Watching {
     /// from ready to not ready or back (a pull request never seen wasn't
     /// ready), or it settled. One that waits only on the host is no news
     /// until it has for [`SETTLE`], or at once where this look is the only one.
+    /// One that couldn't be read is no verdict (ticket 0263): `was` stands,
+    /// until it couldn't for [`UNREAD_LONG`].
     fn changed(&mut self, was: Option<&PrLine>, now: &PrLine, at: Duration) -> bool {
+        if now.unread {
+            return is_lost(was, now);
+        }
+        // Read again, it is written, so that a second long outage is said.
+        let was_lost = was.is_some_and(is_unread_long);
         let was_ready = was.is_some_and(|w| w.verdict == READY);
         if now.settling {
             let since = *self.unsettled.entry(now.key().to_owned()).or_insert(at);
-            return was_ready && (self.once || at.saturating_sub(since) >= SETTLE);
+            return was_lost || (was_ready && (self.once || at.saturating_sub(since) >= SETTLE));
         }
         self.unsettled.remove(now.key());
-        was.is_some_and(|w| w.settling) || was_ready != (now.verdict == READY)
+        was_lost || was.is_some_and(|w| w.settling) || was_ready != (now.verdict == READY)
     }
+}
+
+/// Whether `now`, which couldn't be read, is to be said after `was`, the
+/// branch's last line: once, when it couldn't for [`UNREAD_LONG`].
+fn is_lost(was: Option<&PrLine>, now: &PrLine) -> bool {
+    is_unread_long(now) && !was.is_some_and(is_unread_long)
+}
+
+/// Whether one of `lines` is to be said, or there is none at all.
+fn any_said(known: &Known, lines: &[PrLine]) -> bool {
+    lines.is_empty()
+        || lines
+            .iter()
+            .any(|l| !l.unread || is_lost(known.last.get(l.key()), l))
 }
 
 /// The `pull-requests` event of `news` and `prs`, with what is known now.
@@ -1482,6 +1571,10 @@ mod tests {
 
         fn sleep(&mut self, span: Duration) {
             self.now += span;
+        }
+
+        fn clock(&mut self) -> u64 {
+            self.now.as_secs()
         }
 
         fn look(&mut self, _: &Host) -> Look {
@@ -1770,6 +1863,103 @@ mod tests {
         eyes.next(turned);
         pass(&mut Watching::default(), &mut eyes, &store);
         assert_eq!(count(), before + 1);
+    }
+
+    /// Ticket 0263: a read that failed is no verdict. The last one stands,
+    /// and 10 minutes of failures are one line, whichever watcher read.
+    #[test]
+    fn a_read_that_failed_says_nothing_until_it_lasts_then_once() {
+        let folder = Folder::new("unread-long");
+        let store = folder.store();
+        let (mut watching, mut eyes) = begun(&store);
+        let none = Vec::<String>::new();
+        let failed = line(&run_of("0159"), &Verdict::unread("No server"));
+        let ready = look("b1", &[OLD], &[says("0159", "ready")]);
+        let unread = look("b1", &[OLD], std::slice::from_ref(&failed));
+        eyes.next(unread.clone());
+        assert_eq!(pass(&mut watching, &mut eyes, &store), none);
+        eyes.now += Duration::from_secs(97);
+        eyes.next(ready.clone());
+        assert_eq!(pass(&mut watching, &mut eyes, &store), none);
+
+        eyes.next(unread);
+        assert_eq!(pass(&mut watching, &mut eyes, &store), none);
+        eyes.now += Duration::from_secs(UNREAD_LONG - 1);
+        assert_eq!(pass(&mut Watching::default(), &mut eyes, &store), none);
+        eyes.now += Duration::from_secs(1);
+        assert_eq!(
+            pass(&mut Watching::default(), &mut eyes, &store),
+            ["0159 #0159: waiting: couldn't be read for 10 minutes: couldn't read it (No server)"]
+        );
+        eyes.now += Duration::from_secs(UNREAD_LONG);
+        assert_eq!(pass(&mut watching, &mut eyes, &store), none, "said once");
+        eyes.next(ready);
+        assert_eq!(
+            pass(&mut watching, &mut eyes, &store),
+            ["0159 #0159: ready"]
+        );
+    }
+
+    /// Read again without being ready, a second long outage is said too.
+    #[test]
+    fn a_second_long_outage_is_said_again() {
+        let failed = line(&run_of("0159"), &Verdict::unread("No server"));
+        let unread = look("b1", &[OLD], std::slice::from_ref(&failed));
+        let reads = ["pending a review", "not-ready lint", "pending x\nsettling"];
+        for (n, between) in reads.iter().enumerate() {
+            let folder = Folder::new(&format!("second-outage-{n}"));
+            let store = folder.store();
+            let (mut watching, mut eyes) = begun(&store);
+            let mut outage = |eyes: &mut Fake| {
+                eyes.next(unread.clone());
+                let none = Vec::<String>::new();
+                assert_eq!(pass(&mut watching, eyes, &store), none);
+                eyes.now += Duration::from_secs(UNREAD_LONG);
+                let said = pass(&mut watching, eyes, &store);
+                assert_eq!(said.len(), 1, "{between}: {said:?}");
+                assert!(said[0].contains(UNREAD_WORDS), "{between}: {said:?}");
+                eyes.next(look("b1", &[OLD], &[says("0159", between)]));
+                let said = pass(&mut watching, eyes, &store);
+                assert_eq!(said, [says("0159", between).line]);
+            };
+            outage(&mut eyes);
+            outage(&mut eyes);
+        }
+    }
+
+    /// A base that moved writes no line of one that couldn't be read, and
+    /// with none read, its news waits for one that is.
+    #[test]
+    fn a_merge_writes_no_line_of_one_that_couldnt_be_read() {
+        let folder = Folder::new("unread-merge");
+        let store = folder.store();
+        let (mut watching, mut eyes) = begun(&store);
+        let last = || {
+            let events = store.events().unwrap_or_else(|e| panic!("{e}"));
+            known(&events).last["t0159"].clone()
+        };
+        let failed = line(&run_of("0159"), &Verdict::unread("No server"));
+        eyes.next(look("b2", &[M161, OLD], std::slice::from_ref(&failed)));
+        assert_eq!(pass(&mut watching, &mut eyes, &store), Vec::<String>::new());
+        assert_eq!(last(), says("0159", "ready"));
+        // Another is read: the merge is told, and the first keeps its line.
+        let fix = says("0160", "not-ready lint");
+        eyes.next(look("b2", &[M161, OLD], &[failed.clone(), fix.clone()]));
+        assert_eq!(
+            pass(&mut watching, &mut eyes, &store),
+            ["#161 merged".to_owned(), fix.line]
+        );
+        assert_eq!(last(), says("0159", "ready"));
+        // Read by itself, the merge comes with it.
+        let merged = (163, true, "2026-12-23T03:00:00Z");
+        let all = [merged, M161, OLD];
+        eyes.next(look("b3", &all, &[failed]));
+        assert_eq!(pass(&mut watching, &mut eyes, &store), Vec::<String>::new());
+        eyes.next(look("b3", &all, &[says("0159", "ready")]));
+        assert_eq!(
+            pass(&mut watching, &mut eyes, &store),
+            ["#163 merged", "0159 #0159: ready"]
+        );
     }
 
     /// The watcher that read while another wrote leaves it to that event.
