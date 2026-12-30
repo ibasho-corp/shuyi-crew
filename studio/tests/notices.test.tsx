@@ -305,6 +305,21 @@ test('an agent whose report came before its notice takes no second turn; the rep
   expect((m.entered[1]!.context ?? []).join('\n')).toContain('"0007: lights & "shadows"" reported and ended.')
 })
 
+// The order of 2026-12-30: the notice is queued just before the report's own
+// turn, and leaves the queue as a prompt of its own once that turn ended.
+test("a notice queued before the report's own turn is held when it leaves the queue", async ($, on) => {
+  const m = await chat($, on)
+  const handedBack = '<agent-message from="a1">\nThe lights work.\n</agent-message>'
+  expect((await submit($, handedBack, { origin: { kind: 'peer' } })).text).toBe(handedBack)
+  await $.turn.complete({ answer: 'Done.', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't2' } as any)
+  await settle()
+  expect((await submit($, REPORTED_WAITS, { origin: TASK })).drop).toContain('reported and is waiting on its own background work.')
+  // The same agent stops once more, its work done.
+  expect((await submit($, REPORTED, { origin: TASK })).drop).toContain('reported and ended.')
+  expect(m.counted).toEqual(['worker-reported --from a1', 'worker-reported --from a1'])
+  expect(m.entered.map(e => e.text)).toEqual([handedBack])
+})
+
 test('CodeRabbit that reviews nothing takes no turn; its text goes once with the next prompt that enters', async ($, on) => {
   const m = await chat($, on)
   expect((await submit($, EMPTY)).drop).toBe("CodeRabbit won't review #7.")

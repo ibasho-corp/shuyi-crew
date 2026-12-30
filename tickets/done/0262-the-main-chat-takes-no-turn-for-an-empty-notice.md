@@ -203,12 +203,16 @@ Say whether that one line is fine.
   chat by it at each reading. The session is used and not the course's
   `worktree`, as a second chat may be open in that folder.
 - **A third notice is held**: that an agent stopped whose report had come as a
-  message before it. The main chat had 391 of them to 30 December, each
-  agent's first behind the report itself; 161 of the 379 held took a turn. It comes by
-  `prompt.submit` (`task-notification`), as `agent.report` has the report's
-  own text there, seen in a throwaway session of Claude Code 2.1.353. The
-  12 that also told of a refused second report or a late message get
-  through.
+  message before it. Mostly Claude Code itself writes that notice to the chat
+  with no turn (`queueTranscriptOnly` in the transcript, 149 plain ones to
+  30 December), so there is nothing to hold and `worker-reported` counts
+  none. It took a turn 13 times: when the agent stopped with work still
+  running, or stopped once more after its report. That one comes by
+  `prompt.submit` (`task-notification`, no `turnId`) once the report's own
+  turn ended; a throwaway session of 2.1.353 showed that order, and the drop
+  with no turn. `agent.report` has the report's own text and is never held
+  for it. The notices that also told of a refused second report or a late
+  message get through.
 - One line goes with the next prompt for each event held, and not its whole
   text of some 90 lines as Scope had it: the rest is fixed text.
 - A preview loads the mod alone, so `land` and `preview` say when the

@@ -605,7 +605,9 @@ mod holds back three of them (ticket 0262,
 - `worker-reported`: Claude Code's notice that an agent stopped, when all it
   says is that the agent's report came as a message before it. One that
   tells of a refused second report, or of a message that came too late,
-  gets through.
+  gets through. Claude Code writes most of these to the chat with no turn;
+  the mod holds, and counts, only one that would start a turn: of an agent
+  that stopped with work still running, or once more after its report.
 - `no-review`: the desktop app's event for CodeRabbit's comment that it
   won't review a pull request, when that comment is all the event tells of.
   The chat shows one line, `CodeRabbit won't review #228.`
