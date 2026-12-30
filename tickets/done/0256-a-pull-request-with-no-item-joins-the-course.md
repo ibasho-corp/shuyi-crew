@@ -6,10 +6,10 @@ change: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: ["0255"]
 nick_input: none
-completed:
+completed: 2026-12-30
 ---
 
 # 0256 — A pull request with no item joins the course
