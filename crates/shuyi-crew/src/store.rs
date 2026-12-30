@@ -2349,9 +2349,12 @@ impl Store {
         Ok(events)
     }
 
-    /// The journal's length now, in bytes.
-    pub fn journal_len(&self) -> u64 {
-        fs::metadata(self.dir.join(JOURNAL)).map_or(0, |m| m.len())
+    /// Where the journal's last whole line ends, in bytes: a line cut short
+    /// after it is taken away by the next write, which may be shorter.
+    pub fn journal_end(&self) -> u64 {
+        let bytes = fs::read(self.dir.join(JOURNAL)).unwrap_or_default();
+        let end = bytes.iter().rposition(|&b| b == b'\n');
+        end.map_or(0, |end| end as u64 + 1)
     }
 
     /// Whether what was written to the journal past `from` may add a pull
@@ -2360,11 +2363,12 @@ impl Store {
     /// watcher asks every other second.
     pub fn pull_requests_since(&self, from: &mut u64) -> bool {
         use std::io::{Read as _, Seek as _, SeekFrom};
-        if self.journal_len() <= *from {
+        let path = self.dir.join(JOURNAL);
+        if fs::metadata(&path).map_or(0, |m| m.len()) <= *from {
             return false;
         }
         let mut new = Vec::new();
-        let read = File::open(self.dir.join(JOURNAL)).and_then(|mut file| {
+        let read = File::open(&path).and_then(|mut file| {
             file.seek(SeekFrom::Start(*from))?;
             file.read_to_end(&mut new)
         });
@@ -4965,6 +4969,35 @@ mod tests {
             },
         ]);
         kinds
+    }
+
+    /// Ticket 0256: a line cut short, longer than what is written after it,
+    /// hides nothing from a watcher that began beside it.
+    #[test]
+    fn an_addition_after_a_line_cut_short_is_seen_by_a_watcher() {
+        let dir = std::env::temp_dir().join(format!("shuyi-crew-cut-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let store = Store::at(dir.clone()).unwrap_or_else(|e| panic!("{e}"));
+        let append = |kind: Kind| {
+            let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+            lock.append(kind, &Writer::default())
+                .unwrap_or_else(|e| panic!("{e}"));
+        };
+        append(Kind::CourseEnded {});
+        let path = dir.join(JOURNAL);
+        let mut text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+        text += &"x".repeat(2000);
+        fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+        let mut from = store.journal_end();
+        assert!(!store.pull_requests_since(&mut from));
+        let [added, _] = samples_0256();
+        append(added);
+        assert!(store.pull_requests_since(&mut from));
+        assert!(!store.pull_requests_since(&mut from));
+        append(Kind::CourseEnded {});
+        assert!(!store.pull_requests_since(&mut from));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// Guard of ticket 0031: every kind, in an event, reads back as it

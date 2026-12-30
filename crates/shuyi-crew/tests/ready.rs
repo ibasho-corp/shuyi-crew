@@ -887,3 +887,39 @@ fn a_pull_request_is_answered_for_by_its_number() {
     let out = p.crew(&p.dir, &["pr", "#99"]);
     assert_eq!(out.status.code(), Some(3), "{out:?}");
 }
+
+/// A fork's branch may have the name of one here: neither that one's run nor
+/// the project's verdict of it is the fork's.
+#[test]
+fn a_forks_pull_request_takes_no_verdict_from_a_branch_of_its_name_here() {
+    let p = on_github(
+        "own-fork",
+        &format!("main: \"main\", pr_ready: Some({FROM_FILE:?})"),
+    );
+    assert_eq!(p.pr("#161"), "#161 change 161: ready");
+    let mut fork = p.pull("0002");
+    fork["headRepositoryOwner"]["login"] = json!("someone");
+    p.github(&[fork]);
+    assert_eq!(
+        p.pr("#161"),
+        "#161 change 161: waiting: its branch is in a fork, which isn't read here"
+    );
+}
+
+/// An item the project lists is never taken for a pull request, though it
+/// has no run and is on no course.
+#[test]
+fn a_listed_items_number_is_never_a_pull_requests() {
+    let p = on_github("own-listed", "main: \"main\"");
+    assert_eq!(p.pr("161"), "#161 change 161: ready");
+    let ron = fs::read_to_string(p.dir.join("shuyi-crew.ron")).unwrap_or_else(|e| panic!("{e}"));
+    write(
+        &p.dir,
+        "shuyi-crew.ron",
+        &ron.replace("echo none", "echo 161"),
+    );
+    let out = p.crew(&p.dir, &["pr", "161"]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("no run of `161`"), "{out:?}");
+    assert_eq!(p.pr("#161"), "#161 change 161: ready");
+}

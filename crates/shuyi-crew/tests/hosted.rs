@@ -2421,6 +2421,9 @@ fn adding_a_pull_request_is_refused_with_why_or_writes_nothing_twice() {
     assert_eq!(again, "#20 change 20 is on the course already.");
     assert_eq!(c.of_kind("pull-request-added").len(), 1);
     // Its line, with the items', for as long as the course lasts.
+    let other = c.refused(&["pr", "--drop", "https://github.com/o/other/pull/20"]);
+    assert!(other.contains("on o/other"), "{other}");
+    assert_eq!(c.of_kind("pull-request-dropped").len(), 0);
     let line = "#20 change 20: waiting";
     assert!(c.ok(&["status"]).contains(line));
     let dropped = says(&["pr", "--drop", "21"]);
@@ -2438,4 +2441,38 @@ fn adding_a_pull_request_is_refused_with_why_or_writes_nothing_twice() {
     c.elsewhere();
     let said = c.refused(&["pr", "--add", "20"]);
     assert!(said.contains("only on github.com"), "{said}");
+}
+
+/// Two pull requests of one branch, into two bases, and then an item on that
+/// branch: it has the newer one, and the other stays watched.
+#[test]
+fn an_item_that_takes_up_a_branch_hides_only_its_own_pull_request() {
+    let c = Course::new("no-item-shared", 1, "1", "");
+    c.push("0001");
+    let mut older = c.open("0001", 20, NONE);
+    older["baseRefName"] = json!("release");
+    let newer = c.open("0001", 21, NONE);
+    on_github::has(&c.dir, &[newer.clone(), older.clone()]);
+    let own = c.ok(&["pr", "--add", "21"]);
+    assert!(own.contains("is 0001's"), "{own}");
+    let other = c.ok(&["pr", "--add", "20"]);
+    assert_eq!(other, "#20 change 20 is on the course.\n");
+    // As one added before the item began would be.
+    let mut event = c.of_kind("pull-request-added")[0].clone();
+    event["id"] = json!(next_id(&c));
+    event["number"] = json!(21);
+    append(&c, &event);
+    let status = c.ok(&["status"]);
+    assert!(status.contains("0001 #21: "), "{status}");
+    assert!(status.contains("#20 change 20: "), "{status}");
+    assert!(!status.contains("#21 change 21"), "{status}");
+    let watcher = listening(&c, 20);
+    let on: Vec<Value> = c.record()["prs"].as_array().cloned().unwrap_or_default();
+    let on: Vec<&str> = on.iter().filter_map(|p| p["item"].as_str()).collect();
+    assert!(on.iter().all(|i| ["0001", "#20"].contains(i)), "{on:?}");
+    let older = on_github::closed(older, "2099-01-01T00:00:00Z");
+    on_github::has(&c.dir, &[newer, older]);
+    c.event(20);
+    let (out, _) = watcher.ended();
+    assert!(out.contains("#20 change 20 was closed unmerged."), "{out}");
 }

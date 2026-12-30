@@ -45,8 +45,8 @@ use crate::pull::{self, Reader};
 use crate::ready::asked;
 use crate::run::ProjectCommand;
 use crate::store::{
-    Event, Kind, Store, Waits, Watched, WatcherRecord, Writer, landed_branches, open_starts,
-    start_item, waits,
+    Event, GivenBranch, Kind, Store, Waits, Watched, WatcherRecord, Writer, landed_branches,
+    open_starts, start_item, waits,
 };
 use crate::{claim, git, land, merged, refs, scope, watch};
 
@@ -185,30 +185,36 @@ fn runs(root: &Path, events: &[Event], plain: bool) -> Vec<Heard> {
     }
     if !plain {
         let added = crate::course::added(events).into_iter();
-        // An item that took its branch up since has it.
-        let own: Vec<Heard> = added
-            .filter(|a| !found.iter().any(|h| h.branch == a.branch))
-            .map(Heard::with_no_item)
-            .collect();
-        found.extend(own);
+        found.extend(added.map(Heard::with_no_item));
     }
     found
 }
 
-/// The item of the course whose run has the pull request `pr`, if one has.
-pub fn item_of(root: &Path, events: &[Event], pr: &Pr) -> Option<String> {
-    let given = crate::course::now(events)?.branches;
+/// The item of the course that has the open pull request `pr` of `repo`, if
+/// one has: another one of its branch, into another base, is not its.
+pub fn item_of(
+    root: &Path,
+    repo: &str,
+    events: &[Event],
+    pr: &Pr,
+) -> Result<Option<String>, String> {
+    let given = crate::course::now(events).map_or_else(Vec::new, |c| c.branches);
     let own = |h: &Heard| {
         h.added.is_none() && (h.branch == pr.branch || h.sought().tip == Some(pr.head.commit()))
     };
-    runs(root, events, false)
-        .into_iter()
-        .find(own)
-        .map(|h| h.item)
-        .or_else(|| {
-            let given = given.into_iter().find(|g| g.branch == pr.branch);
-            given.map(|g| g.item)
-        })
+    let item = match runs(root, events, false).into_iter().find(own) {
+        Some(run) => run.item,
+        None => match given.into_iter().find(|g| g.branch == pr.branch) {
+            Some(GivenBranch {
+                item, pr: Some(n), ..
+            }) => return Ok((n == pr.number).then_some(item)),
+            Some(given) => given.item,
+            None => return Ok(None),
+        },
+    };
+    let prs = github::of_branch(root, repo, &pr.branch, limit())?;
+    let its = github::current(&prs).is_some_and(|its| its.number == pr.number);
+    Ok(its.then_some(item))
 }
 
 /// One branch's `land.pr_wait`.
@@ -398,7 +404,7 @@ impl Hosted {
         store: &Store,
         timed: bool,
     ) -> Result<bool, String> {
-        self.journal.get_or_insert_with(|| store.journal_len());
+        self.journal.get_or_insert_with(|| store.journal_end());
         let before = store.events()?.last().map_or(0, number);
         let runs = if let Reader::GitHub(_) = Reader::of(root, config) {
             self.hear(root, config, store)?
@@ -589,8 +595,11 @@ impl Hosted {
                 self.sooner(AGAIN);
                 continue;
             }
-            // Another watcher may have written it while this one looked.
-            if told(&events, &change) {
+            // Another watcher may have written it while this one looked, or
+            // the pull request been dropped.
+            let added = change.run.added.as_ref();
+            let dropped = added.is_some_and(|a| !crate::course::added(&events).contains(a));
+            if dropped || told(&events, &change) {
                 continue;
             }
             let (kind, writer) = change.event();
@@ -674,7 +683,7 @@ impl Hosted {
                 ("no", Some("unread"))
             } else if let Some(pr) = pr {
                 self.listen.how(pr.number)
-            } else if self.last.get(&run.branch) == Some(&PrState::Open) {
+            } else if run.added.is_none() && self.last.get(&run.branch) == Some(&PrState::Open) {
                 by_command()
             } else {
                 return None;
@@ -833,6 +842,13 @@ impl Hosted {
             };
             states.push(state(reader, said));
         }
+        // One an item has now is that item's: told of once.
+        let items: BTreeSet<u64> = (self.open.values())
+            .filter(|(run, _)| run.added.is_none())
+            .map(|(_, pr)| pr.number)
+            .collect();
+        self.open
+            .retain(|_, (run, pr)| run.added.is_none() || !items.contains(&pr.number));
         self.stirred |= was != self.open;
         if self.hears && !self.unread.is_empty() && !deadline::is_shared() {
             self.listen.unread(root);
