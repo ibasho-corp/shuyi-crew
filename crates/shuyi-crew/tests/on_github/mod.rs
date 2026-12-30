@@ -224,6 +224,12 @@ pub fn has(dir: &Path, rows: &[Value]) {
             ]
         })
         .collect();
+    // Each by its number too (ticket 0256).
+    let mut all = all;
+    all.extend(
+        rows.iter()
+            .map(|r| (format!("p{}", r["number"]), r.clone())),
+    );
     let answer = json!({"data": {"repository": all}});
     // Never a half-written one: a watcher may be reading.
     let next = dir.join("github.next");
@@ -240,7 +246,8 @@ pub fn has(dir: &Path, rows: &[Value]) {
 /// A pull request `number` of `branch` at `head` into `main`, open, with
 /// one green check, which GitHub tested against `base`.
 pub fn pr(number: u32, branch: &str, head: &str, base: &str) -> Value {
-    json!({"number": number, "url": format!("https://github.com/o/r/pull/{number}"),
+    json!({"number": number, "title": format!("change {number}"),
+        "url": format!("https://github.com/o/r/pull/{number}"),
         "state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE",
         "mergeStateStatus": "CLEAN", "reviewDecision": null,
         "createdAt": "2026-12-24T03:50:12Z", "mergedAt": null, "closedAt": null,

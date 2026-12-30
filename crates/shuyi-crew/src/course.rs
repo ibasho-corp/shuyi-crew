@@ -1292,6 +1292,51 @@ pub fn now(events: &[Event]) -> Option<Now> {
     Some(now)
 }
 
+/// A pull request of the course that has no item (ticket 0256).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddedPr {
+    /// Its `pull-request-added` event.
+    pub event: String,
+    pub number: u64,
+    pub title: String,
+    /// Its branch on `origin`.
+    pub branch: String,
+}
+
+impl AddedPr {
+    /// What stands where an item's id would: `#<number>`.
+    pub fn id(&self) -> String {
+        format!("#{}", self.number)
+    }
+}
+
+/// The pull requests with no item on the course in force. A course set anew
+/// keeps them, and its end lets go of them.
+pub fn added(events: &[Event]) -> Vec<AddedPr> {
+    let mut all: Vec<AddedPr> = Vec::new();
+    for e in events {
+        match &e.kind {
+            Kind::PullRequestAdded {
+                number,
+                title,
+                pr_branch,
+            } => {
+                all.retain(|a| a.number != *number);
+                all.push(AddedPr {
+                    event: e.id.clone(),
+                    number: *number,
+                    title: title.clone(),
+                    branch: pr_branch.clone(),
+                });
+            }
+            Kind::PullRequestDropped { number, .. } => all.retain(|a| a.number != *number),
+            Kind::CourseEnded {} => all.clear(),
+            _ => {}
+        }
+    }
+    all
+}
+
 /// The user's limit a call plans under (ticket 0193): the count `given`
 /// to the call, else the one the course in force keeps.
 pub fn limit(events: &[Event], given: Option<u32>) -> Option<u32> {

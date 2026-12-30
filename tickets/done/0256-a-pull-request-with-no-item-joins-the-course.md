@@ -6,10 +6,10 @@ change: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: ["0255"]
 nick_input: none
-completed:
+completed: 2026-12-30
 ---
 
 # 0256 — A pull request with no item joins the course
@@ -38,7 +38,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/ready.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/tests/ready.rs`, `crates/shuyi-crew/tests/hosted.rs`, `docs/live-state.md`, `docs/course.md`, `changelog/0256.md`
+**Touches:** `crates/shuyi-crew/src/ready.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/tests/ready.rs`, `crates/shuyi-crew/tests/hosted.rs`, `crates/shuyi-crew/src/github.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/merged.rs`, `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/tests/on_github/mod.rs`, `studio/skills/conduct/references/journal-events.md`, `docs/live-state.md`, `docs/course.md`, `changelog/0256.md`
 
 **In:**
 - **`shuyi-crew pr --add <number>`** (a pull request's URL works too)
@@ -75,17 +75,17 @@ None.
 
 ## Acceptance criteria
 
-- [ ] With a course in force and no item for it, a pull request added with
+- [x] With a course in force and no item for it, a pull request added with
       `pr --add` wakes the watcher when it merges, when it closes and when
       a check fails (a test each), also when it is added while the watcher
       runs.
-- [ ] One that merged before the watcher started is told at its start.
-- [ ] After its merge, close or drop it is in no line and has no listener.
-- [ ] Each refusal in Scope names its reason, and the two calls that write
+- [x] One that merged before the watcher started is told at its start.
+- [x] After its merge, close or drop it is in no line and has no listener.
+- [x] Each refusal in Scope names its reason, and the two calls that write
       nothing exit 0 (tests).
-- [ ] `pr #<number>` answers fresh, and never `ready` for a merged one.
-- [ ] Its merge writes no `finish` and starts no step for it.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] `pr #<number>` answers fresh, and never `ready` for a merged one.
+- [x] Its merge writes no `finish` and starts no step for it.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -93,6 +93,39 @@ None.
 
 **Estimated size:** small, about 250 lines of code.
 
+## Progress
+
+PR #236 is open. The 8 findings of CodeRabbit's one review are all fixed,
+each new test passes, and `step.rs` is claimed. Next: push once through
+`land`, answer and resolve each thread, and `land` again once green. No
+second review.
+
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+`pr --add`, `pr --drop` and `pr "#<n>"` are in `ready.rs`; the set is
+`course::added`, read from the two events; `hosted.rs` and `ready.rs` take
+each of the set beside the items' runs, found by its number in the one `gh`
+call that reads the branches. Tried on GitHub from a scratch clone, on #234:
+added, heard `live`, its line `ready`, dropped.
+
+What a reader wouldn't expect:
+
+- `--add` is refused too for a fork's pull request, whose branch `origin`
+  doesn't have, and on `github.com` where `land.pr_state` is named: that
+  command takes a branch. This repository names it until 0261 lands.
+- `pull-request-dropped` says all three ends: `ended` is `merged` or
+  `closed`, which wakes, or left out for `--drop`, which doesn't.
+- `pull-request-changed` has `#<n>` as its `item`, a new `title`, and the
+  `pull-request-added` event as its `start`: a build that knows the kind
+  from 0255 still reads it.
+- A wake that is only about such pull requests runs no `step`.
+- One is hidden only where an item's run has that same number, so `step.rs`
+  leaves such lines out of those it answers for again: a line of a pull
+  request that shares an item's branch is not that item's.
+- A watcher learns of one added by looking, every 2 s, at whether the
+  journal grew, and reads only what is new.
+- Without `gh` one isn't heard: git alone knows no pull request by its number.
+- The conduct skill's table of events has a row for the new kind, as each kind
+  that wakes has; when to register one stays 0259's.
+
+Follow-ups: none

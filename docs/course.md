@@ -613,7 +613,10 @@ compacts rarely.
   on what the conductor acts on, never on a worker's `report`, its
   landing's steps or queue, its `ask` or `answered`, or a problem that
   holds nothing: a worker fixes its own failures, and only a `finish`, a
-  blocking problem or a conflict of the course reaches the conductor.
+  blocking problem or a conflict with the base that no worker is on
+  reaches the conductor.
+  Nor does it end on one of those that leaves nothing to do or tell
+  (ticket 0263; [`live-state.md`](live-state.md), *What it passes over*).
 - **Off the thread.** The conduct skill lists the jobs that run in a
   sub-agent with a prose hand-back of a few lines
   (`studio/skills/conduct/references/off-thread.md`): a ticket the user
@@ -629,27 +632,46 @@ compacts rarely.
   Claude Code compacts the chat by itself a little before that. A user
   who set a larger window (`/autocompact 1M`) types `/compact` in the
   conductor's chat at about 400K.
-- **The mod also asks at 400K, and the Claude desktop app refuses it.**
+- **The mod also compacts it at 400K, in the Claude desktop app too.**
   `CONDUCTOR_COMPACT_TOKENS` in `studio/hooks/compact.ts` is the one
   place of the figure. The mod marks a session that ran the `conduct`
   skill, and at the end of a turn of its main loop with 400K tokens or
   more in context it calls `$.session.compact()`, `/compact`'s call, on
   the main conversation alone, never on a worker, a sub-agent or
-  another session. In the desktop app that call is refused today ("not
-  available in a headless (-p / SDK) session yet": Claude Code 2.1.354,
-  2026-12-22, ticket 0143), so don't count on it there. The mark stays
+  another session. The desktop app refuses that call ("not available in a
+  headless (-p / SDK) session yet": Claude Code 2.1.354, 2026-12-22,
+  ticket 0143), so there the mod runs `/compact` itself, with the same
+  instructions (`$.command.run`, ticket 0244). The mark stays
   with the chat: a resumed conductor's chat still has it, and `/clear`
   drops it. Every window setting Claude Code offers is
-  the session's, inherited by its sub-agents, so none is set
-  (`harnesses.ron`'s `ConductorCompactPoint` row, which names Codex's
+  the session's, inherited by its sub-agents, so none is set in a course
+  of sub-agents (`harnesses.ron`'s `ConductorCompactPoint` row, which names Codex's
   and Grok Build's as to verify). 0042's hooks still write the handoff
   before it and re-inject the state after it.
+- **In a course of chats it compacts inside a turn (0244).** The app
+  starts chats only on a turn the user opened, or on its own notice right
+  after one or after another such notice. Claude Code reports a `/compact` the mod ran to the
+  app as a turn of its own, whose origin is the plugin (seen in `claude -p`
+  with the app's stream of messages, 2.1.353, 2026-12-28), so by that rule
+  the next start would be refused. So where `status --pane` says `chats`,
+  or doesn't answer, the mod runs no `/compact`. Where it says `chats`,
+  the mod sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW` to 400K for the
+  conductor's own process (`$.env.set`) while that course is set, and puts
+  it back after. Claude Code then compacts near 367K, in the turn under
+  way, before its next request: no turn is added, and the turn keeps its
+  origin (seen in `claude -p` with the app's stream of messages, 2.1.358,
+  2026-12-30), and the app starts the next chat after one (seen there the
+  same day, with the variable set by a folder's settings). The workers are
+  other processes, so their window stays the user's, and so does a lower
+  one the user set for this chat. The mod's `session.compact` hook tells
+  Claude Code's summary what `/compact` would be told, and to read
+  `references/chats.md` again.
 - **Where the mod can't compact, the band says so (0190).** Above the
   prompt the user sees one line, "This chat is past 400K tokens. Type
   /compact to shorten it.", with *Hide*. It comes at the end of the turn
-  where the call isn't available (the desktop app), or once the call
-  failed at two turns' ends in a row. It goes when the chat is compacted,
-  by the user or by Claude Code, or is under 400K again. Nothing is
+  where the mod has no way to compact, or once compacting failed at two
+  turns' ends in a row. It goes when the chat is compacted, by the user or
+  by Claude Code, or is under 400K again. Nothing is
   written into the chat.
 
 ## The end report
@@ -692,6 +714,7 @@ Each in [`../crates/shuyi-crew/schemas/journal-event.v1.json`](../crates/shuyi-c
 | `course-added` | `course --add`, `course --branch` | the items added to the course in force, the groups it names, `outside`, each item's given branch with its pull request, and `agents`, the user's limit when given (alone, from `step` or `watch`: ticket 0193) |
 | `course-grown` | the first call that plans after a course item's `landed` | the `course` event, the landed item (`from`), the items `added` (each with its `generation`, and `blocks`, the follow-up that waits on it when it joined only for that), those `held` with their code, the `unknown` entries that name no item, `outside`, and those `left_out` with their milestone |
 | `course-ended` | `course --end` | no course now |
+| `pull-request-added`, `pull-request-dropped` | `pr --add`, `pr --drop`, the watcher | a pull request with no item joined the course, or left it, merged, closed or dropped ([`live-state.md`](live-state.md#a-merge-heard-by-the-watcher)) |
 | `mode` | `mode` | `attended` or `hands-off` |
 | `sign-off` | `sign-off` | the item and its patch's identity, `sha256:<hex>` |
 | `preview` | `land`, `preview`, `plan`, the watcher | what became of showing a sign-off item to the user ([`land.md`](land.md#the-users-look)) |

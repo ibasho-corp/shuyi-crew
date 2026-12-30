@@ -1123,9 +1123,12 @@ pub enum Kind {
     /// commit and a change, and never of a commit that isn't its head any
     /// more.
     PullRequestChanged {
-        /// The item.
+        /// The item, or `#<n>` of one that has none (ticket 0256).
         item: String,
-        /// The run's `start` event.
+        /// Its title, of one that has no item.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        /// The run's `start` event, or the `pull-request-added` one.
         start: String,
         /// The pull request's URL.
         pr: String,
@@ -1136,6 +1139,28 @@ pub enum Kind {
         change: String,
         /// Which: the checks that failed, the base, or how many finished.
         what: String,
+    },
+    /// A pull request that has no item joined the course in force (ticket
+    /// 0256): the watcher hears it as an item's, until a
+    /// `pull-request-dropped` of it or the course's end.
+    PullRequestAdded {
+        /// Its number.
+        number: u64,
+        /// Its title, as the host gave it.
+        title: String,
+        /// Its branch on `origin`: `branch` is the writer's.
+        pr_branch: String,
+    },
+    /// The pull request `number`, added so, is on the course no more.
+    PullRequestDropped {
+        /// Its number.
+        number: u64,
+        /// Its title, as it was added.
+        title: String,
+        /// `merged` or `closed`, as the watcher read it; none when it was
+        /// dropped by `pr --drop`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ended: Option<String>,
     },
     /// The watcher stopped hearing pull requests live, or does again (ticket
     /// 0255), each reason said once. It wakes nobody.
@@ -1153,7 +1178,8 @@ pub enum Kind {
         line: String,
     },
     /// A kind this build doesn't know, written by a newer one (ticket
-    /// 0040): read, its id counted, and passed over by every reader, so
+    /// 0040): read, its id counted, and passed over by every reader but
+    /// the watcher, which tells of it (ticket 0263), so
     /// a newer build's events never make the journal unreadable. Never
     /// written: `journal` prints its line as it was.
     #[serde(other)]
@@ -1164,7 +1190,7 @@ pub enum Kind {
 /// `shuyi-crew pr` says it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrLine {
-    /// The item.
+    /// The item, or `#<n>` of one that has none (ticket 0256).
     pub item: String,
     /// Its branch.
     pub branch: String,
@@ -1182,6 +1208,22 @@ pub struct PrLine {
     /// a merge its checks depend on (ticket 0212). `step` offers its run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub again: bool,
+    /// It couldn't be read: no verdict (ticket 0263). Never journaled as
+    /// such.
+    #[serde(skip)]
+    pub unread: bool,
+}
+
+impl PrLine {
+    /// What its line is the last one of: its branch, or the pull request
+    /// itself where it has no item, as two may have one branch.
+    pub fn key(&self) -> &str {
+        if self.item.starts_with('#') {
+            &self.item
+        } else {
+            &self.branch
+        }
+    }
 }
 
 /// A course's group (ticket 3732): a name the conductor wrote in the
@@ -1744,7 +1786,7 @@ const TAKE_OVER: std::time::Duration = std::time::Duration::from_secs(180);
 /// How one pull request of the course is watched, in the watcher's record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Watched {
-    /// The item, and its run's branch here.
+    /// The item, or `#<n>` of a pull request that has none.
     pub item: String,
     /// The branch.
     pub branch: String,
@@ -2310,6 +2352,42 @@ impl Store {
             .collect::<Result<Vec<Event>, String>>()?;
         crate::adopt::settle(&mut events);
         Ok(events)
+    }
+
+    /// Where the journal's last whole line ends, in bytes: a line cut short
+    /// after it is taken away by the next write, which may be shorter.
+    pub fn journal_end(&self) -> u64 {
+        let bytes = fs::read(self.dir.join(JOURNAL)).unwrap_or_default();
+        let end = bytes.iter().rposition(|&b| b == b'\n');
+        end.map_or(0, |end| end as u64 + 1)
+    }
+
+    /// Whether what was written to the journal past `from` may add a pull
+    /// request to the course or drop one (ticket 0256); `from` is moved on.
+    /// It reads that part alone, and nothing where there is none, as a
+    /// watcher asks every other second.
+    pub fn pull_requests_since(&self, from: &mut u64) -> bool {
+        use std::io::{Read as _, Seek as _, SeekFrom};
+        let path = self.dir.join(JOURNAL);
+        if fs::metadata(&path).map_or(0, |m| m.len()) <= *from {
+            return false;
+        }
+        let mut new = Vec::new();
+        let read = File::open(&path).and_then(|mut file| {
+            file.seek(SeekFrom::Start(*from))?;
+            file.read_to_end(&mut new)
+        });
+        // A line half written is read whole the next time.
+        let Some(end) = new.iter().rposition(|&b| b == b'\n') else {
+            return false;
+        };
+        if read.is_err() {
+            return false;
+        }
+        *from += end as u64 + 1;
+        String::from_utf8_lossy(&new[..end])
+            .lines()
+            .any(|l| l.contains("\"pull-request-added\"") || l.contains("\"pull-request-dropped\""))
     }
 
     /// Every whole line of the journal as it was written, for `journal`:
@@ -4698,6 +4776,7 @@ mod tests {
         [
             Kind::PullRequestChanged {
                 item: w(),
+                title: None,
                 start: w(),
                 pr: w(),
                 commit: w(),
@@ -4709,6 +4788,23 @@ mod tests {
                 why: None,
                 prs: vec![],
                 line: w(),
+            },
+        ]
+    }
+
+    /// A pull request with no item (ticket 0256).
+    fn samples_0256() -> [Kind; 2] {
+        let w = || "w".to_owned();
+        [
+            Kind::PullRequestAdded {
+                number: 7,
+                title: w(),
+                pr_branch: w(),
+            },
+            Kind::PullRequestDropped {
+                number: 7,
+                title: w(),
+                ended: None,
             },
         ]
     }
@@ -4786,6 +4882,7 @@ mod tests {
         kinds.push(sample_0168());
         kinds.extend(samples_0130());
         kinds.extend(samples_0136());
+        kinds.extend(samples_0256());
         let w = || "w".to_owned();
         kinds.extend([
             Kind::Ask {
@@ -4877,6 +4974,35 @@ mod tests {
             },
         ]);
         kinds
+    }
+
+    /// Ticket 0256: a line cut short, longer than what is written after it,
+    /// hides nothing from a watcher that began beside it.
+    #[test]
+    fn an_addition_after_a_line_cut_short_is_seen_by_a_watcher() {
+        let dir = std::env::temp_dir().join(format!("shuyi-crew-cut-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let store = Store::at(dir.clone()).unwrap_or_else(|e| panic!("{e}"));
+        let append = |kind: Kind| {
+            let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+            lock.append(kind, &Writer::default())
+                .unwrap_or_else(|e| panic!("{e}"));
+        };
+        append(Kind::CourseEnded {});
+        let path = dir.join(JOURNAL);
+        let mut text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+        text += &"x".repeat(2000);
+        fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+        let mut from = store.journal_end();
+        assert!(!store.pull_requests_since(&mut from));
+        let [added, _] = samples_0256();
+        append(added);
+        assert!(store.pull_requests_since(&mut from));
+        assert!(!store.pull_requests_since(&mut from));
+        append(Kind::CourseEnded {});
+        assert!(!store.pull_requests_since(&mut from));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// Guard of ticket 0031: every kind, in an event, reads back as it

@@ -136,7 +136,7 @@ import {
   whyClosed,
 } from './model'
 import type { BandSegment } from './model'
-import { COMPACT_INSTRUCTIONS, LONG_CHAT_LINE, SHELL_TOOLS, asksForCompact, asksForNext, compactsNow, goesOn, isConductSkill } from './compact'
+import { CHATS_WINDOW, COMPACT_INSTRUCTIONS, LONG_CHAT_LINE, SHELL_TOOLS, asksForCompact, asksForNext, compactsNow, goesOn, isConductSkill, isUnavailable, ownInstructions } from './compact'
 
 /** How long a toast about what needs the person stays (0208), in milliseconds: long enough to read a sentence. */
 const TOAST_MS = 8000
@@ -948,6 +948,7 @@ async function readStudio($: any, mine: Reading, found: Cli, isAsked: boolean): 
   if (isOver()) return null
   if (answer !== 'unchanged') await update($, snapshot, (kept: Snapshot | null) => (isOver() ? kept : answer))
   if (isOver()) return null
+  void holdWindow($)
   lastRead = at
   lastGood = { tick: mine.started, look }
   failingSince = null
@@ -1306,6 +1307,8 @@ let isCompacting = false
 let failures = 0
 /** Whether the chat was compacted since its last turn's end: its size reads stale until the next answer (0190). */
 let isJustCompacted = false
+/** Whether Claude Code holds a summary it made ahead of the next compaction (0244). */
+let isMadeAhead = false
 
 /** The chat is under its point again, or was just compacted: the band's line goes (0190). */
 async function clearLongChat($: any): Promise<void> {
@@ -1316,7 +1319,10 @@ async function clearLongChat($: any): Promise<void> {
 /**
  * Compacts the conductor's chat (0122) at the end of a turn of its main
  * loop (`agentId` absent) once its context holds CONDUCTOR_COMPACT_TOKENS:
- * `/compact`'s call, on the main conversation alone. One that fails (a
+ * `/compact`'s call, on the main conversation alone, or the command itself
+ * where that call isn't available (0244). In a course of chats neither, as
+ * a turn of the mod's would break the chain of starts: Claude Code compacts
+ * inside the next turn, by `holdWindow`. One that fails (a
  * turn already under way) is asked again at the next turn's end, and the
  * band says so once it can't be counted on (0190, `asksForCompact`).
  */
@@ -1331,13 +1337,20 @@ async function compactConductor($: any, agentId: string | undefined): Promise<vo
     if (wasJustCompacted) return
     if (!compactsNow(true, agentId, usage?.context?.tokens)) return await clearLongChat($)
     isCompacting = true
+    const chats = await hasChats($)
     let error: string | null = null
-    try {
-      const done = await $.session.compact({ instructions: COMPACT_INSTRUCTIONS })
-      // A hook's veto leaves the chat as long as it was.
-      if (done?.skip !== undefined) error = String(done.skip)
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err)
+    if (chats === true) {
+      await holdWindow($, true)
+      error = (await compactsItself($)) ? 'the next turn compacts' : 'not available in a course of chats'
+    } else {
+      try {
+        const done = await $.session.compact({ instructions: COMPACT_INSTRUCTIONS })
+        // A hook's veto leaves the chat as long as it was.
+        if (done?.skip !== undefined) error = String(done.skip)
+      } catch (err) {
+        error = err instanceof Error ? err.message : String(err)
+      }
+      if (error !== null && isUnavailable(error) && chats === false) error = await runCompact($)
     }
     if (error === null) return await clearLongChat($)
     failures += 1
@@ -1346,6 +1359,81 @@ async function compactConductor($: any, agentId: string | undefined): Promise<vo
     // The size or the mark didn't read: the next turn's end asks again.
   } finally {
     isCompacting = false
+  }
+}
+
+/**
+ * Whether the course's workers are chats of their own (0244), null when
+ * Crew doesn't say: the mod then runs no `/compact`. Asked afresh: the
+ * pane's own snapshot may be from before the course was set.
+ */
+async function hasChats($: any): Promise<boolean | null> {
+  if (active?.crew !== 'runs') return null
+  try {
+    const ran = await $.process.run(['shuyi-crew', 'status', '--pane', '--json', '--whole'], { cwd: active.root, timeoutMs: READ_MS })
+    const now = ran.exitCode === 0 ? parseSnapshot(ran.stdout) : null
+    return now === null || now === 'unchanged' ? null : now.chats === true
+  } catch {
+    return null
+  }
+}
+
+/** The window's variable as it was before the mod set it, while it does (0244). */
+let held: { was: string | undefined } | null = null
+let isHolding = false
+
+/** The window Claude Code compacts this chat in, and whether it does at all. */
+async function ownWindow($: any): Promise<{ tokens: number; isOn: boolean }> {
+  const usage = await $.session.usage({ breakdown: 'summary' })
+  const now = usage?.context?.breakdown
+  return { tokens: now?.rawMaxTokens ?? Infinity, isOn: now?.isAutoCompactEnabled === true }
+}
+
+/** Whether Claude Code itself compacts this chat by the conductor's point (0244). */
+async function compactsItself($: any): Promise<boolean> {
+  try {
+    const { tokens, isOn } = await ownWindow($)
+    return isOn && tokens <= CHATS_WINDOW
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Holds this session's window at the conductor's point while its course is
+ * one of chats (0244), and puts the variable back once it isn't. A window
+ * the person set as low or lower stays theirs.
+ */
+async function holdWindow($: any, chats?: boolean): Promise<void> {
+  if (active === null || isHolding) return
+  isHolding = true
+  try {
+    const isWanted = (await read($, isConductor)) && (chats ?? (await read($, snapshot))?.chats === true)
+    if (!isWanted) {
+      if (held === null) return
+      const { was } = held
+      held = null
+      await $.env.set('CLAUDE_CODE_AUTO_COMPACT_WINDOW', was)
+      return
+    }
+    if (held !== null || (await ownWindow($)).tokens <= CHATS_WINDOW) return
+    const was = await $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW')
+    const done = await $.env.set('CLAUDE_CODE_AUTO_COMPACT_WINDOW', String(CHATS_WINDOW))
+    if (done?.deny === undefined) held = { was }
+  } catch {
+    // The next turn's end tries again, and the band speaks past the point.
+  } finally {
+    isHolding = false
+  }
+}
+
+/** Runs `/compact` (0244): null once the chat was compacted, else why not. One a hook blocks only answers with text. */
+async function runCompact($: any): Promise<string | null> {
+  try {
+    const ran = await $.command.run({ command: 'compact', args: COMPACT_INSTRUCTIONS })
+    return isJustCompacted ? null : `/compact shortened nothing: ${ran?.text ?? ''}`
+  } catch (err) {
+    return `/compact failed: ${err instanceof Error ? err.message : String(err)}`
   }
 }
 
@@ -1435,6 +1523,7 @@ export const register: Register = on => {
     if (active === null) return done
     // The conductor's own turn compacts it past its point (0122).
     void compactConductor($, e.agentId)
+    if (e.agentId === undefined) void holdWindow($)
     if (active.crew !== 'runs') return done
     // A chat that took its next item goes on to it (0238), but never past
     // the person's Stop: their next turn's end does.
@@ -1451,9 +1540,16 @@ export const register: Register = on => {
   // The chat was compacted, by Claude Code, the person or the mod (0190):
   // the band's line goes, and the next turn's end asks for no second one.
   // A `precompute` changes nothing yet, and a sub-agent's is its own.
+  // Claude Code's own summary of the conductor's chat keeps what the mod's
+  // does (0244): it says nothing of its own. A summary it made ahead was
+  // told already, so the compaction that uses it goes on as it is.
   on('session.compact', async ($, e, next) => {
-    const done = await next(e)
-    if (active === null || e.agentId !== undefined || e.trigger === 'precompute' || done.skip !== undefined) return done
+    const isOwn = active !== null && e.agentId === undefined && (e.trigger === 'auto' || e.trigger === 'precompute') && !e.instructions
+    const isTold = isOwn && !(e.trigger === 'auto' && isMadeAhead) && (await read($, isConductor))
+    const done = await next(isTold ? { ...e, instructions: ownInstructions((await read($, snapshot))?.chats === true) } : e)
+    if (active === null || e.agentId !== undefined || done.skip !== undefined) return done
+    isMadeAhead = e.trigger === 'precompute'
+    if (isMadeAhead) return done
     isJustCompacted = true
     await clearLongChat($)
     return done
