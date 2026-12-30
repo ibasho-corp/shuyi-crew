@@ -37,6 +37,7 @@ use crate::fix_cmd::plain_branch;
 use crate::github::{self, Pr, Sought};
 use crate::landing::number;
 use crate::listen::{Listen, Open};
+use crate::note::{Note, Said};
 use crate::pull::{self, Reader};
 use crate::ready::asked;
 use crate::run::ProjectCommand;
@@ -298,16 +299,13 @@ pub struct Hosted {
     older: BTreeSet<(String, String)>,
     /// The branches whose state is read again: when next, and until when.
     fresh: BTreeMap<String, Again>,
-    /// What was said on standard error, each once.
-    said: BTreeSet<String>,
+    /// What was said on standard error, each thing once.
+    said: Said,
 }
 
 impl Hosted {
-    fn say(&mut self, note: String) {
-        if !self.said.contains(&note) {
-            eprintln!("shuyi-crew: {note}");
-            self.said.insert(note);
-        }
+    fn say(&mut self, note: impl Into<Note>) {
+        self.said.say(note);
     }
 
     /// One look at the host, `timed` when it isn't a listener's or a fresh
@@ -472,7 +470,9 @@ impl Hosted {
         let heads = match heads(root, &found) {
             Ok(heads) => heads,
             Err(e) => {
-                self.say(format!("{e}: what changed is looked at again"));
+                self.say(Note::because(&e, |e| {
+                    format!("{e}: what changed is looked at again")
+                }));
                 self.sooner(AGAIN);
                 return Ok(());
             }
@@ -794,7 +794,9 @@ impl Hosted {
         prove: &dyn Fn(&[merged::Late]) -> Vec<String>,
     ) -> Result<(), String> {
         if let Err(e) = git::fetch_main(root, refs::REMOTE, &config.land.main) {
-            self.say(format!("{e}: a merge is looked for as last fetched"));
+            self.say(Note::because(&e, |e| {
+                format!("{e}: a merge is looked for as last fetched")
+            }));
         }
         let late: Vec<merged::Late> = merges
             .iter()
@@ -1123,11 +1125,14 @@ pub fn settle(
     config: &Config,
     store: &Store,
     branches: &BTreeSet<String>,
-) -> Result<Vec<String>, String> {
-    let mut notes = claim::release_landed(store, root, &Writer::here(root))?;
+) -> Result<Vec<Note>, String> {
+    let kept = claim::release_landed(store, root, &Writer::here(root))?;
+    let mut notes: Vec<Note> = kept.into_iter().map(Note::from).collect();
     match land::free_landed(root, config, store, branches) {
         Ok(note) => notes.extend(note),
-        Err(e) => notes.push(format!("the land lock wasn't looked at: {e}")),
+        Err(e) => notes.push(Note::because(&e, |e| {
+            format!("the land lock wasn't looked at: {e}")
+        })),
     }
     Ok(notes)
 }
@@ -1135,6 +1140,46 @@ pub fn settle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CONFIG: &str = "(version: 1, commands: (items: \"list\", footprint: \"footprint {id}\", \
+        conflicts: \"conflicts {ids}\", checks: [\"check\"]), land: (to: PullRequest, pr_state: Some(\"state {branch}\")))";
+
+    /// What `origin` refuses at each pass is said once, though git words it
+    /// anew each time (ticket 0265).
+    #[test]
+    fn a_refusal_is_said_once_however_git_words_it() {
+        let dir = std::env::temp_dir().join(format!("shuyi-crew-hosted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let git = |args: &[&str]| git::text(&dir, args).unwrap_or_else(|e| panic!("{e}"));
+        git(&["init", "--quiet"]);
+        let config = crate::config::parse(CONFIG).unwrap_or_else(|e| panic!("{e}"));
+        let store = Store::at(dir.join("store")).unwrap_or_else(|e| panic!("{e}"));
+        let mut hosted = Hosted::default();
+        let mut reasons = BTreeSet::new();
+        for gone in ["gone-1", "gone-2"] {
+            git(&["config", "remote.origin.url", gone]);
+            let refused = git::fetch_main(&dir, refs::REMOTE, "main");
+            reasons.insert(
+                refused
+                    .err()
+                    .unwrap_or_else(|| panic!("{gone} was fetched")),
+            );
+            hosted
+                .landed(&dir, &config, &store, &[])
+                .unwrap_or_else(|e| panic!("{e}"));
+            let branches = BTreeSet::from(["a".to_owned()]);
+            let notes = settle(&dir, &config, &store, &branches).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(notes.len(), 1, "{notes:?}");
+            for note in notes {
+                hosted.say(note);
+            }
+        }
+        assert_eq!(reasons.len(), 2, "{reasons:?}");
+        // The fetch of `main`, and the look at the land lock.
+        assert_eq!(hosted.said.count(), 2, "{:?}", hosted.said);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// A branch a shell reads as more than one word never reaches
     /// `land.pr_wait`, whoever asks for it.

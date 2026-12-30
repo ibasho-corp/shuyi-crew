@@ -1143,9 +1143,8 @@ fn finish_landings(
     let landings = landing::all(store, &store.events()?, since)?;
     let new = landings.iter().filter(|l| !l.done);
     let branches = new.map(|l| l.branch.clone()).collect();
-    answer
-        .notes
-        .extend(crate::hosted::settle(root, config, store, &branches)?);
+    let settled = crate::hosted::settle(root, config, store, &branches)?;
+    answer.notes.extend(settled.iter().map(ToString::to_string));
     remove_landed(root, config, store, &landings, answer)?;
     answer
         .notes
