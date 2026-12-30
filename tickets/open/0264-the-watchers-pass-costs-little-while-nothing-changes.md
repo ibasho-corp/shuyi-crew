@@ -33,6 +33,9 @@ its state, its changes and its worktree's status, then a `merge-tree` for
 each pair, whether or not a tip moved. So it grows with the square of the
 runs. The rest are the pull requests' and the verdicts' timed reads.
 
+**Ready on landing:** it changes only what the pass repeats, and no ticket
+has to come before it.
+
 ## Nick input
 
 None.
