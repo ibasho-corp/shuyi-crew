@@ -1899,7 +1899,8 @@ impl Store {
     /// most the lock's bound (`deadlines.lock_wait_secs`), then fails
     /// naming its holder. Once held, its holder record is written.
     pub fn lock(&self) -> Result<Locked<'_>, String> {
-        self.lock_within(shuyi_crew::deadline::get().lock_wait)
+        use shuyi_crew::deadline;
+        self.lock_within(deadline::at_most(deadline::get().lock_wait))
     }
 
     /// [`Store::lock`], waiting at most `secs` seconds.

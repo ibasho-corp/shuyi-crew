@@ -30,13 +30,15 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 /// Has `origin` of `clone` be [`URL`], the bare repository `bare` behind it.
+/// The next call to it once there is a file `<bare>-slow` takes that away,
+/// and minutes.
 pub fn origin(clone: &Path, bare: &Path) {
     let bare = bare.to_string_lossy().replace('\\', "/");
     let script = format!("{bare}-ssh.sh");
     write(
         Path::new(&script),
         &format!(
-            "for last; do :; done\ncase \"$last\" in\n\
+            "for last; do :; done\nif rm '{bare}-slow' 2>/dev/null; then sleep 150; fi\ncase \"$last\" in\n\
              git-upload-pack*) exec git upload-pack '{bare}' ;;\n\
              git-receive-pack*) exec git receive-pack '{bare}' ;;\nesac\nexit 1\n"
         ),
@@ -66,7 +68,8 @@ pub fn origin(clone: &Path, bare: &Path) {
 ///   line the exit code, the rest what it says;
 /// - `subs/` has the account's subscriptions, a file each, no more than
 ///   `limit` says, and `deleted` a line for each one deleted; `unlisted` has
-///   their list fail, a line in `refused-list` each time, and `slow-list` and `slow-delete` that or a deletion take minutes;
+///   their list fail, a line in `refused-list` each time, and `slow-list`
+///   and `slow-delete` have that or a deletion take minutes;
 /// - `version` is `gh --version`'s, and `signed-out` has it signed out.
 ///
 /// It ends by itself after about five minutes, should its watcher leave it.

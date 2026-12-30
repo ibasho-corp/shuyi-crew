@@ -197,6 +197,8 @@ pub struct Read {
     pub notes: Vec<String>,
     /// The starts whose wait for a merge is over with their work not in.
     pub over: BTreeSet<String>,
+    /// Whether a run was closed as landed.
+    closed: bool,
 }
 
 /// The runs found, each with what to say of it, and the reads that failed.
@@ -248,8 +250,13 @@ fn replaced(events: &[crate::store::Event], start: &str) -> bool {
 /// merge.
 pub fn close_with(root: &Path, config: &Config, late: &[Late]) -> Read {
     let read = close_runs(root, config, late);
-    // Now what landed is told to the runs that wait on it (ticket 3752).
-    crate::landed::sweep(root, config);
+    // Now what landed is told to the runs that wait on it (ticket 3752):
+    // whole, so with nothing closed it is left to the next look where
+    // something waits to be told (ticket 0255).
+    if read.closed || !deadline::is_shared() {
+        let _own = deadline::alone();
+        crate::landed::sweep(root, config);
+    }
     read
 }
 
@@ -289,6 +296,7 @@ pub fn close_by_git(root: &Path, config: &Config, store: &Store, late: &[Late]) 
     if merged.is_empty() {
         return Vec::new();
     }
+    let _own = deadline::alone();
     let notes = finish(root, store, &merged);
     crate::landed::sweep(root, config);
     notes
@@ -333,6 +341,8 @@ fn close_runs(root: &Path, config: &Config, late: &[Late]) -> Read {
             .push(unread(&format!("{first}; and {} more", rest.len()))),
     }
     if !found.merged.is_empty() {
+        read.closed = true;
+        let _own = deadline::alone();
         read.notes.extend(finish(root, &store, &found.merged));
     }
     for (run, why) in found.over {

@@ -287,8 +287,6 @@ pub struct Hosted {
     hears: bool,
     /// Whether what a verdict hangs on may have changed.
     stirred: bool,
-    /// Until when GitHub may be read, where something to tell waits for it.
-    pub hurry: Option<Instant>,
     /// Whether the listeners are still to be looked after, put off for
     /// something to tell.
     owed: bool,
@@ -333,6 +331,10 @@ impl Hosted {
             self.stirred = true;
             runs
         };
+        // What was cut short says nothing sure of any of them.
+        if deadline::is_spent() {
+            return Ok(!watch::after(&store.events()?, before).is_empty());
+        }
         // The watcher goes on without its record.
         if let Err(e) = store.set_watcher_record(&self.record(&runs)) {
             self.say(e);
@@ -346,15 +348,19 @@ impl Hosted {
         let events = store.events()?;
         let before = events.last().map_or(0, number);
         let known = runs(root, &events, false);
+        if deadline::is_spent() {
+            return Ok(known);
+        }
         if known.is_empty() {
             self.open.clear();
-            let hurry = self.hurry.is_some();
-            self.owed = !self.listen.tend(root, store, Vec::new(), false, hurry);
+            self.owed = !self
+                .listen
+                .tend(root, store, Vec::new(), false, deadline::is_shared());
             self.listen.rest();
             return Ok(known);
         }
         self.hears = true;
-        if self.hurry.is_none() {
+        if !deadline::is_shared() {
             self.listen.probe(root);
         }
         let mut runs = known;
@@ -378,8 +384,9 @@ impl Hosted {
                 })
                 .collect();
             let verdicts = config.land.pr_ready.is_some();
+            // Something to tell waits, now or since: what can be put off is.
             let news = !watch::after(&store.events()?, before).is_empty();
-            let hurry = news || self.hurry.is_some();
+            let hurry = news || deadline::is_shared();
             self.owed = !self.listen.tend(root, store, open, verdicts, hurry);
         }
         self.news(root, store)?;
@@ -389,7 +396,6 @@ impl Hosted {
     /// What was waited for is gathered: the listeners are looked after soon,
     /// should this watcher go on.
     pub fn gathered(&mut self) {
-        self.hurry = None;
         if std::mem::take(&mut self.owed) {
             self.sooner(TICK);
         }
@@ -574,8 +580,7 @@ impl Hosted {
     /// request has ended.
     pub fn tidy(&mut self, root: &Path, store: &Store) {
         if !self.listen.by_git() {
-            let end = self.hurry.map_or_else(limit, |hurry| hurry.min(limit()));
-            self.listen.tidy(root, store, end);
+            self.listen.tidy(root, store);
         }
     }
 
@@ -675,7 +680,7 @@ impl Hosted {
                 // What `gh` lacks is said once, by the listeners.
                 PrState::Unknown(_) if self.hears && self.listen.by_git() => continue,
                 // Cut short, it is read again by the next pass.
-                PrState::Unknown(_) if self.hurry.is_some() => continue,
+                PrState::Unknown(_) if deadline::is_shared() => continue,
                 PrState::Unknown(why) => {
                     self.say(format!("{}'s pull request wasn't read: {why}", run.item));
                     continue;
@@ -725,8 +730,7 @@ impl Hosted {
         };
         let sought: Vec<Sought<'_>> = runs.iter().map(Heard::sought).collect();
         let taken = merged::branches_of_runs(events);
-        let end = self.hurry.map_or_else(limit, |hurry| hurry.min(limit()));
-        let mut read = github::read_runs(root, repo, &sought, &taken, end);
+        let mut read = github::read_runs(root, repo, &sought, &taken, limit());
         let was = std::mem::take(&mut self.open);
         self.unread.clear();
         let mut states = Vec::new();
@@ -755,7 +759,7 @@ impl Hosted {
             states.push(state(reader, said));
         }
         self.stirred |= was != self.open;
-        if self.hears && !self.unread.is_empty() && self.hurry.is_none() {
+        if self.hears && !self.unread.is_empty() && !deadline::is_shared() {
             self.listen.unread(root);
         }
         states
@@ -780,6 +784,10 @@ impl Hosted {
         }
         let taken = merged::branches_of_runs(events);
         let pr = merged::ended_at(root, run.sought(), &run.tip, &taken);
+        if pr.is_none() && deadline::is_spent() {
+            // The next look says which it was.
+            return Ok(());
+        }
         let made = pr.is_some() && run.from.as_ref().is_some_and(|from| *from != run.tip);
         if run.waits || open_at.is_some() || made {
             return closed(store, run, open_at.unwrap_or(0), pr);
@@ -838,6 +846,8 @@ impl Hosted {
             self.fresh.remove(branch);
         }
         if !now.is_empty() {
+            // Half a landing would be worse than a late line.
+            let _own = deadline::alone();
             for note in settle(root, config, store, &now)? {
                 self.say(note);
             }

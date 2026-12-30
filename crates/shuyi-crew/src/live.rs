@@ -1052,14 +1052,20 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
             // as landed and let go of (ticket 0134), then the course's
             // open pull requests are answered for (ticket 0185).
             let news = hosted.pass(root, config, store, timed)?;
-            if news && !gather(root, config, store, &mut hosted, &replaced)? {
+            if news && !gather(root, config, store, &mut hosted, &replaced) {
                 hosted.finish(root, store);
                 println!("{REPLACED}");
                 break;
             }
             let asked = timed || news || verdicts.is_some_and(|at| at <= Instant::now());
             if hosted.verdicts_due(store, asked, news)? {
-                watching.pass(root, config, store)?;
+                // What isn't read by then, the next watcher tells.
+                let all = news.then(|| shuyi_crew::deadline::share(Instant::now() + VERDICTS));
+                match watching.pass(root, config, store) {
+                    Err(e) if news => eprintln!("shuyi-crew: {e}"),
+                    read => read?,
+                }
+                drop(all);
                 verdicts = watching.again().map(|span| Instant::now() + span);
             } else if asked {
                 verdicts = None;
@@ -1100,6 +1106,10 @@ const QUIET: Duration = Duration::from_secs(3);
 /// The longest that waits.
 const GATHERED: Duration = Duration::from_secs(10);
 
+/// The longest the ready lines are read for, where something else already
+/// waits to be told.
+const VERDICTS: Duration = Duration::from_secs(15);
+
 /// Goes on looking after the first news until [`QUIET`] passed with nothing
 /// new, so merges close together are one wake (ticket 0255). False when
 /// another watcher takes over: it tells what this one journaled.
@@ -1109,11 +1119,17 @@ fn gather(
     store: &Store,
     hosted: &mut Hosted,
     replaced: &dyn Fn() -> bool,
-) -> Result<bool, String> {
-    hosted.hurry = Some(Instant::now() + GATHERED);
+) -> bool {
+    // Whatever is asked meanwhile, and by whom: no call is given longer.
+    let all = shuyi_crew::deadline::share(Instant::now() + GATHERED);
     let gathered = gather_by(root, config, store, hosted, replaced);
+    drop(all);
     hosted.gathered();
-    gathered
+    // What came before is told all the same.
+    gathered.unwrap_or_else(|e| {
+        eprintln!("shuyi-crew: {e}");
+        true
+    })
 }
 
 fn gather_by(
@@ -1123,7 +1139,7 @@ fn gather_by(
     hosted: &mut Hosted,
     replaced: &dyn Fn() -> bool,
 ) -> Result<bool, String> {
-    let end = hosted.hurry.unwrap_or_else(Instant::now);
+    let end = Instant::now() + GATHERED;
     let mut quiet = Instant::now() + QUIET;
     // In time that is waited anyway.
     hosted.tidy(root, store);
@@ -1132,7 +1148,7 @@ fn gather_by(
         if woke == Woke::Replaced {
             return Ok(false);
         }
-        if Instant::now() >= end {
+        if shuyi_crew::deadline::is_spent() {
             return Ok(true);
         }
         if hosted.pass(root, config, store, false)? {

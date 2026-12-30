@@ -651,14 +651,13 @@ impl Listen {
         if hurry {
             return false;
         }
-        self.own(root, store, deadline::get().network_git);
+        self.own(root, store);
         if self.off.is_some() || self.ears.is_empty() {
             return true;
         }
         if self.full {
             self.full = false;
-            let end = Instant::now() + Duration::from_secs(deadline::get().network_git);
-            self.tidy(root, store, end);
+            self.tidy(root, store);
         }
         self.types(verdicts);
         let due = self.pick(now);
@@ -1057,8 +1056,8 @@ impl Listen {
     /// Notes the subscriptions the listeners that attached since made, once
     /// each of those started together has; and at once that of one whose
     /// pull request ended, whatever the others wait for: unnoted, it would
-    /// never be deleted. The account's list is waited for `secs` at most.
-    fn own(&mut self, root: &Path, store: &Store, secs: u64) {
+    /// never be deleted.
+    fn own(&mut self, root: &Path, store: &Store) {
         let waits: BTreeSet<u64> = self
             .ears
             .iter()
@@ -1066,7 +1065,7 @@ impl Listen {
             .map(|(n, _)| *n)
             .collect();
         let here: BTreeSet<u64> = self.ears.keys().copied().collect();
-        self.note(root, store, secs, |all, n| {
+        self.note(root, store, deadline::get().network_git, |all, n| {
             !here.contains(&n) || !all.of.keys().any(|n| waits.contains(n))
         });
     }
@@ -1148,10 +1147,11 @@ impl Listen {
     /// Deletes the subscriptions this clone's listeners made whose pull
     /// request has ended, by GitHub's word now. A listener refused for the
     /// limit is tried again once one went.
-    /// What isn't done by `end` is left for the next time.
-    pub fn tidy(&mut self, root: &Path, store: &Store, end: Instant) {
-        let left = end.saturating_duration_since(Instant::now()).as_secs();
-        self.own(root, store, left.max(1));
+    /// What there is no time for is left for the next time.
+    pub fn tidy(&mut self, root: &Path, store: &Store) {
+        let end = Instant::now() + Duration::from_secs(deadline::get().network_git);
+        let _all = deadline::share(end);
+        self.own(root, store);
         let kept = store.subscriptions();
         let gone = |s: &&Subscription| !self.ears.values().any(|e| e.open.url == s.url);
         let maybe: Vec<&Subscription> = kept.iter().filter(gone).collect();
@@ -1171,12 +1171,8 @@ impl Listen {
             if own.over() {
                 gone.insert(own.id.clone());
             } else if ended(own) {
-                let left = end.saturating_duration_since(Instant::now()).as_secs();
-                if left == 0 {
-                    break;
-                }
                 let args = ["event", "subscription", "delete", &own.id];
-                let secs = left.min(deadline::get().network_git);
+                let secs = deadline::get().network_git;
                 match others::gh(root, &args, secs, "`gh event subscription delete`") {
                     Ok(_) => {
                         gone.insert(own.id.clone());

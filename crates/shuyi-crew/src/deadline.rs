@@ -21,7 +21,7 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc;
+use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 /// The deadlines, in whole seconds, each at least 1.
@@ -79,6 +79,75 @@ pub fn get() -> Deadlines {
     }
 }
 
+/// The deadline every call of this process shares, while a [`Shared`] is
+/// held.
+static SHARED: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn shared() -> MutexGuard<'static, Option<Instant>> {
+    SHARED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// While it is held, no process this one waits for runs past one deadline,
+/// whatever its own ([`share`]), or each has its own again ([`alone`]).
+/// Dropped, what was before it holds again.
+#[derive(Debug)]
+#[must_use = "it holds only until it is dropped"]
+pub struct Shared(Option<Instant>);
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        *shared() = self.0;
+    }
+}
+
+/// Every call from now on ends by `end`, the sooner of it and one shared
+/// already: something waits to be told meanwhile (ticket 0255). A new call
+/// needs nothing for it, as each is waited for here.
+pub fn share(end: Instant) -> Shared {
+    let mut now = shared();
+    let was = *now;
+    *now = Some(was.map_or(end, |was| was.min(end)));
+    Shared(was)
+}
+
+/// Each call has its own deadline again: for what must not be cut short.
+pub fn alone() -> Shared {
+    Shared(shared().take())
+}
+
+/// Whether calls share a deadline now.
+pub fn is_shared() -> bool {
+    shared().is_some()
+}
+
+/// Whether the shared deadline has passed, or a call may have been stopped
+/// for it: what was read meanwhile may be wrong, a branch not found being
+/// only one not looked for in time.
+pub fn is_spent() -> bool {
+    // `within` gives whole seconds, so a call it stops leaves less than one.
+    shared()
+        .is_some_and(|end| end.saturating_duration_since(Instant::now()) < Duration::from_secs(1))
+}
+
+/// `secs`, or what is left of the shared deadline where that is less: for
+/// a wait that is no process's.
+pub fn at_most(secs: u64) -> u64 {
+    within(secs, "").unwrap_or(0)
+}
+
+/// `secs`, or the seconds left of the shared deadline where that is
+/// sooner; an error with none left, `name` naming the call.
+fn within(secs: u64, name: &str) -> Result<u64, String> {
+    let Some(end) = *shared() else {
+        return Ok(secs);
+    };
+    let left = end.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(timed_out(0, name));
+    }
+    Ok(secs.min(left.as_secs().max(1)))
+}
+
 /// The error of a call stopped at its deadline of `secs` seconds:
 /// `command` names the call.
 pub fn timed_out(secs: u64, command: &str) -> String {
@@ -111,6 +180,7 @@ pub fn is_timed_out(error: &str) -> bool {
 /// `secs` seconds; `name` names it in errors. Its standard input is as
 /// the caller set it.
 pub fn output(command: &mut Command, secs: u64, name: &str) -> Result<Output, String> {
+    let secs = within(secs, name)?;
     let child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -122,6 +192,7 @@ pub fn output(command: &mut Command, secs: u64, name: &str) -> Result<Output, St
 /// Runs `command`, its streams as the caller set them, for at most `secs`
 /// seconds, as [`wait`]; `name` names it in errors.
 pub fn status(command: &mut Command, secs: u64, name: &str) -> Result<ExitStatus, String> {
+    let secs = within(secs, name)?;
     let mut child = command
         .spawn()
         .map_err(|e| format!("{name} didn't start: {e}"))?;
@@ -134,6 +205,8 @@ pub fn status(command: &mut Command, secs: u64, name: &str) -> Result<ExitStatus
 /// has ended is read until the same deadline, and is then an error too:
 /// the answer may not be whole.
 pub fn collect(mut child: Child, secs: u64, name: &str) -> Result<Output, String> {
+    // It runs already, so with no time left it is stopped at once.
+    let secs = within(secs, name).unwrap_or(0);
     let end = after(Instant::now(), secs);
     let mut pipes = Pipes::of(&mut child);
     gather(&mut child, &mut pipes, end, name, &mut || true).map_err(|short| match short {
@@ -254,6 +327,7 @@ fn gather(
 /// Waits for `child` for at most `secs` seconds; past them it is stopped
 /// ([`stop`]) and that is [`timed_out`]'s error.
 pub fn wait(child: &mut Child, secs: u64, name: &str) -> Result<ExitStatus, String> {
+    let secs = within(secs, name).unwrap_or(0);
     let end = after(Instant::now(), secs);
     ended(child, end, name, &mut || true).map_err(|short| match short {
         Short::Failed(why) => why,
@@ -444,7 +518,8 @@ pub fn interrupt() {
 /// naming the field and the hook, and what it couldn't stop. A Ctrl-C
 /// ([`interrupt`]) stops them too ([`is_stopped`]).
 pub fn hooked_push(push: &mut Command, name: &str) -> Result<Output, String> {
-    let limits = get();
+    let mut limits = get();
+    limits.push = within(limits.push, name)?;
     let mark = format!("{:x}-{:016x}", std::process::id(), nonce());
     let marks = match std::env::var(PUSH_MARK) {
         Ok(outer) => format!("{outer}:{mark}"),
@@ -927,6 +1002,59 @@ mod tests {
         ] {
             assert!(!is_timed_out(other), "{other}");
         }
+    }
+
+    /// Ticket 0255: each way this crate waits for a process, in turn, with
+    /// one that hangs: the shared deadline ends it, whatever its own; past
+    /// it nothing starts; and `alone` lifts it for what must be finished.
+    #[test]
+    fn a_shared_deadline_ends_every_call_that_hangs() {
+        type Way<'a> = (&'a str, &'a dyn Fn() -> Result<(), String>);
+        let hangs = || {
+            let mut git = crate::process::command("git");
+            git.args(["-c", "alias.hang=!sleep 60", "hang"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            git
+        };
+        let spawn = || hangs().spawn().unwrap_or_else(|e| panic!("{e}"));
+        let ways: [Way<'_>; 5] = [
+            ("output", &|| output(&mut hangs(), 3600, "x").map(drop)),
+            ("status", &|| status(&mut hangs(), 3600, "x").map(drop)),
+            ("collect", &|| collect(spawn(), 3600, "x").map(drop)),
+            ("wait", &|| wait(&mut spawn(), 3600, "x").map(drop)),
+            ("push", &|| hooked_push(&mut hangs(), "x").map(drop)),
+        ];
+        for (name, way) in ways {
+            let start = Instant::now();
+            let all = share(start + Duration::from_secs(1));
+            let ended = way();
+            assert!(
+                ended.as_ref().is_err_and(|e| is_timed_out(e)),
+                "{name}: {ended:?}"
+            );
+            // timed: the shared second, and the stop; not the call's hour.
+            assert!(start.elapsed() < Duration::from_secs(45), "{name}");
+            drop(all);
+        }
+        let past = share(Instant::now());
+        assert!(within(60, "x").is_err_and(|e| is_timed_out(&e)));
+        {
+            // The sooner one holds.
+            let _later = share(Instant::now() + Duration::from_secs(60));
+            assert!(within(60, "x").is_err());
+            let _own = alone();
+            assert_eq!(within(60, "x"), Ok(60));
+            assert!(!is_spent());
+        }
+        assert!(is_spent());
+        assert_eq!(at_most(60), 0);
+        assert!(within(60, "x").is_err(), "it holds again");
+        drop(past);
+        assert_eq!(within(60, "x"), Ok(60));
+        assert!(!is_shared() && !is_spent());
+        assert_eq!(at_most(60), 60);
     }
 
     #[test]

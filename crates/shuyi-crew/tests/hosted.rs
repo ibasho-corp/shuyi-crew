@@ -1747,6 +1747,30 @@ fn a_deletion_that_hangs_holds_up_no_merge() {
     c.let_go("0001");
 }
 
+/// The remote hangs once there is something to tell, as git is asked
+/// whether another pull request conflicts.
+#[test]
+fn a_remote_that_hangs_holds_up_nothing_already_found() {
+    let (c, mut rows) = live("slow-git", 2);
+    let mut watcher = listening(&c, 7);
+    rows[0] = c.open("0001", 7, &[("lint", Some("FAILURE"))]);
+    on_github::has(&c.dir, &rows);
+    c.event(7);
+    until("the failed check is journaled", || !c.changes().is_empty());
+    let told = Instant::now();
+    let slow = c.dir.with_file_name("r.git-slow");
+    fs::write(&slow, "").unwrap_or_else(|e| panic!("{e}"));
+    rows[1]["mergeable"] = json!("CONFLICTING");
+    rows[1]["mergeStateStatus"] = json!("DIRTY");
+    on_github::has(&c.dir, &rows);
+    c.event(8);
+    watcher.until("a call hangs", || !slow.exists());
+    let (out, _) = watcher.ended();
+    // timed: a network call's own 60 s is what it must not wait out.
+    assert!(told.elapsed() < Duration::from_secs(55), "it waited");
+    assert!(out.contains("pull/7"), "{out}");
+}
+
 /// The account's list hangs as the merge is found, its listener's
 /// subscription not noted yet.
 #[test]

@@ -963,7 +963,9 @@ impl Watching {
     ) -> Result<(), String> {
         let known = known(&store.events()?);
         let look = eyes.look(&Host::default());
-        let Some(kind) = self.found(eyes, &known, look) else {
+        let found = self.found(eyes, &known, look);
+        // Cut short, it may call a ready one unready: the next look tells.
+        let Some(kind) = found.filter(|_| !shuyi_crew::deadline::is_spent()) else {
             return Ok(());
         };
         let writer = writer();
@@ -1419,6 +1421,28 @@ mod tests {
         }
         eyes.now += SETTLE;
         assert_eq!(pass(&mut watching, &mut eyes, &store).len(), 1);
+    }
+
+    /// Ticket 0255: a look cut short, as something else waits to be told,
+    /// may call a ready one unready: nothing is written of it.
+    #[test]
+    fn a_look_cut_short_writes_nothing() {
+        use shuyi_crew::deadline;
+        let folder = Folder::new("cut-short");
+        let store = folder.store();
+        let (mut watching, mut eyes) = begun(&store);
+        let turned = look("b2", &[OLD], &[says("0159", "not-ready lint")]);
+        eyes.next(turned.clone());
+        let count = || store.events().unwrap_or_else(|e| panic!("{e}")).len();
+        let before = count();
+        let all = deadline::share(std::time::Instant::now());
+        pass(&mut watching, &mut eyes, &store);
+        drop(all);
+        assert_eq!(count(), before);
+        // The next watcher, with its time, is told.
+        eyes.next(turned);
+        pass(&mut Watching::default(), &mut eyes, &store);
+        assert_eq!(count(), before + 1);
     }
 
     /// The watcher that read while another wrote leaves it to that event.
