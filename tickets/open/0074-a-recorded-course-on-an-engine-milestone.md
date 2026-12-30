@@ -2,7 +2,7 @@
 id: "0074"
 title: "A recorded course on one engine milestone, attended then hands-off, once the engine's commands answer `graph` v1"
 type: feature
-milestone: "0.4.0"
+milestone: Later
 model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
@@ -27,7 +27,9 @@ milestone nor its `nick_input`, and Shuyi Crew parses no ticket file
 engine answers `graph` v1, which is the engine's own ticket to write
 and work (its `AGENTS.md`, *Sibling repositories*).
 
-It waits on that engine ticket, `engine#4063`.
+It waits on that engine ticket, `engine#4063`. It left release 0.4.0 on
+2026-12-30: it changes neither a published crate nor Shuyi Studio, so no
+release of Shuyi Crew has to wait for the engine.
 
 ## Nick input
 

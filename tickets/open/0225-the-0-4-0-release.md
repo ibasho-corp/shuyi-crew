@@ -7,7 +7,7 @@ release: "0.4.0"
 model: sonnet-5.6 / gpt-6.1-terra
 effort: medium
 status: todo
-blocked_by: ["0074", "0097", "0130", "0131", "0132", "0136", "0147", "0151", "0152", "0158", "0166", "0167", "0168", "0189", "0212", "0220", "0223", "0224", "0226", "0227", "0229", "0230", "0238", "0248", "0252", "0254", "0255", "0256", "0257", "0258", "0259", "0260", "0261", "0262", "0263", "0265"]
+blocked_by: ["0097", "0130", "0131", "0132", "0136", "0147", "0151", "0152", "0158", "0166", "0167", "0168", "0189", "0212", "0220", "0223", "0224", "0226", "0227", "0229", "0230", "0238", "0248", "0252", "0254", "0255", "0256", "0257", "0258", "0259", "0260", "0261", "0262", "0263", "0265"]
 nick_input: setup
 completed:
 ---
@@ -34,10 +34,10 @@ Three things to know when planning towards it:
   3752. So those two hold this release as well, though they aren't in its
   milestone.
 - 0097 and 0166 need Nick's sign-off, and 0132 a setting of his.
-- 0074 (a recorded course) and 0132 (this repository's own setting) change
-  neither a published crate nor Studio. `docs/releasing.md` lets a release
-  go without such tickets, so they are the first to leave `blocked_by` if
-  they would hold it.
+- 0132 (this repository's own setting) changes neither a published crate
+  nor Studio. `docs/releasing.md` lets a release go without such a ticket.
+  0074 (a recorded course on the engine) was another, and left this release
+  on 2026-12-30, as it waits on the engine.
 
 No Codex or Grok Build work holds this release (Nick, 2026-12-23;
 `AGENTS.md` rule 3). The engine moves its pin when it chooses
