@@ -1626,8 +1626,10 @@ fn a_merge_before_the_listener_attaches_or_during_a_reconnect_is_still_reported(
     watcher.until("its listener started", || c.count("on.7") == 1);
     on_github::has(&c.dir, &[c.merged("0001", 7, true).0]);
     fs::remove_file(c.dir.join("late.7")).unwrap_or_else(|e| panic!("{e}"));
-    watcher.ended();
+    let (_, err) = watcher.ended();
     c.let_go("0001");
+    // It attached and ended between two passes, and its subscription goes.
+    assert_eq!(text(&c.dir.join("deleted")), "sub_own7\n", "{err}");
 
     let (c, _) = live("reconnect", 1);
     let watcher = listening(&c, 7);
@@ -1637,6 +1639,27 @@ fn a_merge_before_the_listener_attaches_or_during_a_reconnect_is_still_reported(
     write(&c.dir, "again.7", "");
     watcher.ended();
     c.let_go("0001");
+}
+
+/// The first watcher ends while its listener still attaches: the next one
+/// must not take that subscription for another's.
+#[test]
+fn a_subscription_made_as_its_watcher_ends_is_still_deleted() {
+    let (c, _) = live("ends-early", 1);
+    write(&c.dir, "late.7", "");
+    let mut watcher = c.watch("600");
+    watcher.until("its subscription", || c.dir.join("subs/sub_own7").exists());
+    let checks = [("lint", Some("FAILURE")), ("test", None)];
+    on_github::has(&c.dir, &[c.open("0001", 7, &checks)]);
+    watcher.ended();
+    assert_eq!(c.count("up.7"), 0);
+    fs::remove_file(c.dir.join("late.7")).unwrap_or_else(|e| panic!("{e}"));
+
+    let watcher = listening(&c, 7);
+    on_github::has(&c.dir, &[c.merged("0001", 7, true).0]);
+    c.event(7);
+    let (_, err) = watcher.ended();
+    assert_eq!(text(&c.dir.join("deleted")), "sub_own7\n", "{err}");
 }
 
 #[test]

@@ -597,6 +597,8 @@ impl Listen {
     /// that a review or a comment may change what is said of one.
     pub fn tend(&mut self, root: &Path, store: &Store, open: Vec<Open>, verdicts: bool) {
         self.settle();
+        // Before those that ended go: one may have attached since the last.
+        self.leaving(root, store, &open);
         let now = Instant::now();
         self.ears
             .retain(|n, _| open.iter().any(|open| open.number == *n));
@@ -992,22 +994,43 @@ impl Listen {
             .map(|rows| (rows.into_iter().map(|r| r.id).collect(), new));
     }
 
-    /// [`Self::own`] of what has attached by now, as its watcher ends.
+    /// [`Self::own`] as its watcher ends, of every listener: the next
+    /// watcher would take a subscription left unnoted for another's.
     pub fn finish(&mut self, root: &Path, store: &Store) {
-        if let Some((_, new)) = &mut self.before {
-            new.retain(|n| {
-                let running = self.ears.get(n).and_then(|e| e.running.as_ref());
-                running.is_some_and(|r| r.attached.is_some())
-            });
-            if !new.is_empty() {
-                self.own(root, store);
+        let Some((before, new)) = self.before.take() else {
+            return;
+        };
+        // One still attaching ends first, so it makes none after the look.
+        for n in &new {
+            if let Some(ear) = self.ears.get_mut(n)
+                && ear.running.as_ref().is_some_and(|r| r.attached.is_none())
+            {
+                ear.running = None;
             }
+        }
+        self.note(root, store, &before, &new);
+    }
+
+    /// [`Self::own`] of the listeners whose pull request is no longer among
+    /// `open`, whatever the others wait for: unnoted, their subscriptions
+    /// would never be deleted.
+    fn leaving(&mut self, root: &Path, store: &Store, open: &[Open]) {
+        let Some((before, new)) = self.before.take() else {
+            return;
+        };
+        let (stay, gone): (BTreeSet<u64>, BTreeSet<u64>) = new
+            .into_iter()
+            .partition(|n| open.iter().any(|open| open.number == *n));
+        if !gone.is_empty() {
+            self.note(root, store, &before, &gone);
+        }
+        if !stay.is_empty() {
+            self.before = Some((before, stay));
         }
     }
 
-    /// Notes the subscriptions the listeners that attached since made: those
-    /// of their pull request and of these very types that weren't there
-    /// before.
+    /// Notes the subscriptions the listeners that attached since made, once
+    /// each of them has.
     fn own(&mut self, root: &Path, store: &Store) {
         let attached = |n: &u64| {
             let running = self.ears.get(n).and_then(|e| e.running.as_ref());
@@ -1020,9 +1043,15 @@ impl Listen {
         {
             return;
         }
-        let Some((before, new)) = self.before.take() else {
-            return;
-        };
+        if let Some((before, new)) = self.before.take() {
+            self.note(root, store, &before, &new);
+        }
+    }
+
+    /// Notes the subscriptions the listeners of `new` made: those
+    /// of their pull request and of these very types that weren't there
+    /// before.
+    fn note(&self, root: &Path, store: &Store, before: &BTreeSet<String>, new: &BTreeSet<u64>) {
         let Ok(rows) = listed(root) else {
             return;
         };
