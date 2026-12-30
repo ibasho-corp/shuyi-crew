@@ -162,7 +162,7 @@ pub fn run(root: &Path, config: &Config, store: &Store, args: &Now) -> Result<()
         }
         return Told::read(store).stepped(store, &new);
     }
-    let (mut told, failed) = live::say(root, store, answer, &holds, &new, args.prose, n, &next)?;
+    let (mut told, failed) = live::say(root, store, answer, &holds, &events, args.prose, n, &next)?;
     // Handled now, they would call for no step at the next look, and what
     // this one couldn't start would wait for some other event.
     if failed {

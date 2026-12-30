@@ -1366,7 +1366,13 @@ impl Watching {
         self.settling = look.lines.iter().any(|l| l.settling);
         let news = News::of(known, &look.host);
         if news.any() {
-            let (look, news) = if self.live {
+            // With none of them read, there is nothing to answer with: the
+            // next look has the same news, and tells it with the verdicts.
+            if !any_said(known, &look.lines) {
+                self.unnamed = None;
+                return None;
+            }
+            let (mut look, news) = if self.live {
                 let now = eyes.now();
                 if news.ended.is_empty() && look.host.ended.is_some() {
                     // What moved it is listed in a moment.
@@ -1380,6 +1386,11 @@ impl Watching {
                 settle(eyes, known, look)
             };
             self.unnamed = None;
+            if !any_said(known, &look.lines) {
+                return None;
+            }
+            look.lines
+                .retain(|l| !l.unread || is_lost(known.last.get(l.key()), l));
             self.unsettled.clear();
             let now = eyes.now();
             for line in look.lines.iter().filter(|l| l.settling) {
@@ -1409,16 +1420,32 @@ impl Watching {
     /// until it couldn't for [`UNREAD_LONG`].
     fn changed(&mut self, was: Option<&PrLine>, now: &PrLine, at: Duration) -> bool {
         if now.unread {
-            return is_unread_long(now) && !was.is_some_and(is_unread_long);
+            return is_lost(was, now);
         }
+        // Read again, it is written, so that a second long outage is said.
+        let was_lost = was.is_some_and(is_unread_long);
         let was_ready = was.is_some_and(|w| w.verdict == READY);
         if now.settling {
             let since = *self.unsettled.entry(now.key().to_owned()).or_insert(at);
-            return was_ready && (self.once || at.saturating_sub(since) >= SETTLE);
+            return (was_ready || was_lost) && (self.once || at.saturating_sub(since) >= SETTLE);
         }
         self.unsettled.remove(now.key());
-        was.is_some_and(|w| w.settling) || was_ready != (now.verdict == READY)
+        was_lost || was.is_some_and(|w| w.settling) || was_ready != (now.verdict == READY)
     }
+}
+
+/// Whether `now`, which couldn't be read, is to be said after `was`, the
+/// branch's last line: once, when it couldn't for [`UNREAD_LONG`].
+fn is_lost(was: Option<&PrLine>, now: &PrLine) -> bool {
+    is_unread_long(now) && !was.is_some_and(is_unread_long)
+}
+
+/// Whether one of `lines` is to be said, or there is none at all.
+fn any_said(known: &Known, lines: &[PrLine]) -> bool {
+    lines.is_empty()
+        || lines
+            .iter()
+            .any(|l| !l.unread || is_lost(known.last.get(l.key()), l))
 }
 
 /// The `pull-requests` event of `news` and `prs`, with what is known now.
@@ -1870,6 +1897,67 @@ mod tests {
         assert_eq!(
             pass(&mut watching, &mut eyes, &store),
             ["0159 #0159: ready"]
+        );
+    }
+
+    /// Read again without being ready, a second long outage is said too.
+    #[test]
+    fn a_second_long_outage_is_said_again() {
+        let failed = line(&run_of("0159"), &Verdict::unread("No server"));
+        let unread = look("b1", &[OLD], std::slice::from_ref(&failed));
+        for (n, between) in ["pending a review", "not-ready lint"].iter().enumerate() {
+            let folder = Folder::new(&format!("second-outage-{n}"));
+            let store = folder.store();
+            let (mut watching, mut eyes) = begun(&store);
+            let mut outage = |eyes: &mut Fake| {
+                eyes.next(unread.clone());
+                let none = Vec::<String>::new();
+                assert_eq!(pass(&mut watching, eyes, &store), none);
+                eyes.now += Duration::from_secs(UNREAD_LONG);
+                let said = pass(&mut watching, eyes, &store);
+                assert_eq!(said.len(), 1, "{between}: {said:?}");
+                assert!(said[0].contains(UNREAD_WORDS), "{between}: {said:?}");
+                eyes.next(look("b1", &[OLD], &[says("0159", between)]));
+                let said = pass(&mut watching, eyes, &store);
+                assert_eq!(said, [says("0159", between).line]);
+            };
+            outage(&mut eyes);
+            outage(&mut eyes);
+        }
+    }
+
+    /// A base that moved writes no line of one that couldn't be read, and
+    /// with none read, its news waits for one that is.
+    #[test]
+    fn a_merge_writes_no_line_of_one_that_couldnt_be_read() {
+        let folder = Folder::new("unread-merge");
+        let store = folder.store();
+        let (mut watching, mut eyes) = begun(&store);
+        let last = || {
+            let events = store.events().unwrap_or_else(|e| panic!("{e}"));
+            known(&events).last["t0159"].clone()
+        };
+        let failed = line(&run_of("0159"), &Verdict::unread("No server"));
+        eyes.next(look("b2", &[M161, OLD], std::slice::from_ref(&failed)));
+        assert_eq!(pass(&mut watching, &mut eyes, &store), Vec::<String>::new());
+        assert_eq!(last(), says("0159", "ready"));
+        // Another is read: the merge is told, and the first keeps its line.
+        let fix = says("0160", "not-ready lint");
+        eyes.next(look("b2", &[M161, OLD], &[failed.clone(), fix.clone()]));
+        assert_eq!(
+            pass(&mut watching, &mut eyes, &store),
+            ["#161 merged".to_owned(), fix.line]
+        );
+        assert_eq!(last(), says("0159", "ready"));
+        // Read by itself, the merge comes with it.
+        let merged = (163, true, "2026-12-23T03:00:00Z");
+        let all = [merged, M161, OLD];
+        eyes.next(look("b3", &all, &[failed]));
+        assert_eq!(pass(&mut watching, &mut eyes, &store), Vec::<String>::new());
+        eyes.next(look("b3", &all, &[says("0159", "ready")]));
+        assert_eq!(
+            pass(&mut watching, &mut eyes, &store),
+            ["#163 merged", "0159 #0159: ready"]
         );
     }
 

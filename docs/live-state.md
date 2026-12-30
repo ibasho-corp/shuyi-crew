@@ -1059,8 +1059,7 @@ write two states of one pair from readings out of order; the next pass
 reads again. Nothing is claimed or refused: this only tells. Another clone's
 working trees are never read, only its pushed branches, as above.
 
-An `overlap` ends `watch --until-event` where one side is at work; the conductor tells the runs at
-work, never one that only waits (ticket 0205); two at work agree an owner of the shared file before either commits it
+An `overlap` ends no `watch --until-event` (ticket 0263, below) but for a branch that claims with no start; it is counted at the next end. Two runs at work agree an owner of the shared file before either commits it
 ([`journal-events.md`](../studio/skills/conduct/references/journal-events.md)).
 An `overlap-cleared` wakes no one.
 
@@ -1102,9 +1101,15 @@ to do or tell? There is for:
   request still ready, as the conductor was told, it is no news;
 - a pull request that merged or closed, or whose verdict isn't the one
   the conductor was last told, by an event or by the step. A `needs a fix`
-  for another reason is another verdict; a first `waiting` is none;
-- a `conflict` or an `overlap` with a run at work on a side, and a
-  `cleared` with a paused run on one;
+  for another reason is another verdict; a first `waiting` is none. A read
+  that failed never takes the place of the verdict told before;
+- a conflict of a run or its pull request with the base when no worker is
+  on it, unless it was settled since; and a `cleared` with a paused run on
+  a side. A `conflict` or an `overlap` between two runs is none, because
+  their workers settle it at `land`, and two that only wait have nobody to
+  tell;
+- all checks of a pull request finished, unless the conductor was told
+  already that it is ready or needs a fix, and that stands;
 - every other event the conduct skill acts on, one of a kind this Shuyi
   Crew doesn't know, and a branch that claims with no start to read.
 
@@ -1114,7 +1119,7 @@ pass. The next end prints a line that counts it, `Passed over since E<n>:
 4 overlaps, 1 cleared`, and then, where the prose bound has room, a line
 each; a watcher started again with the same `--after` counts what an
 earlier one passed over. The store's `told.json` holds what the conductor
-was last told.
+was last told; a verdict the journal has after it is newer, and wins.
 
 ### The course's open pull requests
 
@@ -1132,7 +1137,9 @@ the verdict of each open pull request of the course. It journals a
 - a verdict went from ready to not ready, or back: that line alone. A
   pull request not seen before counts as not ready. A read that failed is
   no verdict (ticket 0263): the last one stands, and it is read again at
-  each pass. After 10 minutes of failures one line says so, once.
+  each pass. After 10 minutes of failures one line says so, once, and once
+  more for a later 10 minutes. A merge or a moved base that finds none of
+  them readable is journaled once one is, or once that line is due.
 
 After a merge the host needs a while to work out what still merges. A
 verdict that waits only on that says so in its line, and its settled answer

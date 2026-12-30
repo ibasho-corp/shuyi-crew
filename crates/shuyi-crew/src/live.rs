@@ -1228,7 +1228,7 @@ fn tell(
     }
     hosted.finish(root, store);
     let next = |_| watch::next_watcher(&new);
-    say(root, store, answer, &holds, &new, *prose, n, &next)?;
+    say(root, store, answer, &holds, &events, *prose, n, &next)?;
     Ok(true)
 }
 
@@ -1281,7 +1281,7 @@ impl Stepping<'_> {
     }
 }
 
-/// Says what `holds` has of `new`, the events after `E<n>`, then `answer`,
+/// Says what `holds` has of those of `events` after `E<n>`, then `answer`,
 /// the step's, run first; in prose, `next`, given whether that step failed,
 /// ends the events' lines. Notes in `store` what was told. Returns the ids
 /// of the landings the step's lines told of, and whether it failed.
@@ -1291,7 +1291,7 @@ pub fn say(
     store: &Store,
     answer: Option<StepV1>,
     holds: &Holds<'_>,
-    new: &[&Event],
+    events: &[Event],
     prose: bool,
     n: u64,
     next: &dyn Fn(bool) -> String,
@@ -1317,7 +1317,7 @@ pub fn say(
         println!("{line}");
     }
     let prs = answer.map_or_else(Vec::new, |a| a.prs);
-    Told::read(store).printed(store, n, new, &prs)?;
+    Told::read(store).printed(store, n, events, &prs)?;
     Ok((told, failed))
 }
 

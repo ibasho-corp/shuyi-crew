@@ -25,8 +25,10 @@ those (ticket 0205). It is told of what it missed when it is resumed.
 **What ends no watcher** (ticket 0263). `watch --until-event` ends only
 when there is something for you to do or tell, so start it again with the
 `--after` it printed, and put no loop or filter of your own around it. It
-passes over a `conflict` or an `overlap` with no run at work on either
-side, a `cleared` with no paused run, a pull request whose verdict is the
+passes over a `conflict` or an `overlap` between two runs (their workers
+settle it at `land`), a conflict with the base while a worker is on that
+run, a `cleared` with no paused run, finished checks of a pull request
+whose verdict you know, a pull request whose verdict is the
 one you were last told, and a read of one that failed (after 10 minutes of
 failures, one line says so). A worker that only waits for its merge is
 told once, with its pull request's verdict, or alone after 2 minutes. The

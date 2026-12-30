@@ -61,6 +61,10 @@ fn pr(item: &str, branch: &str, verdict: &str, why: &str) -> Value {
            "line": format!("{item} #1: {verdict}{why}")})
 }
 
+fn line(item: &str, branch: &str, verdict: &str, why: &str) -> PrLine {
+    serde_json::from_value(pr(item, branch, verdict, why)).unwrap_or_else(|e| panic!("{e}"))
+}
+
 fn verdicts(n: u64, prs: &[Value]) -> Event {
     event(
         n,
@@ -83,6 +87,7 @@ fn asking(after: u64) -> Asking {
         after,
         now: 1100,
         verdicts: true,
+        base: "main".to_owned(),
         told: Told::default(),
     }
 }
@@ -215,7 +220,7 @@ fn what_holds_something_for_the_conductor() {
 }
 
 #[test]
-fn a_pair_holds_something_only_where_a_run_is_there_to_tell() {
+fn a_pair_holds_something_only_where_no_worker_settles_it() {
     let one_waits = &both_wait()[..3];
     let mut a_pause = both_wait();
     a_pause.push(event(
@@ -228,32 +233,38 @@ fn a_pair_holds_something_only_where_a_run_is_there_to_tell() {
             "a conflict, both at work",
             runs(),
             pair(9, "conflict", A, B),
-            true,
+            false,
         ),
         (
             "one at work",
             one_waits.to_vec(),
             pair(9, "conflict", A, B),
-            true,
+            false,
         ),
         ("both wait", both_wait(), pair(9, "conflict", A, B), false),
         (
             "with the base",
             both_wait(),
             pair(9, "conflict", A, "main"),
-            false,
+            true,
         ),
         (
             "with the base, at work",
             runs(),
             pair(9, "conflict", A, "main"),
-            true,
+            false,
+        ),
+        (
+            "with another clone's run",
+            both_wait(),
+            pair(9, "conflict", A, "origin/c"),
+            false,
         ),
         (
             "an overlap, one at work",
             one_waits.to_vec(),
             pair(9, "overlap", A, B),
-            true,
+            false,
         ),
         (
             "an overlap, both wait",
@@ -354,13 +365,123 @@ fn a_verdict_holds_something_only_where_it_differs_from_the_last_one_told() {
 
     // One the step printed is told too, unless that was never read.
     let mut asked = asking(4);
-    let line = serde_json::from_value(pr("0001", A, "ready", "")).unwrap_or_else(|e| panic!("{e}"));
-    asked.told.lines = [(A.to_owned(), line)].into();
+    note(&mut asked.told.lines, &line("0001", A, "ready", ""));
     asked.told.through = 4;
     let events = [both_wait(), vec![ready(5)]].concat();
     assert!(!ask(&events, &asked, None).any());
     asked.told.through = 5;
     assert!(ask(&events, &asked, None).any());
+}
+
+/// A verdict the `Stop` hook told, which `told.json` doesn't have, is newer
+/// than what it has: a pull request ready again is said.
+#[test]
+fn a_newer_verdict_of_the_journal_wins_over_an_older_remembered_one() {
+    let dir = std::env::temp_dir().join(format!("shuyi-crew-told-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let store = Store::at(dir.clone()).unwrap_or_else(|e| panic!("{e}"));
+    let mut events = both_wait();
+    events.push(verdicts(5, &[pr("0001", A, "ready", "")]));
+    let printed = |n, events: &[Event], prs: &[PrLine]| {
+        Told::read(&store)
+            .printed(&store, n, events, prs)
+            .unwrap_or_else(|e| panic!("{e}"));
+    };
+    let any = |after, events: &[Event]| {
+        let mut asked = asking(after);
+        asked.told = Told::read(&store);
+        ask(events, &asked, None).any()
+    };
+    printed(4, &events, &[]);
+    events.push(verdicts(6, &[pr("0001", A, "needs a fix", "lint")]));
+    // The hook told of E6, and the cursor moved there.
+    events.push(verdicts(7, &[pr("0001", A, "ready", "")]));
+    assert!(any(6, &events), "ready again");
+    // Nor does printing something else forget E6.
+    let other = verdicts(7, &[pr("0002", B, "ready", "")]);
+    let mut others = events[..6].to_vec();
+    others.push(other);
+    printed(6, &others, &[]);
+    others.push(verdicts(8, &[pr("0001", A, "ready", "")]));
+    assert!(any(7, &others), "ready again, after another was told");
+    // A step's own line, printed after the events, stands at its cursor.
+    printed(7, &others[..7], &[line("0001", A, "ready", "")]);
+    assert!(!any(7, &others), "the step said it");
+    // One of the step's that couldn't be read is no verdict.
+    let mut unread = line("0001", A, "waiting", "couldn't read it (x)");
+    unread.unread = true;
+    printed(7, &others[..7], &[unread]);
+    assert!(!any(7, &others), "still ready");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Said once that it can't be read for long, a pull request keeps the
+/// verdict told before; read in between, it is said once more.
+#[test]
+fn a_long_outage_is_said_once_each_and_its_end_only_where_it_tells_something() {
+    let lost = |n| {
+        let why = "couldn't be read for 10 minutes: x";
+        verdicts(n, &[pr("0001", A, "waiting", why)])
+    };
+    let is = |n, verdict, why| verdicts(n, &[pr("0001", A, verdict, why)]);
+    let fixed = [both_wait(), vec![is(5, "needs a fix", "lint"), lost(6)]].concat();
+    assert!(!holds(&fixed, &[lost(7)]), "said already");
+    assert!(!holds(&fixed, &[is(7, "needs a fix", "lint")]), "as told");
+    assert!(holds(&fixed, &[is(7, "needs a fix", "conflict")]));
+    assert!(holds(&fixed, &[is(7, "ready", "")]));
+    assert!(
+        holds(&fixed, &[is(7, "needs a fix", "lint"), lost(8)]),
+        "a second one, the read between passed over"
+    );
+    let ready = [both_wait(), vec![is(5, "ready", ""), lost(6)]].concat();
+    assert!(holds(&ready, &[is(7, "ready", "")]), "ready after all");
+}
+
+/// What the host says of a pull request: a conflict is its worker's while
+/// one is on it, and finished checks say nothing beside a verdict told.
+#[test]
+fn a_changed_pull_request_holds_something_only_where_it_is_news() {
+    let changed = |n, change: &str, commit: &str| {
+        event(
+            n,
+            A,
+            json!({"kind": "pull-request-changed", "item": "0001", "start": "E1", "pr": "u",
+                   "commit": commit, "change": change, "what": "x"}),
+        )
+    };
+    let conflict = || changed(9, "conflict", "c");
+    let finished = || changed(9, "checks-finished", "c");
+    let told = |verdict, why| {
+        let line = verdicts(5, &[pr("0001", A, verdict, why)]);
+        [both_wait(), vec![line]].concat()
+    };
+    check(vec![
+        ("a conflict, its worker on it", runs(), conflict(), false),
+        ("a conflict, nobody on it", both_wait(), conflict(), true),
+        (
+            "a failed check",
+            runs(),
+            changed(9, "check-failed", "c"),
+            true,
+        ),
+        ("checks, no verdict", both_wait(), finished(), true),
+        ("checks, ready", told("ready", ""), finished(), false),
+        ("checks, a fix", told("needs a fix", "x"), finished(), false),
+        ("checks, a wait", told("waiting", "x"), finished(), true),
+    ]);
+    // A worker settled either conflict before it ended.
+    let mut events = runs();
+    events.push(changed(3, "conflict", "c"));
+    events.push(pair(4, "conflict", A, "main"));
+    events.push(pair(5, "cleared", A, "main"));
+    events.push(changed(6, "checks-finished", "d"));
+    events.push(hands_back(7, A, "0001", "E1"));
+    let woke = ask(&events, &asking(2), None);
+    assert_eq!(ids(&woke.wakes), ["E6"]);
+    let count = "Passed over since E2: 1 pull request changed, 1 conflict, 1 cleared, \
+                 1 session ended";
+    assert_eq!(woke.passed_over(2).as_deref(), Some(count));
 }
 
 /// A run that only waits ends the wait once, with its verdict, or alone
