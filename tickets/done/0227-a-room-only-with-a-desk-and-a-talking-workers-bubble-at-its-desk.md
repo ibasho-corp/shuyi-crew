@@ -57,6 +57,12 @@ label shrunk too small to read:
 
 > hovering looks terrible
 
+On the pictures of the third, where hovering drew a square round each
+partner's bubble:
+
+> the boxes around the conversation bubbles look stupid otherwise it looks
+> ok
+
 Why, in `studio/hooks/map.ts`:
 
 - **Empty rooms.** 0156 hid only a group with no piece at all, and 0173
@@ -101,6 +107,7 @@ workers it talks with, which go as the pointer leaves.
   title, worker, mark, crate or the ring, drawn by the app's own hover: no
   hook, no poll and no call of Shuyi Crew. In place of its hover card it has
   a small card with its name and state, over nothing that is drawn.
+- Nothing round a bubble: no frame, at rest or hovered.
 - Six room colours and icons where there were four, so the fifth and the
   sixth group don't repeat the first two.
 - The legend's "talking to each other", only while a bubble is drawn.
@@ -145,8 +152,7 @@ workers it talks with, which go as the pointer leaves.
 
 A group has a room only while it has a desk. Two workers that talk each
 have a speech bubble at their own desk, and hovering one shows its lines,
-a ring round each partner's bubble, and a small card with its name and
-state.
+and a small card with its name and state.
 
 In a pane so narrow that no place on the map is free for the card, the
 pane keeps a strip for it under the map, only while someone talks.
@@ -160,6 +166,6 @@ pixel apart, which is fixed.
 Guard: `studio/tests/map.test.ts`, the tests that name 0227, over every
 fixture board at the narrowest and the usual width: no room without a
 desk, at most one bubble a worker, a line's two ends at its pair's desks
-and over nothing drawn, and its corners flush.
+and over nothing drawn, its corners flush, and no bar at a bubble.
 
 Follow-ups: none

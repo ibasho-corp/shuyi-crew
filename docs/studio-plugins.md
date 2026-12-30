@@ -237,7 +237,7 @@ a hold code: a test checks every string the pane draws.
 - **A talking worker's lines show while the pointer is on it** (Nick,
   2026-12-25; built by 0227, on the desktop only). At rest the map has no
   line. On a worker with a bubble, one line runs from its desk to each
-  worker it talks with, and their bubbles get a ring. The way is the
+  worker it talks with; nothing is drawn round a bubble. The way is the
   floor: under the desks, up or down a room's left edge, between the rooms
   and round the hub, so it crosses no title, worker, mark or crate, which
   a test holds. They are thin bars, each a still `Svg` in a hidden Box of

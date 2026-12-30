@@ -1176,13 +1176,17 @@ for (const width of [MAP_MIN, USUAL]) {
         const me = workers.find(w => w.item === b.item)!
         const from = { x: (parseInt(b.span.width, 10) * width) / 100 - b.card.width, y: (parseInt(b.span.height, 10) * height) / 100 - b.card.height }
         const boxOf = (p: typeof label | (typeof lines)[number]) => ({ x: from.x + p.left * CELL_PX, y: from.y + p.top * PX_PER_ROW, w: p.width, h: p.height })
-        // Each stretch of each way has its bar, and four bars ring the partner's bubble; a shared one is drawn once.
+        // Each stretch of each way has its bar, a shared one is drawn once, and there is no other bar.
         const ways = talkWays(board, place, b.item)
-        expect([name, b.item, lines.length > ways.length * 4, new Set(lines.map(p => JSON.stringify(p))).size]).toEqual([name, b.item, true, lines.length])
+        const stretches = ways.reduce((sum, { way }) => sum + way.length - 1, 0)
+        expect([name, b.item, lines.length > 0 && lines.length <= stretches, new Set(lines.map(p => JSON.stringify(p))).size]).toEqual([name, b.item, true, lines.length])
         // A picture is drawn no wider than its Box: each Box has a width of its own that holds it, as
         // without one the app shrank a line to its worker's desk (Nick's probe, 2026-12-25).
         expect([name, [...lines, label].filter(p => !Number.isInteger(p.columns) || p.columns * CELL_PX < p.width)]).toEqual([name, []])
         const bars = lines.map(boxOf)
+        // No box round a bubble (Nick's review): no bar touches one, nor the room just round it.
+        const bubbles = workers.flatMap(w => (w.talk === null ? [] : [w.talk.box])).map(t => ({ x: (t.x - 2) * k, y: (t.y - 2) * k, w: (t.w + 4) * k, h: (t.h + 4) * k }))
+        expect([name, b.item, bars.filter(o => bubbles.some(t => overlaps(o, t)))]).toEqual([name, b.item, []])
         const bare = ways.flatMap(w => w.way).filter(p => !bars.some(o => o.x <= p.x * k + 1 && o.x + o.w >= p.x * k - 1 && o.y <= p.y * k + 1 && o.y + o.h >= p.y * k - 1))
         expect([name, b.item, bare]).toEqual([name, b.item, []])
         // Each corner is flush: the bar along and the bar down that meet there end on one pixel.

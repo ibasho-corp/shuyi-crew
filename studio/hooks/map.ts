@@ -1044,7 +1044,7 @@ function hoverOffset(side: 'left' | 'right', hit: Box, kx: number, far: number, 
 /** A point on the map, in its own units. */
 export type Point = { x: number; y: number }
 
-/** The lines' colour, and the ring's round a partner's bubble (0227). */
+/** The lines' colour (0227). */
 export const TALK_LINE = '#AFA9EC'
 
 /** How far over a desk's slot's foot its lines run (0227): under the desks, over nothing. */
@@ -1220,9 +1220,9 @@ function grown(b: Box, k: number, by: number): Box {
 /**
  * A talking worker's lines and card (0227), placed from its button's top
  * left (`from`, in CSS pixels). A line is thin bars, one for each stretch,
- * from the underside of one desk's top to the other's, and four bars round
- * the partner's bubble: a Box takes the pointer over all it spans, so a
- * drawing the size of the map would hold the hover on.
+ * from the underside of one desk's top to the other's: a Box takes the
+ * pointer over all it spans, so a drawing the size of the map would hold the
+ * hover on. Nothing is drawn round a bubble, whoever is hovered (Nick's review).
  */
 function talkHover(snapshot: Snapshot, place: MapPlace, worker: PlacedWorker, mapWidth: number, from: Point): TalkHover {
   const k = mapWidth / place.width
@@ -1246,10 +1246,7 @@ function talkHover(snapshot: Snapshot, place: MapPlace, worker: PlacedWorker, ma
   const bars = talkWays(snapshot, place, worker.item).flatMap(({ to, way }) => {
     const other = seats.get(to)!
     const line = [upTo(worker, way[0]!), ...way.slice(1, -1), upTo(other, way.at(-1)!)]
-    const b = other.talk!.box
-    const [l, u, r, d] = [b.x - 1.5, b.y - 2, b.x + b.w + 1.5, b.y + b.h + 1]
-    const ring = [{ x: l, y: u }, { x: r, y: u }, { x: r, y: d }, { x: l, y: d }, { x: l, y: u }]
-    return [...line.slice(1).map((q, i) => bar(line[i]!, q)), ...ring.slice(1).map((q, i) => bar(ring[i]!, q))]
+    return line.slice(1).map((q, i) => bar(line[i]!, q))
   })
   // Two lines that share a stretch draw it once.
   const once = [...new Map(bars.map(b => [`${b.x} ${b.y} ${b.w} ${b.h}`, b])).values()]
