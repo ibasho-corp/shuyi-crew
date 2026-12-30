@@ -1225,6 +1225,12 @@ impl Now {
     }
 }
 
+/// What `events` has since the last course ended: the course in force's own.
+pub fn since_the_last(events: &[Event]) -> &[Event] {
+    let ended = |e: &Event| matches!(e.kind, Kind::CourseEnded {});
+    &events[events.iter().rposition(ended).map_or(0, |at| at + 1)..]
+}
+
 /// The course in force: the last `course`, unless a `course-ended` came
 /// after it, with each `course-grown` (ticket 0055) and `course-added`
 /// after it folded in (ticket 0120): its items, its `outside`, its branches and the user's limit. The groups in force are

@@ -424,10 +424,8 @@ fn unwatched(input: &Input<'_>) -> String {
     if input.course.is_none() {
         return String::new();
     }
-    let ended = |e: &Event| matches!(e.kind, Kind::CourseEnded {});
-    let from = input.events.iter().rposition(ended).map_or(0, |at| at + 1);
     let mut lines: Vec<&str> = Vec::new();
-    for e in &input.events[from..] {
+    for e in crate::course::since_the_last(input.events) {
         if let Kind::Watching {
             why: Some(why),
             line,

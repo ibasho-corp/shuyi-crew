@@ -160,6 +160,7 @@ unwatched    Not watched live: #12 (checked every 15 seconds: GitHub allows no m
   minutes ago, the conductor's own session started it, and its record says
   `live` for that pull request. One of another chat wakes nobody here, so
   it counts as none.
+- A line names ten at most, then how many more; `--json` has each.
 - With no watcher it is one line, which ends with the command to run. In a
   course of chats, where that one is refused, it is `watch --now`.
 - With no watcher, `status` and `step` ask the host which are open, for 5 s

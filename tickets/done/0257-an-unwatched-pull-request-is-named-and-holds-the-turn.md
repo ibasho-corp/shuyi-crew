@@ -159,8 +159,17 @@ read it. What a reader wouldn't expect:
   `tests/hosted.rs`, where the fixture with a real watcher is, and not in
   `tests/status.rs` and `tests/hook.rs`.
 
+- **CodeRabbit's review of #241** found 11 things. Fixed, each with a test:
+  a course set with `--chats` counts as one of chats though no chat works
+  it; a watcher that starts no longer makes a closed pull request look open;
+  a line names ten pull requests at most; the let-go line is journaled once
+  a course, and again where it only counts other ones. For Codex,
+  `docs/course.md` says that any chat in the conductor's folder is held,
+  as `step` has no session of its own to note there.
+
 **Not seen yet:** a real conductor's chat on Claude Code, held once and let
 go. A worker is a sub-agent, which this never holds, so the conductor sees
-it by hand once this is on `main`.
+it by hand on this branch before the merge.
 
-Follow-ups: none
+Follow-ups: 0278 (a pull request given with its item is heard before the
+item's worker starts)

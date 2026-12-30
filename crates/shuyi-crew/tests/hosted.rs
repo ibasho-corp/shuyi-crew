@@ -2700,6 +2700,60 @@ fn a_turn_is_held_three_times_then_let_go_with_a_line_attended_or_not() {
     assert_eq!(c.watching(false).len(), 1, "{:?}", c.watching(false));
     let report = c.ok(&["course", "--report"]);
     assert_eq!(report.matches(line).count(), 1, "{report}");
+    // The next course has it in its own report.
+    c.acked(&["course", "--end"]);
+    c.acked(&["course", "0001-0002", "--harness", "claude-code"]);
+    for active in [false, true, true] {
+        assert_eq!(c.stop(active)["decision"], "block");
+    }
+    assert_eq!(c.stop(true), json!({"systemMessage": line}));
+    let report = c.ok(&["course", "--report"]);
+    assert_eq!(report.matches(line).count(), 1, "{report}");
+}
+
+/// One with no number known is only counted, so a line is told apart by its
+/// words: one more of them is journaled too.
+#[test]
+fn each_line_that_counts_pull_requests_with_no_number_is_in_the_report() {
+    let c = Course::new("no-number", 2, "2", &hears());
+    for (item, line) in [
+        ("0001", "A pull request isn't watched."),
+        ("0002", "2 pull requests aren't watched."),
+    ] {
+        c.push(item);
+        c.pr(item, "open");
+        for active in [false, true, true] {
+            assert_eq!(c.stop(active)["decision"], "block", "{item}");
+        }
+        assert_eq!(c.stop(true), json!({"systemMessage": line}));
+        let report = c.ok(&["course", "--report"]);
+        assert_eq!(report.matches(line).count(), 1, "{report}");
+    }
+}
+
+/// A watcher that starts takes over the rows of the one before, and may end
+/// before it looks: what closed meanwhile isn't open by them.
+#[test]
+fn what_closed_isnt_open_by_a_watcher_that_never_looked() {
+    let (c, rows) = live("closed-meanwhile", 1);
+    let mut watcher = c.watch("600");
+    c.until_heard(&mut watcher, "live", &Value::Null);
+    drop(watcher);
+    let mut record = c.record();
+    on_github::has(
+        &c.dir,
+        &[on_github::closed(rows[0].clone(), "2099-01-01T00:00:00Z")],
+    );
+    c.ok(&["watch", "--now", "--prose"]);
+    assert_eq!(c.of_kind("pull-request-closed").len(), 1);
+    // As `begin` leaves it.
+    record["looked"] = json!(record["looked"].as_u64().unwrap_or_default() + 600);
+    record["prs"][0]["heard"] = json!("polled");
+    record["prs"][0]["why"] = json!("starting");
+    write(&c.dir, ".git/shuyi-crew/watcher.json", &record.to_string());
+    let pane = c.ok(&["status", "--pane", "--json"]);
+    let pane = checked(pane.trim_end(), "status-pane");
+    assert_eq!(pane["unwatched"], Value::Null, "{pane}");
 }
 
 #[test]
@@ -2799,6 +2853,20 @@ fn a_course_of_chats_is_told_and_never_held() {
     let line = "Not watched live: #7 (no watcher runs). To look once: \
                 `shuyi-crew watch --now --prose`";
     assert!(said.contains(line), "{said}");
+}
+
+/// The same of one set so while none of its open runs is worked in a chat.
+#[test]
+fn a_course_set_for_chats_is_never_held_whoever_works_it() {
+    let (c, _) = live("set-for-chats", 1);
+    assert_eq!(c.stop(false)["decision"], "block");
+    c.acked(&["course", "0001", "--harness", "claude-code", "--chats"]);
+    assert_eq!(c.stop(false), Value::Null);
+    let said = c.ok(&["status"]);
+    assert!(
+        said.contains("To look once: `shuyi-crew watch --now"),
+        "{said}"
+    );
 }
 
 /// Codex's hook has other reasons to go on: this one comes after them, as

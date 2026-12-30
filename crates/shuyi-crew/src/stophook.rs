@@ -204,7 +204,7 @@ fn unwatched(root: &Path, config: &Config, store: &Store, events: &[Event]) -> O
         .filter(|s| store::start_item(s).is_some_and(|item| course.items.contains(item)))
         .peekable();
     let paused = own.peek().is_some() && own.all(|s| store::paused(events, s).is_some());
-    if paused || crate::now::not_beside_chats(events).is_err() || runs() {
+    if paused || unwatched::of_chats(&course, events) || runs() {
         return None;
     }
     let found = unwatched::now(root, config, store, events);
@@ -219,19 +219,24 @@ fn unwatched(root: &Path, config: &Config, store: &Store, events: &[Event]) -> O
     Some(found)
 }
 
-/// Lets the turn go, with a line to the user, journaled once for each pull
-/// request until it is watched live again.
+/// Lets the turn go, with a line to the user, journaled once in a course for
+/// each pull request until it is watched live again: its end report reads
+/// what came since the course before ended.
 fn let_go(root: &Path, store: &Store, open: &Unwatched) -> Result<Answer, String> {
     let line = open.let_go();
     let prs = open.numbers();
     let writer = Writer::here(root);
     let lock = store.lock()?;
-    let said = crate::listen::said(&lock.events()?);
-    let is_said = |pr: &str| said.contains(&(NO_WATCHER.to_owned(), pr.to_owned()));
-    let known = if prs.is_empty() {
-        is_said("")
+    let events = lock.events()?;
+    let events = course::since_the_last(&events);
+    let known = if prs.len() == open.rows.len() {
+        let said = crate::listen::said(events);
+        prs.iter()
+            .all(|pr| said.contains(&(NO_WATCHER.to_owned(), pr.clone())))
     } else {
-        prs.iter().all(|pr| is_said(pr))
+        // One with no number is only counted: the line itself tells.
+        let is_it = |e: &Event| matches!(&e.kind, Kind::Watching { line: l, .. } if *l == line);
+        events.iter().any(is_it)
     };
     if !known {
         let kind = Kind::Watching {

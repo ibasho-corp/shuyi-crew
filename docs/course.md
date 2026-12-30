@@ -602,10 +602,12 @@ wake it. The reason it gives is the watcher's command, ready to run.
   journal keeps (a `watching` event, `no-watcher`) and the end report
   repeats. The next turn starts anew. Hands-off changes nothing of this.
 - It holds only the chat whose session is noted as the conductor's, never
-  another one in the same folder, a worker's or a sub-agent.
+  another one in the same folder, a worker's or a sub-agent. Codex gives
+  `step` no session to note: there any chat in the conductor's folder is
+  held, and one that ends its turn starts the others' three times anew.
 - It holds nothing with no course in force, while every open run of the
-  course is paused, in a course whose workers are chats, or when its own
-  check fails.
+  course is paused, in a course whose workers are chats or that was set
+  with `--chats`, or when its own check fails.
 
 For the conductor it acts only while a course is set, and only on the chat of the
 conductor that set it (the course event's `worktree`). It fails open

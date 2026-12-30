@@ -123,7 +123,7 @@ impl Unwatched {
             format!(". {how}: `{command}`")
         });
         whys.into_iter()
-            .map(|(why, names)| format!("Not watched live: {} ({why}){run}", names.join(", ")))
+            .map(|(why, names)| format!("Not watched live: {} ({why}){run}", listed(&names)))
             .collect()
     }
 
@@ -134,7 +134,7 @@ impl Unwatched {
         format!(
             "pull requests of the course are open and nothing would wake you for them: {} ({}). \
              Run this{}, then end the turn: `{}`",
-            names.join(", "),
+            listed(&names),
             self.rows.first().map_or("", |r| r.pr.why.as_str()),
             if wakes { " in the background" } else { "" },
             self.command.as_deref().unwrap_or_default()
@@ -162,6 +162,18 @@ impl Unwatched {
                 some.join(", ")
             ),
         }
+    }
+}
+
+/// The most pull requests a line names: `--json` has each.
+const NAMED: usize = 10;
+
+/// `names` in one line, which stays short however many there are.
+fn listed(names: &[String]) -> String {
+    let first = names[..names.len().min(NAMED)].join(", ");
+    match names.len().saturating_sub(NAMED) {
+        0 => first,
+        more => format!("{first} and {more} more"),
     }
 }
 
@@ -219,7 +231,7 @@ fn read(
     if open.is_empty() {
         return Unwatched::default();
     }
-    let chats = crate::now::not_beside_chats(events).is_err();
+    let chats = of_chats(&course, events);
     rows.extend(open.into_iter().map(|pr| row(pr, why.to_owned())));
     Unwatched {
         rows: titled(store, rows),
@@ -230,6 +242,12 @@ fn read(
         }),
         chats,
     }
+}
+
+/// Whether the workers of `course` are chats, beside which no watcher runs:
+/// it was set so, or one of its open runs is worked in one.
+pub fn of_chats(course: &Now, events: &[Event]) -> bool {
+    course.chats || crate::now::not_beside_chats(events).is_err()
 }
 
 fn row(open: OpenPr, why: String) -> Row {
@@ -324,9 +342,14 @@ fn last_open(course: &Now, events: &[Event], record: Option<&WatcherRecord>) -> 
                 _ => {}
             }
         }
-        // What closed after the watcher's last look isn't open by its record.
+        // What closed after the watcher's last look isn't open by its record,
+        // nor what closed at all by a line a watcher that starts took over
+        // from the one before ([`hosted::begin`]): it hasn't looked yet.
         let looked = record.filter(|r| closed.is_none_or(|at| at <= r.looked));
-        if let Some(watched) = looked.and_then(|r| r.prs.iter().find(|w| w.item == *item)) {
+        let its = looked.and_then(|r| r.prs.iter().find(|w| w.item == *item));
+        if let Some(watched) =
+            its.filter(|w| closed.is_none() || w.why.as_deref() != Some("starting"))
+        {
             is_open = true;
             pr = watched.pr.as_deref().and_then(number_in).or(pr);
         }
@@ -472,6 +495,14 @@ mod tests {
         ] {
             assert_eq!(words(&watched(heard, why, on_github)), said);
         }
+    }
+
+    #[test]
+    fn a_line_names_ten_at_most_and_counts_the_rest() {
+        let names: Vec<String> = (1..=300).map(|n| format!("#{n}")).collect();
+        let ten = "#1, #2, #3, #4, #5, #6, #7, #8, #9, #10";
+        assert_eq!(listed(&names[..10]), ten);
+        assert_eq!(listed(&names), format!("{ten} and 290 more"));
     }
 
     #[test]
