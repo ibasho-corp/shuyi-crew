@@ -293,6 +293,14 @@ computer.
 - A failed check was told only at the timed pass. Guard:
   `a_check_that_fails_while_others_run_is_told_with_no_event`.
 
+**One real merge heard**, 2026-12-30, #230, by a watcher in that scratch clone
+(not the running course's own): GitHub's `mergedAt` 07:14:56 UTC, the event
+here 07:14:58, the wake 07:15:05, so 9 s, with the computer's CPU full. The
+watcher then deleted #230's subscription itself. "All checks finished" took
+29 s from its event that day, 10 of them the wait that no other check begins;
+an earlier one took 76 s, with the event 0.5 s after the check ended: on a
+full computer the timed pass holds the rest up (0264).
+
 Touched beyond **Touches**: `merged.rs` (a merge proven with git alone, and by
 a head commit), `scope.rs`, the files whose processes now start through
 `process::command` (`deadline.rs`, `detach.rs`, `git.rs`, `handoff.rs`,
