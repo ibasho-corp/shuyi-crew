@@ -278,6 +278,21 @@ and #230: both listeners attached within seconds of the start, one wake named
 both pull requests' finished checks and #230's failed one, and a watcher that
 was stopped took both listeners with it.
 
+While a check of an open pull request runs, GitHub is read every 15 s, as it
+sends no event for a single check: with that, about 78 processes and 2.7 s of
+CPU a minute, 4.5% of a core, on 2026-12-30 while other work filled the
+computer.
+
+**Found by the pull request's own CI and by the trial, and fixed:**
+- A listener that attached and whose pull request ended between two passes was
+  dropped before its subscription was noted, so nothing deleted it. Guard:
+  `a_merge_before_the_listener_attaches_or_during_a_reconnect_is_still_reported`.
+- A watcher that ended while its listener still attached left that
+  subscription unnoted, and the next one took it for another's. Guard:
+  `a_subscription_made_as_its_watcher_ends_is_still_deleted`.
+- A failed check was told only at the timed pass. Guard:
+  `a_check_that_fails_while_others_run_is_told_with_no_event`.
+
 Touched beyond **Touches**: `merged.rs` (a merge proven with git alone, and by
 a head commit), `scope.rs`, the files whose processes now start through
 `process::command` (`deadline.rs`, `detach.rs`, `git.rs`, `handoff.rs`,
