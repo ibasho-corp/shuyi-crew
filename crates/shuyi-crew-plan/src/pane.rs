@@ -447,6 +447,19 @@ pub struct PaneInput {
     pub conductor: Option<String>,
     /// The pairs of live runs with unread messages (ticket 0167).
     pub threads: Vec<Thread>,
+    /// The course's open pull requests that aren't watched live (ticket 0257).
+    pub unwatched: Vec<UnwatchedPr>,
+}
+
+/// An open pull request of the course that isn't watched live (ticket 0257).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct UnwatchedPr {
+    /// Its number, `null` where nothing said it yet.
+    pub number: Option<u64>,
+    /// Its title, `null` when there is none or it isn't plain.
+    pub title: Option<String>,
+    /// Why it isn't.
+    pub why: String,
 }
 
 /// One run on the board.
@@ -532,6 +545,10 @@ pub struct Pane {
     /// The harness's id of the session that conducts (ticket 0262): a key,
     /// never drawn; `null` when none is noted.
     pub conductor: Option<String>,
+    /// The open pull requests that aren't watched live, each with why
+    /// (ticket 0257); left out when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unwatched: Vec<UnwatchedPr>,
 }
 
 /// Whether a worker is at work on the item `s` says (tickets 0089, 0186):
@@ -621,6 +638,14 @@ pub fn pane(input: &PaneInput) -> Pane {
         plan_age: input.plan_age,
         me,
         conductor: input.conductor.clone(),
+        unwatched: input
+            .unwatched
+            .iter()
+            .map(|pr| UnwatchedPr {
+                title: plain(pr.title.as_deref()),
+                ..pr.clone()
+            })
+            .collect(),
     }
 }
 
@@ -1100,6 +1125,33 @@ mod tests {
         assert_eq!(pane(&input(Some("0001"))).me.as_deref(), Some("0001"));
         assert_eq!(pane(&input(Some("0009"))).me, None);
         assert_eq!(pane(&input(None)).me, None);
+    }
+
+    /// Ticket 0257: each keeps its number and why, and its title only when it
+    /// is plain; with none, the field is left out.
+    #[test]
+    fn unwatched_pull_requests_are_named_with_a_plain_title_or_none() {
+        let pr = |title: &str| UnwatchedPr {
+            number: Some(12),
+            title: Some(title.to_owned()),
+            why: "no watcher runs".to_owned(),
+        };
+        let p = pane(&PaneInput {
+            unwatched: vec![pr("Faster shadows"), pr("Split crates/plan/src/pane.rs")],
+            ..PaneInput::default()
+        });
+        assert_eq!(p.unwatched[0], pr("Faster shadows"));
+        let untitled = UnwatchedPr {
+            title: None,
+            ..pr("")
+        };
+        assert_eq!(p.unwatched[1], untitled);
+        let field = |p: &Pane| {
+            let json = serde_json::to_value(p).unwrap_or_else(|e| panic!("{e}"));
+            json.get("unwatched").is_some()
+        };
+        assert!(field(&p));
+        assert!(!field(&pane(&PaneInput::default())));
     }
 
     /// Ticket 0086: a run's `session` is its open start's handle, and

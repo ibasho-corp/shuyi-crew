@@ -1211,7 +1211,7 @@ impl Subscription {
 
 /// What the journal's `watching` events leave said and not taken back: each
 /// reason's word, with a pull request or, for every one, nothing.
-fn said(events: &[Event]) -> BTreeSet<(String, String)> {
+pub fn said(events: &[Event]) -> BTreeSet<(String, String)> {
     let mut said = BTreeSet::new();
     for e in events {
         let Kind::Watching { live, why, prs, .. } = &e.kind else {

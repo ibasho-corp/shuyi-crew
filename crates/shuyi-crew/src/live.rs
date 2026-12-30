@@ -1127,6 +1127,7 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
             println!("{REPLACED}");
             return Ok(());
         };
+        crate::hosted::begin(store);
         Some(lock)
     } else {
         None

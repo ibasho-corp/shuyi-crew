@@ -233,7 +233,8 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
     // Read once: a folder's size is the same in the reserve and the answer.
     let store = Store::open(root)?;
     let matrix = shuyi_crew::harness::load()?;
-    let extra = crate::kept::Extra::read(root, &store, &events, &matrix, now_s);
+    let extra = crate::kept::Extra::read(root, &store, &events, &matrix, now_s)
+        .watching(crate::unwatched::now(root, config, &store, &events));
     let measure = |s: &Status| {
         let widest = Clock::widest(s, run_began.is_some()).with(extra.clone().widened(WIDEST));
         render(s, &digest_of(s), &widest, widest_note.as_ref(), args.json).len()
@@ -936,11 +937,15 @@ fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
         memory: None,
         ..cap_line(cap)
     });
-    let snapshot = pane_snapshot(root, cap)?;
+    // From the store alone: the host isn't asked.
+    let unwatched = crate::unwatched::offline(root, config, &store, &events);
+    let watching = unwatched.lines();
+    let rows = unwatched.rows.into_iter().map(|r| r.pr).collect();
+    let snapshot = pane_snapshot(root, cap, rows)?;
     if !args.json {
         let why = note.as_ref().map(|n| n.why.as_str());
         let has_course = crate::course::now(&events).is_some();
-        for line in pane_prose(&snapshot, why, has_course) {
+        for line in pane_prose(&snapshot, why, has_course, &watching) {
             println!("{line}");
         }
         return Ok(ExitCode::SUCCESS);
@@ -1006,11 +1011,13 @@ fn state_word(state: shuyi_crew_plan::RunState) -> &'static str {
 /// `status --pane`'s prose (ticket 0122): what the conductor answers the
 /// user from, in a few lines: the course, the runs by state, each one that
 /// needs the user or is snagged, and the cap's why. Past the prose bound,
-/// the counts alone. `has_course`: a course is in force, titled or not.
+/// the counts alone. `has_course`: a course is in force, titled or not;
+/// `watching`, what is said of the pull requests not watched live.
 pub fn pane_prose(
     snapshot: &shuyi_crew_plan::Pane,
     cap_why: Option<&str>,
     has_course: bool,
+    watching: &[String],
 ) -> Vec<String> {
     use crate::prose::short;
     use shuyi_crew_plan::RunState;
@@ -1067,6 +1074,7 @@ pub fn pane_prose(
             snapshot.questions
         ));
     }
+    lines.extend_from_slice(watching);
     lines.extend(cap.clone());
     crate::prose::bounded(lines, || {
         let mut over = vec![head, runs];
@@ -1075,6 +1083,7 @@ pub fn pane_prose(
              `shuyi-crew status --pane --json`."
                 .to_owned(),
         );
+        over.extend_from_slice(watching);
         over.extend(cap);
         over
     })
@@ -1083,8 +1092,12 @@ pub fn pane_prose(
 /// The pane's snapshot (ticket 0045) from the store alone, with `cap` as
 /// measured by the caller (`None` for none): `status --pane` and the MCP
 /// server's status line (ticket 0048) read the same board. It runs no
-/// project command.
-pub fn pane_snapshot(root: &Path, cap: Option<CapLine>) -> Result<shuyi_crew_plan::Pane, String> {
+/// project command. `unwatched`: the open pull requests not watched live.
+pub fn pane_snapshot(
+    root: &Path,
+    cap: Option<CapLine>,
+    unwatched: Vec<shuyi_crew_plan::UnwatchedPr>,
+) -> Result<shuyi_crew_plan::Pane, String> {
     let store = Store::open(root)?;
     let events = store.events()?;
     let last = plan::last_plan(&store);
@@ -1125,6 +1138,7 @@ pub fn pane_snapshot(root: &Path, cap: Option<CapLine>) -> Result<shuyi_crew_pla
         me,
         conductor: crate::scope::conductor(&store),
         threads: crate::work::talks(&store, &events),
+        unwatched,
     };
     Ok(shuyi_crew_plan::pane(&input))
 }

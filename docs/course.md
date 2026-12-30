@@ -390,7 +390,7 @@ background, and ends; it never sleeps, polls or waits in the turn.
 Where the harness wakes the session when a background command exits
 (`harnesses.ron`'s `NotifiesOnBackgroundExit` row is `Known`: Claude
 Code), the watcher's exit starts the next turn, and the `Stop` hook
-below continues none. Nothing is missed: a `finish` that frees a slot is
+below continues none while that watcher runs. Nothing is missed: a `finish` that frees a slot is
 an event `--until-event` ends on, so the item `plan` then admits starts
 at that wake.
 
@@ -585,6 +585,29 @@ ends a turn on anything but its waiting line while its question to the
 user is open. The app quotes a chat's last message in the conductor's,
 which holds no more of a question than its card. It is held once a turn, and only where
 the conductor started that chat.
+
+#### An open pull request nobody watches (0257)
+
+The other turn it continues, in Claude Code as in Codex: the conductor's,
+while a pull request of the course is open and no watcher runs that would
+wake it. The reason it gives is the watcher's command, ready to run.
+
+- A watcher that only polls is a running one: what it can't hear live,
+  `status` says ([`status.md`](status.md#pull-requests-that-arent-watched-live-0257)).
+- With one alive, the answer is read from its lock and its record alone.
+  With none, the host is asked once, for 5 s at most, which pull requests
+  are open, and a watcher just started has 3 s to take its lock.
+- It holds a turn three times at most. Then the turn ends, with one line to
+  the user, "These pull requests aren't watched: #12, #14.", which the
+  journal keeps (a `watching` event, `no-watcher`) and the end report
+  repeats. The next turn starts anew. Hands-off changes nothing of this.
+- It holds only the chat whose session is noted as the conductor's, never
+  another one in the same folder, a worker's or a sub-agent. Codex gives
+  `step` no session to note: there any chat in the conductor's folder is
+  held, and one that ends its turn starts the others' three times anew.
+- It holds nothing with no course in force, while every open run of the
+  course is paused, in a course whose workers are chats or that was set
+  with `--chats`, or when its own check fails.
 
 For the conductor it acts only while a course is set, and only on the chat of the
 conductor that set it (the course event's `worktree`). It fails open

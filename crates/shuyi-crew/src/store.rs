@@ -1177,7 +1177,8 @@ pub enum Kind {
         /// Whether they are heard live again.
         live: bool,
         /// Why not: `no-gh`, `signed-out`, `too-old`, `not-enabled`,
-        /// `limit`, `too-many` or `stream`.
+        /// `limit`, `too-many` or `stream`; or `no-watcher`, said by the
+        /// `Stop` hook as it let a turn go (ticket 0257).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
         /// Which pull requests, `#<n>`; none for every one.
@@ -1818,7 +1819,8 @@ pub struct WatcherRecord {
     pub session: Option<String>,
     /// Its process.
     pub process: u32,
-    /// Its last look at the host, in seconds since the epoch.
+    /// Its last look at the host, or its start before the first, in seconds
+    /// since the epoch.
     pub looked: u64,
     /// The course's open pull requests as it watches them.
     pub prs: Vec<Watched>,
@@ -2236,6 +2238,17 @@ impl Store {
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
+    }
+
+    /// Whether a watcher holds its lock now. The look shares the lock, so it
+    /// is never taken for a watcher by another look.
+    pub fn watcher_runs(&self) -> bool {
+        File::open(self.dir.join(WATCHER_LOCK)).is_ok_and(|file| {
+            matches!(
+                file.try_lock_shared(),
+                Err(std::fs::TryLockError::WouldBlock)
+            )
+        })
     }
 
     /// Whether another watcher waits to take this one's place.

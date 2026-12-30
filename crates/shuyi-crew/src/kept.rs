@@ -178,6 +178,13 @@ pub struct Extra {
     /// Each open run's backstop, where its harness sets one.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub backstops: Vec<BackstopRow>,
+    /// The course's open pull requests that aren't watched live (ticket
+    /// 0257).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unwatched: Vec<crate::unwatched::Row>,
+    /// The same, in lines.
+    #[serde(skip)]
+    watching: Vec<String>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -375,7 +382,17 @@ impl Extra {
             kept_more,
             detached,
             backstops,
+            unwatched: Vec::new(),
+            watching: Vec::new(),
         }
+    }
+
+    /// The same with the pull requests that aren't watched live.
+    #[must_use]
+    pub fn watching(mut self, unwatched: crate::unwatched::Unwatched) -> Self {
+        self.watching = unwatched.lines();
+        self.unwatched = unwatched.rows;
+        self
     }
 
     /// The same with every time at `widest` and every disk use at its
@@ -398,6 +415,9 @@ impl Extra {
     /// Its lines in the clock block; `span` writes a time for a reader.
     pub fn text(&self, span: impl Fn(u64) -> String) -> String {
         let mut out = String::new();
+        for line in &self.watching {
+            let _ = writeln!(out, "unwatched    {line}");
+        }
         for k in &self.kept {
             let _ = writeln!(
                 out,
@@ -556,6 +576,7 @@ mod tests {
                     limit: 9,
                 }),
             }],
+            ..Extra::default()
         };
         let text = extra.text(|s| format!("{s}s"));
         for want in [

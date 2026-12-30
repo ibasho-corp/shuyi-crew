@@ -48,6 +48,7 @@ use crate::store::{
     Event, GivenBranch, Kind, Store, Waits, Watched, WatcherRecord, Writer, landed_branches,
     open_starts, start_item, waits,
 };
+use crate::unwatched::OpenPr;
 use crate::{claim, git, land, merged, refs, scope, watch};
 
 /// How long after a listener's exit the host's answer may be an old one.
@@ -1131,6 +1132,73 @@ pub fn until_ended(root: &Path, config: &Config, branch: &str) -> Result<String,
     }
 }
 
+/// Notes in `store`, as this process becomes its watcher, that one runs from
+/// now on: its first look, which says how each pull request is watched, may
+/// take a while (ticket 0257).
+pub fn begin(store: &Store) {
+    let before = store.watcher_record().unwrap_or_default();
+    let starting = |pr: Watched| Watched {
+        heard: "polled".to_owned(),
+        why: Some("starting".to_owned()),
+        ..pr
+    };
+    let record = WatcherRecord {
+        session: scope::own_session(),
+        process: std::process::id(),
+        looked: watch::question::now(),
+        prs: before.prs.into_iter().map(starting).collect(),
+    };
+    // The watcher goes on without its record.
+    if let Err(e) = store.set_watcher_record(&record) {
+        eprintln!("shuyi-crew: {e}");
+    }
+}
+
+/// The course's pull requests that `reader` says are open, read by `end`;
+/// one it doesn't say is, as `last` has it.
+pub fn open_now(
+    root: &Path,
+    config: &Config,
+    reader: &Reader,
+    events: &[Event],
+    last: &[OpenPr],
+    end: Instant,
+) -> Vec<OpenPr> {
+    let runs = runs(root, events, matches!(reader, Reader::Command(_)));
+    if runs.is_empty() {
+        return Vec::new();
+    }
+    let known = |run: &Heard| last.iter().find(|pr| pr.item == run.item).cloned();
+    if let Reader::GitHub(repo) = reader {
+        let sought: Vec<Sought<'_>> = runs.iter().map(Heard::sought).collect();
+        let taken = merged::branches_of_runs(events);
+        let read = github::read_runs(root, repo, &sought, &taken, end);
+        let is_open = |run: &Heard| match read.get(&run.branch) {
+            Some(Ok(prs)) => github::current(prs)
+                .filter(|pr| pr.state == github::State::Open)
+                .map(|pr| OpenPr {
+                    item: run.item.clone(),
+                    number: Some(pr.number),
+                    title: Some(pr.title.clone()),
+                }),
+            _ => known(run),
+        };
+        return runs.iter().filter_map(is_open).collect();
+    }
+    let branches: Vec<&str> = runs.iter().map(|r| r.branch.as_str()).collect();
+    let states = states_by(root, config, reader, &branches, end);
+    let is_open = |(run, state): (&Heard, PrState)| match state {
+        PrState::Open => Some(known(run).unwrap_or_else(|| OpenPr {
+            item: run.item.clone(),
+            number: None,
+            title: None,
+        })),
+        PrState::Unknown(_) => known(run),
+        PrState::Merged | PrState::Closed | PrState::Missing => None,
+    };
+    runs.iter().zip(states).filter_map(is_open).collect()
+}
+
 /// When a look at the host that starts now is given up.
 fn limit() -> Instant {
     Instant::now() + Duration::from_secs(deadline::get().network_git)
@@ -1138,7 +1206,17 @@ fn limit() -> Instant {
 
 /// Where the pull request of each of `branches` stands now, by `reader`.
 fn states(root: &Path, config: &Config, reader: &Reader, branches: &[&str]) -> Vec<PrState> {
-    let end = limit();
+    states_by(root, config, reader, branches, limit())
+}
+
+/// [`states`], read by `end`.
+fn states_by(
+    root: &Path,
+    config: &Config,
+    reader: &Reader,
+    branches: &[&str],
+    end: Instant,
+) -> Vec<PrState> {
     let ask = |line: &str, branch: &str| asked(root, "land.pr_state", line, branch, end);
     reader
         .said(root, &config.land.main, branches, end, &ask)

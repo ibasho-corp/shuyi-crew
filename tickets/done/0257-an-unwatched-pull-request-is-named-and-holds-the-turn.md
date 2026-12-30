@@ -6,10 +6,10 @@ change: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: ["0255"]
 nick_input: none
-completed:
+completed: 2026-12-30
 ---
 
 # 0257 — An unwatched pull request is named, and holds the turn
@@ -42,7 +42,7 @@ None. What Studio draws of it is 0260's, with his sign-off.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/stophook.rs`, `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew-plan/src/pane.rs`, `crates/shuyi-crew/schemas/status-pane.v1.json`, `crates/shuyi-crew/schemas/step.v1.json`, `crates/shuyi-crew/tests/status.rs`, `crates/shuyi-crew/tests/hook.rs`, `crates/shuyi-crew/tests/conduct.rs`, `docs/status.md`, `docs/studio-hooks.md`, `docs/course.md`, `docs/live-state.md`, `changelog/0257.md`
+**Touches:** `crates/shuyi-crew/src/stophook.rs`, `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/unwatched.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/listen.rs`, `crates/shuyi-crew/src/kept.rs`, `crates/shuyi-crew/src/mcp.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/endreport.rs`, `crates/shuyi-crew-plan/src/lib.rs`, `crates/shuyi-crew-plan/src/pane.rs`, `crates/shuyi-crew/schemas/status-pane.v1.json`, `crates/shuyi-crew/schemas/step.v1.json`, `crates/shuyi-crew/schemas/status.v1.json`, `crates/shuyi-crew/tests/hosted.rs`, `crates/shuyi-crew/tests/status.rs`, `crates/shuyi-crew/tests/hook.rs`, `crates/shuyi-crew/tests/conduct.rs`, `docs/status.md`, `docs/studio-hooks.md`, `docs/course.md`, `docs/live-state.md`, `changelog/0257.md`
 
 **In:**
 - **What counts as watched live.** A watcher holds 0255's lock, its last
@@ -106,25 +106,25 @@ None. What Studio draws of it is 0260's, with his sign-off.
 
 ## Acceptance criteria
 
-- [ ] `a_killed_watcher_shows_up_in_status` (the second half of Nick's
+- [x] `a_killed_watcher_shows_up_in_status` (the second half of Nick's
       third test): the watcher's process is killed, and the next `status`,
       `status --pane` and `step` each name its pull requests and why.
-- [ ] `the_stop_hook_refuses_to_end_a_turn_with_an_open_unwatched_pull_request`
+- [x] `the_stop_hook_refuses_to_end_a_turn_with_an_open_unwatched_pull_request`
       (Nick's test), on Claude Code's input, with the command in its
       answer; with that command running, the next end passes.
-- [ ] The fourth end of one turn passes, with its line; a new turn is held
+- [x] The fourth end of one turn passes, with its line; a new turn is held
       again.
-- [ ] It holds nothing in each case listed in Scope (a test each), nor for
+- [x] It holds nothing in each case listed in Scope (a test each), nor for
       a worker's chat, a sub-agent, or a second chat in the conductor's
       folder.
-- [ ] A watcher that only polls passes the hook, and `status` names its
+- [x] A watcher that only polls passes the hook, and `status` names its
       pull requests with the reason.
-- [ ] Hands-off, it holds and lets go as attended.
-- [ ] With a watcher alive the hook starts no `gh` and no `git` of the
+- [x] Hands-off, it holds and lets go as attended.
+- [x] With a watcher alive the hook starts no `gh` and no `git` of the
       network (a test), and it answers in under 300 ms on the fixture.
-- [ ] `status --pane --json` makes no network call, and its schema's test
+- [x] `status --pane --json` makes no network call, and its schema's test
       has the new field.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -136,4 +136,48 @@ None. What Studio draws of it is 0260's, with his sign-off.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+**Done:** as in Scope. `unwatched.rs` holds what counts as watched live
+and the words; the lines, the pane's `unwatched` and the `Stop` hook all
+read it. What a reader wouldn't expect:
+
+- **`status --json` has the list too**, as `clock.unwatched`, and `step
+  --json` as `unwatched`, with its lines as `watching`.
+- **`--after` in the command is the last event handled**, not the last one
+  printed, so news is told at least once.
+- With a watcher alive, a pull request its record doesn't list yet isn't
+  named: its next look finds it.
+- Where nothing can read the project's pull requests (not on GitHub, no
+  `land.pr_state`), nothing is named and no turn is held:
+  no watcher could hear them.
+- **A turn let go is journaled** as `watching`, why `no-watcher`, once for
+  each pull request until it is watched again: that is how the end report
+  has the line.
+- On Codex this reason comes after its others, with the same 3 times.
+- Files added to Touches: `unwatched.rs` (new), `store.rs`,
+  `live.rs`, `listen.rs`, `kept.rs`, `mcp.rs`, `main.rs`, `endreport.rs`,
+  the planner's `lib.rs` and `status.v1.json`. The tests are in
+  `tests/hosted.rs`, where the fixture with a real watcher is, and not in
+  `tests/status.rs` and `tests/hook.rs`.
+
+- **CodeRabbit's review of #241** found 11 things. Fixed, each with a test:
+  a course set with `--chats` counts as one of chats though no chat works
+  it; a watcher that starts no longer makes a closed pull request look open;
+  a line names ten pull requests at most; the let-go line is journaled once
+  a course, and again where it only counts other ones. For Codex,
+  `docs/course.md` says that any chat in the conductor's folder is held,
+  as `step` has no session of its own to note there.
+
+**Seen by hand** in the real main chat on 2026-12-30 (Claude desktop app,
+its checkout with `71ff18a1` merged and built, #241 open), as the conductor
+reported it:
+
+- `status --pane` named #241: no watcher runs, and the command to run.
+- With no watcher the turn was held three times, with the reason and the
+  command. The fourth end went through with "This pull request isn't
+  watched: #241." (E5760, `no-watcher`).
+- The next turn was held once. The command, run as given in the background,
+  had "Watched live again: #241." within 25 s (E5761), and the pane no
+  longer named it.
+
+Follow-ups: 0278 (a pull request given with its item is heard before the
+item's worker starts)

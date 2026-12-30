@@ -204,6 +204,21 @@
         "conductor": {
           "description": "The harness's id of the session that conducts, the one that last ran `shuyi-crew step`; `null` when none is noted: a key, never drawn (ticket 0262). The mod knows its own chat for the conductor's by it, whatever became of the chat since.",
           "type": ["string", "null"]
+        },
+        "unwatched": {
+          "description": "The course's open pull requests that aren't watched live, each with why (ticket 0257), as the watcher's record and the journal last had them: the host isn't asked. Absent when none.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["number", "title", "why"],
+            "properties": {
+              "number": { "type": ["integer", "null"], "minimum": 1, "description": "Null where nothing said it yet." },
+              "title": { "type": ["string", "null"] },
+              "why": { "type": "string", "description": "In plain words: `no watcher runs`, or how it is checked instead and why." }
+            }
+          }
         }
       }
     }

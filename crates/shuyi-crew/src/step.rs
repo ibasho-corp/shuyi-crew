@@ -267,6 +267,13 @@ pub struct StepV1 {
     /// watcher's own event has just said it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub prs: Vec<crate::store::PrLine>,
+    /// The course's open pull requests that aren't watched live, each with
+    /// why (ticket 0257). Left out when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unwatched: Vec<crate::unwatched::Row>,
+    /// The same in lines, with the command to run where no watcher does.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub watching: Vec<String>,
     /// What is owed and due (ticket 0136); once nothing is left to run,
     /// all that is owed. Left out when there is none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -298,6 +305,9 @@ impl StepV1 {
             detached,
             not_started,
             prs: _,
+            // What the watcher itself never says.
+            unwatched: _,
+            watching: _,
             owed,
             notes: _,
             error,
@@ -612,7 +622,8 @@ pub fn prose(answer: &StepV1, rows: &str) -> String {
             crate::prose::short(&items.join(", "), 1000)
         )]
     });
-    let mut lines = [rows_prose(answer, rows), landed, prs].concat();
+    let watching = answer.watching.clone();
+    let mut lines = [rows_prose(answer, rows), landed, prs, watching].concat();
     // What is owed (ticket 0136) takes the room they leave, or is a count.
     let used: usize = lines.iter().map(|l| l.len() + 1).sum();
     let left = crate::prose::limit()
@@ -997,7 +1008,20 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
     still_open(root, &mut answer, config, &planned, &events);
     let next: Vec<&str> = answer.launches.iter().map(|l| l.item.as_str()).collect();
     answer.landed = landing::rows(&landings, since, &next);
+    watched(root, config, &store, &events, &mut answer);
     Ok((answer, planned))
+}
+
+/// Names in `answer` the open pull requests that aren't watched live (ticket
+/// 0257); nothing as the watcher itself runs the step, and ends.
+fn watched(root: &Path, config: &Config, store: &Store, events: &[Event], answer: &mut StepV1) {
+    let own = |r: crate::store::WatcherRecord| r.process == std::process::id();
+    if store.watcher_record().is_some_and(own) && store.watcher_runs() {
+        return;
+    }
+    let unwatched = crate::unwatched::now(root, config, store, events);
+    answer.watching = unwatched.lines();
+    answer.unwatched = unwatched.rows;
 }
 
 /// The items `planned` admits, in its order, and whether each is

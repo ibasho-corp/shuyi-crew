@@ -73,6 +73,7 @@ mod step;
 mod stophook;
 mod store;
 mod studio;
+mod unwatched;
 mod usage_cmd;
 mod waiting;
 mod watch;

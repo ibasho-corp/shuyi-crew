@@ -20,7 +20,7 @@ floor before a `git push`) and 0050's (Codex's usage window).
 | `<harness>` | `<event>` | When | What it does |
 | --- | --- | --- | --- |
 | `claude-code`, `codex` | `PreToolUse` | before a tool | `Bash` (and Claude Code's `PowerShell`, 0105): the commit's claim; `Edit`, `Write`, `MultiEdit`, `NotebookEdit` (and Codex's `apply_patch`): the edit's check |
-| `claude-code`, `codex` | `Stop` | the conductor's turn ends | 3732's stop hook ([`course.md`](course.md)); on a harness whose `NotifiesOnBackgroundExit` row is `Known` (Claude Code) it continues no turn, as the watcher's exit wakes the conductor (0098), but one: a worker's own chat with an open question that ends a turn on anything but its waiting line (0097) |
+| `claude-code`, `codex` | `Stop` | the conductor's turn ends | 3732's stop hook ([`course.md`](course.md)); on a harness whose `NotifiesOnBackgroundExit` row is `Known` (Claude Code) it continues no turn, as the watcher's exit wakes the conductor (0098), but two: a worker's own chat with an open question that ends a turn on anything but its waiting line (0097), and the conductor's chat while a pull request of the course is open and no watcher runs, three times a turn at most (0257, [`course.md`](course.md#an-open-pull-request-nobody-watches-0257)). Codex gets that second one beside its others |
 | `grok-build` | `preToolUse` | before a tool | `Write`: the edit's check; `Shell`: the commit's claim |
 | `grok-build` | `beforeShellExecution` | before a shell command | the commit's claim |
 | `claude-code`, `codex` | `PreToolUse` on `Agent`/`Task` (Codex: `spawn_agent`) | before a sub-agent is spawned | the sub-agent ceiling (0042, *Compaction and the ceiling*) |
@@ -264,11 +264,14 @@ write).
 | --- | --- | --- |
 | deny | `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": <agent>}, "systemMessage": <user>}` | `{"permission": "deny", "user_message": <user>, "agent_message": <agent>}` |
 | context | `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": <agent>}}`, with `"systemMessage": <user>` when there is a user line | `{"additional_context": <agent>}` |
-| continue (`Stop`, Codex: Claude Code's continues none, 0098) | `{"decision": "block", "reason": <next action>}` | none |
+| continue (`Stop`; Claude Code's only for a waiting line, 0097, and an unwatched pull request, 0257) | `{"decision": "block", "reason": <next action>}` | none |
 | nothing | no output | no output |
 
 On `Stop`, which takes no context, a failure line is `systemMessage`
-alone. The goldens are `crates/shuyi-crew/tests/golden/hook/`.
+alone, and so is the line that a turn was let go with unwatched pull
+requests (0257). A harness with no such hook here (Grok Build, a bare MCP
+client) has only the lines `step` and `status` say of them
+([`status.md`](status.md#pull-requests-that-arent-watched-live-0257)). The goldens are `crates/shuyi-crew/tests/golden/hook/`.
 
 Its output is valid JSON or empty, never anything else: Grok Build's
 permission hooks block on malformed JSON, even with exit 0. It never

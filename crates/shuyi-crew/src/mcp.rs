@@ -323,7 +323,7 @@ fn snapshot(root: &Path) -> Option<Pane> {
     let stored = git::common_dir(root).map(|dir| dir.join(store::DIR).is_dir());
     match stored {
         Ok(false) => Ok(shuyi_crew_plan::pane(&PaneInput::default())),
-        Ok(true) => status::pane_snapshot(root, None),
+        Ok(true) => status::pane_snapshot(root, None, Vec::new()),
         Err(e) => Err(e),
     }
     .map_err(|e| eprintln!("shuyi-crew: mcp: the status line is empty: {e}"))
@@ -445,6 +445,7 @@ pub fn every_user_text() -> Vec<String> {
         plan_age: None,
         me: Some("0001".to_owned()),
         conductor: None,
+        unwatched: Vec::new(),
     };
     let mut texts: Vec<String> = [UNREADABLE, EMPTY, TITLE, DESCRIPTION]
         .iter()
@@ -514,6 +515,7 @@ mod tests {
             plan_age: None,
             me: None,
             conductor: None,
+            unwatched: Vec::new(),
         }
     }
 
