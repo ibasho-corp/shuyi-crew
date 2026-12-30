@@ -1178,7 +1178,8 @@ branch.
   the landing in one line of at most 300 bytes (`landed`): the item, the
   pull request, the commit, what started next.
 - **Merges close together are one wake** (ticket 0255): after the first news
-  it goes on looking until 3 s pass with nothing new, 10 s at most. The other
+  it goes on looking until 3 s pass with nothing new, 10 s at most, whatever
+  hangs: no call then has longer but those that finish a landing. The other
   open pull requests' verdicts are read once with it: one the host hasn't
   settled says so, and is told again in a later wake.
 - **On `closed`** it writes `pull-request-closed` and ends: nothing is

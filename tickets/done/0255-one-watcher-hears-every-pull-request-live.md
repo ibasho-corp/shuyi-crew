@@ -299,6 +299,13 @@ computer.
   watcher looked again without a wait; and five smaller ones about reads and
   subscriptions that fail or hang. Guard: a test each, `tests/hosted.rs` and
   the unit tests of `merged.rs`, `github.rs` and `listen.rs`.
+- What was found could wait for a call that hangs, up to a minute each. While
+  something waits to be told, one deadline is now shared by every process
+  waited for (`deadline::share`, 10 s to gather, 15 s for the ready lines),
+  finishing a landing excepted, and what was cut short is never believed.
+  Guard: `no_child_is_waited_for_without_a_deadline` refuses a wait past
+  it, `a_shared_deadline_ends_every_call_that_hangs` hangs each kind in turn,
+  and `a_remote_that_hangs_holds_up_nothing_already_found`.
 - A failed check was told only at the timed pass. Guard:
   `a_check_that_fails_while_others_run_is_told_with_no_event`.
 
@@ -317,4 +324,4 @@ a head commit), `scope.rs`, the files whose processes now start through
 `on_github/mod.rs`.
 
 Follow-ups: 0264 (the watcher's timed pass costs next to nothing while nothing
-changed).
+changed), 0266 (a remote that hangs in the step before a wake).

@@ -1112,6 +1112,7 @@ mod tests {
     // for whole, on one line for Windows and, where `run` passes signals on
     // meanwhile (ticket 0230), two for the others: it is the caller's own, which the caller
     // would have waited for without `run`, and stops as it stops `run`.
+    // So `share` bounds every one a watcher waits for (ticket 0255).
     #[test]
     fn no_child_is_waited_for_without_a_deadline() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -1128,8 +1129,18 @@ mod tests {
         let mut detached_seen = Vec::new();
         let mut of_runs_seen = Vec::new();
         let mut found = Vec::new();
-        for entry in std::fs::read_dir(&src).unwrap_or_else(|e| panic!("src lists: {e}")) {
-            let path = entry.unwrap_or_else(|e| panic!("src entry: {e}")).path();
+        let list = |dir: &Path| -> Vec<PathBuf> {
+            std::fs::read_dir(dir)
+                .unwrap_or_else(|e| panic!("src lists: {e}"))
+                .map(|entry| entry.unwrap_or_else(|e| panic!("src entry: {e}")).path())
+                .collect()
+        };
+        let mut paths = list(&src);
+        while let Some(path) = paths.pop() {
+            if path.is_dir() {
+                paths.extend(list(&path));
+                continue;
+            }
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };

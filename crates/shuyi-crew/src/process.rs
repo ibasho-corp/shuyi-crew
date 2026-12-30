@@ -311,48 +311,6 @@ mod tests {
         );
     }
 
-    /// Ticket 0255: a process is waited for by `crate::deadline`, where one
-    /// deadline can be put on all of them; so a call written anew can't hold
-    /// up what the watcher has to tell. The files here run none for it.
-    #[test]
-    fn every_process_is_waited_for_by_the_deadlines() {
-        const OTHERS: [&str; 4] = ["deadline.rs", "detach.rs", "handoff.rs", "share.rs"];
-        let mut wrong = Vec::new();
-        let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
-        while let Some(folder) = folders.pop() {
-            for entry in std::fs::read_dir(&folder).unwrap_or_else(|e| panic!("{e}")) {
-                let path = entry.unwrap_or_else(|e| panic!("{e}")).path();
-                if path.is_dir() {
-                    folders.push(path);
-                    continue;
-                }
-                if OTHERS.iter().any(|name| path.ends_with(name)) {
-                    continue;
-                }
-                let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
-                for (n, line) in text.lines().enumerate() {
-                    if line.starts_with("mod tests {") {
-                        break;
-                    }
-                    let code = line.split("//").next().unwrap_or_default();
-                    // Where no deadline is shared, a local git has none.
-                    let local = path.ends_with("git.rs") && code.contains("Unbounded => git");
-                    if [".output()", ".wait()", ".status()", ".wait_with_output()"]
-                        .iter()
-                        .any(|way| code.contains(way) && !local)
-                    {
-                        wrong.push(format!("{}:{}: {line}", path.display(), n + 1));
-                    }
-                }
-            }
-        }
-        assert!(
-            wrong.is_empty(),
-            "wait for it by `deadline`'s `output`, `status`, `collect` or `wait`:\n{}",
-            wrong.join("\n")
-        );
-    }
-
     #[cfg(windows)]
     #[test]
     fn a_process_without_a_console_gives_its_own_no_window() {
