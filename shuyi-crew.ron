@@ -67,16 +67,15 @@
         // Whether a run's pull request can be merged now, for `shuyi-crew
         // pr`, the watcher, `step` and `status` (ticket 0185).
         pr_ready: Some("cargo xtask tickets pr-ready {branch}"),
-        // How the course's watcher hears a merge by itself (ticket 0134):
-        // the wait is 0113's listener on GitHub's event stream, the state
-        // what it reads at each exit.
-        pr_state: Some("cargo xtask tickets pr-state {branch}"),
-        pr_wait: Some("cargo xtask tickets pr-wait {branch}"),
-        // `land` merges an item's pull request itself once the two above
-        // say it is open, no draft and ready (tickets 0131 and 0132). It is
-        // Nick's standing yes: "the agent will merge" (2026-12-19), by a
-        // plain merge that `land` decides on, never the host's auto-merge
-        // (2026-12-20). A change to this file and a sign-off item stay his.
+        // Where a pull request stands, and that something about it changed,
+        // Shuyi Crew reads and hears on GitHub by itself: no `pr_state` or
+        // `pr_wait` here (tickets 0254, 0255 and 0261).
+        // `land` merges an item's pull request itself once GitHub says it is
+        // open and no draft, and `pr_ready` that it is ready (tickets 0131
+        // and 0132). It is Nick's standing yes: "the agent will merge"
+        // (2026-12-19), by a plain merge that `land` decides on, never the
+        // host's auto-merge (2026-12-20). A change to this file and a
+        // sign-off item stay his.
         merge: Some("gh pr merge {branch} --squash --match-head-commit {head}"),
         // The conductor's never committed copy of a landed ticket goes.
         landed: Some("cargo xtask tickets landed {item}"),

@@ -26,6 +26,10 @@ Seen on 0097's pull request (#200, 2026-12-25): `ticket done` said passes,
 the branch was pushed on it, and CI's `tickets` check refused 0226, which
 had no `**Ready on landing:**` line.
 
+**Either order with 0271:** if 0271 is done, the shared rules are Shuyi
+Crew's own `tickets lint`, and the one function calls it and then this
+repository's rules; if not, 0271 moves them there and keeps the function.
+
 ## Nick input
 
 None.
