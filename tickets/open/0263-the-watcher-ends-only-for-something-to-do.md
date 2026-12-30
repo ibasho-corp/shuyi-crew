@@ -53,7 +53,7 @@ None: nothing Studio draws changes.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/now.rs`, `crates/shuyi-crew/src/ready.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/stophook.rs`, `crates/shuyi-crew/tests/watch.rs`, `crates/shuyi-crew/tests/ready.rs`, `crates/shuyi-crew/tests/wake.rs`, `studio/skills/conduct/references/journal-events.md`, `docs/course.md`, `docs/live-state.md`, `changelog/0263.md`
+**Touches:** `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/now.rs`, `crates/shuyi-crew/src/ready.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/stophook.rs`, `crates/shuyi-crew/tests/watch.rs`, `crates/shuyi-crew/tests/ready.rs`, `crates/shuyi-crew/tests/wake.rs`, `studio/skills/conduct/references/journal-events.md`, `docs/course.md`, `docs/live-state.md`, `changelog/0263.md`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/watch/question.rs`, `crates/shuyi-crew/src/watch/question/tests.rs`
 
 **In:**
 - **One question, asked in one place** by `watch --until-event`, `watch
@@ -104,24 +104,24 @@ None: nothing Studio draws changes.
 
 ## Acceptance criteria
 
-- [ ] A test replays each case of the list in Context as a journal: the
+- [x] A test replays each case of the list in Context as a journal: the
       watcher doesn't end on it, and ends on the next launch, printing the
       line that counts what it passed over.
-- [ ] A `finish` with `waits: merge` followed by `ready` is one end; with
+- [x] A `finish` with `waits: merge` followed by `ready` is one end; with
       no verdict, it still ends within 2 minutes.
-- [ ] `ready`, a failed read, `ready` ends nothing; `ready`, `needs a
+- [x] `ready`, a failed read, `ready` ends nothing; `ready`, `needs a
       fix`, `ready` ends it twice.
-- [ ] Each of these still ends it, a test each: a launch, a resume, an ask,
+- [x] Each of these still ends it, a test each: a launch, a resume, an ask,
       a run that ended with work left, a blocking problem, a landing, a
       closed pull request, a first `ready`, a conflict with a run at work,
       a `cleared` for a paused run, and an event of an unknown kind.
-- [ ] The Stop hook doesn't continue a turn for what the watcher passes
+- [x] The Stop hook doesn't continue a turn for what the watcher passes
       over, and both ask the one function (a test).
-- [ ] A watcher started again with the same `--after` prints what an
+- [x] A watcher started again with the same `--after` prints what an
       earlier one passed over.
-- [ ] While something is passed over, further passes start no step (a test
+- [x] While something is passed over, further passes start no step (a test
       counts them).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -130,4 +130,29 @@ None: nothing Studio draws changes.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+- The question is `ask` in `crates/shuyi-crew/src/watch/question.rs`: a
+  pure function over the events, the time, what the conductor was last
+  told and the step's answer. The watcher, `watch --now` and the `Stop`
+  hook all call it.
+- What was last *printed* is kept in the store's `told.json`, as the
+  step's own pull request lines are in no event. A watcher started again
+  from before it takes it as never read, and tells again.
+- The journal's kinds that wake nobody are now listed too (`QUIET`), so a
+  kind in neither list ends the wait; a test holds the two lists to the
+  journal's schema.
+- An item the step could not start ends the wait too, beside the rows
+  Scope names: the conductor has to settle it.
+- A base that moved with no verdict changed is passed over. A pull request
+  that merged or closed still ends the wait, with every other one's line.
+- An overlap or a conflict with a run at work on one side still ends it,
+  as Scope says: there is someone to tell.
+- Since when a pull request can't be read is kept in the store's
+  `unread.json`, so a watcher that ends meanwhile starts no count anew.
+- The replay is in `tests/wake.rs`, beside the course's fixture, and in the
+  table test, not in `tests/watch.rs`.
+
+Coordinated: 0244 only waits, not told
+Coordinated: 0261 only waits, not told
+Coordinated: 0262 only waits, not told
+
+Follow-ups: none

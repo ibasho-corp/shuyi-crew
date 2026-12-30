@@ -614,6 +614,8 @@ compacts rarely.
   landing's steps or queue, its `ask` or `answered`, or a problem that
   holds nothing: a worker fixes its own failures, and only a `finish`, a
   blocking problem or a conflict of the course reaches the conductor.
+  Nor does it end on one of those that leaves nothing to do or tell
+  (ticket 0263; [`live-state.md`](live-state.md), *What it passes over*).
 - **Off the thread.** The conduct skill lists the jobs that run in a
   sub-agent with a prose hand-back of a few lines
   (`studio/skills/conduct/references/off-thread.md`): a ticket the user

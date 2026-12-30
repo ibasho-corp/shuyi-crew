@@ -1059,7 +1059,7 @@ write two states of one pair from readings out of order; the next pass
 reads again. Nothing is claimed or refused: this only tells. Another clone's
 working trees are never read, only its pushed branches, as above.
 
-An `overlap` ends `watch --until-event`; the conductor tells the runs at
+An `overlap` ends `watch --until-event` where one side is at work; the conductor tells the runs at
 work, never one that only waits (ticket 0205); two at work agree an owner of the shared file before either commits it
 ([`journal-events.md`](../studio/skills/conduct/references/journal-events.md)).
 An `overlap-cleared` wakes no one.
@@ -1070,7 +1070,7 @@ conductor's (3708), which reads the event.
 `--until-event --after E<n>` is how the watcher reaches a conductor
 (ticket 3708): `E<n>` is the conductor's last handled event, and the
 watcher exits 0 at the first pass after which the journal holds an
-event with a later id of a kind the conduct skill acts on (`conflict`,
+event with a later id that holds something for the conductor (below), of a kind the conduct skill acts on (`conflict`,
 `cleared`, `overlap`, `finish`, `outcome-unknown`, `problem`, `resolved`,
 `rework`, `refused`, `detached-finish`, `pull-requests`), whoever wrote it: its own pass, a
 `watch --once` the user or another session ran, a second watcher, a
@@ -1088,6 +1088,34 @@ A harness that notifies on a background command's exit runs it so, and
 the conductor starts it again with its new cursor once it has handled
 them.
 
+**What it passes over** (ticket 0263). `watch --until-event`, `watch
+--now` and the `Stop` hook ask one question of the events since the last
+one handled and of the step's answer: is there something for the conductor
+to do or tell? There is for:
+
+- a step with a landing, a launch, a run to resume, an unlaunched or
+  refused start, something to ask, a detached landing that ended, a
+  promise that is due, or an error;
+- a session that ended, but for one that only waits for its merge: that
+  one is told with its pull request's verdict, or alone once none came in
+  2 minutes, or at once where nobody says one. Ended again with its pull
+  request still ready, as the conductor was told, it is no news;
+- a pull request that merged or closed, or whose verdict isn't the one
+  the conductor was last told, by an event or by the step. A `needs a fix`
+  for another reason is another verdict; a first `waiting` is none;
+- a `conflict` or an `overlap` with a run at work on a side, and a
+  `cleared` with a paused run on one;
+- every other event the conduct skill acts on, one of a kind this Shuyi
+  Crew doesn't know, and a branch that claims with no start to read.
+
+The rest is passed over: it ends no wait, continues no turn, and
+`handled` doesn't move past it. A step runs once for it, not at each
+pass. The next end prints a line that counts it, `Passed over since E<n>:
+4 overlaps, 1 cleared`, and then, where the prose bound has room, a line
+each; a watcher started again with the same `--after` counts what an
+earlier one passed over. The store's `told.json` holds what the conductor
+was last told.
+
 ### The course's open pull requests
 
 Where the project names `land.pr_ready`
@@ -1099,9 +1127,12 @@ the verdict of each open pull request of the course. It journals a
 
 - a pull request into the base merged or closed, or the base moved with
   none known: one line for **every** open pull request of the course,
-  still ready or not, under a head line (`#161 merged`, `the base moved`);
+  still ready or not, under a head line (`#161 merged`, `the base moved`).
+  A base that moved and changed no verdict ends no watcher (ticket 0263);
 - a verdict went from ready to not ready, or back: that line alone. A
-  pull request not seen before counts as not ready.
+  pull request not seen before counts as not ready. A read that failed is
+  no verdict (ticket 0263): the last one stands, and it is read again at
+  each pass. After 10 minutes of failures one line says so, once.
 
 After a merge the host needs a while to work out what still merges. A
 verdict that waits only on that says so in its line, and its settled answer
@@ -1132,7 +1163,7 @@ since the last one handled, then the step's answer. It keeps that last
 event itself (`handled`), up to the first one it didn't print, so a call
 needs no number; `--after E<n>` prints them again.
 
-With nothing new it is one line and starts nothing. A step still runs
+With nothing new, or only what is passed over (above), it is one line and starts nothing. A step still runs
 then when it may have something to do: a start with no handle (a launch
 the app refused), a run to offer again, a course nobody is at work on, or
 a project by pull request that names no `land.pr_state` and isn't on

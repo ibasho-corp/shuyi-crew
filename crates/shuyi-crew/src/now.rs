@@ -20,11 +20,13 @@ use crate::config::Config;
 use crate::course;
 use crate::live::{self, Stepping};
 use crate::pull::Reader;
+use crate::step::StepV1;
 use crate::store::{
     Event, Store, idle, live as at_work, open_starts, owns_its_handle, paused, session_of,
     start_item, unlaunched, waits,
 };
 use crate::watch;
+use crate::watch::question::{self, Asking, Told};
 
 /// `watch --now`'s arguments.
 pub struct Now {
@@ -112,14 +114,26 @@ pub fn run(root: &Path, config: &Config, store: &Store, args: &Now) -> Result<()
         }
     }
     let new = watch::after(&events, n);
-    if new.is_empty() && !step_due(root, config, &events) {
+    let asking = Asking::of(root, config, store, n);
+    let mut holds = question::ask(&events, &asking, None);
+    let due = holds.any() || !asking.told.stepped_for(&new) || step_due(root, config, &events);
+    // Nothing for the conductor (ticket 0263): what is passed over stays
+    // unhandled, so the next look that has something says it too.
+    let idle = |holds: &question::Holds<'_>| -> Result<(), String> {
         if args.after.is_some() && store.last_handled() != Some(n) {
             store.handled(n)?;
         }
-        if args.prose && stuck.is_empty() {
-            println!("Nothing new since E{n}: nothing to do.");
+        match holds.passed_over(n) {
+            Some(count) if args.prose => println!("Nothing to do. {count}."),
+            None if args.prose && stuck.is_empty() => {
+                println!("Nothing new since E{n}: nothing to do.");
+            }
+            _ => {}
         }
-        return Ok(());
+        Ok(())
+    };
+    if !due {
+        return idle(&holds);
     }
     let next = |failed: bool| match new.last() {
         None => format!("Nothing new since E{n}."),
@@ -139,7 +153,16 @@ pub fn run(root: &Path, config: &Config, store: &Store, args: &Now) -> Result<()
         kept: true,
         prose: args.prose,
     };
-    let (mut told, failed) = live::say(root, config, &events, &new, stepping, n, &next)?;
+    let answer = stepping.step(root, config, &events, &new, n);
+    holds = question::ask(&events, &asking, answer.as_ref());
+    if !holds.any() && !new.is_empty() {
+        idle(&holds)?;
+        if let Some(answer) = answer.filter(StepV1::did_any) {
+            println!("{}", crate::step::said(root, &answer, args.prose));
+        }
+        return Told::read(store).stepped(store, &new);
+    }
+    let (mut told, failed) = live::say(root, store, answer, &holds, &new, args.prose, n, &next)?;
     // Handled now, they would call for no step at the next look, and what
     // this one couldn't start would wait for some other event.
     if failed {

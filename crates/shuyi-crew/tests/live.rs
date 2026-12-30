@@ -765,7 +765,14 @@ fn the_watcher_ends_at_an_event_after_its_cursor_whoever_wrote_it() {
     assert!(printed.contains("\"conflict\""), "{printed}");
 
     // Its own pass writing one ends it too: `b` goes back to main, and the
-    // pass journals `cleared`.
+    // pass journals `cleared`, which `b`, paused, waited for.
+    let charter = ok(&b, &["charter"]);
+    let read = charter
+        .lines()
+        .find_map(|l| l.strip_prefix("read     "))
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no read id in:\n{charter}"));
+    ok(&b, &["journal", "pause", "0002", "--ack", read]);
     let last = events(&main)
         .last()
         .and_then(|e| e["id"].as_str().map(str::to_owned))
