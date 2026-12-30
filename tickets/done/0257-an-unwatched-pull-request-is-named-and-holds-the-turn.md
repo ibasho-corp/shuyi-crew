@@ -167,9 +167,17 @@ read it. What a reader wouldn't expect:
   `docs/course.md` says that any chat in the conductor's folder is held,
   as `step` has no session of its own to note there.
 
-**Not seen yet:** a real conductor's chat on Claude Code, held once and let
-go. A worker is a sub-agent, which this never holds, so the conductor sees
-it by hand on this branch before the merge.
+**Seen by hand** in the real main chat on 2026-12-30 (Claude desktop app,
+its checkout with `71ff18a1` merged and built, #241 open), as the conductor
+reported it:
+
+- `status --pane` named #241: no watcher runs, and the command to run.
+- With no watcher the turn was held three times, with the reason and the
+  command. The fourth end went through with "This pull request isn't
+  watched: #241." (E5760, `no-watcher`).
+- The next turn was held once. The command, run as given in the background,
+  had "Watched live again: #241." within 25 s (E5761), and the pane no
+  longer named it.
 
 Follow-ups: 0278 (a pull request given with its item is heard before the
 item's worker starts)
