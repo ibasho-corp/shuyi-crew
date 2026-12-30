@@ -286,6 +286,8 @@ pub struct Hosted {
     hears: bool,
     /// Whether what a verdict hangs on may have changed.
     stirred: bool,
+    /// Until when GitHub may be read, where something to tell waits for it.
+    pub hurry: Option<Instant>,
     listeners: BTreeMap<String, Listener>,
     /// Each branch's last state read.
     last: BTreeMap<String, PrState>,
@@ -344,6 +346,7 @@ impl Hosted {
         if known.is_empty() {
             self.open.clear();
             self.listen.tend(root, store, Vec::new(), false);
+            self.listen.rest();
             return Ok(known);
         }
         self.hears = true;
@@ -552,7 +555,8 @@ impl Hosted {
     /// request has ended.
     pub fn tidy(&mut self, root: &Path, store: &Store) {
         if !self.listen.by_git() {
-            self.listen.tidy(root, store);
+            let end = self.hurry.map_or_else(limit, |hurry| hurry.min(limit()));
+            self.listen.tidy(root, store, end);
         }
     }
 
@@ -651,6 +655,8 @@ impl Hosted {
             match &state {
                 // What `gh` lacks is said once, by the listeners.
                 PrState::Unknown(_) if self.hears && self.listen.by_git() => continue,
+                // Cut short, it is read again by the next pass.
+                PrState::Unknown(_) if self.hurry.is_some() => continue,
                 PrState::Unknown(why) => {
                     self.say(format!("{}'s pull request wasn't read: {why}", run.item));
                     continue;
@@ -700,7 +706,8 @@ impl Hosted {
         };
         let sought: Vec<Sought<'_>> = runs.iter().map(Heard::sought).collect();
         let taken = merged::branches_of_runs(events);
-        let mut read = github::read_runs(root, repo, &sought, &taken, limit());
+        let end = self.hurry.map_or_else(limit, |hurry| hurry.min(limit()));
+        let mut read = github::read_runs(root, repo, &sought, &taken, end);
         let was = std::mem::take(&mut self.open);
         self.unread.clear();
         let mut states = Vec::new();
@@ -729,7 +736,7 @@ impl Hosted {
             states.push(state(reader, said));
         }
         self.stirred |= was != self.open;
-        if self.hears && !self.unread.is_empty() {
+        if self.hears && !self.unread.is_empty() && self.hurry.is_none() {
             self.listen.unread(root);
         }
         states
@@ -877,11 +884,12 @@ impl Hosted {
                      request is read every pass instead"
                 ));
             }
-            if heard || self.changed(root, config) || self.own_word() {
-                return Woke::Look;
-            }
+            // First, so that however much there is to look at, another can.
             if replaced() {
                 return Woke::Replaced;
+            }
+            if heard || self.changed(root, config) || self.own_word() {
+                return Woke::Look;
             }
             let now = Instant::now();
             if until <= now {

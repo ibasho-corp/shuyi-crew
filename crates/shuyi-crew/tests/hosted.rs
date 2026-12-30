@@ -1662,6 +1662,147 @@ fn a_subscription_made_as_its_watcher_ends_is_still_deleted() {
     assert_eq!(text(&c.dir.join("deleted")), "sub_own7\n", "{err}");
 }
 
+/// The subscriptions deleted, in order.
+fn deleted(c: &Course) -> Vec<String> {
+    let text = fs::read_to_string(c.dir.join("deleted")).unwrap_or_default();
+    let mut all: Vec<String> = text.lines().map(str::to_owned).collect();
+    all.sort_unstable();
+    all
+}
+
+/// One listener still attaches when another starts: each one's
+/// subscription is known by what was there before its own start.
+#[test]
+fn a_listener_that_starts_later_leaves_an_earlier_ones_subscription_known() {
+    let c = Course::new("two-starts", 2, "2", "");
+    c.push("0001");
+    c.push("0002");
+    let first = c.open("0001", 7, NONE);
+    on_github::has(&c.dir, std::slice::from_ref(&first));
+    write(&c.dir, "late.7", "");
+    let mut watcher = c.watch("2");
+    watcher.until("the first's subscription", || {
+        c.dir.join("subs/sub_own7").exists()
+    });
+    on_github::has(&c.dir, &[c.open("0002", 8, NONE), first]);
+    watcher.until("the second attached", || c.count("up.8") == 1);
+    fs::remove_file(c.dir.join("late.7")).unwrap_or_else(|e| panic!("{e}"));
+    watcher.until("the first attached", || c.count("up.7") == 1);
+    let merged = [c.merged("0002", 8, true).0, c.merged("0001", 7, true).0];
+    on_github::has(&c.dir, &merged);
+    c.event(7);
+    let (_, err) = watcher.ended();
+    assert_eq!(deleted(&c), ["sub_own7", "sub_own8"], "{err}");
+}
+
+/// The account's list fails right after a listener attached: its
+/// subscription is looked for again.
+#[test]
+fn a_subscription_that_cant_be_noted_is_noted_later() {
+    let (c, _) = live("unlisted", 1);
+    write(&c.dir, "late.7", "");
+    let mut watcher = c.watch("600");
+    watcher.until("its subscription", || c.dir.join("subs/sub_own7").exists());
+    write(&c.dir, "unlisted", "");
+    fs::remove_file(c.dir.join("late.7")).unwrap_or_else(|e| panic!("{e}"));
+    watcher.until("the list was refused", || c.count("refused-list") >= 1);
+    take(&c.dir, "unlisted");
+    on_github::has(&c.dir, &[c.merged("0001", 7, true).0]);
+    c.event(7);
+    let (_, err) = watcher.ended();
+    assert_eq!(deleted(&c), ["sub_own7"], "{err}");
+}
+
+/// Another watcher takes over while the first gathers what it has to tell.
+#[test]
+fn a_watcher_replaced_while_it_gathers_notes_its_subscription() {
+    let (c, _) = live("replaced-gathering", 1);
+    write(&c.dir, "late.7", "");
+    let mut first = c.watch("600");
+    first.until("its subscription", || c.dir.join("subs/sub_own7").exists());
+    let checks = [("lint", Some("FAILURE")), ("test", None)];
+    on_github::has(&c.dir, &[c.open("0001", 7, &checks)]);
+    first.until("it has something to tell", || !c.changes().is_empty());
+    let mut second = c.watch("600");
+    first.ended();
+    fs::remove_file(c.dir.join("late.7")).unwrap_or_else(|e| panic!("{e}"));
+    second.until("its own listener attached", || c.count("up.7") >= 1);
+    on_github::has(&c.dir, &[c.merged("0001", 7, true).0]);
+    c.event(7);
+    let (_, err) = second.ended();
+    assert_eq!(deleted(&c), ["sub_own7"], "{err}");
+}
+
+#[test]
+fn a_deletion_that_hangs_holds_up_no_merge() {
+    let (c, _) = live("slow-delete", 1);
+    let watcher = listening(&c, 7);
+    write(&c.dir, "slow-delete", "");
+    on_github::has(&c.dir, &[c.merged("0001", 7, true).0]);
+    c.event(7);
+    let told = Instant::now();
+    watcher.ended();
+    // timed: a network call's own 60 s is what it must not wait out.
+    assert!(told.elapsed() < Duration::from_secs(55), "it waited");
+    c.let_go("0001");
+}
+
+/// Its last run gone and a retry due, a watcher waits, and another can take
+/// over: it doesn't look again and again.
+#[test]
+fn with_no_run_left_a_watcher_without_gh_stays_quiet() {
+    let (c, _) = live("none-left", 1);
+    write(&c.dir, "gone", "");
+    let mut watcher = c.watch("600");
+    watcher.until("it said so", || !c.watching(false).is_empty());
+    let at = c.worktree("0001").to_string_lossy().into_owned();
+    git(&c.dir, &["worktree", "remove", "--force", &at]);
+    git(&c.dir, &["branch", "-D", &branch("0001")]);
+    let record = || {
+        let at = fs::metadata(c.dir.join(".git/shuyi-crew/watcher.json"));
+        at.and_then(|m| m.modified()).ok()
+    };
+    // Past a retry, every 3 s here, that finds nothing left.
+    std::thread::sleep(Duration::from_secs(8));
+    let was = record();
+    std::thread::sleep(Duration::from_secs(5));
+    assert!(was.is_some());
+    assert_eq!(record(), was, "it looked again");
+    let second = c.watch("600");
+    let (out, _) = watcher.ended();
+    assert!(out.contains("took over"), "{out}");
+    drop(second);
+}
+
+/// By git alone, a merge says nothing of a run that started at that very
+/// commit and has made none of its own.
+#[test]
+fn without_gh_a_run_still_at_its_starting_commit_doesnt_land_with_another() {
+    // Started there, or moved there since.
+    for (name, anew) in [("same-tip", true), ("moved-to-tip", false)] {
+        let c = Course::new(name, 2, "2", "");
+        c.push("0001");
+        let at = c.worktree("0002");
+        if anew {
+            c.ok_in(&at, &["journal", "finish", "0002", "abandoned"]);
+        }
+        git(&at, &["reset", "--hard", &branch("0001")]);
+        if anew {
+            c.ok_in(&at, &["journal", "start", "0002", "--session", "again"]);
+            let starts = c.of_kind("start");
+            let last = starts.last().map(|s| s["head"].clone());
+            let tip = git(&at, &["rev-parse", "HEAD"]);
+            assert_eq!(last, Some(json!(tip)), "{starts:#?}");
+        }
+        write(&c.dir, "gone", "");
+        let watcher = c.watch("600");
+        c.merged("0001", 7, false);
+        watcher.ended();
+        assert_eq!(c.landings("0001").len(), 1, "{:#?}", c.events());
+        assert_eq!(c.landings("0002").len(), 0, "{:#?}", c.events());
+    }
+}
+
 #[test]
 fn a_killed_listener_is_restarted() {
     let (c, _) = live("killed", 1);
@@ -1900,9 +2041,11 @@ fn not_live(
     assert_eq!(c.watching(false)[0]["why"], why);
     let said = watcher.said();
     assert_eq!(said.matches(words).count(), 1, "{said}");
-    let record = c.record();
-    assert_eq!(record["prs"][0]["heard"], "polled", "{record}");
-    assert_eq!(record["prs"][0]["why"], why, "{record}");
+    // While it is tried again, the record says `starting`.
+    watcher.until("its record says why", || {
+        let pr = c.record()["prs"][0].clone();
+        pr["heard"] == "polled" && pr["why"] == why
+    });
     mended(&c.dir);
     if by_git && why == "no-gh" {
         // Which program is `gh` is told a watcher as it starts.

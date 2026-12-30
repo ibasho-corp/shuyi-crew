@@ -224,7 +224,10 @@ None.
       CPU and memory with ten listeners, against the budget.
 - [x] `land.pr_wait`, where named, is still what listens, and another host
       without it gets 0254's line.
-- [x] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass: the whole suite in CI, on three
+      systems. Here, on 2026-12-30, `test-touched` was stopped after 538 of
+      1,413 tests by one whose `git fetch` took over 10 s on a full computer;
+      alone it passed.
 
 ## Tests required
 
@@ -290,6 +293,12 @@ computer.
 - A watcher that ended while its listener still attached left that
   subscription unnoted, and the next one took it for another's. Guard:
   `a_subscription_made_as_its_watcher_ends_is_still_deleted`.
+- CodeRabbit's review of the pull request: with git alone, a run still at the
+  commit it started at landed with another's merge; a merge into another
+  branch than main counted as a landing; with no run left and a retry due, the
+  watcher looked again without a wait; and five smaller ones about reads and
+  subscriptions that fail or hang. Guard: a test each, `tests/hosted.rs` and
+  the unit tests of `merged.rs`, `github.rs` and `listen.rs`.
 - A failed check was told only at the timed pass. Guard:
   `a_check_that_fails_while_others_run_is_told_with_no_event`.
 

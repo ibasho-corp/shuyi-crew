@@ -1053,6 +1053,7 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
             // open pull requests are answered for (ticket 0185).
             let news = hosted.pass(root, config, store, timed)?;
             if news && !gather(root, config, store, &mut hosted, &replaced)? {
+                hosted.finish(root, store);
                 println!("{REPLACED}");
                 break;
             }
@@ -1078,8 +1079,7 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
         // merged again only on time.
         let until = verdicts.map_or(due, |at| at.min(due));
         match hosted.wait(root, config, until, &replaced) {
-            Woke::Due => timed = due <= Instant::now(),
-            Woke::Look => timed = false,
+            Woke::Due | Woke::Look => timed = due <= Instant::now(),
             Woke::Replaced => {
                 hosted.finish(root, store);
                 println!("{REPLACED}");
@@ -1110,7 +1110,20 @@ fn gather(
     hosted: &mut Hosted,
     replaced: &dyn Fn() -> bool,
 ) -> Result<bool, String> {
-    let end = Instant::now() + GATHERED;
+    hosted.hurry = Some(Instant::now() + GATHERED);
+    let gathered = gather_by(root, config, store, hosted, replaced);
+    hosted.hurry = None;
+    gathered
+}
+
+fn gather_by(
+    root: &Path,
+    config: &Config,
+    store: &Store,
+    hosted: &mut Hosted,
+    replaced: &dyn Fn() -> bool,
+) -> Result<bool, String> {
+    let end = hosted.hurry.unwrap_or_else(Instant::now);
     let mut quiet = Instant::now() + QUIET;
     // In time that is waited anyway.
     hosted.tidy(root, store);

@@ -433,7 +433,7 @@ fn epoch() -> u64 {
 }
 
 /// The account's subscriptions; an error where the list may be cut.
-fn listed(root: &Path) -> Result<Vec<Row>, String> {
+fn listed(root: &Path, secs: u64) -> Result<Vec<Row>, String> {
     let limit = LISTED.to_string();
     let args = [
         "event",
@@ -444,7 +444,6 @@ fn listed(root: &Path) -> Result<Vec<Row>, String> {
         "--json",
         "id,resourceUrl,eventTypes",
     ];
-    let secs = deadline::get().network_git;
     let text = others::gh(root, &args, secs, "`gh event subscription list`")?;
     let rows: Vec<Row> = serde_json::from_str(text.trim()).map_err(|e| e.to_string())?;
     if rows.len() >= LISTED {
@@ -454,6 +453,27 @@ fn listed(root: &Path) -> Result<Vec<Row>, String> {
 }
 
 // ---- All of them -----------------------------------------------------------
+
+/// Listeners started together, whose subscriptions aren't noted yet.
+#[derive(Debug, Clone)]
+struct Pending {
+    /// The account's subscriptions before they started: none of these is
+    /// theirs. Each group keeps its own, as a later one's may hold an
+    /// earlier listener's.
+    before: BTreeSet<String>,
+    /// Their pull requests, kept here as each may end first.
+    of: BTreeMap<u64, Open>,
+    /// How often noting them failed.
+    failed: usize,
+}
+
+/// The failures after which a subscription is left to end by itself, a day
+/// after it was made.
+const UNNOTED: usize = 5;
+
+/// How long a watcher that ends waits for the account's subscriptions, in
+/// seconds: what it has to tell waits as long.
+const LAST_LOOK: u64 = 10;
 
 /// What was heard since last asked.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -492,9 +512,8 @@ pub struct Listen {
     read: Instant,
     /// When `gh auth status` was last asked.
     asked: Option<Instant>,
-    /// The account's subscriptions before the listeners of these pull
-    /// requests were started, whose own aren't known yet.
-    before: Option<(BTreeSet<String>, BTreeSet<u64>)>,
+    /// The listeners whose subscriptions aren't known yet.
+    pending: Vec<Pending>,
     /// A listener was refused for the limit: the subscriptions of ended
     /// pull requests go before it is tried once more.
     full: bool,
@@ -514,7 +533,7 @@ impl Default for Listen {
             starts: 0,
             read: Instant::now(),
             asked: None,
-            before: None,
+            pending: Vec::new(),
             full: false,
             types: Vec::new(),
         }
@@ -522,6 +541,16 @@ impl Default for Listen {
 }
 
 impl Listen {
+    /// Nothing is left to listen for: nothing is due of itself either, and
+    /// `gh` is asked anew once something is. Without this, a retry that came
+    /// due would be one for ever.
+    pub fn rest(&mut self) {
+        self.off = None;
+        self.version = None;
+        self.full = false;
+        self.heard.look = false;
+    }
+
     /// Whether GitHub can't be asked, so a merge is looked for with git.
     pub fn by_git(&self) -> bool {
         self.off.as_ref().is_some_and(|(why, _)| why.by_git())
@@ -597,8 +626,6 @@ impl Listen {
     /// that a review or a comment may change what is said of one.
     pub fn tend(&mut self, root: &Path, store: &Store, open: Vec<Open>, verdicts: bool) {
         self.settle();
-        // Before those that ended go: one may have attached since the last.
-        self.leaving(root, store, &open);
         let now = Instant::now();
         self.ears
             .retain(|n, _| open.iter().any(|open| open.number == *n));
@@ -618,7 +645,8 @@ impl Listen {
         }
         if self.full {
             self.full = false;
-            self.tidy(root, store);
+            let end = Instant::now() + Duration::from_secs(deadline::get().network_git);
+            self.tidy(root, store, end);
         }
         self.types(verdicts);
         let due = self.pick(now);
@@ -977,93 +1005,116 @@ impl Listen {
     /// another.
     fn before(&mut self, root: &Path, store: &Store, due: &[u64]) {
         let kept = store.subscriptions();
-        let new: BTreeSet<u64> = due
+        let new: BTreeMap<u64, Open> = due
             .iter()
-            .filter(|n| {
-                let url = self.ears.get(n).map(|e| &e.open.url);
-                !kept.iter().any(|s| Some(&s.url) == url && !s.over())
-            })
-            .copied()
+            .filter(|n| !self.pending.iter().any(|p| p.of.contains_key(n)))
+            .filter_map(|n| Some((*n, self.ears.get(n)?.open.clone())))
+            .filter(|(_, open)| !kept.iter().any(|s| s.url == open.url && !s.over()))
             .collect();
         if new.is_empty() {
             return;
         }
         // Unread, none of them is ever taken for one of ours.
-        self.before = listed(root)
-            .ok()
-            .map(|rows| (rows.into_iter().map(|r| r.id).collect(), new));
+        if let Ok(rows) = listed(root, deadline::get().network_git) {
+            self.pending.push(Pending {
+                before: rows.into_iter().map(|r| r.id).collect(),
+                of: new,
+                failed: 0,
+            });
+        }
     }
 
-    /// [`Self::own`] as its watcher ends, of every listener: the next
+    /// Notes what isn't yet as its watcher ends, of every listener: the next
     /// watcher would take a subscription left unnoted for another's.
     pub fn finish(&mut self, root: &Path, store: &Store) {
-        let Some((before, new)) = self.before.take() else {
-            return;
-        };
         // One still attaching ends first, so it makes none after the look.
-        for n in &new {
+        for n in self.pending.iter().flat_map(|p| p.of.keys()) {
             if let Some(ear) = self.ears.get_mut(n)
                 && ear.running.as_ref().is_some_and(|r| r.attached.is_none())
             {
                 ear.running = None;
             }
         }
-        self.note(root, store, &before, &new);
-    }
-
-    /// [`Self::own`] of the listeners whose pull request is no longer among
-    /// `open`, whatever the others wait for: unnoted, their subscriptions
-    /// would never be deleted.
-    fn leaving(&mut self, root: &Path, store: &Store, open: &[Open]) {
-        let Some((before, new)) = self.before.take() else {
-            return;
-        };
-        let (stay, gone): (BTreeSet<u64>, BTreeSet<u64>) = new
-            .into_iter()
-            .partition(|n| open.iter().any(|open| open.number == *n));
-        if !gone.is_empty() {
-            self.note(root, store, &before, &gone);
-        }
-        if !stay.is_empty() {
-            self.before = Some((before, stay));
-        }
+        self.note(root, store, LAST_LOOK, |_, _| true);
     }
 
     /// Notes the subscriptions the listeners that attached since made, once
-    /// each of them has.
+    /// each of those started together has; and at once that of one whose
+    /// pull request ended, whatever the others wait for: unnoted, it would
+    /// never be deleted.
     fn own(&mut self, root: &Path, store: &Store) {
-        let attached = |n: &u64| {
-            let running = self.ears.get(n).and_then(|e| e.running.as_ref());
-            running.is_none_or(|r| r.attached.is_some())
-        };
-        if !self
-            .before
-            .as_ref()
-            .is_some_and(|(_, new)| new.iter().all(attached))
-        {
+        let waits: BTreeSet<u64> = self
+            .ears
+            .iter()
+            .filter(|(_, e)| e.running.as_ref().is_some_and(|r| r.attached.is_none()))
+            .map(|(n, _)| *n)
+            .collect();
+        let here: BTreeSet<u64> = self.ears.keys().copied().collect();
+        self.note(root, store, deadline::get().network_git, |all, n| {
+            !here.contains(&n) || !all.of.keys().any(|n| waits.contains(n))
+        });
+    }
+
+    /// Notes the subscriptions of the pending listeners `ready` says: those
+    /// of their pull request and of these very types that weren't there
+    /// before. What couldn't be read or kept is tried again at the next pass.
+    fn note(
+        &mut self,
+        root: &Path,
+        store: &Store,
+        secs: u64,
+        ready: impl Fn(&Pending, u64) -> bool,
+    ) {
+        let (mut now, mut later) = (Vec::new(), Vec::new());
+        for mut group in std::mem::take(&mut self.pending) {
+            let ripe: BTreeSet<u64> = (group.of.keys().copied())
+                .filter(|n| ready(&group, *n))
+                .collect();
+            let (ripe, wait): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut group.of)
+                .into_iter()
+                .partition(|(n, _)| ripe.contains(n));
+            for (of, to) in [(ripe, &mut now), (wait, &mut later)] {
+                if !of.is_empty() {
+                    to.push(Pending {
+                        of,
+                        ..group.clone()
+                    });
+                }
+            }
+        }
+        self.pending = later;
+        if now.is_empty() {
             return;
         }
-        if let Some((before, new)) = self.before.take() {
-            self.note(root, store, &before, &new);
+        if self.noted(root, store, secs, &now).is_err() {
+            for group in &mut now {
+                group.failed += 1;
+            }
+            now.retain(|group| group.failed < UNNOTED);
+            self.pending.append(&mut now);
         }
     }
 
-    /// Notes the subscriptions the listeners of `new` made: those
-    /// of their pull request and of these very types that weren't there
-    /// before.
-    fn note(&self, root: &Path, store: &Store, before: &BTreeSet<String>, new: &BTreeSet<u64>) {
-        let Ok(rows) = listed(root) else {
-            return;
-        };
+    fn noted(
+        &self,
+        root: &Path,
+        store: &Store,
+        secs: u64,
+        groups: &[Pending],
+    ) -> Result<(), String> {
+        let rows = listed(root, secs)?;
         let types: BTreeSet<&str> = self.types.iter().copied().collect();
         let mut kept = store.subscriptions();
         kept.retain(|s| !s.over());
-        for open in new.iter().filter_map(|n| Some(&self.ears.get(n)?.open)) {
+        for (group, open) in groups
+            .iter()
+            .flat_map(|g| g.of.values().map(move |o| (g, o)))
+        {
             let own = rows.iter().find(|row| {
                 let its: BTreeSet<&str> = row.event_types.iter().map(String::as_str).collect();
                 row.resource_url.eq_ignore_ascii_case(&open.url)
                     && its == types
-                    && !before.contains(&row.id)
+                    && !group.before.contains(&row.id)
             });
             if let Some(own) = own {
                 kept.retain(|s| s.url != open.url);
@@ -1075,20 +1126,20 @@ impl Listen {
                 });
             }
         }
-        let _ = store.keep_subscriptions(&kept);
+        store.keep_subscriptions(&kept)
     }
 
     /// Deletes the subscriptions this clone's listeners made whose pull
     /// request has ended, by GitHub's word now. A listener refused for the
     /// limit is tried again once one went.
-    pub fn tidy(&mut self, root: &Path, store: &Store) {
+    /// What isn't done by `end` is left for the next time.
+    pub fn tidy(&mut self, root: &Path, store: &Store, end: Instant) {
         let kept = store.subscriptions();
         let gone = |s: &&Subscription| !self.ears.values().any(|e| e.open.url == s.url);
         let maybe: Vec<&Subscription> = kept.iter().filter(gone).collect();
         let Some(repo) = github::repo(root).filter(|_| !maybe.is_empty()) else {
             return;
         };
-        let end = Instant::now() + Duration::from_secs(deadline::get().network_git);
         let branches: Vec<&str> = maybe.iter().map(|s| s.branch.as_str()).collect();
         let read = github::read(root, &repo, &branches, end);
         let ended = |s: &Subscription| {
@@ -1102,8 +1153,12 @@ impl Listen {
             if own.over() {
                 gone.insert(own.id.clone());
             } else if ended(own) {
+                let left = end.saturating_duration_since(Instant::now()).as_secs();
+                if left == 0 {
+                    break;
+                }
                 let args = ["event", "subscription", "delete", &own.id];
-                let secs = deadline::get().network_git;
+                let secs = left.min(deadline::get().network_git);
                 match others::gh(root, &args, secs, "`gh event subscription delete`") {
                     Ok(_) => {
                         gone.insert(own.id.clone());
@@ -1191,6 +1246,20 @@ mod tests {
         ] {
             assert_eq!(fault(Some(code), words, "2.1.0").key(), key, "{words}");
         }
+    }
+
+    /// A retry that came due with nothing left to listen for would have the
+    /// watcher look again and again without a wait (ticket 0255).
+    #[test]
+    fn with_nothing_to_listen_for_nothing_is_due() {
+        let mut listen = Listen::default();
+        listen.stop(Why::NoGh);
+        listen.off = Some((Why::NoGh, Instant::now()));
+        listen.full = true;
+        assert!(listen.heard().look);
+        listen.rest();
+        assert!(!listen.heard().look);
+        assert_eq!(listen.due(), None);
     }
 
     /// Nothing is started here: each one would hold a process.

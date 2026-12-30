@@ -86,15 +86,22 @@ pub struct EndedPr {
     pub merged_at: Option<u64>,
     /// The commit it merged as, when known.
     pub commit: Option<String>,
+    /// The branch it was to merge into.
+    pub base: String,
 }
 
 impl Run {
+    /// Whether its tip is a commit it made: one still at the commit it
+    /// started at has that of another, whose merge says nothing of it.
+    fn made(&self) -> bool {
+        self.from.as_ref().is_some_and(|from| *from != self.tip)
+    }
+
     /// What its pull request is found by: its tip too, once it made one.
     fn sought(&self) -> Sought<'_> {
-        let made = self.from.as_ref().is_some_and(|from| *from != self.tip);
         Sought {
             branch: &self.branch,
-            tip: made.then_some(self.tip.as_str()),
+            tip: self.made().then_some(self.tip.as_str()),
         }
     }
 }
@@ -202,6 +209,9 @@ struct Found {
     /// Those whose branch's pull request merged, with why it can't be told
     /// whether that was before they started.
     untold: Vec<(Run, &'static str)>,
+    /// Those whose tip merged into another branch than the main they land
+    /// on, with what to say of it.
+    elsewhere: Vec<(Run, String)>,
     failed: Vec<String>,
 }
 
@@ -243,18 +253,30 @@ pub fn close_with(root: &Path, config: &Config, late: &[Late]) -> Read {
     read
 }
 
+/// Whether `run`'s tip is the work of another run, to whose branch its own
+/// was moved: the journal had that commit first on the other's.
+fn anothers(events: &[Event], run: &Run) -> bool {
+    let first = events
+        .iter()
+        .find(|e| e.head.as_ref() == Some(&run.tip))
+        .and_then(|e| e.branch.as_deref());
+    first.is_some_and(|b| b != run.branch && branches_of_runs(events).contains(b))
+}
+
 /// [`close_with`] by git alone, where `gh` can't be asked (ticket 0255):
-/// each run whose tip a merge commit made since it started brought into the
-/// main it lands on, as last fetched. A squash, or a branch the main was
+/// each run whose tip, one it made, a merge commit made since it started
+/// brought into the main it lands on, as last fetched. A squash, or a branch the main was
 /// fast-forwarded to, proves nothing here.
 pub fn close_by_git(root: &Path, config: &Config, store: &Store, late: &[Late]) -> Vec<String> {
-    let runs = match store.events() {
-        Ok(events) => runs(root, &events, late),
+    let events = match store.events() {
+        Ok(events) => events,
         Err(e) => return vec![unread(&e)],
     };
+    let runs = runs(root, &events, late);
     let main = target_main(config);
     let merged: Vec<(Run, String)> = runs
         .into_iter()
+        .filter(|run| run.made() && !anothers(&events, run))
         .filter_map(|run| {
             let (CameIn::Merged(at), commit) = brought_in(root, &run.tip, &main) else {
                 return None;
@@ -296,7 +318,10 @@ fn close_runs(root: &Path, config: &Config, late: &[Late]) -> Read {
     let reader = Reader::of(root, config);
     let found = match &reader {
         Reader::Command(_) => by_pr_state(root, config, &reader, &runs, &taken),
-        Reader::GitHub(repo) => listed(&runs, &by_github(root, repo, &sought(&runs), &taken)),
+        Reader::GitHub(repo) => {
+            let read = by_github(root, repo, &sought(&runs), &taken);
+            listed(&runs, &read, &config.land.main)
+        }
         Reader::Nobody => return Read::default(),
     };
     let mut read = Read::default();
@@ -323,6 +348,12 @@ fn close_runs(root: &Path, config: &Config, late: &[Late]) -> Read {
              ({why}): it counts as running. If its work is in, `shuyi-crew journal finish {} \
              landed --start {}` closes it",
             run.branch, run.item, run.start, run.item, run.start
+        ));
+    }
+    for (run, what) in found.elsewhere {
+        read.notes.push(format!(
+            "{}'s run {} hasn't landed: {what}; it counts as running",
+            run.item, run.start
         ));
     }
     read
@@ -404,12 +435,13 @@ fn commit(root: &Path, rev: &str) -> Option<String> {
 
 /// The runs whose pull request merged at their tip since they started, each
 /// with the `why` of its `finish`: by `gh`'s list, the merged head's commit
-/// is the branch's local tip.
-fn merged_at_tip(runs: &[Run], prs: &[EndedPr]) -> Vec<(Run, String)> {
+/// is the branch's local tip, and it merged into `main`.
+fn merged_at_tip(runs: &[Run], prs: &[EndedPr], main: &str) -> Vec<(Run, String)> {
     runs.iter()
         .filter_map(|run| {
             let pr = prs
                 .iter()
+                .filter(|pr| pr.base == main)
                 .find(|pr| at_tip(run, pr) && pr.merged_at.is_some() && !pr.before(run))?;
             Some((run.clone(), why(&pr.url, &run.tip, pr.commit.as_deref())))
         })
@@ -421,11 +453,34 @@ fn at_tip(run: &Run, pr: &EndedPr) -> bool {
     pr.merged && pr.branch == run.branch && pr.oid == run.tip
 }
 
-/// The runs whose tip merged by `gh`'s list, at no time it gives.
-fn undated(runs: &[Run], prs: &[EndedPr]) -> Vec<(Run, &'static str)> {
+/// The runs whose tip merged since they started, and only into another
+/// branch than `main`: their work isn't in it yet.
+fn elsewhere(runs: &[Run], prs: &[EndedPr], main: &str) -> Vec<(Run, String)> {
+    runs.iter()
+        .filter_map(|run| {
+            let own = || prs.iter().filter(|pr| at_tip(run, pr) && !pr.before(run));
+            if own().any(|pr| pr.base == main) {
+                return None;
+            }
+            let pr = own().next()?;
+            let what = format!(
+                "pull request {} merged into `{}`, not `{main}`",
+                pr.url, pr.base
+            );
+            Some((run.clone(), what))
+        })
+        .collect()
+}
+
+/// The runs whose tip merged into `main` by `gh`'s list, at no time it
+/// gives.
+fn undated(runs: &[Run], prs: &[EndedPr], main: &str) -> Vec<(Run, &'static str)> {
     runs.iter()
         .filter(|run| {
-            let mut own = prs.iter().filter(|pr| at_tip(run, pr)).peekable();
+            let mut own = prs
+                .iter()
+                .filter(|pr| pr.base == main && at_tip(run, pr))
+                .peekable();
             own.peek().is_some() && own.all(|pr| pr.merged_at.is_none())
         })
         .map(|run| (run.clone(), "`gh` gives no time for the merge"))
@@ -466,13 +521,14 @@ fn unmerged(runs: &[Run], prs: &[EndedPr]) -> Vec<(Run, String)> {
 /// What GitHub says of `runs`. A branch may have an open pull request beside
 /// one that ended: that one's merge is still to come, so no wait of its is
 /// over.
-fn listed(runs: &[Run], read: &Listed) -> Found {
+fn listed(runs: &[Run], read: &Listed, main: &str) -> Found {
     let mut over = unmerged(runs, &read.ended);
     over.retain(|(run, _)| !read.open.contains(&run.branch));
     Found {
-        merged: merged_at_tip(runs, &read.ended),
+        merged: merged_at_tip(runs, &read.ended, main),
         over,
-        untold: undated(runs, &read.ended),
+        untold: undated(runs, &read.ended, main),
+        elsewhere: elsewhere(runs, &read.ended, main),
         failed: read.failed.clone(),
     }
 }
@@ -564,6 +620,7 @@ fn by_github(root: &Path, repo: &str, sought: &[Sought<'_>], taken: &BTreeSet<&s
                 merged: pr.state == github::State::Merged,
                 merged_at: pr.merged_at,
                 commit: pr.commit.clone(),
+                base: pr.base.clone(),
                 oid: pr.head.commit().to_owned(),
                 url: pr.url,
             });
@@ -629,24 +686,26 @@ fn by_pr_state(
         });
         // One that wasn't read keeps no other from its proof.
         unproven.retain(|(run, _)| !read.unread.contains(&run.branch));
-        unproved(root, &main, unproven, &read.ended, &mut found);
+        let mains = (main.as_str(), config.land.main.as_str());
+        unproved(root, mains, unproven, &read.ended, &mut found);
         found.failed.extend(read.failed);
     }
     found
 }
 
 /// Sorts into `found` the runs `land.pr_state` says merged and git doesn't
-/// prove, each with how its tip came into `main`, by `gh`'s list `prs`
-/// (empty where there is none).
+/// prove, each with how its tip came into `main`, whose name on the host is
+/// `named`, by `gh`'s list `prs` (empty where there is none).
 fn unproved(
     root: &Path,
-    main: &str,
+    (main, named): (&str, &str),
     unproven: Vec<(Run, CameIn)>,
     prs: &[EndedPr],
     found: &mut Found,
 ) {
     let runs: Vec<Run> = unproven.iter().map(|(run, _)| run.clone()).collect();
-    let merged = merged_at_tip(&runs, prs);
+    let merged = merged_at_tip(&runs, prs, named);
+    let elsewhere = elsewhere(&runs, prs, named);
     for (run, came) in unproven {
         let mut own = prs
             .iter()
@@ -655,11 +714,12 @@ fn unproved(
         let listed = own.peek().is_some();
         // The merge it says is one from before the run.
         let older = listed && own.all(|pr| pr.before(&run));
-        if older || merged.iter().any(|(m, _)| *m == run) {
+        let sorted = |all: &[(Run, String)]| all.iter().any(|(r, _)| *r == run);
+        if older || sorted(&merged) || sorted(&elsewhere) {
             continue;
         }
         let from = run.from.as_deref();
-        if let Some(no_time) = undated(std::slice::from_ref(&run), prs).pop() {
+        if let Some(no_time) = undated(std::slice::from_ref(&run), prs, named).pop() {
             found.untold.push(no_time);
         } else if came == CameIn::OwnLine {
             let why = "its tip is on main's own line, where git keeps no merge's time";
@@ -676,6 +736,7 @@ fn unproved(
         }
     }
     found.merged.extend(merged);
+    found.elsewhere.extend(elsewhere);
 }
 
 /// What `reader` answers of `branch` by `end`.
@@ -781,6 +842,7 @@ mod tests {
             merged: true,
             merged_at: Some(200),
             commit: Some("c0ffee".to_owned()),
+            base: "main".to_owned(),
         }
     }
 
@@ -832,7 +894,7 @@ mod tests {
             run("E3", "t4062", "d1"),
         ];
         let prs = [pr("t2337", "a1"), pr("t2340", "c1"), pr("t9999", "d1")];
-        let found = merged_at_tip(&runs, &prs);
+        let found = merged_at_tip(&runs, &prs, "main");
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].0.start, "E1");
         assert!(found[0].1.contains("pull/t2337"), "{}", found[0].1);
@@ -851,15 +913,21 @@ mod tests {
             ..pr("t0211", oid)
         };
         let started = [run("E1", "t0211", "a1")];
-        assert_eq!(merged_at_tip(&started, &[at("a1", Some(99))]).len(), 0);
-        assert_eq!(undated(&started, &[at("a1", Some(99))]).len(), 0);
-        assert_eq!(merged_at_tip(&started, &[at("a1", Some(100))]).len(), 1);
+        assert_eq!(
+            merged_at_tip(&started, &[at("a1", Some(99))], "main").len(),
+            0
+        );
+        assert_eq!(undated(&started, &[at("a1", Some(99))], "main").len(), 0);
+        assert_eq!(
+            merged_at_tip(&started, &[at("a1", Some(100))], "main").len(),
+            1
+        );
         // Its own merges later, at the same tip or past it.
         let both = [at("a1", Some(99)), at("a1", Some(101))];
-        assert_eq!(merged_at_tip(&started, &both).len(), 1);
+        assert_eq!(merged_at_tip(&started, &both, "main").len(), 1);
         let none = [at("a1", None)];
-        assert_eq!(merged_at_tip(&started, &none).len(), 0);
-        assert_eq!(undated(&started, &none).len(), 1);
+        assert_eq!(merged_at_tip(&started, &none, "main").len(), 0);
+        assert_eq!(undated(&started, &none, "main").len(), 1);
 
         let waits = [Run {
             waits: true,
@@ -867,6 +935,38 @@ mod tests {
         }];
         assert_eq!(unmerged(&waits, &[at("a1", Some(99))]).len(), 0);
         assert_eq!(unmerged(&waits, &[at("a1", Some(101))]).len(), 1);
+    }
+
+    // Ticket 0255: a merge into another branch has the run's work in no
+    // main: it hasn't landed and its wait isn't over, which is said.
+    #[test]
+    fn a_merge_into_another_branch_lands_nothing_and_is_said() {
+        let runs = [Run {
+            waits: true,
+            ..run("E1", "t1", "a1")
+        }];
+        let aside = EndedPr {
+            base: "other".to_owned(),
+            ..pr("t1", "a1")
+        };
+        let read = |ended: Vec<EndedPr>| Listed {
+            ended,
+            ..Listed::default()
+        };
+        let found = listed(&runs, &read(vec![aside.clone()]), "main");
+        assert_eq!((found.merged.len(), found.over.len()), (0, 0), "{found:?}");
+        assert_eq!((found.untold.len(), found.elsewhere.len()), (0, 1));
+        assert!(found.elsewhere[0].1.ends_with("into `other`, not `main`"));
+        // One into main beside it is the landing.
+        let found = listed(&runs, &read(vec![aside.clone(), pr("t1", "a1")]), "main");
+        assert_eq!((found.merged.len(), found.elsewhere.len()), (1, 0));
+
+        let mut found = Found::default();
+        let unproven = vec![(runs[0].clone(), CameIn::Not)];
+        let mains = ("main", "main");
+        unproved(Path::new("."), mains, unproven, &[aside], &mut found);
+        assert_eq!((found.merged.len(), found.over.len()), (0, 0), "{found:?}");
+        assert_eq!(found.elsewhere.len(), 1);
     }
 
     // By `land.pr_state`, `gh`'s list has the tip merged at no time: told,
@@ -883,7 +983,7 @@ mod tests {
         }];
         let mut found = Found::default();
         let runs = vec![(waits, CameIn::Not)];
-        unproved(Path::new("."), "main", runs, &prs, &mut found);
+        unproved(Path::new("."), ("main", "main"), runs, &prs, &mut found);
         assert_eq!((found.untold.len(), found.over.len()), (1, 0));
         assert_eq!(found.merged.len(), 0);
     }

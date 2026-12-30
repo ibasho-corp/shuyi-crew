@@ -252,12 +252,16 @@ pub fn read_runs(
         .filter_map(|s| Some((s.branch, s.tip?)))
         .collect();
     for some in missing.chunks(BRANCHES) {
-        // What isn't read leaves them without one, as their names say.
-        let Ok(text) = asked_by_tip(root, repo, some, end) else {
-            continue;
-        };
-        for (branch, prs) in parse_tips(&text, repo, some, taken) {
-            found.insert(branch, Ok(prs));
+        // Unread, whether they have one isn't known, whatever their names
+        // say.
+        match asked_by_tip(root, repo, some, end) {
+            Ok(text) => found.extend(parse_tips(&text, repo, some, taken)),
+            Err(why) => {
+                found.extend(
+                    some.iter()
+                        .map(|(b, _)| ((*b).to_owned(), Err(why.clone()))),
+                );
+            }
         }
     }
     found
@@ -378,27 +382,30 @@ fn parse(text: &str, repo: &str, branches: &[&str]) -> Result<Read, String> {
 }
 
 /// The pull requests of `missing` in GitHub's answer for their tips, newest
-/// first; a commit GitHub hasn't, or an answer that can't be read, gives none.
-fn parse_tips(
-    text: &str,
-    repo: &str,
-    missing: &[(&str, &str)],
-    taken: &BTreeSet<&str>,
-) -> Vec<(String, Vec<Pr>)> {
+/// first: none for a commit GitHub hasn't, and an error for what can't be
+/// read.
+fn parse_tips(text: &str, repo: &str, missing: &[(&str, &str)], taken: &BTreeSet<&str>) -> Read {
     let value: Value = serde_json::from_str(text.trim()).unwrap_or_default();
-    let of = |(n, (branch, tip)): (usize, &(&str, &str))| {
-        let part = &value["data"]["repository"][format!("c{n}")]["associatedPullRequests"];
-        let mut own: Vec<Pr> = part["nodes"]
-            .as_array()?
+    let of = |n: usize, tip: &str| {
+        let unread = || "GitHub's answer for its commit can't be read".to_owned();
+        let all = value["data"]["repository"].as_object().ok_or_else(unread)?;
+        let commit = all.get(&format!("c{n}")).ok_or_else(unread)?;
+        if commit.is_null() {
+            return Ok(Vec::new());
+        }
+        let nodes = commit["associatedPullRequests"]["nodes"].as_array();
+        let mut own = nodes
+            .ok_or_else(unread)?
             .iter()
             .filter(|node| own_repo(node, repo))
-            .filter_map(pr)
-            .filter(|pr| pr.head.commit == *tip && !taken.contains(pr.branch.as_str()))
-            .collect();
+            .map(|node| pr(node).ok_or_else(unread))
+            .collect::<Result<Vec<Pr>, String>>()?;
+        own.retain(|pr| pr.head.commit == tip && !taken.contains(pr.branch.as_str()));
         own.sort_by_key(|pr| std::cmp::Reverse(pr.number));
-        (!own.is_empty()).then(|| ((*branch).to_owned(), own))
+        Ok(own)
     };
-    missing.iter().enumerate().filter_map(of).collect()
+    let each = |(n, (branch, tip)): (usize, &(&str, &str))| ((*branch).to_owned(), of(n, tip));
+    missing.iter().enumerate().map(each).collect()
 }
 
 /// Whether the head of `node`, a pull request, is a branch of `repo`: a
@@ -824,6 +831,28 @@ mod tests {
                 host.as_deref() != Some(HOST) && host.as_deref() != Some(SSH_HOST),
                 "{url}: {host:?}"
             );
+        }
+    }
+
+    /// A commit GitHub hasn't has no pull request; an answer without its
+    /// part, or with no list in it, says nothing (ticket 0255).
+    #[test]
+    fn an_unread_answer_for_a_tip_is_never_none() {
+        let of = |answer: &Value| {
+            let missing = [("t1", "c7")];
+            parse_tips(&answer.to_string(), "o/r", &missing, &BTreeSet::new()).remove("t1")
+        };
+        let none = json!({"data": {"repository": {"c0": null}}});
+        assert_eq!(of(&none), Some(Ok(Vec::new())));
+        let nodes = json!({"associatedPullRequests": {"nodes": []}});
+        let none = json!({"data": {"repository": {"c0": nodes}}});
+        assert_eq!(of(&none), Some(Ok(Vec::new())));
+        for unread in [
+            json!({"data": {"repository": null}}),
+            json!({"data": {"repository": {}}}),
+            json!({"data": {"repository": {"c0": {"associatedPullRequests": null}}}}),
+        ] {
+            assert!(matches!(of(&unread), Some(Err(_))), "{unread}");
         }
     }
 
