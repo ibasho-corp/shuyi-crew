@@ -486,14 +486,9 @@ On `github.com` neither is needed: with no `land.pr_state` named, Shuyi Crew
 listens by itself through `gh` 2.105.0 or later (ticket 0255). A project that
 names `land.pr_state` there and no `land.pr_wait` has only the timed read.
 
-This repository's are `cargo xtask tickets pr-state <branch>` and `pr-wait
-<branch>`, over GitHub's event stream (`gh event listen`, 15 minutes at
-most) for the six events that may change a verdict: the state, a push, a
-conflict, a finished check suite, a review and a comment. There is none for
-a commit status, a check that starts or a thread resolved: those are heard
-at the next timed read. Its `landed` is `cargo xtask tickets landed <id>`,
-which removes the conductor's untracked copy of a ticket that is done on
-`origin/main`.
+This repository names neither (ticket 0261): its courses run on that
+default. Its `landed` is `cargo xtask tickets landed <id>`, which removes
+the conductor's untracked copy of a ticket that is done on `origin/main`.
 
 ### Standard error
 
@@ -1081,7 +1076,9 @@ by side (`host_checks`, ticket 0211): `land` runs the format check and the
 ticket lint, and CI the rest.
 
 It names `land.merge` (ticket 0132), so `land` merges a run's pull request
-once `tickets pr-state` says `open` and `tickets pr-ready` says `ready`:
+once GitHub says it is open and no draft, which Shuyi Crew reads itself (it
+names no `land.pr_state` or `land.pr_wait`, ticket 0261), and `tickets
+pr-ready` says `ready`:
 Nick merged each one only to close out its follow-ups, and those join the
 course by themselves now (ticket 0055). The merge is a plain one that `land`
 decides on, never GitHub's auto-merge. A change to `shuyi-crew.ron` and a
