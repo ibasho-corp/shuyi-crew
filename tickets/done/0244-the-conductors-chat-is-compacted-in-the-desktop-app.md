@@ -8,7 +8,7 @@ effort: medium
 status: done
 blocked_by: ["0238"]
 nick_input: sign-off
-completed: 2026-12-28
+completed: 2026-12-30
 ---
 
 # 0244 — The conductor's chat is compacted at 400K in the desktop app too
@@ -33,8 +33,9 @@ from 138K and 129K tokens), and 0238 is its only blocker.
 ## Nick input
 
 `sign-off`: past 400K tokens in the desktop app, the line "This chat is
-past 400K tokens. Type /compact to shorten it." no longer comes in a course
-of sub-agents: the chat is compacted instead. No word is new.
+past 400K tokens. Type /compact to shorten it." no longer comes, in a
+course of sub-agents or of chats: the chat is compacted instead. No word is
+new.
 
 ## Scope
 
@@ -50,10 +51,14 @@ of sub-agents: the chat is compacted instead. No word is new.
   here and change nothing for such a course.
   **It counts as another kind of turn** (2026-12-28): Claude Code reports
   the `/compact` a plugin ran to its host as a turn of its own, with the
-  plugin as its origin. So nothing changes for a course of chats.
+  plugin as its origin. So the mod runs none in a course of chats.
+- **In a course of chats it compacts too, with nothing typed, and the next
+  worker's chat still starts** (Nick, 2026-12-30: "feels like a blocker I
+  want u to sort this out use the latest mod APIs and do research").
 
 **Out (do not do):**
-- Another compaction point, or a Claude Code setting.
+- Another compaction point, or a change to the user's own Claude Code
+  settings.
 
 ## Implementation steps
 
@@ -69,6 +74,9 @@ of sub-agents: the chat is compacted instead. No word is new.
       compaction. *(They say what the app's written rule makes of it. No
       start was tried in the app, and in a course of chats the mod now
       makes no such compaction.)*
+- [x] In a course of chats the conductor's chat is compacted past the point
+      with nothing typed, and no turn is added: the turn it happens in keeps
+      its origin (tests, and a live `claude -p` run).
 - [x] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
       studio`.
 
@@ -79,34 +87,55 @@ of sub-agents: the chat is compacted instead. No word is new.
 
 ## Completion notes
 
-**Done.** Past 400K tokens, where `$.session.compact()` isn't available,
-the mod runs `/compact` with the same instructions at the end of the
-conductor's turn. The band's line comes only when that failed at two turns'
-ends in a row, or in a course of chats, as before.
+**Done.** Past 400K tokens the conductor's chat is compacted in the desktop
+app with nothing typed. The band's line comes only when that failed.
+- **Workers that are sub-agents:** where `$.session.compact()` isn't
+  available, the mod runs `/compact` at the end of the conductor's turn.
+- **Workers that are chats:** the mod sets
+  `CLAUDE_CODE_AUTO_COMPACT_WINDOW` to 400K for the conductor's own process
+  (`$.env.set`) while that course is set, and puts it back after. Claude
+  Code then compacts near 367K, inside the turn under way, before its next
+  request.
 
-**The chain's question.** In `claude -p` with the app's stream of messages
-(Claude Code 2.1.353, 2026-12-28) a `/compact` a plugin ran gives the host a
-`result` of its own, `origin: {"kind": "plugin"}`, `num_turns: 0`; in the
-transcripts of 0238's run in the app its lines have that same origin. The
-app's instructions to a chat allow a start only on the user's own turn, or
-on a `<side-sessions-event>` turn "right after the user's own turn here (or
-another such turn)". By that rule the notice after such a compaction comes
-right after a plugin's turn, and its starts are refused. **Not seen in the
-app:** no start was tried there after one, and how it draws the command
-wasn't looked at.
+**Why not `/compact` there.** In `claude -p` with the app's stream of
+messages (Claude Code 2.1.353, 2026-12-28) a `/compact` a plugin ran gives
+the host a `result` of its own, `origin: {"kind": "plugin"}`. The app's
+instructions to a chat allow a start only on the user's own turn, or on a
+`<side-sessions-event>` turn "right after the user's own turn here (or
+another such turn)", so the notice after a plugin's turn could start none.
 
-**Seen live**, in throwaway `claude -p` sessions with a copy of this mod
-whose point was 10K tokens:
-- no course: refused, then compacted by the command, 57K to 24K tokens in
-  8.0 s, nothing typed, and no second time at the next turn's end;
-- a course of chats: not compacted;
-- Crew's `status --pane` failing: not compacted.
+**What the research found** (Claude Code 2.1.352 to 2.1.358, its docs and
+changelog, 2026-12-30). `$.session.compact()` runs only between turns, and
+rejects while one runs; the mod API has no call that compacts inside a
+turn. Only Claude Code's own compaction does, and its window can be set by a
+user or project setting, a launch flag, or the variable. The variable wins
+over the others, and `$.env.set` changes it for one running session.
+
+**Seen live**, in throwaway `claude -p` sessions:
+- a probe mod (2.1.358): the window read 1M from the user's settings, then
+  100K from the variable at once, and 1M again once unset;
+- this mod with its point at 100K, in a course of chats: six compactions,
+  each inside a turn. No `result` was added, the turn that stood for the
+  app's notice kept its own origin, and nothing was typed;
+- before, with the point at 10K and no course: compacted by the command,
+  57K to 24K tokens in 8.0 s.
+
+**Not seen:** a chat started in the app after such a compaction. The app's
+own compactions of a conductor's chat do happen there (eight `auto` ones in
+one chat's transcript, 2026-12-20 to 28), but no start right after one was
+found. A short test in the app comes before the sign-off: a chat whose
+window is lowered compacts on a notice, then starts one chat in that turn
+and one on the next notice.
 
 **Choices a reader wouldn't expect.**
 - The mod learns of a course of chats from Crew: `status --pane` has a new
-  `chats`, `true` or left out, so the change reaches both crates. The runs'
-  handles don't say it between two waves. The mod asks afresh, and with no
-  answer runs nothing.
+  `chats`, `true` or left out, so the change reaches both crates. With no
+  answer it runs nothing.
+- A window already at 400K or lower is left as it is.
+- The mod's `session.compact` hook tells Claude Code's own summary of a
+  conductor's chat what to keep, but not when a summary made ahead
+  (`precompute`) is held, as that one was told already. No session here
+  made one ahead, so that path is only tested.
 - A `/compact` that a hook blocks throws nothing and only answers with
   text, so the mod counts one as done only once `session.compact` was heard.
 

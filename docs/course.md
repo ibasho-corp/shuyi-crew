@@ -641,24 +641,33 @@ compacts rarely.
   instructions (`$.command.run`, ticket 0244). The mark stays
   with the chat: a resumed conductor's chat still has it, and `/clear`
   drops it. Every window setting Claude Code offers is
-  the session's, inherited by its sub-agents, so none is set
-  (`harnesses.ron`'s `ConductorCompactPoint` row, which names Codex's
+  the session's, inherited by its sub-agents, so none is set in a course
+  of sub-agents (`harnesses.ron`'s `ConductorCompactPoint` row, which names Codex's
   and Grok Build's as to verify). 0042's hooks still write the handoff
   before it and re-inject the state after it.
-- **Never in a course of chats (0244).** The app starts chats only on a
-  turn the user opened, or on its own notice right after one or after
-  another such notice. Claude Code reports a `/compact` the mod ran to the
+- **In a course of chats it compacts inside a turn (0244).** The app
+  starts chats only on a turn the user opened, or on its own notice right
+  after one or after another such notice. Claude Code reports a `/compact` the mod ran to the
   app as a turn of its own, whose origin is the plugin (seen in `claude -p`
   with the app's stream of messages, 2.1.353, 2026-12-28), so by that rule
-  the next start would be refused. The app itself wasn't tried. So where
-  `status --pane` says `chats`, or doesn't answer, the mod runs no
-  `/compact`.
+  the next start would be refused. So where `status --pane` says `chats`,
+  or doesn't answer, the mod runs no `/compact`. Where it says `chats`,
+  the mod sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW` to 400K for the
+  conductor's own process (`$.env.set`) while that course is set, and puts
+  it back after. Claude Code then compacts near 367K, in the turn under
+  way, before its next request: no turn is added, and the turn keeps its
+  origin (seen in `claude -p` with the app's stream of messages, 2.1.358,
+  2026-12-30; a start after one wasn't tried in the app). The workers are
+  other processes, so their window stays the user's, and so does a lower
+  one the user set for this chat. The mod's `session.compact` hook tells
+  Claude Code's summary what `/compact` would be told, and to read
+  `references/chats.md` again.
 - **Where the mod can't compact, the band says so (0190).** Above the
   prompt the user sees one line, "This chat is past 400K tokens. Type
   /compact to shorten it.", with *Hide*. It comes at the end of the turn
-  where the mod has no way to compact (a course of chats in the desktop
-  app), or once compacting failed at two turns' ends in a row. It goes when the chat is compacted,
-  by the user or by Claude Code, or is under 400K again. Nothing is
+  where the mod has no way to compact, or once compacting failed at two
+  turns' ends in a row. It goes when the chat is compacted, by the user or
+  by Claude Code, or is under 400K again. Nothing is
   written into the chat.
 
 ## The end report

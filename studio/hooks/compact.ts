@@ -25,8 +25,13 @@
 // In a course whose workers are chats of their own the mod runs no
 // `/compact`: Claude Code reports it to the app as a turn of its own, the
 // plugin's, and the app starts chats only on a turn of the user's or on its
-// own notice right after one (docs/course.md). There, and where the command
-// fails too, the band asks the user to type it (ticket 0190).
+// own notice right after one (docs/course.md). There the mod lowers this
+// session's window instead, and Claude Code compacts inside the turn under
+// way, before its next request, so no turn is added (seen in `claude -p`
+// sessions, Claude Code 2.1.358, 2026-12-30). `$.env.set` sets the variable
+// for this process alone, while the course is one of chats: the workers are
+// other processes, and such a conductor starts no sub-agent. Where that
+// fails too, the band asks the user to type `/compact` (ticket 0190).
 
 /** The conductor's compaction point, in tokens: its one place (docs/course.md). */
 export const CONDUCTOR_COMPACT_TOKENS = 400_000
@@ -34,6 +39,18 @@ export const CONDUCTOR_COMPACT_TOKENS = 400_000
 /** What the summary keeps, as typed after `/compact`. */
 export const COMPACT_INSTRUCTIONS =
   "Keep the course's state as `shuyi-crew status` gives it back, the user's last message and what it asks, and the last event handled (`E<n>`). Drop command output and hand-backs already acted on."
+
+/** What the summary keeps too where the workers are chats: the rules under which the app starts the next one (0244). */
+export const CHATS_INSTRUCTIONS =
+  "Keep each chat you started whose handle isn't recorded yet. This course's workers are chats of their own: say that the conduct skill's references/chats.md is read again before the next step, and that nothing runs in the background."
+
+/** The most tokens Claude Code's window may hold in a course of chats: it compacts a little before, near 367K (0244). */
+export const CHATS_WINDOW = CONDUCTOR_COMPACT_TOKENS
+
+/** What the summary of Claude Code's own compaction keeps, in the conductor's chat. */
+export function ownInstructions(hasChats: boolean): string {
+  return hasChats ? `${COMPACT_INSTRUCTIONS} ${CHATS_INSTRUCTIONS}` : COMPACT_INSTRUCTIONS
+}
 
 /** What the band says when the mod can't shorten the chat (0190). */
 export const LONG_CHAT_LINE = `This chat is past ${CONDUCTOR_COMPACT_TOKENS / 1000}K tokens. Type /compact to shorten it.`

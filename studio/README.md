@@ -136,8 +136,9 @@ has run them yet, as installing it needs a sign-in (ticket 0162).
   skill, it compacts the chat at 400K tokens, at the end of the
   conductor's own turn (`hooks/compact.ts`), never a worker's or a
   sub-agent's (ticket 0122); in the Claude desktop app, by running
-  `/compact` (ticket 0244). It doesn't where each worker has a chat of its
-  own, as the app might then start no more of them. There, or if it fails,
+  `/compact` (ticket 0244). Where each worker has a chat of its own, it sets
+  Claude Code's own compaction point to 400K for that one chat instead, as
+  the app might start no more workers after a `/compact`. If it fails,
   the band says once the chat is past 400K, and you type `/compact`
   yourself.
 - **`plugin.json`, `mcp.json` and `hooks/codex.json`**, Codex's

@@ -149,11 +149,11 @@ the conducting, so it stays fast and its compactions are rare:
     ran before #161 and did not run again."
 - **This chat compacts at about 400K tokens**, by Claude Code's own
   auto-compaction, and past 400K by Shuyi Studio's mod
-  (`studio/hooks/compact.ts`), but never in a course of chats, where that
-  could stop the app from starting the next ones. You can't compact this
-  chat yourself: there, a user who set a larger window types `/compact`. A
-  compaction loses nothing the journal holds: start again from `status`
-  (step 1).
+  (`studio/hooks/compact.ts`); in a course of chats, always inside a turn,
+  so the app goes on starting them. You can't compact this chat yourself.
+  A compaction loses nothing the journal holds: start again from `status`
+  (step 1), or in a course of chats from `references/chats.md` and its one
+  call.
 
 **A wake turn, in this order**, each part one tool call or one message:
 1. **The user first.** A message from them that waits is answered
