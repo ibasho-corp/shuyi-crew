@@ -1747,6 +1747,24 @@ fn a_deletion_that_hangs_holds_up_no_merge() {
     c.let_go("0001");
 }
 
+/// The account's list hangs as the merge is found, its listener's
+/// subscription not noted yet.
+#[test]
+fn a_list_that_hangs_holds_up_no_merge() {
+    let (c, _) = live("slow-list", 1);
+    write(&c.dir, "late.7", "");
+    let mut watcher = c.watch("600");
+    watcher.until("its subscription", || c.dir.join("subs/sub_own7").exists());
+    write(&c.dir, "slow-list", "");
+    on_github::has(&c.dir, &[c.merged("0001", 7, true).0]);
+    fs::remove_file(c.dir.join("late.7")).unwrap_or_else(|e| panic!("{e}"));
+    let told = Instant::now();
+    watcher.ended();
+    // timed: a network call's own 60 s is what it must not wait out.
+    assert!(told.elapsed() < Duration::from_secs(55), "it waited");
+    c.let_go("0001");
+}
+
 /// Its last run gone and a retry due, a watcher waits, and another can take
 /// over: it doesn't look again and again.
 #[test]

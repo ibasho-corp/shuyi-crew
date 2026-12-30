@@ -289,6 +289,9 @@ pub struct Hosted {
     stirred: bool,
     /// Until when GitHub may be read, where something to tell waits for it.
     pub hurry: Option<Instant>,
+    /// Whether the listeners are still to be looked after, put off for
+    /// something to tell.
+    owed: bool,
     listeners: BTreeMap<String, Listener>,
     /// Each branch's last state read.
     last: BTreeMap<String, PrState>,
@@ -340,15 +343,20 @@ impl Hosted {
     /// [`Self::pass`] on GitHub, by Shuyi Crew's own listeners: a merge and
     /// a close first, then what changed about those still open.
     fn hear(&mut self, root: &Path, config: &Config, store: &Store) -> Result<Vec<Heard>, String> {
-        let known = runs(root, &store.events()?, false);
+        let events = store.events()?;
+        let before = events.last().map_or(0, number);
+        let known = runs(root, &events, false);
         if known.is_empty() {
             self.open.clear();
-            self.listen.tend(root, store, Vec::new(), false);
+            let hurry = self.hurry.is_some();
+            self.owed = !self.listen.tend(root, store, Vec::new(), false, hurry);
             self.listen.rest();
             return Ok(known);
         }
         self.hears = true;
-        self.listen.probe(root);
+        if self.hurry.is_none() {
+            self.listen.probe(root);
+        }
         let mut runs = known;
         if !self.listen.by_git() {
             runs = self.look(root, config, store)?;
@@ -370,10 +378,21 @@ impl Hosted {
                 })
                 .collect();
             let verdicts = config.land.pr_ready.is_some();
-            self.listen.tend(root, store, open, verdicts);
+            let news = !watch::after(&store.events()?, before).is_empty();
+            let hurry = news || self.hurry.is_some();
+            self.owed = !self.listen.tend(root, store, open, verdicts, hurry);
         }
         self.news(root, store)?;
         Ok(runs)
+    }
+
+    /// What was waited for is gathered: the listeners are looked after soon,
+    /// should this watcher go on.
+    pub fn gathered(&mut self) {
+        self.hurry = None;
+        if std::mem::take(&mut self.owed) {
+            self.sooner(TICK);
+        }
     }
 
     /// Looks again in `span`, or before.

@@ -623,8 +623,17 @@ impl Listen {
 
     /// Keeps a listener beside each of `open` and none beside any other:
     /// starts what is new or due again, the oldest first. `verdicts` says
-    /// that a review or a comment may change what is said of one.
-    pub fn tend(&mut self, root: &Path, store: &Store, open: Vec<Open>, verdicts: bool) {
+    /// that a review or a comment may change what is said of one. With
+    /// `hurry`, as something waits to be told, GitHub is asked nothing here
+    /// and no listener starts: false, as that is still to be done.
+    pub fn tend(
+        &mut self,
+        root: &Path,
+        store: &Store,
+        open: Vec<Open>,
+        verdicts: bool,
+        hurry: bool,
+    ) -> bool {
         self.settle();
         let now = Instant::now();
         self.ears
@@ -639,9 +648,12 @@ impl Listen {
                 why: None,
             });
         }
-        self.own(root, store);
+        if hurry {
+            return false;
+        }
+        self.own(root, store, deadline::get().network_git);
         if self.off.is_some() || self.ears.is_empty() {
-            return;
+            return true;
         }
         if self.full {
             self.full = false;
@@ -654,6 +666,7 @@ impl Listen {
         for number in due {
             self.start(root, number);
         }
+        true
     }
 
     /// The pull requests a listener is due for, the oldest first, as far as
@@ -1035,14 +1048,17 @@ impl Listen {
                 ear.running = None;
             }
         }
-        self.note(root, store, LAST_LOOK, |_, _| true);
+        // One that just failed may well again.
+        let failed = self.pending.iter().any(|p| p.failed > 0);
+        let secs = if failed { LAST_LOOK / 3 } else { LAST_LOOK };
+        self.note(root, store, secs, |_, _| true);
     }
 
     /// Notes the subscriptions the listeners that attached since made, once
     /// each of those started together has; and at once that of one whose
     /// pull request ended, whatever the others wait for: unnoted, it would
-    /// never be deleted.
-    fn own(&mut self, root: &Path, store: &Store) {
+    /// never be deleted. The account's list is waited for `secs` at most.
+    fn own(&mut self, root: &Path, store: &Store, secs: u64) {
         let waits: BTreeSet<u64> = self
             .ears
             .iter()
@@ -1050,7 +1066,7 @@ impl Listen {
             .map(|(n, _)| *n)
             .collect();
         let here: BTreeSet<u64> = self.ears.keys().copied().collect();
-        self.note(root, store, deadline::get().network_git, |all, n| {
+        self.note(root, store, secs, |all, n| {
             !here.contains(&n) || !all.of.keys().any(|n| waits.contains(n))
         });
     }
@@ -1134,6 +1150,8 @@ impl Listen {
     /// limit is tried again once one went.
     /// What isn't done by `end` is left for the next time.
     pub fn tidy(&mut self, root: &Path, store: &Store, end: Instant) {
+        let left = end.saturating_duration_since(Instant::now()).as_secs();
+        self.own(root, store, left.max(1));
         let kept = store.subscriptions();
         let gone = |s: &&Subscription| !self.ears.values().any(|e| e.open.url == s.url);
         let maybe: Vec<&Subscription> = kept.iter().filter(gone).collect();

@@ -1112,7 +1112,7 @@ fn gather(
 ) -> Result<bool, String> {
     hosted.hurry = Some(Instant::now() + GATHERED);
     let gathered = gather_by(root, config, store, hosted, replaced);
-    hosted.hurry = None;
+    hosted.gathered();
     gathered
 }
 

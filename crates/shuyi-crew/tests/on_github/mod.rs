@@ -66,7 +66,7 @@ pub fn origin(clone: &Path, bare: &Path) {
 ///   line the exit code, the rest what it says;
 /// - `subs/` has the account's subscriptions, a file each, no more than
 ///   `limit` says, and `deleted` a line for each one deleted; `unlisted` has
-///   their list fail, a line in `refused-list` each time, and `slow-delete` a deletion take minutes;
+///   their list fail, a line in `refused-list` each time, and `slow-list` and `slow-delete` that or a deletion take minutes;
 /// - `version` is `gh --version`'s, and `signed-out` has it signed out.
 ///
 /// It ends by itself after about five minutes, should its watcher leave it.
@@ -85,6 +85,7 @@ case "$1 $2" in
     rm "subs/$4" 2>/dev/null || { echo 'HTTP 404: Not Found' >&2; exit 1; }
     exit 0
   fi
+  if [ -e slow-list ]; then sleep 150; fi
   if [ -e unlisted ]; then echo x >> refused-list; echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi
   comma=
   printf '['
