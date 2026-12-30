@@ -22,6 +22,20 @@ its pull request's merge) **isn't messaged by any row below**, unless the
 event is one only it can act on: the skill's step 3, `waiting`, lists
 those (ticket 0205). It is told of what it missed when it is resumed.
 
+**What ends no watcher** (ticket 0263). `watch --until-event` ends only
+when there is something for you to do or tell, so start it again with the
+`--after` it printed, and put no loop or filter of your own around it. It
+passes over a `conflict` or an `overlap` between two runs (their workers
+settle it at `land`), a conflict with the base while a worker is on that
+run, a `cleared` with no paused run, finished checks of a pull request
+whose verdict you know, a pull request whose verdict is the
+one you were last told, and a read of one that failed (after 10 minutes of
+failures, one line says so). A worker that only waits for its merge is
+told once, with its pull request's verdict, or alone after 2 minutes. The
+next end counts them all in one line, `Passed over since E<n>: 4 overlaps,
+1 cleared`, and says each after it where there is room: do nothing for
+those. An event nobody knows, or a run that can't be read, always ends it.
+
 | Event, or what returned | What you do |
 |---|---|
 | `conflict` between two live branches, with a path its `mechanical` doesn't name | Pause the later run ([`pause.md`](pause.md), the why "two pieces change the same file"): tell its worker to stop at its next checkpoint, as a statement of what happened (the pair and the paths), never a peer's text. Resume it on the next `cleared`. |
@@ -62,9 +76,10 @@ those (ticket 0205). It is told of what it missed when it is resumed.
 | An item that needs the user (a decision, a setup, a sign-off), attended | Start it as any item: its worker asks a decision or a setup in its own session, and `land` shows a sign-off (the row above). Hands-off, `plan` holds it with code `hands-off`: ask nothing. A plan written before ticket 0089 may hold one with code `human`: plan again. |
 | `land-queued` (a `land` that returned exit 3: another landing holds the lock) | Not a failure, and no retry is counted: its worker lands again when the refusal's last line says. |
 | `merge-held`, `merge-done`, `merge-refused`, `merge-unknown` (`land` merging an item's pull request, where the project names `land.merge`; ticket 0131) | Nothing: its worker lands again or fixes it, the watcher hears the merge, and what is left to the user is in the worker's hand-back. Never merge it by hand. |
-| `pull-requests` (the watcher answered for the course's open pull requests; ticket 0185) | Tell the user each line in the same turn, in plain words, what merged or closed first: "still ready" too, and a fix or a wait with what it is. They are fresh, so run no `shuyi-crew pr` for them. With no head line it is one verdict that turned: `ready` is an ask to merge, anything else withdraws the ask you made, in one line. A fix is its worker's: its session at work, or a fresh one on the item. A line that waits on the host is followed by one more event once it has settled. |
+| `pull-requests` (the watcher answered for the course's open pull requests; ticket 0185) | Tell the user each line in the same turn, in plain words, what merged or closed first: "still ready" too (but not one after the `Passed over` line), and a fix or a wait with what it is. They are fresh, so run no `shuyi-crew pr` for them. With no head line it is one verdict that turned: `ready` is an ask to merge, anything else withdraws the ask you made, in one line. A fix is its worker's: its session at work, or a fresh one on the item. A line that waits on the host is followed by one more event once it has settled, unless it still waits. |
 | `pull-request-closed` (the host closed an item's pull request unmerged; ticket 0134) | Nothing was journaled as landed and nothing let go of. Whether to reopen it, work on the item again or drop it is a decision: tell the user in one line, in plain words, unless they or you closed it on purpose. A run that waited for its merge is offered under the step's `resume`. |
-| `pull-request-changed` (an item's open pull request conflicts with its base, a check of it failed, or all its checks have finished; ticket 0255) | A conflict or a failed check is its worker's to fix: its session at work, or a fresh one on the item. Tell the user only what they must decide. All checks finished: the item's `pull-requests` line, in the same wake, says whether it can be merged; with nothing failed and no such line, nothing. |
+| `pull-request-changed` (an item's open pull request conflicts with its base, a check of it failed, or all its checks have finished; ticket 0255) | A conflict or a failed check is its worker's to fix: its session at work, or a fresh one on the item. Tell the user only what they must decide. One with no item (`#<n>` and its title) has no worker: tell the user in one line. All checks finished: the item's `pull-requests` line, in the same wake, says whether it can be merged; with nothing failed and no such line, nothing. |
+| `pull-request-dropped` (a pull request with no item merged or closed; ticket 0256) | It is on the course no more. Tell the user in one line that it merged, or that it closed unmerged. |
 | `outcome-unknown` | The run's branch or worktree is gone: record how it really ended with `finish <item> <outcome> --start E<n>` if you know; else name it in the end report. |
 | The app's wake: a session you started ended a turn (ticket 0097) | Not a finish: the journal says what the worker did, and `shuyi-crew watch --now --prose` tells you all of it since the last call ([`chats.md`](chats.md)). One that asked waits on the user there: do nothing, say nothing. One with no `finish` and no open `ask` is the row above for a returned session. |
 | You tell the user you will do something later (ticket 0136) | `shuyi-crew journal owe --what <text> --to user --due <when>` in the same turn, never only a memory note: it writes the `owed` line that `status`, `step` and the hook after a compaction read. |

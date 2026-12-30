@@ -18,9 +18,10 @@
 //! - `plan` admits an item into a free slot now (ready items a full cap
 //!   holds are no reason: the turn ends, and the harness's notification of
 //!   a worker's end resumes the conductor);
-//! - or the journal has an event the conduct skill's table acts on after
-//!   the conductor's last handled one (the `--after E<n>` it gave `watch
-//!   --until-event`).
+//! - or the journal has an event that holds something for the conductor
+//!   after its last handled one (the `--after E<n>` it gave `watch
+//!   --until-event`): the watcher's own question, so a turn goes on for
+//!   nothing the watcher passes over (ticket 0263).
 //!
 //! A user's interrupt runs no `Stop` hook, and `stop_hook_active` says only
 //! that a stop hook already continued the turn, so the hook keeps, in the
@@ -52,7 +53,7 @@ use crate::course;
 use crate::git;
 use crate::plan;
 use crate::store::{self, Event, Kind, Store};
-use crate::watch;
+use crate::watch::question::{self, Asking};
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
@@ -116,7 +117,7 @@ pub fn answer_in(
         .last_handled()
         .or_else(|| number(&now.id))
         .unwrap_or(0);
-    let mut reasons = unhandled(&events, after);
+    let mut reasons = unhandled(&events, &Asking::of(&root, &config, &store, after));
     let planned = plan::wave(&root, &config, None, None, None)?;
     reasons.extend(admitted(&planned.plan));
     let record: Record = serde_json::from_str(&store.stop_hook_record()).unwrap_or_default();
@@ -177,10 +178,12 @@ pub fn decide(reasons: &[Reason], active: bool, had: Vec<String>) -> (Option<usi
     (pick, continued)
 }
 
-/// The events after `E<after>` the conduct skill's table acts on, each a
-/// reason, oldest first.
-fn unhandled(events: &[Event], after: u64) -> Vec<Reason> {
-    watch::after(events, after)
+/// The events since the last handled one that hold something for the
+/// conductor, as the watcher asks it ([`question`]), each a reason, oldest
+/// first.
+fn unhandled(events: &[Event], asking: &Asking) -> Vec<Reason> {
+    question::ask(events, asking, None)
+        .wakes
         .into_iter()
         // What is owed holds no turn: the user may have just dropped it in
         // the chat (ticket 0136).

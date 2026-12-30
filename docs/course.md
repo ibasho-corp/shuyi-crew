@@ -613,7 +613,10 @@ compacts rarely.
   on what the conductor acts on, never on a worker's `report`, its
   landing's steps or queue, its `ask` or `answered`, or a problem that
   holds nothing: a worker fixes its own failures, and only a `finish`, a
-  blocking problem or a conflict of the course reaches the conductor.
+  blocking problem or a conflict with the base that no worker is on
+  reaches the conductor.
+  Nor does it end on one of those that leaves nothing to do or tell
+  (ticket 0263; [`live-state.md`](live-state.md), *What it passes over*).
 - **Off the thread.** The conduct skill lists the jobs that run in a
   sub-agent with a prose hand-back of a few lines
   (`studio/skills/conduct/references/off-thread.md`): a ticket the user
@@ -710,6 +713,7 @@ Each in [`../crates/shuyi-crew/schemas/journal-event.v1.json`](../crates/shuyi-c
 | `course-added` | `course --add`, `course --branch` | the items added to the course in force, the groups it names, `outside`, each item's given branch with its pull request, and `agents`, the user's limit when given (alone, from `step` or `watch`: ticket 0193) |
 | `course-grown` | the first call that plans after a course item's `landed` | the `course` event, the landed item (`from`), the items `added` (each with its `generation`, and `blocks`, the follow-up that waits on it when it joined only for that), those `held` with their code, the `unknown` entries that name no item, `outside`, and those `left_out` with their milestone |
 | `course-ended` | `course --end` | no course now |
+| `pull-request-added`, `pull-request-dropped` | `pr --add`, `pr --drop`, the watcher | a pull request with no item joined the course, or left it, merged, closed or dropped ([`live-state.md`](live-state.md#a-merge-heard-by-the-watcher)) |
 | `mode` | `mode` | `attended` or `hands-off` |
 | `sign-off` | `sign-off` | the item and its patch's identity, `sha256:<hex>` |
 | `preview` | `land`, `preview`, `plan`, the watcher | what became of showing a sign-off item to the user ([`land.md`](land.md#the-users-look)) |

@@ -518,6 +518,119 @@ fn a_workers_own_progress_starts_no_wake_turn() {
     assert!(running, "the watcher ended on a worker's progress: {out:?}");
 }
 
+/// Ticket 0263: overlaps of two runs that only wait end no watcher, nor
+/// continue a turn of the `Stop` hook; a step runs once for each event, not
+/// at each pass; and the next end counts and says them, an earlier
+/// watcher's too.
+#[test]
+fn what_holds_nothing_is_passed_over_and_said_at_the_next_end() {
+    let dir = folder("passed-over");
+    project(&dir, 3);
+    // Each step asks which items are ready.
+    let items = print_file("items.txt");
+    let counted = format!("echo x >> steps.log && {items}");
+    let text = ron().replace(&format!("{items:?}"), &format!("{counted:?}"));
+    write(&dir, "shuyi-crew.ron", &text);
+    git(&dir, &["commit", "--quiet", "-am", "count"]);
+    let steps = || fs::read_to_string(dir.join("steps.log")).map_or(0, |t| t.lines().count());
+    let course = [
+        "course",
+        "0001-0003",
+        "--harness",
+        "claude-code",
+        "--agents",
+        "2",
+        "--prose",
+    ];
+    acked_env(&dir, &course, &[]);
+    ready_now(&dir, &[]);
+    for (item, handle) in [("0001", "0001=h1"), ("0002", "0002=h2")] {
+        ok(&dir, &["journal", "sessions", "--handle", handle]);
+        let finish = [
+            "journal",
+            "finish",
+            item,
+            "ended-unfinished",
+            "--waits",
+            "merge",
+        ];
+        ok(&dir.join(".worktrees").join(item), &finish);
+    }
+    let both_change = |file: &str| {
+        for item in ["0001", "0002"] {
+            write(&dir.join(".worktrees").join(item), file, item);
+        }
+    };
+    let overlaps = || {
+        events(&dir)
+            .iter()
+            .filter(|e| e["kind"] == "overlap")
+            .count()
+    };
+    let until = |what: &str, done: &dyn Fn() -> bool| {
+        for _ in 0..300 {
+            if done() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        panic!("never {what}");
+    };
+    let last = last_event(&dir);
+    let before = steps();
+    let after = [last.as_str(), "--harness", "claude-code"];
+    let mut first = watch(&dir, &after).take();
+    both_change("one.txt");
+    until("an overlap", &|| overlaps() == 1);
+    until("a step", &|| steps() > before);
+    std::thread::sleep(Duration::from_secs(2));
+    let ran = steps();
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!(steps(), ran, "a pass with nothing new started a step");
+    let ended = first.try_wait().unwrap_or_else(|e| panic!("{e}"));
+    let _ = first.kill();
+    let _ = first.wait();
+    assert!(ended.is_none(), "it ended on an overlap nobody is told of");
+
+    // Neither the look nor the hook has anything of it.
+    let count = format!("Passed over since {last}: 1 overlap");
+    let now = ok(&dir, &["watch", "--now", "--prose"]);
+    assert_eq!(now, format!("Nothing to do. {count}.\n"));
+    assert_eq!(stop_in(&dir, "codex", "", false), "");
+
+    // The next launch ends a watcher started anew from the same event.
+    ready_now(&dir, &["0003"]);
+    both_change("two.txt");
+    let mut second = watch(&dir, &after);
+    let out = second
+        .take()
+        .wait_with_output()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let said = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    assert!(said.contains("launch 0003 with model"), "{said}");
+    assert!(
+        said.contains(&format!("Passed over since {last}: 2 overlaps")),
+        "{said}"
+    );
+    assert!(said.contains("An overlap: "), "{said}");
+    assert!(leaks(&said).is_empty(), "{said}");
+    // One that holds something does continue the turn.
+    ok(&dir, &["journal", "sessions", "--handle", "0003=h3"]);
+    ready_now(&dir, &[]);
+    let problem = [
+        "problem",
+        "0003",
+        "--kind",
+        "env",
+        "--what",
+        "a",
+        "--blocking",
+    ];
+    acked_env(&dir, &problem, &[]);
+    let held = stop_in(&dir, "codex", "", false);
+    assert!(held.contains("(problem) isn't handled yet"), "{held}");
+}
+
 /// A large JSON failure log of an item's worker that needs the user's
 /// decision (ticket 0122): the condensed hand-back that reaches the
 /// conductor (recorded) is a few prose lines naming the item and task,
@@ -985,6 +1098,11 @@ fn past_the_bound_a_course_of_chats_is_sent_to_no_sub_agent() {
 /// What the `Stop` hook of a chat in `dir` answers a turn that ended on
 /// `said`.
 fn stop(dir: &Path, said: &str, active: bool) -> String {
+    stop_in(dir, "claude-code", said, active)
+}
+
+/// [`stop`] in `harness`.
+fn stop_in(dir: &Path, harness: &str, said: &str, active: bool) -> String {
     let input = json!({
         "session_id": "worker",
         "hook_event_name": "Stop",
@@ -993,7 +1111,7 @@ fn stop(dir: &Path, said: &str, active: bool) -> String {
         "last_assistant_message": said,
     });
     let mut child = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
-        .args(["hook", "claude-code", "Stop"])
+        .args(["hook", harness, "Stop"])
         .current_dir(dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

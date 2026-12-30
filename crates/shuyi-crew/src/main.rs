@@ -202,6 +202,8 @@ const SUBCOMMANDS: &[&str] = &[
     "scope accept",
     "scope decline",
     "pr",
+    "pr --add",
+    "pr --drop",
     "next",
     "preview",
     "preview --restore",
@@ -300,8 +302,7 @@ enum Subcommand {
     Report(report::Args),
     Announce(announce_cmd::Args),
     Fix(fix_cmd::Args),
-    /// `pr <item>`, and whether it waits (`--wait`).
-    Pr(String, bool),
+    Pr(ready::Args),
     /// `next <item>`, and whether it goes on (`--go-on`).
     Next(String, bool),
     Preview(preview::Args),
@@ -425,7 +426,7 @@ fn main() -> ExitCode {
         Subcommand::Report(args) => report::run(root, &config, &args),
         Subcommand::Announce(args) => announce_cmd::run(root, &config, &args),
         Subcommand::Fix(args) => fix_cmd::run(root, &config, &args),
-        Subcommand::Pr(item, wait) => ready::run(root, &config, &item, wait),
+        Subcommand::Pr(args) => ready::run(root, &config, &args),
         Subcommand::Next(item, go_on) => next::run(root, &item, go_on),
         Subcommand::Preview(args) => preview::run(root, &config, &args),
         Subcommand::Usage(args) => usage_cmd::run(root, &args),
@@ -607,7 +608,7 @@ fn module(words: &[&str]) -> Option<Result<Subcommand, String>> {
         return Some(parsed.map(Subcommand::Fix));
     }
     if let Some(parsed) = ready::parse(words) {
-        return Some(parsed.map(|(item, wait)| Subcommand::Pr(item, wait)));
+        return Some(parsed.map(Subcommand::Pr));
     }
     if let Some(parsed) = next::parse(words) {
         return Some(parsed.map(|(item, go_on)| Subcommand::Next(item, go_on)));
@@ -686,7 +687,7 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Announce(_)
         | Subcommand::Fix(_)
         | Subcommand::Preview(_)
-        | Subcommand::Pr(..)
+        | Subcommand::Pr(_)
         | Subcommand::Next(..)
         | Subcommand::Usage(_)
         | Subcommand::Course(_)
@@ -1041,6 +1042,9 @@ mod tests {
             &["watch", "--until-event", "--after", "E1"],
             &["watch", "--now", "--prose"],
             &["pr", "0001", "--wait"],
+            &["pr", "#7"],
+            &["pr", "--add", "https://github.com/o/r/pull/7"],
+            &["pr", "--drop", "7"],
             &["preview", "0001"],
             &["preview", "--decline", "0001", "--why", "w"],
             &["land", "0001"],

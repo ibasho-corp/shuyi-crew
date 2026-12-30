@@ -1064,7 +1064,7 @@ fn two_runs_adding_one_untracked_file_is_add_add() {
 }
 
 #[test]
-fn an_overlap_ends_watch_until_event() {
+fn an_overlap_is_said_when_watch_until_event_ends() {
     let main = folder("overlap-until/repo");
     repo(&main, "LocalMain", "main");
     let a = run(&main, "a", "0001");
@@ -1075,6 +1075,10 @@ fn an_overlap_ends_watch_until_event() {
         .last()
         .and_then(|e| e["id"].as_str().map(str::to_owned))
         .unwrap_or_else(|| panic!("no event"));
+    watch(&main, &[]);
+    let finish = ["journal", "finish", "0001", "ended-unfinished"];
+    let out = crew(&a, &[&finish[..], &["--why", "stuck"]].concat());
+    assert!(out.status.success(), "{out:?}");
     let out = crew(
         &main,
         &["watch", "--until-event", "--after", &last, "--every", "1"],
@@ -1082,6 +1086,8 @@ fn an_overlap_ends_watch_until_event() {
     assert!(out.status.success(), "{out:?}");
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(said.contains("\"kind\":\"overlap\""), "{said}");
+    let count = format!("Passed over since {last}: 1 overlap");
+    assert!(said.contains(&count), "{said}");
 }
 
 #[test]
