@@ -47,6 +47,7 @@ mod mcp;
 mod merged;
 mod need_cmd;
 mod next;
+mod note;
 mod now;
 mod others;
 mod owed;
