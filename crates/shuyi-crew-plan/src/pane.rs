@@ -1127,6 +1127,33 @@ mod tests {
         assert_eq!(pane(&input(None)).me, None);
     }
 
+    /// Ticket 0257: each keeps its number and why, and its title only when it
+    /// is plain; with none, the field is left out.
+    #[test]
+    fn unwatched_pull_requests_are_named_with_a_plain_title_or_none() {
+        let pr = |title: &str| UnwatchedPr {
+            number: Some(12),
+            title: Some(title.to_owned()),
+            why: "no watcher runs".to_owned(),
+        };
+        let p = pane(&PaneInput {
+            unwatched: vec![pr("Faster shadows"), pr("Split crates/plan/src/pane.rs")],
+            ..PaneInput::default()
+        });
+        assert_eq!(p.unwatched[0], pr("Faster shadows"));
+        let untitled = UnwatchedPr {
+            title: None,
+            ..pr("")
+        };
+        assert_eq!(p.unwatched[1], untitled);
+        let field = |p: &Pane| {
+            let json = serde_json::to_value(p).unwrap_or_else(|e| panic!("{e}"));
+            json.get("unwatched").is_some()
+        };
+        assert!(field(&p));
+        assert!(!field(&pane(&PaneInput::default())));
+    }
+
     /// Ticket 0086: a run's `session` is its open start's handle, and
     /// `null` with none, when the run is idle, queued or landed.
     #[test]

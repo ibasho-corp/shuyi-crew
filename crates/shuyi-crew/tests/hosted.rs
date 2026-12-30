@@ -2495,12 +2495,23 @@ impl Course {
     /// What `claude-code`'s `Stop` hook answers as the chat `session` ends a
     /// turn, `active` when a hook held it already; its `gh` is `gh`'s.
     fn stop_by(&self, input: &Value, gh: &Path, trace: Option<&trace::Trace>) -> Value {
+        self.stop_on("claude-code", input, gh, trace)
+    }
+
+    /// The same of `harness`'s hook.
+    fn stop_on(
+        &self,
+        harness: &str,
+        input: &Value,
+        gh: &Path,
+        trace: Option<&trace::Trace>,
+    ) -> Value {
         let mut command = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"));
         if let Some(trace) = trace {
             trace.on(&mut command);
         }
         let mut child = command
-            .args(["hook", "claude-code", "Stop"])
+            .args(["hook", harness, "Stop"])
             .current_dir(&self.dir)
             .env("SHUYI_CREW_GH", gh)
             .stdin(Stdio::piped())
@@ -2757,4 +2768,59 @@ fn a_watcher_that_only_polls_holds_no_turn_and_status_says_why() {
     let line = "(checked every 15 seconds: `gh` isn't signed in)";
     assert!(said.contains(line), "{said}");
     assert!(!said.contains("Run in the background"), "{said}");
+}
+
+/// A watcher wakes the chat that started it: once another conducts, it is
+/// none to that one.
+#[test]
+fn a_watcher_of_another_chat_counts_as_none() {
+    let (c, _) = live("other-chat", 1);
+    let mut watcher = c.watch("600");
+    c.until_heard(&mut watcher, "live", &Value::Null);
+    assert_eq!(c.stop(false), Value::Null);
+    write(&c.dir, ".git/shuyi-crew/conductor-session", "new-chat\n");
+    let held = c.stop_by(&c.input("new-chat", false), &c.dir.join(GH), None);
+    assert_eq!(held["decision"], "block", "{held}");
+    let reason = held["reason"].as_str().unwrap_or_default();
+    assert!(
+        reason.contains("the watcher that runs is another chat's"),
+        "{reason}"
+    );
+}
+
+/// No watcher runs beside a course of chats: the lines are all there is.
+#[test]
+fn a_course_of_chats_is_told_and_never_held() {
+    let (c, _) = live("of-chats", 1);
+    assert_eq!(c.stop(false)["decision"], "block");
+    c.ok(&["journal", "start", "0001", "--session", "local_worker"]);
+    assert_eq!(c.stop(false), Value::Null);
+    let said = c.ok(&["status"]);
+    let line = "Not watched live: #7 (no watcher runs). To look once: \
+                `shuyi-crew watch --now --prose`";
+    assert!(said.contains(line), "{said}");
+}
+
+/// Codex's hook has other reasons to go on: this one comes after them, as
+/// often as on Claude Code.
+#[test]
+fn codex_is_held_for_it_beside_its_other_reasons() {
+    let (c, _) = live("on-codex", 1);
+    let gh = c.dir.join(GH);
+    let mut held = Vec::new();
+    let last = loop {
+        let input = c.input(MAIN, !held.is_empty());
+        let said = c.stop_on("codex", &input, &gh, None);
+        let Some(reason) = said["reason"].as_str() else {
+            break said;
+        };
+        held.push(reason.to_owned());
+        assert!(held.len() < 20, "never let go: {held:?}");
+    };
+    let ours = |r: &String| r.contains("nothing would wake you for them: #7");
+    let first = held.iter().position(ours).unwrap_or(held.len());
+    assert_eq!(held[first..].iter().filter(|r| ours(r)).count(), 3);
+    assert_eq!(held.len(), first + 3, "{held:?}");
+    let line = last["systemMessage"].as_str().unwrap_or_default();
+    assert_eq!(line, "This pull request isn't watched: #7.", "{last}");
 }
