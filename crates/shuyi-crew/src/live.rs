@@ -1084,7 +1084,7 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
         // A listener that heard something is looked at once, the branches
         // merged again only on time.
         let until = verdicts.map_or(due, |at| at.min(due));
-        match hosted.wait(root, config, until, &replaced) {
+        match hosted.wait(root, config, Some(store), until, &replaced) {
             Woke::Due | Woke::Look => timed = due <= Instant::now(),
             Woke::Replaced => {
                 hosted.finish(root, store);
@@ -1144,7 +1144,7 @@ fn gather_by(
     // In time that is waited anyway.
     hosted.tidy(root, store);
     loop {
-        let woke = hosted.wait(root, config, quiet.min(end), replaced);
+        let woke = hosted.wait(root, config, Some(store), quiet.min(end), replaced);
         if woke == Woke::Replaced {
             return Ok(false);
         }
@@ -1211,6 +1211,8 @@ pub fn say(
     // The course keeps both once it is in force, and may have been given
     // others since this watcher started (tickets 0193, 0134).
     let args = match given {
+        // Nothing for a step to do (ticket 0256).
+        _ if !new.is_empty() && new.iter().all(|e| watch::has_no_item(e)) => None,
         Some((harness, agents)) => Some(crate::step::Args {
             harness: course.is_none().then(|| harness.clone()),
             agents: crate::course::for_a_step(events, *agents),

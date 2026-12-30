@@ -59,6 +59,8 @@
     { "$ref": "#/$defs/pull-requests" },
     { "$ref": "#/$defs/pull-request-closed" },
     { "$ref": "#/$defs/pull-request-changed" },
+    { "$ref": "#/$defs/pull-request-added" },
+    { "$ref": "#/$defs/pull-request-dropped" },
     { "$ref": "#/$defs/watching" },
     { "$ref": "#/$defs/report" },
     { "$ref": "#/$defs/problem" },
@@ -695,12 +697,33 @@
       "required": ["kind", "item", "start", "pr", "commit", "change", "what"],
       "properties": {
         "kind": { "const": "pull-request-changed" },
-        "item": { "type": "string" },
-        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$", "description": "The run's `start` event." },
+        "item": { "type": "string", "description": "The item, or `#<n>` of a pull request that has none (ticket 0256)." },
+        "title": { "type": "string", "description": "The title of one that has no item." },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$", "description": "The run's `start` event, or the `pull-request-added` one." },
         "pr": { "type": "string", "description": "The pull request's URL." },
         "commit": { "type": "string", "description": "The pull request's head commit, which this is about." },
         "change": { "enum": ["conflict", "check-failed", "checks-finished"], "description": "`conflict`: it conflicts with its base; `check-failed`: a check failed, others may still run; `checks-finished`: every check ended." },
         "what": { "type": "string", "description": "The base, the checks that failed, or how many checks finished and which failed." }
+      }
+    },
+    "pull-request-added": {
+      "description": "A pull request that has no item joined the course in force (`pr --add`, ticket 0256): the watcher hears it as an item's until a `pull-request-dropped` of it or the course's end.",
+      "required": ["kind", "number", "title", "pr_branch"],
+      "properties": {
+        "kind": { "const": "pull-request-added" },
+        "number": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string", "description": "As the host gave it then." },
+        "pr_branch": { "type": "string", "description": "Its branch on `origin`." }
+      }
+    },
+    "pull-request-dropped": {
+      "description": "A pull request added so is on the course no more (ticket 0256): it merged or closed, which wakes the conductor, or `pr --drop` ended it.",
+      "required": ["kind", "number", "title"],
+      "properties": {
+        "kind": { "const": "pull-request-dropped" },
+        "number": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string", "description": "As it was added." },
+        "ended": { "enum": ["merged", "closed"], "description": "As the watcher read it; left out for `pr --drop`." }
       }
     },
     "watching": {

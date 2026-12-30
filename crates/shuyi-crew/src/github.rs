@@ -48,16 +48,19 @@ const NO_CHECK_YET: Duration = Duration::from_secs(120);
 /// The most names of checks in a reason.
 const NAMES: usize = 3;
 
+/// The fragment of a list of them.
+const MANY: &str = "fragment f on PullRequestConnection{totalCount nodes{...p}}";
+
 /// What is read of each pull request.
-const FIELDS: &str = "fragment f on PullRequestConnection{totalCount nodes{\
-number url state isDraft mergeable mergeStateStatus reviewDecision createdAt mergedAt closedAt \
+const ONE: &str = "fragment p on PullRequest{number title url state isDraft \
+mergeable mergeStateStatus reviewDecision createdAt mergedAt closedAt \
 baseRefName headRefName headRefOid headRepository{name} headRepositoryOwner{login} \
 mergeCommit{oid} potentialMergeCommit{parents(first:2){nodes{oid}}} \
 commits(last:1){nodes{commit{oid \
 checkSuites(first:100){totalCount nodes{status workflowRun{event workflow{name}}}} \
 statusCheckRollup{contexts(first:100){totalCount nodes{__typename \
 ... on CheckRun{name status conclusion startedAt checkSuite{workflowRun{event workflow{name}}}} \
-... on StatusContext{context state createdAt}}}}}}}}}";
+... on StatusContext{context state createdAt}}}}}}}}";
 
 /// The host a remote's URL names, in lower case: of `https://`, `ssh://` and
 /// their like the authority without its user and port, of an scp-like one
@@ -152,10 +155,13 @@ impl Head {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pr {
     pub number: u64,
+    pub title: String,
     pub url: String,
     pub state: State,
     pub draft: bool,
     pub branch: String,
+    /// Whether that branch is a fork's: one read by its number alone.
+    pub fork: bool,
     /// The branch it merges into.
     pub base: String,
     pub head: Head,
@@ -191,8 +197,11 @@ impl Pr {
 /// What the pull request of a run is found by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sought<'a> {
-    /// Its branch here.
+    /// Its branch here; of one found by its number, the name its answer is
+    /// given under.
     pub branch: &'a str,
+    /// Its number, where it has no item (ticket 0256).
+    pub number: Option<u64>,
     /// The branch's tip here, where the run made it: one pushed under
     /// another name is found by it.
     pub tip: Option<&'a str>,
@@ -213,17 +222,56 @@ pub type Read = BTreeMap<String, Result<Vec<Pr>, String>>;
 /// The pull requests of `branches` in `repo`, by `end`, in one `gh` call
 /// (one more for each hundred branches).
 pub fn read(root: &Path, repo: &str, branches: &[&str], end: Instant) -> Read {
+    read_with(root, repo, branches, &[], end)
+}
+
+/// [`read`], with the pull requests `numbered` in the same call, each its
+/// number and the name its answer is given under.
+fn read_with(
+    root: &Path,
+    repo: &str,
+    branches: &[&str],
+    numbered: &[(u64, &str)],
+    end: Instant,
+) -> Read {
     let mut found = Read::new();
-    for some in branches.chunks(BRANCHES) {
-        let part = asked(root, repo, some, end).and_then(|text| parse(&text, repo, some));
+    let mut parts: Vec<&[&str]> = branches.chunks(BRANCHES).collect();
+    if parts.is_empty() && !numbered.is_empty() {
+        parts.push(&[]);
+    }
+    for (n, some) in parts.into_iter().enumerate() {
+        let numbered = if n == 0 { numbered } else { &[] };
+        let numbers: Vec<u64> = numbered.iter().map(|(number, _)| *number).collect();
+        let query = query(some.len(), &numbers);
+        let answer = ask(root, repo, ("h", some), &query, end);
+        let part = answer.and_then(|text| {
+            let mut part = parse(&text, repo, some)?;
+            for (number, name) in numbered {
+                let own = parse_number(&text, repo, *number)
+                    .and_then(|pr| pr.ok_or_else(|| "GitHub's answer leaves it out".to_owned()));
+                part.insert((*name).to_owned(), own.map(|pr| vec![pr]));
+            }
+            Ok(part)
+        });
         match part {
             Ok(part) => found.extend(part),
             Err(why) => {
-                found.extend(some.iter().map(|b| ((*b).to_owned(), Err(why.clone()))));
+                let names = some.iter().chain(numbered.iter().map(|(_, name)| name));
+                found.extend(names.map(|b| ((*b).to_owned(), Err(why.clone()))));
             }
         }
     }
     found
+}
+
+/// The pull request `number` of `repo`, by `end`; `None` where GitHub has
+/// none, as for an issue's number.
+pub fn of_number(root: &Path, repo: &str, number: u64, end: Instant) -> Result<Option<Pr>, String> {
+    match ask(root, repo, ("h", &[]), &query(0, &[number]), end) {
+        Ok(text) => parse_number(&text, repo, number),
+        Err(why) if why.contains("Could not resolve to a PullRequest") => Ok(None),
+        Err(why) => Err(why),
+    }
 }
 
 /// The pull requests of `branch` alone.
@@ -244,8 +292,13 @@ pub fn read_runs(
     taken: &BTreeSet<&str>,
     end: Instant,
 ) -> Read {
-    let branches: Vec<&str> = sought.iter().map(|s| s.branch).collect();
-    let mut found = read(root, repo, &branches, end);
+    let by_branch = sought.iter().filter(|s| s.number.is_none());
+    let branches: Vec<&str> = by_branch.map(|s| s.branch).collect();
+    let numbered: Vec<(u64, &str)> = sought
+        .iter()
+        .filter_map(|s| Some((s.number?, s.branch)))
+        .collect();
+    let mut found = read_with(root, repo, &branches, &numbered, end);
     let missing: Vec<(&str, &str)> = sought
         .iter()
         .filter(|s| matches!(found.get(s.branch), Some(Ok(prs)) if prs.is_empty()))
@@ -276,10 +329,6 @@ fn left(end: Instant) -> Result<u64, String> {
     Ok(left.as_secs().max(1))
 }
 
-fn asked(root: &Path, repo: &str, branches: &[&str], end: Instant) -> Result<String, String> {
-    ask(root, repo, ("h", branches), &query(branches.len()), end)
-}
-
 /// GitHub's answer for the commits of `missing`, a branch and its tip each.
 fn asked_by_tip(
     root: &Path,
@@ -300,7 +349,7 @@ fn asked_by_tip(
     }
     let query = format!(
         "query($owner:String!,$name:String!{head}){{\
-         repository(owner:$owner,name:$name){{{body}}}}} {FIELDS}"
+         repository(owner:$owner,name:$name){{{body}}}}} {MANY} {ONE}"
     );
     ask(root, repo, ("t", &tips), &query, end)
 }
@@ -333,8 +382,9 @@ fn ask(
 
 /// The query for `count` branches, each a variable `h<n>` and its answer
 /// under `b<n>`, the newest, and `o<n>`, the open ones: one may be older
-/// than all of those.
-fn query(count: usize) -> String {
+/// than all of those; and for each of `numbers`, its pull request under
+/// `p<number>`.
+fn query(count: usize, numbers: &[u64]) -> String {
     use std::fmt::Write as _;
     let (mut head, mut body) = (String::new(), String::new());
     for n in 0..count {
@@ -346,10 +396,32 @@ fn query(count: usize) -> String {
              o{n}:pullRequests(headRefName:$h{n},states:OPEN,first:{NEWEST}){{...f}} "
         );
     }
+    // GitHub refuses a fragment nothing uses.
+    let many = if count == 0 { "" } else { MANY };
+    for number in numbers {
+        let _ = write!(body, "p{number}:pullRequest(number:{number}){{...p}} ");
+    }
     format!(
         "query($owner:String!,$name:String!{head}){{\
-         repository(owner:$owner,name:$name){{{body}}}}} {FIELDS}"
+         repository(owner:$owner,name:$name){{{body}}}}} {many} {ONE}"
     )
+}
+
+/// The pull request `number` in GitHub's answer; `None` where it has none.
+fn parse_number(text: &str, repo: &str, number: u64) -> Result<Option<Pr>, String> {
+    let unread = || "GitHub's answer can't be read".to_owned();
+    let value: Value =
+        serde_json::from_str(text.trim()).map_err(|e| format!("GitHub answered no JSON: {e}"))?;
+    let all = value["data"]["repository"].as_object();
+    let all = all.ok_or_else(|| format!("GitHub shows no repository `{repo}`"))?;
+    match all.get(&format!("p{number}")) {
+        None | Some(Value::Null) => Ok(None),
+        Some(node) => {
+            let mut pr = pr(node).ok_or_else(unread)?;
+            pr.fork = !own_repo(node, repo);
+            Ok(Some(pr))
+        }
+    }
 }
 
 /// GitHub's answer for `branches`, asked in this order.
@@ -457,6 +529,7 @@ fn pr(node: &Value) -> Option<Pr> {
     let parent = |n: usize| parents[n]["oid"].as_str().map(str::to_owned);
     Some(Pr {
         number: node["number"].as_u64()?,
+        title: text("title"),
         url: node["url"].as_str()?.to_owned(),
         state: match node["state"].as_str()? {
             "OPEN" => State::Open,
@@ -467,6 +540,7 @@ fn pr(node: &Value) -> Option<Pr> {
         // Not known to be none is a draft: nothing is called ready on it.
         draft: node["isDraft"].as_bool().unwrap_or(true),
         branch: text("headRefName"),
+        fork: false,
         base: text("baseRefName"),
         head: Head { commit, checks },
         opened: seconds(&node["createdAt"]),
@@ -765,6 +839,8 @@ fn quiet_for(root: &Path, repo: &str, pr: &Pr, end: Instant) -> Result<Duration,
 #[cfg(test)]
 pub fn example(branch: &str, state: State, merged_at: Option<u64>) -> Pr {
     Pr {
+        fork: false,
+        title: String::new(),
         number: 7,
         url: "https://github.com/o/r/pull/7".to_owned(),
         state,

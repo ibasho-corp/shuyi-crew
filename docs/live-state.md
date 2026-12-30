@@ -1206,6 +1206,34 @@ once for a head commit and a change:
 Right before it is written, the branch's commit is read again: nothing is said
 of one that isn't the head any more.
 
+**A pull request with no item** (ticket 0256), such as one that only adds
+tickets, joins the course by its number:
+
+```text
+shuyi-crew pr --add <number>     its URL works too
+shuyi-crew pr --drop <number>
+```
+
+- `--add` journals `pull-request-added`, with its title and branch. A
+  watcher at work takes it up within 5 s and hears it as any other; its
+  lines start with `#<number>` and its title. One the course has already
+  writes nothing and says so.
+- It is refused with no course in force, for a number that is no pull
+  request's, for one of another repository or a fork, for one that isn't
+  open, and where pull requests aren't read by number: on another host, or
+  with `land.pr_state` named, which takes a branch.
+- A merge or a close journals `pull-request-dropped` and wakes the conductor
+  with one line. Nothing else is done: it has no run to finish, no claim, no
+  worktree and no step. Without `gh` it isn't heard at all.
+- `--drop` takes it off, and so does `course --end`; a course set anew keeps
+  it.
+- An item that takes up its branch hides it only where the item's own pull
+  request is that number: another one of the branch, into another base, stays.
+- `shuyi-crew pr <number>` answers for any pull request of the repository. A
+  number that is also an item's id, on the course or listed by the project, is
+  the item; `"#<number>"`, quoted for the shell, is always the pull request.
+  An open one of a fork is always `waiting`: its branch isn't read here.
+
 **Where it can't hear them live**, it says so in one line, once for each
 reason, on standard error and as a `watching` event, reads them every 15 s
 instead, and tries again every 10 minutes. That it is live again is said once
