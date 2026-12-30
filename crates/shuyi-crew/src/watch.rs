@@ -23,13 +23,16 @@ use crate::store::{
 };
 
 mod overlap;
+pub mod question;
 
 /// The kinds the conduct skill's journal-event table acts on (ticket
-/// 3708): `watch --until-event` ends on one of them. A worker's own
+/// 3708): `watch --until-event` ends on one of them, where it holds
+/// something for the conductor ([`question`]). A worker's own
 /// progress wakes nobody (ticket 0122): its `report`, its landing's steps
 /// (a failed one is its to fix; a session that ends on it writes the
 /// `finish` that wakes), a `land-queued`, a non-blocking `problem`
 /// ([`after`]), an `ask` or `answered`, a peer's message.
+#[cfg(test)]
 pub const ACTS_ON: [&str; 18] = [
     // The course's open pull requests answered for (ticket 0185); one with
     // no line in it is the watcher's own note ([`after`]).
@@ -71,7 +74,65 @@ pub const ACTS_ON: [&str; 18] = [
     "compacted",
 ];
 
-/// The events after `E<after>` of a kind in [`ACTS_ON`], whoever wrote
+/// Every other kind: it needs nothing of the conductor. One in neither
+/// list, a newer Shuyi Crew's say, is told all the same (ticket 0263).
+pub const QUIET: [&str; 53] = [
+    "intent",
+    "reply",
+    "waits",
+    "woke",
+    "choice",
+    "agree",
+    "note",
+    "start",
+    "claim",
+    "release",
+    "share",
+    "overlap-cleared",
+    "land-lock",
+    "land-queued",
+    "land-released",
+    "land-step",
+    "merge-held",
+    "merge-done",
+    "merge-refused",
+    "merge-unknown",
+    "floor",
+    "push-main",
+    "charter-read",
+    "ack",
+    "report",
+    "session",
+    "ask",
+    "adopted",
+    "answered",
+    "paused",
+    "resumed",
+    "owed",
+    "owed-kept",
+    "owed-dropped",
+    "own-session",
+    "denied",
+    "scope-amended",
+    "scope-accepted",
+    "fix",
+    "detached-start",
+    "pull-request-added",
+    "watching",
+    "usage",
+    "course",
+    "groups",
+    "course-ended",
+    "course-added",
+    "course-grown",
+    "mode",
+    "sign-off",
+    "retry",
+    "failed-cleared",
+    "done-refused",
+];
+
+/// The events after `E<after>` of a kind not in [`QUIET`], whoever wrote
 /// them: this watcher, a `watch --once` of the user's or another
 /// session's, or a run. The state is read from the journal, never waited
 /// for as an edge. A pair's event (`conflict`, `cleared`, `overlap`)
@@ -102,12 +163,7 @@ pub fn after(events: &[Event], after: u64) -> Vec<&Event> {
             Kind::Landed { to, .. } => to.iter().any(|r| r.reason != crate::landed::SHARES),
             _ => true,
         })
-        .filter(|e| {
-            serde_json::to_value(&e.kind)
-                .ok()
-                .and_then(|v| v["kind"].as_str().map(|k| ACTS_ON.contains(&k)))
-                .unwrap_or(false)
-        })
+        .filter(|e| !QUIET.contains(&kind_of(e).as_str()))
         .collect()
 }
 
@@ -263,6 +319,65 @@ pub fn wake_prose_in(
     said
 }
 
+/// What an end prints of what `holds` has (ticket 0263), in prose, within
+/// `bytes`: the events that woke the conductor, the line that counts what
+/// was passed over since `E<n>` and, where they fit, a line for each, then
+/// `next`.
+pub fn end_prose_in(
+    holds: &question::Holds<'_>,
+    told: &BTreeSet<String>,
+    bytes: usize,
+    n: u64,
+    next: String,
+) -> Vec<String> {
+    let Some(count) = holds.passed_over(n) else {
+        return wake_prose_in(&holds.wakes, told, bytes, next);
+    };
+    let left = bytes.saturating_sub(count.len() + 1);
+    let mut lines = wake_prose_in(&holds.wakes, told, left, next);
+    let next = lines.pop();
+    let prs = pull_requests(&holds.passed);
+    let passed: Vec<String> = holds
+        .passed
+        .iter()
+        .filter(|e| !matches!(e.kind, Kind::PullRequests { .. }))
+        .map(|e| said(e))
+        .chain(prs)
+        .filter(|line| !lines.contains(line))
+        .collect();
+    let used: usize = lines.iter().chain(&next).map(|l| l.len() + 1).sum();
+    lines.push(count);
+    // Counted already: past the bound the count is all.
+    if crate::prose::fits(&passed, left.saturating_sub(used)) {
+        lines.extend(passed);
+    }
+    lines.extend(next);
+    lines
+}
+
+/// [`end_prose_in`] as journal lines: the events that woke the conductor
+/// but those in `told`, the count, then the events passed over.
+pub fn end_lines(
+    holds: &question::Holds<'_>,
+    told: &BTreeSet<String>,
+    n: u64,
+) -> Result<Vec<String>, String> {
+    let rest: Vec<&Event> = holds
+        .wakes
+        .iter()
+        .copied()
+        .filter(|e| !told.contains(&e.id))
+        .collect();
+    let mut lines = wake_lines(&rest)?;
+    if let Some(count) = holds.passed_over(n) {
+        lines.push(count);
+        if holds.passed.len() <= WAKE_LINES {
+            lines.extend(wake_lines(&holds.passed)?);
+        }
+    }
+    Ok(lines)
+}
+
 /// Whether `e` says that an item's checks have all finished, where `events`
 /// has its verdict, `ready`: that line says it all.
 fn is_ready(events: &[&Event], e: &Event) -> bool {
@@ -350,6 +465,15 @@ fn changed(kind: &Kind) -> String {
         "check-failed" => format!("A check failed on {of}: {what}."),
         _ => format!("Every check has finished on {of}: {what}."),
     }
+}
+
+/// What `said` says of an event it has no words for.
+fn other(e: &Event) -> String {
+    if e.kind == Kind::Unknown {
+        return "An event this Shuyi Crew is too old to know: `shuyi-crew journal` has it."
+            .to_owned();
+    }
+    format!("A {} event.", kind_of(e))
 }
 
 /// One event the conductor acts on, as a line of prose.
@@ -451,7 +575,7 @@ fn said(e: &Event) -> String {
             list(resources),
             holder_item.as_deref().unwrap_or(holder_branch)
         ),
-        _ => format!("A {} event.", kind_of(e)),
+        _ => other(e),
     }
 }
 

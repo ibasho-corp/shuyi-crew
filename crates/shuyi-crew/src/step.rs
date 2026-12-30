@@ -279,6 +279,59 @@ pub struct StepV1 {
     pub error: Option<String>,
 }
 
+impl StepV1 {
+    /// Whether it holds something for the conductor to do or tell (ticket
+    /// 0263). What it cleaned up, kept, noted or saw waiting doesn't; the
+    /// pull requests' verdicts are the watcher's own event.
+    pub fn asks(&self) -> bool {
+        let Self {
+            schema: _,
+            landed,
+            branches: _,
+            removed: _,
+            kept: _,
+            launches,
+            resume,
+            waiting: _,
+            unlaunched,
+            ask,
+            detached,
+            not_started,
+            prs: _,
+            owed,
+            notes: _,
+            error,
+        } = self;
+        let ended = |d: &Detached| !matches!(d.state, "starting" | "running");
+        error.is_some()
+            || !(landed.is_empty()
+                && launches.is_empty()
+                && resume.is_empty()
+                && unlaunched.is_empty()
+                && ask.is_empty()
+                && not_started.is_empty())
+            || detached.iter().any(ended)
+            || owed.iter().any(|o| o.is_due)
+    }
+
+    /// Whether it cleaned up or noted anything.
+    pub fn did_any(&self) -> bool {
+        !(self.removed.is_empty() && self.branches.is_empty() && self.notes.is_empty())
+    }
+
+    /// Takes in what only `earlier`, a step that ended no wait, can say: what
+    /// it cleaned up, and its notes.
+    pub fn after(mut self, earlier: Self) -> Self {
+        let mut notes = earlier.notes;
+        notes.retain(|n| !self.notes.contains(n));
+        notes.append(&mut self.notes);
+        self.notes = notes;
+        self.removed.splice(0..0, earlier.removed);
+        self.branches.splice(0..0, earlier.branches);
+        self
+    }
+}
+
 /// What a call journaled of what it was given.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Recorded {

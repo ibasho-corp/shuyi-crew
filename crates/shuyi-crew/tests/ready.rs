@@ -319,7 +319,7 @@ fn an_answer_that_is_missing_late_or_unreadable_is_never_ready() {
     );
     let failed = p.pr("0001");
     assert!(
-        failed.starts_with("0001 #159: waiting: `land.pr_ready` failed"),
+        failed.starts_with("0001 #159: waiting: couldn't read it (`land.pr_ready` failed"),
         "{failed}"
     );
 
@@ -363,6 +363,64 @@ fn a_review_asked_for_turns_it_back_and_the_watcher_says_so_once() {
     p.says("0001", "ready");
     assert_eq!(p.watch(&p.last()), ["0001 #159: ready"]);
     assert_eq!(p.events().len(), count + 1);
+}
+
+/// Ticket 0263: a watcher goes on through a read that failed and the same
+/// verdict after it, and ends on each verdict that differs.
+#[test]
+fn a_failed_read_between_two_readies_ends_no_watcher() {
+    let p = handed_back("failed-read");
+    p.open(&["0001"]);
+    assert_eq!(p.watch(&p.last()), ["0001 #159: ready"]);
+    let (after, count) = (p.last(), p.events().len());
+    let args = ["watch", "--until-event", "--every", "1", "--after", &after];
+    let mut watcher = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args(args)
+        .current_dir(&p.dir)
+        .env("SHUYI_CREW_GH", &p.gh)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let wait = || std::thread::sleep(std::time::Duration::from_secs(4));
+    let key = "ready.t0001-x";
+    git(&p.dir, &["config", "--file", "prs.cfg", "--unset", key]);
+    wait();
+    p.says("0001", "ready");
+    wait();
+    let ended = watcher.try_wait();
+    let _ = watcher.kill();
+    let _ = watcher.wait();
+    assert!(matches!(ended, Ok(None)), "{ended:?}");
+    assert_eq!(
+        p.events().len(),
+        count,
+        "a failed read is journaled nowhere"
+    );
+    p.says("0001", "not-ready lint");
+    assert_eq!(p.watch(&after), ["0001 #159: needs a fix: lint"]);
+    p.says("0001", "ready");
+    assert_eq!(p.watch(&p.last()), ["0001 #159: ready"]);
+}
+
+/// Ticket 0263: a worker that hands back is told once, with its verdict,
+/// and not again when it ends once more with nothing changed.
+#[test]
+fn a_hand_back_and_its_verdict_are_one_end() {
+    let p = project("one-end", &format!("pr_ready: Some({FROM_FILE:?})"));
+    p.open(&["0001"]);
+    let after = p.last();
+    p.hand_back("0001");
+    let said = p.watch(&after);
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[0].starts_with("0001's session ended"), "{said:?}");
+    assert_eq!(said[1], "0001 #159: ready");
+    let after = p.last();
+    p.hand_back("0001");
+    assert_eq!(
+        p.ok(&["watch", "--now", "--after", &after, "--prose"]),
+        format!("Nothing to do. Passed over since {after}: 1 session ended.\n")
+    );
 }
 
 /// 2026-12-23: one of two ready pull requests merges, the other stays
@@ -472,7 +530,15 @@ fn a_host_that_cant_be_listed_still_answers_for_a_moved_base() {
         said[0].starts_with("0002's pull request was closed unmerged"),
         "{said:?}"
     );
-    assert_eq!(said[1..], ["the base moved", "0001: ready"]);
+    // The other's verdict didn't change (ticket 0263).
+    assert_eq!(
+        said[1..],
+        [
+            format!("Passed over since {after}: 1 unchanged verdict"),
+            "the base moved".to_owned(),
+            "0001: ready".to_owned()
+        ]
+    );
 }
 
 /// `answer` is what its schema file says.

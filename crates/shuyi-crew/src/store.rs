@@ -1178,7 +1178,8 @@ pub enum Kind {
         line: String,
     },
     /// A kind this build doesn't know, written by a newer one (ticket
-    /// 0040): read, its id counted, and passed over by every reader, so
+    /// 0040): read, its id counted, and passed over by every reader but
+    /// the watcher, which tells of it (ticket 0263), so
     /// a newer build's events never make the journal unreadable. Never
     /// written: `journal` prints its line as it was.
     #[serde(other)]
@@ -1207,6 +1208,10 @@ pub struct PrLine {
     /// a merge its checks depend on (ticket 0212). `step` offers its run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub again: bool,
+    /// It couldn't be read: no verdict (ticket 0263). Never journaled as
+    /// such.
+    #[serde(skip)]
+    pub unread: bool,
 }
 
 impl PrLine {

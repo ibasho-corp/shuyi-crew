@@ -743,14 +743,24 @@ fn the_watcher_ends_at_an_event_after_its_cursor_whoever_wrote_it() {
         child.try_wait().unwrap_or_else(|e| panic!("{e}")).is_none(),
         "it ended with nothing after E2"
     );
-    // A conflict, written by a separate `watch --once` or by its own next
-    // pass, whichever comes first, ends it.
+    // A conflict of two runs at work, written by a separate `watch --once`
+    // or by its own next pass, whichever comes first, is their workers' to
+    // settle (ticket 0263): the end of a session, written by its run, ends
+    // it, and the conflict is said with it.
     for (dir, item) in [(&a, "0001"), (&b, "0002")] {
         stage_rules(dir, &format!("two, by {item}"));
         git(dir, &["commit", "--quiet", "-m", item]);
     }
     ok(&main, &["watch", "--once", "--base", "main"]);
+    std::thread::sleep(std::time::Duration::from_millis(2_500));
+    assert!(
+        child.try_wait().unwrap_or_else(|e| panic!("{e}")).is_none(),
+        "it ended on a conflict two workers settle"
+    );
+    let finish = ["journal", "finish", "0001", "ended-unfinished"];
+    ok(&a, &[&finish[..], &["--why", "stuck"]].concat());
     let printed = ended(child, &log);
+    assert!(printed.contains("\"kind\":\"finish\""), "{printed}");
     // Its own pass may first see the staged files' overlap (ticket 0126).
     assert!(
         printed.contains("\"kind\":\"conflict\"") || printed.contains("\"kind\":\"overlap\""),
@@ -765,7 +775,14 @@ fn the_watcher_ends_at_an_event_after_its_cursor_whoever_wrote_it() {
     assert!(printed.contains("\"conflict\""), "{printed}");
 
     // Its own pass writing one ends it too: `b` goes back to main, and the
-    // pass journals `cleared`.
+    // pass journals `cleared`, which `b`, paused, waited for.
+    let charter = ok(&b, &["charter"]);
+    let read = charter
+        .lines()
+        .find_map(|l| l.strip_prefix("read     "))
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no read id in:\n{charter}"));
+    ok(&b, &["journal", "pause", "0002", "--ack", read]);
     let last = events(&main)
         .last()
         .and_then(|e| e["id"].as_str().map(str::to_owned))
