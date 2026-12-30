@@ -660,7 +660,8 @@ compacts rarely.
   it back after. Claude Code then compacts near 367K, in the turn under
   way, before its next request: no turn is added, and the turn keeps its
   origin (seen in `claude -p` with the app's stream of messages, 2.1.358,
-  2026-12-30; a start after one wasn't tried in the app). The workers are
+  2026-12-30), and the app starts the next chat after one (seen there the
+  same day, with the variable set by a folder's settings). The workers are
   other processes, so their window stays the user's, and so does a lower
   one the user set for this chat. The mod's `session.compact` hook tells
   Claude Code's summary what `/compact` would be told, and to read

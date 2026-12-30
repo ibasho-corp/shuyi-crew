@@ -71,9 +71,9 @@ new.
       conductor's chat past the point is compacted with nothing typed, and
       the band says nothing (a test).
 - [x] The notes say what the app does with the next start after such a
-      compaction. *(They say what the app's written rule makes of it. No
-      start was tried in the app, and in a course of chats the mod now
-      makes no such compaction.)*
+      compaction. *(After a `/compact` of the mod's: what the app's written
+      rule makes of it, not tried, as the mod makes none in a course of
+      chats. After Claude Code's own: it starts the next chat, seen.)*
 - [x] In a course of chats the conductor's chat is compacted past the point
       with nothing typed, and no turn is added: the turn it happens in keeps
       its origin (tests, and a live `claude -p` run).
@@ -120,12 +120,22 @@ over the others, and `$.env.set` changes it for one running session.
 - before, with the point at 10K and no course: compacted by the command,
   57K to 24K tokens in 8.0 s.
 
-**Not seen:** a chat started in the app after such a compaction. The app's
-own compactions of a conductor's chat do happen there (eight `auto` ones in
-one chat's transcript, 2026-12-20 to 28), but no start right after one was
-found. A short test in the app comes before the sign-off: a chat whose
-window is lowered compacts on a notice, then starts one chat in that turn
-and one on the next notice.
+**Seen in the app** (2026-12-30, Claude Code 2.1.358, Opus 5.6): a
+throwaway folder without the mod, its local settings giving the same
+variable a low value, and nothing typed after the first message.
+- At 150000: four automatic compactions (116,180 to 120,931 tokens). Chat B
+  was started on the app's notice after three of them in that same turn,
+  chat C on the next notice after the fourth, and both reported back.
+- At 120000 the run stopped with "Autocompact is thrashing" (the context
+  filled up again within 3 turns of a compaction, 3 times in a row): a chat
+  in the app starts at about 98K tokens, too near that limit.
+
+The mod sets 400K and nothing lower: compacting near 367K, a chat that
+starts at 98K would have to take in some 270K tokens within 3 turns, 3 times
+in a row, to stop that way.
+
+**Still not seen:** the mod's own `$.env.set` in a real course of chats in
+the app. It was seen in `claude -p` only.
 
 **Choices a reader wouldn't expect.**
 - The mod learns of a course of chats from Crew: `status --pane` has a new
