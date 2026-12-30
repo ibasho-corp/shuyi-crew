@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
 
 use crate::deadline;
 
@@ -21,7 +22,7 @@ use crate::deadline;
 ///   a password, so a push that needs one fails instead of waiting. A
 ///   stalled connection is no prompt: [`finish`] runs it under a deadline.
 pub fn command(dir: &Path) -> Command {
-    let mut git = Command::new("git");
+    let mut git = crate::process::command("git");
     git.current_dir(dir)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -43,6 +44,8 @@ pub fn finish(git: &mut Command, args: &[&str]) -> Result<Output, String> {
     let has_hook = || pre_push_hook(dir.as_deref().unwrap_or_else(|| Path::new(".")));
     let name = format!("`git {}`", args.join(" "));
     match limit(args, has_hook) {
+        // Its own time is without end; one shared by all still ends it.
+        Limit::Unbounded if deadline::is_shared() => deadline::output(git, u64::MAX, &name),
         Limit::Unbounded => git.output().map_err(|e| format!("`git` didn't run: {e}")),
         Limit::Network => deadline::output(git, deadline::get().network_git, &name).map_err(|e| {
             if is_push(args) && deadline::is_timed_out(&e) {
@@ -53,6 +56,22 @@ pub fn finish(git: &mut Command, args: &[&str]) -> Result<Output, String> {
         }),
         Limit::Hooked => deadline::hooked_push(git, &name),
     }
+}
+
+/// The output of `git args` in `dir`, a network call, by `end` at the
+/// latest and never past its own deadline.
+pub fn text_by(dir: &Path, args: &[&str], end: Instant) -> Result<String, String> {
+    let name = format!("`git {}`", args.join(" "));
+    let left = end.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(format!("no time was left for {name}"));
+    }
+    let within = left.as_secs().clamp(1, deadline::get().network_git.max(1));
+    let out = deadline::output(command(dir).args(args), within, &name)?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned());
+    }
+    Err(failed(args, &out))
 }
 
 /// What bounds a git call.
@@ -887,6 +906,16 @@ mod tests {
             "a push that may run the project's hook under the network deadline (ticket 0198): \
              run it with `git::run` or `git::finish`, `push` its subcommand: {found:#?}"
         );
+    }
+
+    // Ticket 0255: a git that reaches no remote has no deadline of its own,
+    // and still ends by the one all calls share.
+    #[test]
+    fn a_local_git_that_hangs_ends_by_the_shared_deadline() {
+        let all = deadline::share(Instant::now() + std::time::Duration::from_secs(1));
+        let out = run(here(), &["-c", "alias.hang=!sleep 60", "hang"]);
+        assert!(out.is_err_and(|e| deadline::is_timed_out(&e)));
+        drop(all);
     }
 
     // Guard of ticket 0033: a read that takes `index.lock` makes another

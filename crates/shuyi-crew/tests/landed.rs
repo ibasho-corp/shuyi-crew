@@ -8,7 +8,9 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
 
-const GH: &str = if cfg!(windows) { "gh.cmd" } else { "gh.sh" };
+mod on_github;
+
+use on_github::GH;
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -37,15 +39,15 @@ struct Clone {
 }
 
 impl Clone {
-    /// A clone with the items A to F, where C waits for A. `origin`'s
-    /// folder has `github.com` in its path, as a GitHub URL has.
+    /// A clone with the items A to F, where C waits for A, its
+    /// `origin` on GitHub.
     fn new(name: &str) -> Self {
         let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join("landed")
             .join(name);
         let _ = fs::remove_dir_all(&root);
         let dir = root.join("clone");
-        let origin = root.join("github.com").join("o").join("r.git");
+        let origin = root.join("r.git");
         for d in [&dir.join("fp"), &origin] {
             fs::create_dir_all(d).unwrap_or_else(|e| panic!("{e}"));
         }
@@ -86,40 +88,19 @@ impl Clone {
         }
         git(&dir, &["add", "."]);
         git(&dir, &["commit", "--quiet", "-m", "start"]);
-        let origin = origin.to_string_lossy().replace('\\', "/");
-        git(&dir, &["init", "--quiet", "--bare", &origin]);
-        git(&dir, &["remote", "add", "origin", &origin]);
+        git(
+            &dir,
+            &["init", "--quiet", "--bare", &origin.to_string_lossy()],
+        );
+        on_github::origin(&dir, &origin);
         git(&dir, &["push", "--quiet", "origin", "main"]);
         // The host's side, which no commit holds.
-        write(&dir, "open.json", "[]");
+        on_github::gh(&dir);
         write(
             &dir,
             "view.json",
             r#"{"headRefName": "tA-x", "title": "[A] Title A"}"#,
         );
-        let at = |file: &str| dir.join(file).to_string_lossy().into_owned();
-        let gh = if cfg!(windows) {
-            format!(
-                "@echo off\r\nif \"%~2\"==\"view\" (type \"{}\") else if \"%~4\"==\"open\" \
-                 (type \"{}\") else (echo [])\r\n",
-                at("view.json"),
-                at("open.json")
-            )
-        } else {
-            format!(
-                "#!/bin/sh\nif [ \"$2\" = view ]; then cat '{}'; elif [ \"$4\" = open ]; \
-                 then cat '{}'; else echo '[]'; fi\n",
-                at("view.json"),
-                at("open.json")
-            )
-        };
-        write(&dir, GH, &gh);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(dir.join(GH), fs::Permissions::from_mode(0o755))
-                .unwrap_or_else(|e| panic!("{e}"));
-        }
         Self { dir }
     }
 
@@ -169,7 +150,8 @@ impl Clone {
         let other = self.dir.with_file_name("host");
         if !other.exists() {
             let to = other.to_string_lossy().into_owned();
-            let url = git(&self.dir, &["remote", "get-url", "origin"]);
+            let url = self.dir.with_file_name("r.git");
+            let url = url.to_string_lossy().replace('\\', "/");
             git(
                 &self.dir,
                 &["clone", "--quiet", "--branch", "main", &url, &to],

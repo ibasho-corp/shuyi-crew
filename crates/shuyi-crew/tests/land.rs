@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+mod on_github;
 #[path = "land/preview.rs"]
 mod preview;
 mod trace;
@@ -323,6 +324,11 @@ fn crew_command(dir: &Path, args: &[&str]) -> Command {
         .args(acked(dir, args))
         .current_dir(dir)
         .env(FIXTURE, "1");
+    // The stand-in `gh` of a project on GitHub, beside its clones.
+    let gh = dir.with_file_name(on_github::GH);
+    if gh.exists() {
+        command.env("SHUYI_CREW_GH", gh);
+    }
     command
 }
 
@@ -2125,6 +2131,39 @@ fn a_squash_of_a_later_push_origin_shows_frees_the_lock() {
     }
 }
 
+/// 0252's cases on Shuyi Crew's own reading, with no `land.pr_state` (ticket
+/// 0254): the merge of an earlier push keeps the lock, one of the last push
+/// frees it, and so does a close.
+#[test]
+fn on_github_a_later_push_that_merged_or_closed_frees_the_lock() {
+    for (name, why) in [("later-own", "merged"), ("closed-own", "closed")] {
+        let (one, two, _, later) = pushed_again(name, None);
+        let root = one.parent().unwrap_or_else(|| panic!("no parent"));
+        let bare = git(&one, &["remote", "get-url", "origin"]);
+        for clone in [&one, &two] {
+            on_github::origin(clone, Path::new(&bare));
+        }
+        on_github::gh(root);
+        let pr = |head: &str| on_github::pr(7, "a", head, "0");
+        let at = "2099-01-01T00:00:00Z";
+        on_github::has(root, &[pr(&later)]);
+        kept(&two, "0003", "1");
+        if why == "closed" {
+            on_github::has(root, &[on_github::closed(pr(&later), at)]);
+        } else {
+            // A commit `main` has, but not the recorded push.
+            let on_main = git(&one, &["rev-parse", "origin/main"]);
+            on_github::has(root, &[on_github::merged(pr(&on_main), at, "0")]);
+            kept(&two, "0003", "1");
+            squash(&one, &later);
+            git(&one, &["push", "--quiet", "origin", "--delete", "a"]);
+            on_github::has(root, &[on_github::merged(pr(&later), at, "0")]);
+        }
+        ok(&two, &["land", "0003"]);
+        let_go_as(&two, why);
+    }
+}
+
 /// A later push that takes the branch back to an earlier one's tree isn't
 /// what merged when `main` has that tree: the earlier push is (ticket 0252).
 #[test]
@@ -2166,6 +2205,59 @@ fn a_merge_that_doesnt_show_the_recorded_push_keeps_the_lock_and_says_what_to_do
     // Its branch gone changes nothing.
     git(&one, &["push", "--quiet", "origin", "--delete", "a"]);
     says(&earlier, "an earlier push than the recorded one");
+}
+
+/// Ticket 0265: git words one refused fetch in two ways, and `land` says it
+/// once. Which way a refusal goes is a race on `origin`'s side; here each
+/// look speaks the other of git's two protocols, whose words for a commit
+/// `origin` lacks differ on every system.
+#[test]
+fn a_fetch_refused_in_two_wordings_is_said_once() {
+    let root = folder("two-wordings");
+    let missing = "1".repeat(40);
+    let script = root.join("pr-state.sh");
+    let looks = root.join("looks");
+    let text = format!(
+        "echo look >> '{}'\nif [ \"$(git config protocol.version)\" = 0 ]\n\
+         then git config protocol.version 2\nelse git config protocol.version 0\nfi\n\
+         echo merged\necho 'head {missing}'\n",
+        looks.to_string_lossy().replace('\\', "/")
+    );
+    let (_one, two, _, _) = pushed_again("two-wordings", Some(&pr_script(&script)));
+    fs::write(&script, text).unwrap_or_else(|e| panic!("{e}"));
+
+    // The recorded push is here, so only the merged commit is fetched.
+    git(&two, &["fetch", "--quiet", "origin", "a"]);
+    let refusal = |version: &str| {
+        let version = format!("protocol.version={version}");
+        let out = Command::new("git")
+            .args(["-c", &version, "fetch", "--quiet", "origin", &missing])
+            .current_dir(&two)
+            .output()
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(!out.status.success(), "{out:?}");
+        stderr(&out)
+    };
+    assert_ne!(refusal("0"), refusal("2"));
+
+    let mut wait = READ_WAIT;
+    for _ in 0..5 {
+        let _ = fs::remove_file(&looks);
+        let out = kept(&two, "0003", &wait.to_string());
+        let what = "can't be read: `git fetch";
+        assert!(said(&out, what) <= 1, "{out:?}");
+        // Only the last look may be cut short by `--wait`: of three, two
+        // were refused, one in each wording.
+        if fs::read_to_string(&looks).is_ok_and(|l| l.lines().count() >= 3) {
+            assert_eq!(said(&out, what), 1, "{out:?}");
+            return;
+        }
+        wait *= 2;
+    }
+    panic!(
+        "in five runs, the last with a --wait of {}s, `land` never looked three times",
+        wait / 2
+    );
 }
 
 /// No pull request (`none`): the lock goes by `origin`, its own item lands
@@ -4310,6 +4402,8 @@ impl Host {
                      new=$(git commit-tree \"$1^{{tree}}\" -p origin/main -m squashed) &&\n\
                      git push --quiet --no-verify origin \"$new:refs/heads/main\" &&\n\
                      echo merged > '{dir}/state'\n\
+                     if [ -f '{dir}/merged.json' ]; then \
+                     cp '{dir}/merged.json' '{dir}/github.json'; fi\n\
                      if [ $how = lost ]; then rm '{dir}/state'; fi\n\
                      if [ $how != merge ]; then echo 'cut off'; exit 1; fi ;;\n\
                      arm) ;;\n\
@@ -4340,7 +4434,12 @@ impl Host {
 /// of its own, in a project landing `to` that names `land.merge` or not,
 /// and its host.
 fn merging(name: &str, to: &str, merge: bool) -> (PathBuf, Host) {
-    let (_origin, one, _two) = clones_to(name, &Host::land(name, to, merge), None);
+    merging_as(name, &Host::land(name, to, merge))
+}
+
+/// [`merging`], the project's `land` the text `land`.
+fn merging_as(name: &str, land: &str) -> (PathBuf, Host) {
+    let (_origin, one, _two) = clones_to(name, land, None);
     let host = Host::new(one.parent().unwrap_or_else(|| panic!("no parent")));
     // `report` reads the item's footprint: a command that prints one.
     let print = if cfg!(windows) { "type" } else { "cat" };
@@ -4413,6 +4512,49 @@ fn a_merge_at_an_earlier_push_seen_after_the_merge_command_is_refused() {
         assert_eq!(was, kind);
         assert!(why.contains(what), "{why}");
     }
+}
+
+/// `land.merge` with no `land.pr_state` (ticket 0254): on GitHub, Shuyi Crew
+/// reads the state itself, and merges no draft; on another host nobody can
+/// tell a draft, so `checks` and `land` refuse it.
+#[test]
+fn land_merge_needs_no_pr_state_on_github_and_is_refused_elsewhere() {
+    let name = "merge/own";
+    let all = Host::land(name, SIDE_BY_SIDE, true);
+    let from = all.find("pr_state: ").unwrap_or_else(|| panic!("{all}"));
+    let to = all.find("pr_ready: ").unwrap_or_else(|| panic!("{all}"));
+    let land = format!("{}{}", &all[..from], &all[to..]);
+    let (one, host) = merging_as(name, &land);
+    for args in [&["land", "0001"][..], &["checks"]] {
+        let out = crew(&one, args);
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+        let why = "land.merge: needs `land.pr_state` here";
+        assert!(stderr(&out).contains(why), "{args:?}: {out:?}");
+    }
+    assert_eq!(host.merges(), 0);
+
+    let bare = git(&one, &["remote", "get-url", "origin"]);
+    on_github::origin(&one, Path::new(&bare));
+    on_github::gh(&host.0);
+    let head = git(&one, &["rev-parse", "HEAD"]);
+    let pr = on_github::pr(7, "a", &head, "0");
+    let mut draft = pr.clone();
+    draft["isDraft"] = Value::Bool(true);
+    on_github::has(&host.0, &[draft]);
+    merge_held(&one, &host, "0001", 0, "is a draft");
+    // What can't be read is no open pull request either.
+    fs::write(host.0.join("github.json"), "{}").unwrap_or_else(|e| panic!("{e}"));
+    let out = crew(&one, &["land", "0001"]);
+    assert_eq!(host.merges(), 0, "{out:?}");
+
+    let merged = on_github::merged(pr.clone(), "2099-01-01T00:00:00Z", "0");
+    on_github::has(&host.0, &[merged]);
+    fs::copy(host.0.join("github.json"), host.0.join("merged.json"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    on_github::has(&host.0, &[pr]);
+    let said = ok(&one, &["land", "0001"]);
+    assert!(said.contains("merged 0001 (a) into main at "), "{said}");
+    assert_eq!(host.merges(), 1);
 }
 
 /// The merge events of `clone`'s journal: each one's kind and `why`.

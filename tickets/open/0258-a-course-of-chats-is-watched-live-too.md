@@ -7,7 +7,7 @@ milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
-blocked_by: ["0255", "0257"]
+blocked_by: ["0255", "0256", "0257"]
 nick_input: none
 completed:
 ---
@@ -39,7 +39,7 @@ told at the next turn, whoever opens it. That is the one part of Nick's
 "wake the conductor within seconds" that can't be done as written in the
 desktop app; say it so in the documents.
 
-**Side by side** with 0259 and 0260 once 0257 has landed.
+**Side by side** with 0259 and 0260 once 0256 and 0257 have landed.
 
 ## Nick input
 

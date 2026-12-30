@@ -19,6 +19,7 @@ use shuyi_crew_plan::Target;
 use crate::config::Config;
 use crate::course;
 use crate::live::{self, Stepping};
+use crate::pull::Reader;
 use crate::store::{
     Event, Store, idle, live as at_work, open_starts, owns_its_handle, paused, session_of,
     start_item, unlaunched, waits,
@@ -111,7 +112,7 @@ pub fn run(root: &Path, config: &Config, store: &Store, args: &Now) -> Result<()
         }
     }
     let new = watch::after(&events, n);
-    if new.is_empty() && !step_due(config, &events) {
+    if new.is_empty() && !step_due(root, config, &events) {
         if args.after.is_some() && store.last_handled() != Some(n) {
             store.handled(n)?;
         }
@@ -164,14 +165,14 @@ fn through(events: &[Event], n: u64, told: &BTreeSet<String>) -> u64 {
 
 /// Whether a step may have something to do though nothing new was
 /// journaled: a start whose launch was refused or never made, a run to
-/// offer again, a merge only a step sees (no `land.pr_state`), or a course
+/// offer again, a merge only a step sees (nobody reads the host), or a course
 /// nobody is at work on, which must never stop unsaid. Otherwise the look
 /// stays short: a step runs the project's own commands.
-fn step_due(config: &Config, events: &[Event]) -> bool {
+fn step_due(root: &Path, config: &Config, events: &[Event]) -> bool {
     let Some(open) = open_runs(events) else {
         return false;
     };
-    (config.land.to == Target::PullRequest && config.land.pr_state.is_none())
+    (config.land.to == Target::PullRequest && !Reader::of(root, config).reads())
         || !open
             .iter()
             .any(|s| at_work(events, s) || paused(events, s).is_some())

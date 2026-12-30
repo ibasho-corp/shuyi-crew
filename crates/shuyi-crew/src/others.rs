@@ -12,14 +12,16 @@
 //! branches: the journal and messaging stay per clone.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::git;
 use crate::refs::{self, REMOTE};
 use crate::run::ProjectCommand;
 use shuyi_crew::deadline;
 use shuyi_crew::ids::repo_of;
+use shuyi_crew::process;
 
 /// How a side that is another clone's run is named in the journal:
 /// `origin/<branch>`, its remote-tracking branch.
@@ -291,43 +293,10 @@ fn prs_within(root: &Path, state: &str, secs: u64) -> Result<(Vec<Pr>, bool), St
     Ok((prs, count < PR_LIMIT))
 }
 
-/// The merged and closed pull requests whose head is a branch on `origin`,
-/// each with its head's commit and its merge's time, by the one `gh pr list --state closed` read
-/// (ticket 0183: this clone's runs whose pull request merged at their tip;
-/// ticket 0195: those whose pull request closed unmerged).
-pub fn ended_prs(root: &Path) -> Result<Vec<crate::merged::EndedPr>, String> {
-    let (closed, _) = prs(root, "closed")?;
-    Ok(closed
-        .into_iter()
-        .filter_map(|pr| {
-            Some(crate::merged::EndedPr {
-                oid: pr.oid?,
-                branch: pr.branch,
-                url: pr.url,
-                merged: pr.merged,
-                merged_at: pr.merged_at,
-                commit: pr.commit,
-            })
-        })
-        .collect())
-}
-
-/// The branches on `origin` with an open pull request, every one read: an
-/// error when `gh`'s list may be cut.
-pub fn open_branches(root: &Path) -> Result<BTreeSet<String>, String> {
-    let (open, complete) = prs(root, "open")?;
-    if !complete {
-        return Err(format!(
-            "`gh pr list` gave {PR_LIMIT} open pull requests, perhaps not all"
-        ));
-    }
-    Ok(open.into_iter().map(|pr| pr.branch).collect())
-}
-
 /// Each open pull request's branch and body, where `origin` is on GitHub
 /// (ticket 3752): the waits a body names.
 pub fn open_bodies(root: &Path) -> Result<Vec<(String, String)>, String> {
-    if !git::text(root, &["remote", "get-url", REMOTE]).is_ok_and(|u| u.contains("github.com")) {
+    if crate::github::repo(root).is_none() {
         return Ok(Vec::new());
     }
     let limit = PR_LIMIT.to_string();
@@ -407,15 +376,16 @@ impl Host {
     }
 }
 
-/// Looks at the host of `origin` for `main`. The tip is read last, so it is
-/// never older than a merge the lists have.
-pub fn host(root: &Path, main: &str) -> Host {
+/// Looks at the host of `origin` for `main`, the open pull requests only
+/// where `open` says so. The tip is read last, so it is never older than a
+/// merge the lists have.
+pub fn host(root: &Path, main: &str, open: bool) -> Host {
     if !git::has_remote(root, REMOTE).unwrap_or(false) {
         return Host::default();
     }
     let secs = deadline::get().network_git;
     let ended = ended_into(root, main, secs).ok();
-    let open = open_prs(root, secs).ok();
+    let open = open.then(|| open_prs(root, secs).ok()).flatten();
     let name = format!("refs/heads/{main}");
     let base = git::text(root, &["ls-remote", REMOTE, &name])
         .ok()
@@ -480,9 +450,8 @@ fn parse_ended(text: &str) -> Result<Vec<Ended>, String> {
 
 /// What `gh args` prints in `root` within `secs`; `name` is how an error
 /// names it. The tests put their own `gh` in `SHUYI_CREW_GH`.
-fn gh(root: &Path, args: &[&str], secs: u64, name: &str) -> Result<String, String> {
-    let program = std::env::var_os("SHUYI_CREW_GH").unwrap_or_else(|| "gh".into());
-    let mut command = Command::new(program);
+pub fn gh(root: &Path, args: &[&str], secs: u64, name: &str) -> Result<String, String> {
+    let mut command = process::command(gh_program());
     command
         .args(args)
         .current_dir(root)
@@ -498,6 +467,11 @@ fn gh(root: &Path, args: &[&str], secs: u64, name: &str) -> Result<String, Strin
         ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// GitHub's `gh`, or the one a test puts in its place.
+pub fn gh_program() -> OsString {
+    std::env::var_os("SHUYI_CREW_GH").unwrap_or_else(|| "gh".into())
 }
 
 /// `gh pr list --json number,url,state,mergedAt,mergeCommit,headRefName,headRefOid,
