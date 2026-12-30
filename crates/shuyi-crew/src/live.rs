@@ -110,7 +110,9 @@ pub const HELP: &str = "\
                                   a notice that needs nothing was kept from
                                   starting a turn in the conductor's chat:
                                   Shuyi Studio's to call, before it holds one
-                                  (ticket 0262); it wakes nobody
+                                  (ticket 0262); it wakes nobody. With `--by
+                                  <ms since the epoch>`, one not written by
+                                  then is not counted
   shuyi-crew journal held         how many of each kind were, since the course
                                   began
   shuyi-crew claim <path>...      claim the resources these paths write,
@@ -217,7 +219,7 @@ pub enum Live {
     /// A notice that needs nothing was held back from the conductor's chat:
     /// which, and what it came from; `None` prints the counts (`journal
     /// held`, ticket 0262).
-    Held(Option<(String, String)>),
+    Held(Option<Counted>),
     /// Claim what these paths write; `None` is the staged ones.
     Claim {
         /// The paths; `None` is the staged ones.
@@ -518,14 +520,35 @@ fn finish_flags(item: String, outcome: &str, mut flags: &[&str]) -> Result<Live,
     }
 }
 
+/// A notice for `journal held` to count (ticket 0262).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Counted {
+    /// Which of [`HELD`].
+    notice: String,
+    /// What it came from.
+    from: String,
+    /// When its caller stops waiting, in milliseconds since the epoch: past
+    /// it the notice got through, so it is never counted as held.
+    by: Option<u64>,
+}
+
 /// The notices `journal held` counts (ticket 0262).
 const HELD: [&str; 3] = ["worker-waits", "worker-reported", "no-review"];
 
 /// `journal held`'s arguments.
 fn held_flags(flags: &[&str]) -> Result<Live, String> {
+    let (flags, by) = match flags {
+        [rest @ .., "--by", by] => (
+            rest,
+            Some(by.parse::<u64>().map_err(|_| {
+                format!("`--by` is a time in milliseconds since the epoch, not `{by}`")
+            })?),
+        ),
+        _ => (flags, None),
+    };
     let [notice, "--from", from] = flags else {
         return match flags {
-            [] => Ok(Live::Held(None)),
+            [] if by.is_none() => Ok(Live::Held(None)),
             _ => Err(
                 "`journal held` takes nothing, `worker-waits --from <agent id>`, \
                  `worker-reported --from <agent id>` or `no-review --from #<pull request>`"
@@ -557,7 +580,11 @@ fn held_flags(flags: &[&str]) -> Result<Live, String> {
                 .to_owned(),
         );
     }
-    Ok(Live::Held(Some(((*notice).to_owned(), (*from).to_owned()))))
+    Ok(Live::Held(Some(Counted {
+        notice: (*notice).to_owned(),
+        from: (*from).to_owned(),
+        by,
+    })))
 }
 
 /// A line for each kind of notice, with how many were held since the course
@@ -921,7 +948,7 @@ impl Live {
                 force: Some(why), ..
             } => secret::refuse("`--why`", why),
             Live::Owe(owe) => owe.no_credential(),
-            Live::Held(Some((_, from))) => secret::refuse("`--from`", from),
+            Live::Held(Some(held)) => secret::refuse("`--from`", &held.from),
             _ => Ok(()),
         }
     }
@@ -995,9 +1022,22 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
         }
         Live::Owe(owe) => println!("{}", owed::journal(root, &store, owe)?.id),
         Live::Held(None) => println!("{}", held_counts(&store.events()?)),
-        Live::Held(Some((notice, from))) => {
-            let kind = Kind::NoticeHeld { notice, from };
-            println!("{}", store.lock()?.append(kind, &Writer::here(root))?.id);
+        Live::Held(Some(Counted { notice, from, by })) => {
+            let (lock, writer) = (store.lock()?, Writer::here(root));
+            // Asked last: the wait for the lock, or a busy machine, may have
+            // outlasted the caller, whom a stopped parent process can't tell.
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis());
+            if by.is_some_and(|by| now > u128::from(by)) {
+                return Err(
+                    "too late: the notice got through already, so it isn't counted".to_owned(),
+                );
+            }
+            println!(
+                "{}",
+                lock.append(Kind::NoticeHeld { notice, from }, &writer)?.id
+            );
         }
         Live::Note(note) => {
             // Read once the lock is held: the wait for it can be long.

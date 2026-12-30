@@ -91,8 +91,9 @@ shuyi-crew journal owe --what <text> --to <user or item> --due <when>
                                                   something is owed: a promise made for later (ticket 0136)
 shuyi-crew journal owe --kept E<n>                ... and was done
 shuyi-crew journal owe --dropped E<n> --why <text> ... or the user no longer wants it
-shuyi-crew journal held <kind> --from <agent id or #pull request>
-                                                  Shuyi Studio held a notice that needs nothing (ticket 0262)
+shuyi-crew journal held <kind> --from <agent id or #pull request> [--by <ms since the epoch>]
+                                                  Shuyi Studio held a notice that needs nothing (ticket 0262);
+                                                  after `--by` it isn't counted
 shuyi-crew journal held                           ... and how many of each kind, since the course began
 shuyi-crew journal --compacted [--as <worker>]   <worker>'s chat was compacted (charter.md)
 ```

@@ -154,6 +154,16 @@ export type LongChat = 'said' | 'hidden'
  */
 export type HeldNotices = { waits: string[]; events: string[] }
 
+/**
+ * Why a notice that needs nothing got through all the same (0262): Crew
+ * wasn't found, this chat isn't the one that conducts, no course or run is
+ * on, no more can be kept, Crew said no, it took too long, or the call failed.
+ */
+export type WhyThrough = 'no-crew' | 'not-conductor' | 'no-course' | 'no-room' | 'refused' | 'too-slow' | 'failed'
+
+/** One such notice: when, in milliseconds since the epoch, which, what it came from, why, and what Crew or the system said. */
+export type LetThrough = { at: number; kind: string; from: string; why: WhyThrough; said?: string }
+
 declare module 'claude-code' {
   interface PluginState {
     'shuyi-studio': {
@@ -179,6 +189,8 @@ declare module 'claude-code' {
       heldPeers: Shaped<string[]>
       /** In the conductor's chat: the notices that need nothing, kept for its next prompt (0262). Kept with the chat, so a resume brings them back. */
       heldNotices: Shaped<HeldNotices>
+      /** The latest notices that need nothing and got through all the same, each with why (0262): never drawn, and kept with the chat for a later look. */
+      letThrough: Shaped<LetThrough[]>
       /** Whether the person hid the band's notice. */
       isNoticeHidden: boolean
       /** The band's install or update of shuyi-crew, while it runs or once it failed (0115). */

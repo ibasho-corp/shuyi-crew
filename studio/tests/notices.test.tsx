@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HELD_CHARS, NONE_HELD, WAITS, droppedLine, hasRoom, isConducting, isDot, noReview, noticeWords, onlyWaits, reported, without } from '../hooks/notices'
+import { HELD_CHARS, HELD_MS, HELD_SPARE_MS, NONE_HELD, THROUGH_KEPT, WAITS, droppedLine, hasRoom, isConducting, isDot, noReview, noticeWords, onlyWaits, reported, whyFailed, withThrough, without } from '../hooks/notices'
 import type { Snapshot } from '../types'
 import { SKETCH } from './fixtures'
 
@@ -8,6 +8,7 @@ import { SKETCH } from './fixtures'
 // turn, and anything else gets through as it came.
 
 const ROOT = 'D:/game'
+const THROUGH_KEY = { plugin: 'shuyi-studio', key: 'letThrough' } as const
 const HELD = { plugin: 'shuyi-studio', key: 'heldNotices' } as const
 
 // The app's event as it came on 2026-12-28 (Claude Code 2.1.358), the
@@ -185,7 +186,11 @@ type Machine = {
   session?: string
   board?: Snapshot
   /** How `shuyi-crew journal held` goes wrong. */
-  held?: 'fails' | 'slow' | 'missing'
+  held?: 'fails' | 'late' | 'slow' | 'missing'
+  /** The limit each `shuyi-crew journal held` ran under, and the time it was told to stop counting. */
+  limits: unknown[]
+  /** Each write of why a notice got through: the last reason, and how long it lasts. */
+  through: unknown[]
   /** Each `shuyi-crew journal held`, its words after that. */
   counted: string[]
   /** Each prompt that entered, with what went beside it. */
@@ -198,7 +203,7 @@ type Machine = {
 
 /** Stands for the engine and the machine beneath the mod. */
 function machine(on: any, extra: Partial<Machine> = {}): Machine {
-  const m: Machine = { counted: [], entered: [], lasts: [], ...extra }
+  const m: Machine = { counted: [], entered: [], lasts: [], limits: [], through: [], ...extra }
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'studio' } }))
   on('agent.list', () => ({ value: [] }))
@@ -215,6 +220,10 @@ function machine(on: any, extra: Partial<Machine> = {}): Machine {
     if (m.isDropping) return { drop: 'not now' }
     m.entered.push({ text: e.text, context: e.context })
     return { text: e.text }
+  })
+  on('state.set', THROUGH_KEY, (_: unknown, e: any, next: any) => {
+    m.through.push([e.value.value.at(-1), e.lasts])
+    return next(e)
   })
   on('state.set', HELD, (_: unknown, e: any, next: any) => {
     m.lasts.push(e.lasts)
@@ -233,9 +242,12 @@ function machine(on: any, extra: Partial<Machine> = {}): Machine {
     if (args[0] === '--version') return { value: { exitCode: 0, stdout: 'shuyi-crew 0.2.0\n', stderr: '' } }
     if (args[0] === 'status') return { value: { exitCode: 0, stdout: JSON.stringify(m.board ?? SKETCH), stderr: '' } }
     if (args[0] === 'journal' && args[1] === 'held') {
-      m.counted.push(args.slice(2).join(' '))
+      const at = args.indexOf('--by')
+      m.counted.push(args.slice(2, at).join(' '))
+      m.limits.push([e.init?.timeoutMs, args[at + 1]])
       if (m.held === 'fails') return { value: { exitCode: 2, stdout: '', stderr: 'no such word' } }
-      if (m.held === 'slow') return { deny: '$.process.run: timed out after 3000 ms' }
+      if (m.held === 'late') return { value: { exitCode: 1, stdout: '', stderr: "warning: old\nshuyi-crew: too late: the notice got through already, so it isn't counted\n" } }
+      if (m.held === 'slow') return { deny: 'shuyi-studio: $.process.run(shuyi-crew) aborted: still running after 10000ms' }
       if (m.held === 'missing') return { deny: 'ENOENT' }
     }
     return { value: { exitCode: 0, stdout: '', stderr: '' } }
@@ -367,15 +379,16 @@ for (const [what, prompt] of THROUGH) {
 
 const QUIET: Snapshot = { ...SKETCH, goal: null, runs: SKETCH.runs.filter(r => r.state === 'landed') }
 
-for (const [where, extra, calls] of [
-  ["in a chat that isn't the conductor's", { isConductor: false }, 0],
-  ['in a chat beside the one that conducts', { isConductor: false, session: 'chat-2', board: { ...SKETCH, conductor: 'chat-1' } }, 0],
-  ['with no course and no run', { board: QUIET }, 0],
-  ['in a repository with no shuyi-crew.ron', { hasRon: false }, 0],
-  ['when the count fails', { held: 'fails' }, 2],
-  ['when the count takes too long', { held: 'slow' }, 2],
-  ['when shuyi-crew is gone', { held: 'missing' }, 2],
-] as [string, Partial<Machine>, number][]) {
+for (const [where, extra, calls, why] of [
+  ["in a chat that isn't the conductor's", { isConductor: false }, 0, 'not-conductor'],
+  ['in a chat beside the one that conducts', { isConductor: false, session: 'chat-2', board: { ...SKETCH, conductor: 'chat-1' } }, 0, 'not-conductor'],
+  ['with no course and no run', { board: QUIET }, 0, 'no-course'],
+  ['in a repository with no shuyi-crew.ron', { hasRon: false }, 0, null],
+  ['when the count fails', { held: 'fails' }, 2, 'refused'],
+  ['when Crew counts too late', { held: 'late' }, 2, 'too-slow'],
+  ['when the count takes too long', { held: 'slow' }, 2, 'too-slow'],
+  ['when shuyi-crew is gone', { held: 'missing' }, 2, 'failed'],
+] as [string, Partial<Machine>, number, string | null][]) {
   test(`both notices get through ${where}`, async ($, on) => {
     const m = await chat($, on, extra)
     expect((await $.agent.report(report())).text).toBe(`${WAITS}\n`)
@@ -383,8 +396,42 @@ for (const [where, extra, calls] of [
     expect(m.entered.map(e => e.text)).toEqual([EMPTY])
     expect(m.entered[0]!.context ?? []).toEqual([])
     expect(m.counted).toHaveLength(calls)
+    // Why is kept with the chat for a later look, each time.
+    expect(m.through.map(([one, lasts]: any) => [one.kind, one.from, one.why, lasts])).toEqual(
+      why === null ? [] : [['worker-waits', 'a1', why, 'transcript'], ['no-review', '#7', why, 'transcript']],
+    )
   })
 }
+
+test('Crew has 10 s to count, and is told to stop before that, so none is counted and let through', async ($, on) => {
+  const m = await chat($, on)
+  await $.agent.report(report())
+  await submit($, EMPTY)
+  expect(HELD_MS).toBe(10_000)
+  const by = String(1798400000000 + HELD_MS - HELD_SPARE_MS)
+  expect(m.limits).toEqual([[HELD_MS, by], [HELD_MS, by]])
+  expect(m.through).toEqual([])
+})
+
+test('one with no room beside those kept gets through, uncounted, and says so', async ($, on) => {
+  const m = await chat($, on)
+  // One held already, nearly as long as all that may be kept.
+  await $.agent.report(report({ agentId: 'a'.repeat(HELD_CHARS - 40) }))
+  await submit($, EMPTY)
+  expect(m.counted).toHaveLength(1)
+  expect(m.entered).toHaveLength(1)
+  expect(m.through.map(([one]: any) => [one.kind, one.from, one.why])).toEqual([['no-review', '#7', 'no-room']])
+})
+
+test('the reasons kept are the latest, in the words of Claude Code or the system', () => {
+  const one = (at: number) => ({ at, kind: 'worker-waits', from: 'a1', why: 'too-slow' as const })
+  let all = [one(0)]
+  for (let i = 1; i <= THROUGH_KEPT; i++) all = withThrough(all, one(i))
+  expect(all).toHaveLength(THROUGH_KEPT)
+  expect(all[0]!.at).toBe(1)
+  expect(whyFailed('x: $.process.run(shuyi-crew) aborted: still running after 10000ms').why).toBe('too-slow')
+  expect(whyFailed('spawn ENOENT')).toEqual({ why: 'failed', said: 'spawn ENOENT' })
+})
 
 const row = (text: string) => ({ message: { type: 'system', name: 'informational', content: [{ type: 'text', text }] }, door: 'notice', origin: { kind: 'engine' }, uuid: 'u1' }) as any
 const DROPPED = "Prompt dropped by a hook: CodeRabbit won't review #7."

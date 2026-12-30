@@ -6,14 +6,25 @@
 // it: a build of Claude Code, the app or CodeRabbit that words one
 // otherwise matches nothing, so the notice gets through as before.
 
-import type { HeldNotices, Snapshot } from '../types'
+import type { HeldNotices, LetThrough, Snapshot, WhyThrough } from '../types'
 
 /** What Claude Code reports for an agent that ended a turn and owes its hand-back still (Claude Code 2.1.353). */
 export const WAITS =
   'This agent has not reported yet: it is waiting on its own background work and will deliver its report through SubagentHandback when that finishes.'
 
-/** How long `shuyi-crew journal held` may take before the notice gets through, in milliseconds. */
-export const HELD_MS = 3000
+/**
+ * How long `shuyi-crew journal held` may take before the notice gets
+ * through, in milliseconds. At 3 s a busy machine let one through. A hook's
+ * own time doesn't count a `$` call: in 2.1.353 an `agent.report` hook that
+ * waited 12 s for one, and a `prompt.submit` hook 15 s, were still heard.
+ */
+export const HELD_MS = 10_000
+
+/** How long before that Crew stops counting, so that none is both counted and let through. */
+export const HELD_SPARE_MS = 1000
+
+/** How many of the notices that got through are kept, the latest. */
+export const THROUGH_KEPT = 20
 
 /** The most characters kept for the next prompt: Claude Code keeps no value past 100,000 with a chat. */
 export const HELD_CHARS = 80_000
@@ -114,6 +125,22 @@ export function reported(prompt: Prompt): { agentId: string; line: string } | nu
 export function isConducting(snapshot: Snapshot | null): boolean {
   if (snapshot === null) return false
   return snapshot.goal !== null || snapshot.runs.some(run => run.state !== 'landed' && run.state !== 'queued')
+}
+
+/** Why a count Crew ended with an error held nothing, and its last words. */
+export function whyRefused(stderr: string): { why: WhyThrough; said: string } {
+  const said = (stderr.trim().split(/\r?\n/).pop() ?? '').slice(0, 300)
+  return { why: said.includes('too late: ') ? 'too-slow' : 'refused', said }
+}
+
+/** Why a count that gave no answer held nothing: Claude Code stopped it at the limit, or it never ran. */
+export function whyFailed(error: string): { why: WhyThrough; said: string } {
+  return { why: /still running after|timed out/.test(error) ? 'too-slow' : 'failed', said: error.slice(0, 300) }
+}
+
+/** `all` with `one` after it: the latest alone. */
+export function withThrough(all: LetThrough[], one: LetThrough): LetThrough[] {
+  return [...all, one].slice(-THROUGH_KEPT)
 }
 
 /**

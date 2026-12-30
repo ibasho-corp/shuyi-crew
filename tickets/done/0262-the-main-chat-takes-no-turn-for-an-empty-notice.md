@@ -110,8 +110,8 @@ Say whether that one line is fine.
   <kind> --from <agent id or #pull request>`, with `<kind>` `worker-waits`
   or `no-review`: a new event `notice-held`, which wakes nobody.
   `shuyi-crew journal held` alone prints the count of each kind since the
-  course began. If the call fails or takes over 3 s, the notice gets
-  through.
+  course began. If the call fails or takes over 10 s, the notice gets
+  through, and the mod keeps why, drawn nowhere.
 - **Handed over.** With the next prompt that enters, whoever sent it, the
   dropped event's whole text goes as `context`, under one line that says it
   was kept and needs no answer; the waiting workers are one line with their
@@ -215,6 +215,12 @@ Say whether that one line is fine.
   message get through.
 - One line goes with the next prompt for each event held, and not its whole
   text of some 90 lines as Scope had it: the rest is fixed text.
+- **The count has 10 s, not 3.** On 2026-12-30, while another worker's tests
+  ran, one notice of 22 got through; `journal held` took up to 4.4 s then. In
+  a throwaway session of 2.1.353 hooks that waited 12.5 s (`agent.report`)
+  and 15.1 s (`prompt.submit`) for a `$` call were still heard. `--by` keeps
+  a late Crew from counting what got through, and `letThrough` keeps why one
+  did ([`course.md`](../../docs/course.md)).
 - A preview loads the mod alone, so `land` and `preview` say when the
   branch changes Shuyi Crew too.
 

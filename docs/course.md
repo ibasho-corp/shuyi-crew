@@ -617,10 +617,19 @@ a failure, a question, a failed check, a conflict, any other comment, a
 person's message. Before it holds one, the mod counts it with `shuyi-crew
 journal held <kind> --from <agent id or #pull request>`, a `notice-held`
 event that ends no watcher and continues no turn; if that fails or takes
-over 3 seconds, the notice gets through. What was held goes to the model
+over 10 seconds, the notice gets through. Crew is told (`--by`) to stop
+counting a second before that, so a notice is counted only when it was
+held, but for a write to disk that itself takes longer than that second. What was held goes to the model
 beside the next prompt that enters, one line for each event and one for
 the workers that wait. `shuyi-crew journal held` prints how
 many of each kind were held since the course began.
+
+Why one of the three got through is kept with the chat and drawn nowhere:
+the mod's state `letThrough`, the latest 20, each with its time (`at`),
+`kind`, `from`, `why` (`no-crew`, `not-conductor`, `no-course`, `no-room`,
+`refused`, `too-slow` or `failed`) and what Crew or the system `said`. Each
+write is a `state:kept` row of the chat's transcript, so `grep letThrough`
+there finds them.
 
 The chat that conducts is the one that ran the conduct skill since the mod
 loaded, or the one whose session last ran `shuyi-crew step`, which the

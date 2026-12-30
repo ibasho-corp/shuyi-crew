@@ -1494,6 +1494,11 @@ fn a_held_notice_is_counted_since_the_course_began_and_wakes_nobody() {
         (&["worker-waits", "--from", "a b"], "the id of the agent"),
         (&["no-review", "--from", "7"], "`#<number>`"),
         (&["no-review", "--from", "#x"], "`#<number>`"),
+        (
+            &["no-review", "--from", "#7", "--by", "soon"],
+            "milliseconds",
+        ),
+        (&["--by", "1"], "takes nothing, "),
     ] {
         let out = held(args);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
@@ -1501,8 +1506,18 @@ fn a_held_notice_is_counted_since_the_course_began_and_wakes_nobody() {
     }
     assert_eq!(events(&main).len(), 0);
 
+    // Past its caller's limit the notice got through: it isn't counted.
+    let late = held(&["no-review", "--from", "#6", "--by", "1"]);
+    assert!(!late.status.success(), "{late:?}");
+    assert!(stderr(&late).contains("too late: "), "{late:?}");
+    assert_eq!(events(&main).len(), 0);
+
     // With no course, the whole journal counts; a course starts over.
-    ok(&main, &["journal", "held", "no-review", "--from", "#6"]);
+    let by = "99999999999999";
+    ok(
+        &main,
+        &["journal", "held", "no-review", "--from", "#6", "--by", by],
+    );
     let count = || ok(&main, &["journal", "held"]).trim().replace('\r', "");
     assert_eq!(count(), "worker-waits 0\nworker-reported 0\nno-review 1");
     course(&main, &["0001"]);
