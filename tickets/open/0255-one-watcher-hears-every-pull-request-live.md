@@ -126,7 +126,8 @@ None.
   - The commit is compared with the head read again right before the event
     is written. If it moved, nothing is written of the old one.
 - **Quick.** The conductor is woken within 10 s of the event reaching the
-  listener. The merge or close is told first. The other pull requests'
+  listener; for all checks finished, within 10 s of the second read that
+  confirms it. The merge or close is told first. The other pull requests'
   verdicts (0185) are read once with it: one the host hasn't settled says
   so, and is told again, in a later wake, when it settles. The 90 s of
   waiting never delay a merge. A host that still says `open` right after
@@ -207,7 +208,8 @@ None.
       finished with another running isn't "all finished" (a test each).
 - [ ] A push while the checks are read: nothing is told of the old commit
       (a test).
-- [ ] Three merges within 5 s make one wake that names all three; a merge
+- [ ] Three merges, each within 3 s of the one before, make one wake that
+      names all three; a merge
       wakes within 10 s while another pull request stays unsettled (a test
       each).
 - [ ] Each row of the table: its line once, the poll in use, a merge still

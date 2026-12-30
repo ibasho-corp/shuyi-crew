@@ -11,6 +11,10 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
 
+mod on_github;
+
+use on_github::GH;
+
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(args)
@@ -23,7 +27,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 
 fn crew(dir: &Path, args: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"));
-    // A project's stand-in `gh` ([`stand_in_gh`]).
+    // A project's stand-in `gh` ([`on_github`]).
     let gh = dir.join(GH);
     if gh.is_file() {
         command.env("SHUYI_CREW_GH", gh);
@@ -1859,25 +1863,6 @@ fn a_pull_request_read_that_fails_is_one_note_and_the_count_stands() {
 // ---- A merge before the start closes no run (0215) ------------------------
 
 /// The stand-in `gh` of a project, at its root.
-const GH: &str = if cfg!(windows) { "gh.cmd" } else { "gh.sh" };
-
-/// Gives `dir` a `gh` that lists `ended.json` as the ended pull requests,
-/// and none open.
-fn stand_in_gh(dir: &Path) {
-    let text = if cfg!(windows) {
-        "@echo off\r\nif \"%~4\"==\"closed\" (type ended.json) else (echo [])\r\n"
-    } else {
-        "#!/bin/sh\nif [ \"$4\" = closed ]; then cat ended.json; else echo '[]'; fi\n"
-    };
-    write(dir, GH, text);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let all = fs::Permissions::from_mode(0o755);
-        fs::set_permissions(dir.join(GH), all).unwrap_or_else(|e| panic!("{e}"));
-    }
-}
-
 /// Merges `t0001-x` into `main` with a merge commit made at `at` (git's
 /// date), and pushes both.
 fn merge_at(dir: &Path, at: &str) {
@@ -1895,21 +1880,15 @@ fn merge_at(dir: &Path, at: &str) {
 /// When the ticket's own pull request merged: long before any start.
 const EARLIER: &str = "2026-01-02T03:04:05Z";
 
-/// `gh`'s list, when the project has one: `#1` merged [`EARLIER`] at
-/// `first`, and `#2` merged at `second`, its commit and time.
+/// GitHub's pull requests, when the project is there: `#1` merged
+/// [`EARLIER`] at `first`, and `#2` merged at `second`, its commit and time.
 fn gh_lists(dir: &Path, first: &str, second: Option<(&str, &str)>) {
-    let owner = format!(
-        "{}-github.com",
-        dir.file_name().map_or_default(|n| n.to_string_lossy())
-    );
     let pr = |n: u32, oid: &str, at: &str| {
-        json!({"number": n, "url": format!("https://github.com/o/r/pull/{n}"), "state": "MERGED",
-               "mergedAt": at, "headRefName": "t0001-x", "headRefOid": oid,
-               "headRepository": {"name": "r"}, "headRepositoryOwner": {"login": owner}})
+        on_github::merged(on_github::pr(n, "t0001-x", oid, "0"), at, "0")
     };
-    let mut list = vec![pr(1, first, EARLIER)];
-    list.extend(second.map(|(oid, at)| pr(2, oid, at)));
-    write(dir, "ended.json", &json!(list).to_string());
+    let mut list: Vec<Value> = second.iter().map(|(oid, at)| pr(2, oid, at)).collect();
+    list.push(pr(1, first, EARLIER));
+    on_github::has(dir, &list);
 }
 
 /// A project landing by pull request, by `gh` or by `land.pr_state`, whose
@@ -1931,13 +1910,15 @@ fn on_a_merged_branch(name: &str, gh: bool) -> (PathBuf, PathBuf) {
     write(&dir, "shuyi-crew.ron", &ron);
     git(&dir, &["add", "."]);
     git(&dir, &["commit", "--quiet", "-m", "by pull request"]);
-    // Only where `gh` is the read is `origin` on GitHub, by its path.
-    let host = if gh { "github.com" } else { "host" };
-    let host = dir.with_file_name(format!("{name}-{host}"));
+    // Only where `gh` is the read is `origin` on GitHub.
+    let host = dir.with_file_name(format!("{name}-host"));
     let _ = fs::remove_dir_all(&host);
     let origin = host.join("r.git").to_string_lossy().replace('\\', "/");
     git(&dir, &["init", "--quiet", "--bare", &origin]);
     git(&dir, &["remote", "add", "origin", &origin]);
+    if gh {
+        on_github::origin(&dir, Path::new(&origin));
+    }
     git(&dir, &["switch", "--quiet", "-c", "t0001-x"]);
     write(&dir, "ticket.md", "the ticket\n");
     git(&dir, &["add", "ticket.md"]);
@@ -1945,7 +1926,7 @@ fn on_a_merged_branch(name: &str, gh: bool) -> (PathBuf, PathBuf) {
     git(&dir, &["switch", "--quiet", "main"]);
     merge_at(&dir, EARLIER);
     if gh {
-        stand_in_gh(&dir);
+        on_github::gh(&dir);
         gh_lists(&dir, &git(&dir, &["rev-parse", "t0001-x"]), None);
     }
     let course = [

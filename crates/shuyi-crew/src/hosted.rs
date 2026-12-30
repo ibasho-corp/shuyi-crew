@@ -3,8 +3,9 @@
 //! and whether or not the worker's session is alive.
 //!
 //! The project's `land.pr_state` says where a branch's pull request stands
-//! and `land.pr_wait` blocks until something about it changes (`AGENTS.md`
-//! rule 4: no host's API here). The watcher reads the state of every run
+//! and `land.pr_wait` blocks until something about it changes; without the
+//! first, Shuyi Crew reads the state itself where `origin` is on
+//! `github.com` ([`crate::pull`], ticket 0254). The watcher reads the state of every run
 //! it listens for at its start and at each timed pass, and keeps one
 //! `land.pr_wait` running beside each open pull request, whose exit means
 //! only "look now".
@@ -32,6 +33,7 @@ use shuyi_crew_plan::Target;
 use crate::config::Config;
 use crate::fix_cmd::plain_branch;
 use crate::landing::number;
+use crate::pull::{self, Reader};
 use crate::ready::asked;
 use crate::run::ProjectCommand;
 use crate::store::{
@@ -79,8 +81,9 @@ pub struct Heard {
 /// The runs to listen for: each of the course's items' last start on its
 /// branch, whatever became of its session, but one that landed. With no
 /// course, this clone's open starts, and a closed one only while `origin`
-/// has its branch.
-fn runs(root: &Path, events: &[Event]) -> Vec<Heard> {
+/// has its branch. A branch whose name isn't `plain` is left out where it
+/// would be put in a command's line.
+fn runs(root: &Path, events: &[Event], plain: bool) -> Vec<Heard> {
     let course = crate::course::now(events);
     let landed = landed_branches(events);
     let open = open_starts(events);
@@ -94,7 +97,7 @@ fn runs(root: &Path, events: &[Event]) -> Vec<Heard> {
         let is_open = open.iter().any(|s| s.id == start.id);
         if course.as_ref().is_some_and(|c| !c.items.contains(item))
             || (landed.contains(branch) && !is_open)
-            || !plain_branch(branch)
+            || (plain && !plain_branch(branch))
             || found.iter().any(|h| h.branch == *branch)
         {
             continue;
@@ -278,17 +281,19 @@ impl Hosted {
         if config.land.to != Target::PullRequest {
             return Ok(Vec::new());
         }
-        let Some(template) = &config.land.pr_state else {
-            self.say(
-                "shuyi-crew.ron names no `land.pr_state`: no merge is listened for here, \
-                 and one is seen only by the next `land`, `step` or `status`"
-                    .to_owned(),
-            );
+        let reader = Reader::of(root, config);
+        if !reader.reads() {
+            self.say(format!(
+                "{}: no pull request is watched here, and a merge is seen only by the next \
+                 `land`, `step` or `status`. Name `land.pr_state` to have them watched",
+                pull::NOBODY
+            ));
             return Ok(Vec::new());
-        };
+        }
         let events = store.events()?;
-        let runs = runs(root, &events);
-        let states = read(root, template, &runs);
+        let runs = runs(root, &events, matches!(reader, Reader::Command(_)));
+        let branches: Vec<&str> = runs.iter().map(|r| r.branch.as_str()).collect();
+        let states = states(root, config, &reader, &branches);
         let mut merges: Vec<&Heard> = Vec::new();
         let now = Instant::now();
         for (run, state) in runs.iter().zip(states) {
@@ -454,23 +459,21 @@ impl Hosted {
     /// Whether a branch read again now is no longer open: the host caught
     /// up with what it told of.
     fn changed(&mut self, root: &Path, config: &Config) -> bool {
-        let Some(template) = &config.land.pr_state else {
-            return false;
-        };
         let now = Instant::now();
         self.fresh.retain(|_, (_, until)| *until > now);
-        let mut changed = false;
+        let mut due = Vec::new();
         for (branch, (next, _)) in &mut self.fresh {
-            if *next > now {
-                continue;
+            if *next <= now {
+                *next = now + AGAIN;
+                due.push(branch.as_str());
             }
-            *next = Instant::now() + AGAIN;
-            changed |= matches!(
-                state(root, template, branch, limit()),
-                PrState::Merged | PrState::Closed
-            );
         }
-        changed
+        if due.is_empty() {
+            return false;
+        }
+        states(root, config, &Reader::of(root, config), &due)
+            .iter()
+            .any(|state| matches!(state, PrState::Merged | PrState::Closed))
     }
 }
 
@@ -483,23 +486,22 @@ const EVERY: Duration = Duration::from_secs(60);
 /// turn wakes the conductor. It journals nothing: that is the conductor's
 /// next look, on proof.
 pub fn until_ended(root: &Path, config: &Config, branch: &str) -> Result<String, String> {
-    let template = match &config.land.pr_state {
-        Some(t) if config.land.to == Target::PullRequest => t,
-        _ => {
-            return Err(
-                "shuyi-crew.ron names no `land.pr_state`, so nothing here can wait for a merge: \
-                 end without waiting, and the course's next `step` or `status` sees it"
-                    .to_owned(),
-            );
-        }
-    };
-    if !plain_branch(branch) {
+    let reader = Reader::of(root, config);
+    if config.land.to != Target::PullRequest || !reader.reads() {
+        return Err(format!(
+            "{}, so nothing here can wait for a merge: end without waiting, and the course's \
+             next `step` or `status` sees it",
+            pull::NOBODY
+        ));
+    }
+    if matches!(reader, Reader::Command(_)) && !plain_branch(branch) {
         return Err(format!("`{branch}` can't be given to `land.pr_state`"));
     }
     let mut hosted = Hosted::default();
     let mut timed = true;
     loop {
-        match state(root, template, branch, limit()) {
+        let state = states(root, config, &reader, &[branch]).pop();
+        match state.unwrap_or_else(|| PrState::Unknown(pull::NOBODY.to_owned())) {
             PrState::Merged => return Ok("merged".to_owned()),
             PrState::Closed => return Ok("closed without merging".to_owned()),
             PrState::Missing => {
@@ -523,35 +525,24 @@ fn limit() -> Instant {
     Instant::now() + Duration::from_secs(deadline::get().network_git)
 }
 
-/// What `template`, the project's `land.pr_state`, says of `branch`.
-fn state(root: &Path, template: &str, branch: &str, end: Instant) -> PrState {
-    match asked(root, "land.pr_state", template, branch, end) {
-        Ok(out) => pr_word(&out).unwrap_or_else(|| {
-            PrState::Unknown(format!(
-                "`land.pr_state` printed `{}`, not `open`, `merged`, `closed` or `none`",
-                crate::prose::short(&out, 60)
-            ))
-        }),
-        Err(e) => PrState::Unknown(e),
-    }
-}
-
-/// The state of each of `runs`, read side by side.
-fn read(root: &Path, template: &str, runs: &[Heard]) -> Vec<PrState> {
+/// Where the pull request of each of `branches` stands now, by `reader`.
+fn states(root: &Path, config: &Config, reader: &Reader, branches: &[&str]) -> Vec<PrState> {
     let end = limit();
-    std::thread::scope(|scope| {
-        let reads: Vec<_> = runs
-            .iter()
-            .map(|run| scope.spawn(move || state(root, template, &run.branch, end)))
-            .collect();
-        reads
-            .into_iter()
-            .map(|read| {
-                read.join()
-                    .unwrap_or_else(|_| PrState::Unknown("its read failed".to_owned()))
-            })
-            .collect()
-    })
+    let ask = |line: &str, branch: &str| asked(root, "land.pr_state", line, branch, end);
+    reader
+        .said(root, &config.land.main, branches, end, &ask)
+        .into_iter()
+        .map(|said| match said {
+            Ok(out) => pr_word(&out).unwrap_or_else(|| {
+                PrState::Unknown(format!(
+                    "{} printed `{}`, not `open`, `merged`, `closed` or `none`",
+                    reader.name(),
+                    crate::prose::short(&out, 60)
+                ))
+            }),
+            Err(e) => PrState::Unknown(e),
+        })
+        .collect()
 }
 
 /// Whether the journal has the close of `run`'s pull request at its tip,

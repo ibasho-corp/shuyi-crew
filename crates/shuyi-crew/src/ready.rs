@@ -1,8 +1,11 @@
 //! Whether a run's pull request can be merged, in one line (ticket 0185):
 //! `ready`, `waiting: <on what>` or `needs a fix: <what>`.
 //!
-//! The verdict is the project's own command's, `land.pr_ready` (`AGENTS.md`
-//! rule 4), read afresh at each call; this adds what only the journal
+//! The verdict is the project's own command's, `land.pr_ready`, else, where
+//! `origin` is on `github.com`, Shuyi Crew's by what GitHub says
+//! ([`github::verdict`], ticket 0254). Where the pull request stands is read
+//! in the same call, before the verdict, so one that merged or closed is
+//! never called ready. Both are read afresh at each call; this adds what only the journal
 //! knows, a worker still at work on the run. An answer that is missing,
 //! late or can't be read is never `ready`.
 //!
@@ -24,10 +27,12 @@ use std::time::{Duration, Instant};
 use shuyi_crew::deadline;
 use shuyi_crew::fix::{PrState, pr_word};
 
-use crate::config::Config;
+use crate::config::{Config, Land};
 use crate::fix_cmd::plain_branch;
+use crate::github::{self, Pr, State};
 use crate::others::{self, Ended, Host};
 use crate::prose::short;
+use crate::pull::{self, Reader};
 use crate::rerun;
 use crate::run::{ProjectCommand, check_id};
 use crate::store::{
@@ -39,12 +44,14 @@ pub const HELP: &str = "\
 \x20 shuyi-crew pr <item>            one line: whether the item's pull request can
                                   be merged now (`ready`), what it waits for
                                   or what fix it needs, by the project's
-                                  `land.pr_ready`, read afresh; a run whose
-                                  worker is still at work is never `ready`
+                                  `land.pr_ready`, else by GitHub, read
+                                  afresh; `merged` or `closed` once it is; a
+                                  run whose worker is still at work is never
+                                  `ready`
   shuyi-crew pr <item> --wait
                                   block until that pull request merged or
                                   closed, by the project's `land.pr_state`,
-                                  and print which: for the background of a
+                                  else by GitHub, and print which: for the background of a
                                   worker's own chat (ticket 0097)
 ";
 
@@ -54,6 +61,11 @@ pub const READY: &str = "ready";
 pub const WAITING: &str = "waiting";
 /// It needs a fix, which the line says.
 pub const FIX: &str = "needs a fix";
+/// It is merged: `pr <item>` alone says so, as no other line is of one that
+/// ended.
+const MERGED: &str = "merged";
+/// It closed unmerged.
+const CLOSED: &str = "closed";
 
 /// The most bytes of a line.
 const LINE_BYTES: usize = 300;
@@ -88,12 +100,39 @@ struct Verdict {
 }
 
 impl Verdict {
-    fn waiting(why: impl Into<String>) -> Self {
+    fn new(word: &'static str, why: impl Into<String>) -> Self {
         Self {
-            word: WAITING,
+            word,
             why: why.into(),
             settling: false,
             again: false,
+        }
+    }
+
+    fn waiting(why: impl Into<String>) -> Self {
+        Self::new(WAITING, why)
+    }
+
+    /// Of a pull request whose state couldn't be read.
+    fn unread(why: &str) -> Self {
+        Self::waiting(format!("couldn't read it ({why})"))
+    }
+}
+
+impl From<github::Verdict> for Verdict {
+    fn from(verdict: github::Verdict) -> Self {
+        match verdict {
+            github::Verdict::Ready(note) => Self::new(READY, note),
+            github::Verdict::Waiting(why) => Self::waiting(why),
+            github::Verdict::Unsettled => Self {
+                settling: true,
+                ..Self::waiting(UNSETTLED)
+            },
+            github::Verdict::Fix(why) => Self::new(FIX, why),
+            github::Verdict::Behind(why) => Self {
+                again: true,
+                ..Self::new(FIX, why)
+            },
         }
     }
 }
@@ -148,14 +187,101 @@ pub fn run(root: &Path, config: &Config, item: &str, wait: bool) -> Result<ExitC
         pr: None,
         worker,
     };
-    if config.land.pr_ready.is_some() && run.worker.is_none() {
-        run.pr = others::open_prs(root, left(end))
-            .ok()
-            .and_then(|open| open.get(&run.branch).cloned());
-    }
-    let verdict = verdict(root, config, &run, end);
+    let verdict = match Reader::of(root, config) {
+        Reader::GitHub(repo) => {
+            let read = github::of_branch(root, &repo, &run.branch, end);
+            of_github(root, config, &repo, &mut run, read, start.at, end)
+        }
+        reader => {
+            // At work, `merged` may be an earlier run's: the command gives no
+            // time to tell it by.
+            let ended = (run.worker.is_none())
+                .then(|| stands(root, config, &reader, &run, end))
+                .flatten();
+            if answers(root, config) && run.worker.is_none() {
+                run.pr = others::open_prs(root, left(end))
+                    .ok()
+                    .and_then(|open| open.get(&run.branch).cloned());
+            }
+            ended.unwrap_or_else(|| verdict(root, config, &run, None, end))
+        }
+    };
     println!("{}", line(&run, &verdict).line);
     Ok(ExitCode::SUCCESS)
+}
+
+/// The verdict of `run`, started at `since`, by its branch's pull requests
+/// as GitHub has them, `read`. One that ended before the run started is an
+/// earlier run's (ticket 0215).
+fn of_github(
+    root: &Path,
+    config: &Config,
+    repo: &str,
+    run: &mut Run,
+    read: Result<Vec<Pr>, String>,
+    since: u64,
+    end: Instant,
+) -> Verdict {
+    let prs = match read {
+        Ok(prs) => prs,
+        Err(why) => return Verdict::unread(&why),
+    };
+    let own = github::current(&prs)
+        .filter(|pr| pr.state == State::Open || pr.ended_at.is_none_or(|at| at >= since));
+    let Some(pr) = own else {
+        let why = run.worker.unwrap_or("its branch has no pull request");
+        return Verdict::waiting(why);
+    };
+    run.pr = Some(format!("#{}", pr.number));
+    match pr.state {
+        State::Open => verdict(root, config, run, Some((repo, pr)), end),
+        State::Merged => merged(pr.commit.as_deref()),
+        State::Closed => Verdict::new(CLOSED, "without merging"),
+    }
+}
+
+/// [`MERGED`], as the commit `at` when it is known.
+fn merged(at: Option<&str>) -> Verdict {
+    let as_commit = at.map_or_else(String::new, |c| format!("as {}", c.get(..12).unwrap_or(c)));
+    Verdict::new(MERGED, as_commit)
+}
+
+/// What the project's `land.pr_state` settles before any verdict of `run`:
+/// that its pull request merged or closed, or can't be read. `None` where it
+/// is open or has none, or nobody reads it: the verdict says the rest.
+fn stands(
+    root: &Path,
+    config: &Config,
+    reader: &Reader,
+    run: &Run,
+    end: Instant,
+) -> Option<Verdict> {
+    if !reader.reads() {
+        return None;
+    }
+    let ask = |line: &str, branch: &str| asked(root, "land.pr_state", line, branch, end);
+    let said = reader.said_of(root, &config.land.main, &run.branch, end, &ask);
+    let state = match said.as_deref().map(pr_word) {
+        Ok(Some(state)) => state,
+        Ok(None) => PrState::Unknown(format!(
+            "{} printed `{}`",
+            reader.name(),
+            short(said.as_deref().unwrap_or_default().trim(), 60)
+        )),
+        Err(why) => PrState::Unknown(why.clone()),
+    };
+    match state {
+        PrState::Merged => {
+            // The commit it names is the pull request's own, not `main`'s.
+            let head = said.ok()?;
+            let head = head.lines().find_map(|l| l.trim().strip_prefix("head "));
+            let at = head.map(|h| format!("at {}", short(h.trim(), 12)));
+            Some(Verdict::new(MERGED, at.unwrap_or_default()))
+        }
+        PrState::Closed => Some(Verdict::new(CLOSED, "without merging")),
+        PrState::Unknown(why) => Some(Verdict::unread(&why)),
+        PrState::Open | PrState::Missing => None,
+    }
 }
 
 /// Whether `event` starts a run of its own, not a sub-agent's.
@@ -230,16 +356,49 @@ fn left(end: Instant) -> u64 {
         .max(1)
 }
 
-/// The verdict of `run`, by `end`.
-fn verdict(root: &Path, config: &Config, run: &Run, end: Instant) -> Verdict {
+/// [`verdict`] by Shuyi Crew itself, of `run`'s branch in `repo`, where the
+/// project's `land.pr_state` says where it stands.
+fn judged(root: &Path, config: &Config, repo: &str, run: &Run, end: Instant) -> Verdict {
+    match github::of_branch(root, repo, &run.branch, end) {
+        Ok(prs) => match github::current(&prs).filter(|pr| pr.state == State::Open) {
+            Some(pr) => verdict(root, config, run, Some((repo, pr)), end),
+            None => Verdict::waiting("its branch has no pull request"),
+        },
+        Err(why) => Verdict::unread(&why),
+    }
+}
+
+/// The verdict of `run`, by `end`; `pr` is its open pull request and the
+/// repository, where Shuyi Crew read it itself.
+fn verdict(
+    root: &Path,
+    config: &Config,
+    run: &Run,
+    pr: Option<(&str, &Pr)>,
+    end: Instant,
+) -> Verdict {
     if let Some(why) = run.worker {
         return Verdict::waiting(why);
     }
     let Some(template) = &config.land.pr_ready else {
-        return Verdict::waiting("shuyi-crew.ron names no `land.pr_ready` to ask");
+        return match pr {
+            Some((repo, pr)) => {
+                let own = github::verdict(root, repo, pr, end).into();
+                // Its own base, which may be another than the main branch.
+                let land = Land {
+                    main: pr.base.clone(),
+                    ..config.land.clone()
+                };
+                on_the_base(root, &land, &run.branch, own)
+            }
+            None => match pull::judged(root, config) {
+                Some(repo) => judged(root, config, &repo, run, end),
+                None => Verdict::waiting("shuyi-crew.ron names no `land.pr_ready` to ask"),
+            },
+        };
     };
     match asked(root, "land.pr_ready", template, &run.branch, end) {
-        Ok(out) => on_the_base(root, config, &run.branch, answer(&out)),
+        Ok(out) => on_the_base(root, &config.land, &run.branch, answer(&out)),
         Err(e) => Verdict::waiting(e),
     }
 }
@@ -248,17 +407,15 @@ fn verdict(root: &Path, config: &Config, run: &Run, end: Instant) -> Verdict {
 /// ran (ticket 0212), where items land side by side: a `ready` whose checks
 /// depend on it needs the base taken in, and one it can't be told of waits.
 /// A fix that is a conflict is marked as one, for `step` to offer.
-fn on_the_base(root: &Path, config: &Config, branch: &str, verdict: Verdict) -> Verdict {
-    if !config.land.side_by_side() || verdict.word == WAITING {
+fn on_the_base(root: &Path, land: &Land, branch: &str, verdict: Verdict) -> Verdict {
+    if !land.side_by_side() || verdict.word == WAITING {
         return verdict;
     }
     if verdict.word == FIX {
-        let again = conflicts(root, config, branch);
+        let again = verdict.again || conflicts(root, land, branch);
         return Verdict { again, ..verdict };
     }
-    match rerun::tips(root, &config.land, branch)
-        .and_then(|tips| rerun::needed(root, &config.land, &tips))
-    {
+    match rerun::tips(root, land, branch).and_then(|tips| rerun::needed(root, land, &tips)) {
         Ok(None) => verdict,
         Ok(Some(why)) => Verdict {
             word: FIX,
@@ -297,7 +454,7 @@ pub(crate) fn now(root: &Path, config: &Config, branch: &str) -> Ready {
             let pending = out.split_whitespace().next() == Some("pending");
             let said = answer(&out);
             let green = said.word == READY;
-            match on_the_base(root, config, branch, said) {
+            match on_the_base(root, &config.land, branch, said) {
                 Verdict { word: READY, .. } => Ready::Yes,
                 Verdict {
                     why, again: true, ..
@@ -312,8 +469,8 @@ pub(crate) fn now(root: &Path, config: &Config, branch: &str) -> Ready {
 
 /// Whether `branch`, as pushed, conflicts with the base; false where that
 /// can't be told.
-pub(crate) fn conflicts(root: &Path, config: &Config, branch: &str) -> bool {
-    rerun::tips(root, &config.land, branch).is_ok_and(|tips| rerun::conflicts(root, &tips))
+pub(crate) fn conflicts(root: &Path, land: &Land, branch: &str) -> bool {
+    rerun::tips(root, land, branch).is_ok_and(|tips| rerun::conflicts(root, &tips))
 }
 
 /// What the command `template` of `field` prints for `branch`. Its standard
@@ -395,6 +552,7 @@ fn line(run: &Run, verdict: &Verdict) -> PrLine {
     let text = match (verdict.word, verdict.why.as_str()) {
         (_, "") => head,
         (READY, note) => format!("{head}, {note}"),
+        (MERGED | CLOSED, how) => format!("{head} {how}"),
         (_, why) => format!("{head}: {why}"),
     };
     PrLine {
@@ -409,51 +567,42 @@ fn line(run: &Run, verdict: &Verdict) -> PrLine {
     }
 }
 
-/// The lines of `runs` whose pull request is open, read side by side by
-/// `end`. `open` is the host's list of open pull requests; without one, a
-/// run counts when the project's `land.pr_state` says `open` or can't say,
-/// or, with none named, once its worker handed it back.
+/// The lines of `runs` whose pull request is open, as `reader` says, read
+/// side by side by `end`.
 fn read(
     root: &Path,
     config: &Config,
+    reader: &Reader,
     runs: Vec<Run>,
     open: Option<&BTreeMap<String, String>>,
     end: Instant,
 ) -> Vec<PrLine> {
-    let listed: Vec<Run> = runs
-        .into_iter()
-        .filter_map(|mut run| match open {
-            Some(open) => {
-                run.pr = Some(open.get(&run.branch)?.clone());
-                Some(run)
-            }
-            None if config.land.pr_state.is_none() => run.worker.is_none().then_some(run),
-            None => Some(run),
-        })
-        .collect();
-    let one = |run: &Run| -> Option<PrLine> {
-        if open.is_none()
-            && let Some(state) = &config.land.pr_state
-        {
-            let said = asked(root, "land.pr_state", state, &run.branch, end)
-                .ok()
-                .and_then(|out| pr_word(&out));
-            let counts = match said {
-                Some(PrState::Open) => true,
-                // Unread, only a run handed back is known to have one.
-                None | Some(PrState::Unknown(_)) => run.worker.is_none(),
-                Some(_) => false,
-            };
-            if !counts {
-                return None;
-            }
-        }
-        Some(line(run, &verdict(root, config, run, end)))
+    let Reader::GitHub(repo) = reader else {
+        return listed(root, config, reader, runs, open, end);
     };
+    let branches: Vec<&str> = runs.iter().map(|r| r.branch.as_str()).collect();
+    let read = github::read(root, repo, &branches, end);
+    let of_run = |mut run: Run| -> Option<PrLine> {
+        match read.get(&run.branch)? {
+            Ok(prs) => {
+                let pr = github::current(prs).filter(|pr| pr.state == State::Open)?;
+                run.pr = Some(format!("#{}", pr.number));
+                let verdict = verdict(root, config, &run, Some((repo, pr)), end);
+                Some(line(&run, &verdict))
+            }
+            // Only a run handed back is known to have one.
+            Err(why) => (run.worker.is_none()).then(|| line(&run, &Verdict::unread(why))),
+        }
+    };
+    side_by_side(&runs, &|run| of_run(run.clone()))
+}
+
+/// `one` of each of `runs`, side by side.
+fn side_by_side(runs: &[Run], one: &(dyn Fn(&Run) -> Option<PrLine> + Sync)) -> Vec<PrLine> {
     std::thread::scope(|scope| {
-        let reads: Vec<_> = listed
+        let reads: Vec<_> = runs
             .iter()
-            .map(|run| (run, scope.spawn(|| one(run))))
+            .map(|run| (run, scope.spawn(move || one(run))))
             .collect();
         reads
             .into_iter()
@@ -466,10 +615,65 @@ fn read(
     })
 }
 
+/// [`read`] by the project's own commands. `open` is the host's list of open pull requests; without one, a
+/// run counts when the project's `land.pr_state` says `open` or can't say,
+/// or, with none named, once its worker handed it back.
+fn listed(
+    root: &Path,
+    config: &Config,
+    reader: &Reader,
+    runs: Vec<Run>,
+    open: Option<&BTreeMap<String, String>>,
+    end: Instant,
+) -> Vec<PrLine> {
+    let listed: Vec<Run> = runs
+        .into_iter()
+        .filter_map(|mut run| match open {
+            Some(open) => {
+                run.pr = Some(open.get(&run.branch)?.clone());
+                Some(run)
+            }
+            None if !reader.reads() => run.worker.is_none().then_some(run),
+            None => Some(run),
+        })
+        .collect();
+    let one = |run: &Run| -> Option<PrLine> {
+        // Where the project says only where it stands, that is asked whatever
+        // the list has: Shuyi Crew's own verdict doesn't know it.
+        let own = config.land.pr_ready.is_none();
+        if reader.reads() && (own || open.is_none()) {
+            let ask = |line: &str, branch: &str| asked(root, "land.pr_state", line, branch, end);
+            let said = reader.said_of(root, &config.land.main, &run.branch, end, &ask);
+            match said.as_deref().map(pr_word) {
+                // Unread, only a run handed back is known to have one.
+                Ok(None | Some(PrState::Unknown(_))) | Err(_) if run.worker.is_some() => {
+                    return None;
+                }
+                Ok(None | Some(PrState::Unknown(_))) if own => {
+                    let why = "`land.pr_state` doesn't say where it stands";
+                    return Some(line(run, &Verdict::unread(why)));
+                }
+                Err(why) if own => return Some(line(run, &Verdict::unread(why))),
+                Ok(None | Some(PrState::Open | PrState::Unknown(_))) | Err(_) => {}
+                Ok(Some(_)) => return None,
+            }
+        }
+        Some(line(run, &verdict(root, config, run, None, end)))
+    };
+    side_by_side(&listed, &one)
+}
+
+/// Whether anybody says if this project's pull requests can be merged.
+fn answers(root: &Path, config: &Config) -> bool {
+    config.land.pr_ready.is_some() || pull::judged(root, config).is_some()
+}
+
 /// A line for each open pull request of the course, read afresh under one
-/// deadline; none for a project that names no `land.pr_ready`.
+/// deadline; none for a project that names no `land.pr_ready` and isn't on
+/// `github.com`.
 pub fn lines(root: &Path, config: &Config, events: &[Event]) -> Vec<PrLine> {
-    if config.land.pr_ready.is_none() {
+    let reader = Reader::of(root, config);
+    if !answers(root, config) {
         return Vec::new();
     }
     let runs = runs(config, events);
@@ -477,8 +681,12 @@ pub fn lines(root: &Path, config: &Config, events: &[Event]) -> Vec<PrLine> {
         return Vec::new();
     }
     let end = deadline_from_now();
-    let open = others::open_prs(root, left(end)).ok();
-    read(root, config, runs, open.as_ref(), end)
+    // GitHub's own reading needs no list beside it.
+    let open = match reader {
+        Reader::GitHub(_) => None,
+        _ => others::open_prs(root, left(end)).ok(),
+    };
+    read(root, config, &reader, runs, open.as_ref(), end)
 }
 
 /// The texts of `lines` as the conductor's prose, within a bound of their
@@ -609,14 +817,19 @@ impl Eyes for Real<'_> {
     }
 
     fn look(&mut self, before: &Host) -> Look {
-        let host = others::host(self.root, &self.config.land.main).or(before);
+        let reader = Reader::of(self.root, self.config);
+        let list = !matches!(reader, Reader::GitHub(_));
+        let host = others::host(self.root, &self.config.land.main, list);
+        // Never one from before: a pull request merged since is in it.
+        let open = host.open.clone();
+        let host = host.or(before);
         // The runs too, read anew: a worker hands back while this waits.
         let runs = self
             .store
             .events()
             .map_or_else(|_| Vec::new(), |e| runs(self.config, &e));
         let end = deadline_from_now();
-        let lines = read(self.root, self.config, runs, host.open.as_ref(), end);
+        let lines = read(self.root, self.config, &reader, runs, open.as_ref(), end);
         Look { host, lines }
     }
 }
@@ -674,9 +887,9 @@ impl Watching {
 
     /// One timed read (`watch --until-event`): journals a `pull-requests`
     /// event when there is something to say, and says nothing itself. A
-    /// project that names no `land.pr_ready` has none.
+    /// project nobody [`answers`] for has none.
     pub fn pass(&mut self, root: &Path, config: &Config, store: &Store) -> Result<(), String> {
-        if config.land.pr_ready.is_none() {
+        if !answers(root, config) {
             return Ok(());
         }
         let began = *self.began.get_or_insert_with(Instant::now);

@@ -4,7 +4,7 @@
 //!
 //! `land` decides, in the call that merges: the item is a run's, waits for no
 //! sign-off, isn't paused and doesn't change `shuyi-crew.ron`, its pull request is
-//! open and no draft (`land.pr_state`), and it can be merged now
+//! open and no draft (`land.pr_state`, or GitHub's own word), and it can be merged now
 //! (`land.pr_ready`). Then it runs the project's command, once, and looks
 //! at what came of it. Nothing is left for the host to merge later.
 
@@ -23,6 +23,7 @@ use super::{
     sleep,
 };
 use crate::config::{self, Config};
+use crate::pull::Reader;
 use crate::ready::{self, Ready};
 use crate::run::ProjectCommand;
 use crate::store::{Kind, Store, Writer, open_starts, paused, start_item};
@@ -71,9 +72,9 @@ pub(super) fn settled(
     branch: &str,
     head: &str,
 ) -> Result<bool, String> {
-    let (Some(_), Some(state)) = (&config.land.merge, &config.land.pr_state) else {
+    if config.land.merge.is_none() {
         return Ok(false);
-    };
+    }
     let mut open = false;
     let mut pushed = None;
     for event in &store.events()? {
@@ -119,7 +120,7 @@ pub(super) fn settled(
     // One that can't be read settles nothing: the landing goes on, and its
     // own look says why.
     // A merge that isn't shown to have `head` may be an earlier push's.
-    let merged = pr_said(root, state, branch, limit).is_ok_and(|out| {
+    let merged = pr_said(root, config, branch, limit).is_ok_and(|out| {
         let (word, at) = pr_answer(&out);
         word == "merged" && not_shown(root, config, head, at.as_deref()).is_none()
     });
@@ -140,7 +141,8 @@ fn not_shown(root: &Path, config: &Config, head: &str, at: Option<&str>) -> Opti
             fetch_main(root, &config.land.main).is_ok() && commit_on(root, &main, head).is_some();
         return (!shown).then(|| {
             let why = format!(
-                "its pull request is merged, but `land.pr_state` names no merged commit and `{main}` doesn't show {head}"
+                "its pull request is merged, but {} names no merged commit and `{main}` doesn't show {head}",
+                Reader::of(root, config).name()
             );
             Merged::Unknown(why, output)
         });
@@ -398,8 +400,8 @@ impl Lander<'_> {
             "merged" => "its pull request is merged already".to_owned(),
             "closed" => "its pull request is closed".to_owned(),
             _ => format!(
-                "it has no open pull request (`land.pr_state` printed `{word}`): open one, then \
-                 land it again"
+                "it has no open pull request ({} printed `{word}`): open one, then land it again",
+                Reader::of(self.root, &self.config).name()
             ),
         })
     }
@@ -439,11 +441,10 @@ impl Lander<'_> {
         course::signs_off(self.root, &self.config, self.item)
     }
 
-    /// What `land.pr_state` says of the branch ([`pr_answer`]).
+    /// What the project's [`Reader`] says of the branch ([`pr_answer`]).
     fn pr_now(&self) -> Result<(String, Option<String>), String> {
-        let line = self.config.land.pr_state.as_deref().unwrap_or_default();
         let limit = Instant::now() + PR_STATE_TIME;
-        pr_said(self.root, line, &self.branch, limit).map(|out| pr_answer(&out))
+        pr_said(self.root, &self.config, &self.branch, limit).map(|out| pr_answer(&out))
     }
 
     /// Runs the project's merge command, once, and says whether the pull
@@ -511,7 +512,10 @@ impl Lander<'_> {
             (said, how) => {
                 let how = how.unwrap_or_else(|| "the merge command ended well".to_owned());
                 let state = match said {
-                    Ok(word) => format!("`land.pr_state` printed `{word}`"),
+                    Ok(word) => {
+                        let reader = Reader::of(self.root, &self.config);
+                        format!("{} printed `{word}`", reader.name())
+                    }
                     Err(why) => why.to_owned(),
                 };
                 Merged::Unknown(

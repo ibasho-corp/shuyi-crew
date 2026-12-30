@@ -301,7 +301,9 @@ fn ready(root: &Path, store: &Store, onto: &Onto, what: &What<'_>) -> Result<Tur
         Ready::Yes | Ready::Behind(_) => Turn::Now,
         // One in conflict is told as that ([`Shown::Conflict`]), whatever
         // the host calls it.
-        Ready::Pending(_) | Ready::No(_) if ready::conflicts(root, &onto.config, what.branch) => {
+        Ready::Pending(_) | Ready::No(_)
+            if ready::conflicts(root, &onto.config.land, what.branch) =>
+        {
             Turn::Now
         }
         Ready::Pending(why) | Ready::No(why) => {

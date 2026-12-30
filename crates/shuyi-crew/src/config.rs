@@ -359,21 +359,25 @@ pub struct Land {
     /// (any case), or `none`. After `merged`, a second line `head <commit>`
     /// names the pull request's commit that merged, by which `land` tells a
     /// merge of a later push from one of an earlier (ticket 0252). A lander
-    /// that sees a pushed lock runs it; without it, only `origin` is read.
+    /// that sees a pushed lock runs it. Without it, Shuyi Crew reads the
+    /// host itself where `origin` is on `github.com` ([`crate::pull`]), and
+    /// elsewhere only `origin`.
     #[serde(default)]
     pub pr_state: Option<String>,
     /// Whether the pull request of the branch `{branch}` can be merged now:
     /// `ready`, `pending` or `not-ready` and a reason on the first line
     /// ([`crate::ready`]). Naming it makes the watcher, `step` and `status`
-    /// answer for the course's open pull requests.
+    /// answer for the course's open pull requests; on `github.com` they do
+    /// without it, by a verdict of Shuyi Crew's own.
     #[serde(default)]
     pub pr_ready: Option<String>,
     /// Merges the pull request of the branch `{branch}` (of `{item}`, at
     /// the commit `{head}`) now,
     /// or fails: naming it has `land` merge a pull request it finds open
     /// and ready (ticket 0131). Never one that leaves a merge for the host
-    /// to make later. Only by pull request, with [`Self::pr_state`] and
-    /// [`Self::pr_ready`].
+    /// to make later. Only by pull request, with [`Self::pr_ready`], and
+    /// where Shuyi Crew can't read the host itself with [`Self::pr_state`]
+    /// ([`crate::pull::check_merge`]).
     #[serde(default)]
     pub merge: Option<String>,
     /// Starts a private preview of an item the user signs off, in a tree
@@ -755,8 +759,6 @@ fn check_land(land: &Land) -> Result<(), (String, String)> {
     if let Some(merge) = &land.merge {
         let why = if land.to != Target::PullRequest {
             Some("merges a pull request, and `land.to` is LocalMain")
-        } else if land.pr_state.is_none() {
-            Some("needs `land.pr_state`, to know that the pull request is open and not a draft")
         } else if land.pr_ready.is_none() {
             Some("needs `land.pr_ready`, to know that the pull request is green")
         } else if !merge.contains("{head}") {
@@ -1376,7 +1378,6 @@ mod tests {
             format!("(to: LocalMain, {state}, {ready}, {merge})"),
             format!("(to: PullRequest, {state}, {ready}, merge: Some(\"m {{head}}\"))"),
             format!("(to: PullRequest, {state}, {ready}, merge: Some(\"m {{branch}}\"))"),
-            format!("(to: PullRequest, {ready}, {merge})"),
             format!("(to: PullRequest, {state}, {merge})"),
         ] {
             assert_names(&with_land(&land), "land.merge");
@@ -1384,6 +1385,8 @@ mod tests {
         let land = format!("(to: PullRequest, {state}, {ready}, {merge})");
         let config = parse(&with_land(&land)).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(config.land.merge.as_deref(), Some("m {branch} {head}"));
+        // Whether it can do without `pr_state` hangs on `origin` (0254).
+        assert!(parse(&with_land(&format!("(to: PullRequest, {ready}, {merge})"))).is_ok());
         assert_eq!(Land::default().merge, None);
         // A preview needs a pull request that can be told green (0166).
         for land in [

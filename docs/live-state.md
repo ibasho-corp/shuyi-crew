@@ -192,18 +192,18 @@ Each line is a JSON object, its schema
   Before they count what runs, they read the merged pull requests once,
   outside the store's lock: the project's `land.pr_state` for each open
   start's branch where it names one, the looks sharing one
-  `network_git_secs`, else one `gh pr list --state closed` where `origin`
-  is on GitHub. A run is closed only on proof that its tip is what
-  merged: `gh`'s merged head is that commit, or `land.pr_state` answers
+  `network_git_secs`, else one question to GitHub for all the branches,
+  through `gh`, where `origin` is on `github.com` (ticket 0254). A run is closed only on proof that its tip is what
+  merged: GitHub's merged head is that commit, or `land.pr_state` answers
   `merged` and the tip is on the main it lands on (a squash is proven by
-  `gh`'s list; without GitHub it stays a run). A branch with commits past
+  GitHub's answer; without GitHub it stays a run). A branch with commits past
   its merged tip, pushed or not, is still work, and stays a run.
   And only by a merge made since the run started (ticket 0215): a ticket
   worked on the branch that first carried it starts at a tip that merged
-  already. `gh`'s list gives the merge's time (`mergedAt`); for
+  already. GitHub gives the merge's time (`mergedAt`); for
   `land.pr_state` it is that of the merge commit that brought the tip into
   main, and one in the start's own second is after it. Where the time can't
-  be told (`gh` gives none, or the tip is on main's own line, as after a
+  be told (GitHub gives none, or the tip is on main's own line, as after a
   fast-forward), the run stays a run, with a note that names the `journal
   finish … landed --start E<n>` to close it by hand. Each
   proven start gets `finish <item> landed --start E<n>`, its `why` naming
@@ -1097,7 +1097,7 @@ them.
 
 Where the project names `land.pr_ready`
 ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#the-verdict-of-a-pull-request),
-ticket 0185), each pass of `watch --until-event` also reads the base's tip
+ticket 0185), or `origin` is on `github.com` (ticket 0254), each pass of `watch --until-event` also reads the base's tip
 on `origin`, the pull requests into it that ended, whoever's they are, and
 the verdict of each open pull request of the course. It journals a
 `pull-requests` event, and ends on it, when:
@@ -1130,7 +1130,7 @@ again at each call, but for the step a watcher runs after such an event.
 is for a conductor with no watcher, whose workers are chats of the
 desktop app ([`course.md`](course.md), *Where workers are chats of their
 own*). It makes one pass (the branches, the host's `land.pr_state` for
-each run, the open pull requests' verdicts), keeps no listener, and
+each run, or GitHub's answer, the open pull requests' verdicts), keeps no listener, and
 prints what `--until-event` prints: every event the conduct skill acts on
 since the last one handled, then the step's answer. It keeps that last
 event itself (`handled`), up to the first one it didn't print, so a call
@@ -1139,7 +1139,8 @@ needs no number; `--after E<n>` prints them again.
 With nothing new it is one line and starts nothing. A step still runs
 then when it may have something to do: a start with no handle (a launch
 the app refused), a run to offer again, a course nobody is at work on, or
-a project by pull request that names no `land.pr_state`.
+a project by pull request that names no `land.pr_state` and isn't on
+`github.com`.
 
 A step that fails leaves the events unhandled, so the next call says them
 again and tries it again. A pull request the host calls merged, whose merge
@@ -1150,14 +1151,15 @@ It waits for no event, but after a merge it gives the host the same time
 to settle the other pull requests as the watcher does (90 s, at most 300).
 
 `shuyi-crew pr <item> --wait` is the worker's half: it blocks until the
-item's pull request merged or closed, by `land.pr_state` and
+item's pull request merged or closed, by `land.pr_state` (else by GitHub) and
 `land.pr_wait`, prints which, and journals nothing. The next look does
 the landing, on proof.
 
 ### A merge heard by the watcher
 
 Where the project names `land.pr_state` (ticket 0134;
-[`shuyi-crew-ron.md`](shuyi-crew-ron.md#hearing-a-merge)), `watch
+[`shuyi-crew-ron.md`](shuyi-crew-ron.md#hearing-a-merge)), or `origin` is
+on `github.com`, where Shuyi Crew reads it itself (ticket 0254), `watch
 --until-event` also listens for the pull request of each of the course's
 runs that hasn't landed, whatever its session's state: at work, ended,
 capped, or its start closed with another outcome. With no course, that is
@@ -1185,13 +1187,13 @@ branch.
 
 No lock of the store is held while a command runs or between looks. The
 listeners are stopped as the watcher ends. A project by pull request that
-names no `land.pr_state` is told once on standard error that nothing
+names no `land.pr_state`, on another host, is told once on standard error that nothing
 listens, and is watched as before.
 
 `step` needs no `--harness` once the course keeps one, nor does the watcher
-where the project names `land.pr_state`: a `course --harness` or the first
+where its pull requests are read: a `course --harness` or the first
 `step --harness` of a course journals it, and one given later replaces it.
-Without `land.pr_state`, a watcher given none runs no step, as before.
+Where nobody reads them, a watcher given none runs no step, as before.
 
 ## Exit codes
 

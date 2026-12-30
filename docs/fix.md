@@ -99,8 +99,8 @@ The claim of a check is the ref `refs/shuyi-crew/fixes/<key>`:
 
 A pull request's state is read by the project's `land.pr_state`
 (`{branch}`, [`shuyi-crew-ron.md`](shuyi-crew-ron.md)) when the project
-names one, else by `gh pr list --head <branch> --state all` when
-`origin` is on GitHub. A clone with no remote has no pull requests.
+names one, else by Shuyi Crew itself, through `gh`, when `origin` is on
+`github.com` (ticket 0254). A clone with no remote has no pull requests.
 `land.pr_state` answers `open`, `merged` or `closed`; for `fix`, a line
 `none` says the branch has no pull request, and a failure or any other
 answer leaves the state unknown, so the claim stays open (it goes stale
@@ -141,8 +141,8 @@ The step `shuyi-crew announce --step` prints says it whole; in short:
 ## This repository
 
 Shuyi Crew runs `fix` on itself first ("bootstrapped"): `shuyi-crew fix
-who <check>`, which its `crew` hands to the checkout's own build. Its `shuyi-crew.ron` names no
-`land.pr_state`, so pull requests are read with `gh`.
+who <check>`, which its `crew` hands to the checkout's own build. Its `shuyi-crew.ron`
+names `land.pr_state`, so pull requests are read by that.
 
 Shuyi Engine may consume `shuyi-crew fix` from its pinned release, as it
 does `announce` (0066); that is a request filed in the engine.

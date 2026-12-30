@@ -30,6 +30,7 @@ mod effort;
 mod endreport;
 mod fix_cmd;
 mod game_cmd;
+mod github;
 mod groups;
 mod grown;
 mod handoff;
@@ -54,6 +55,7 @@ mod plan;
 mod preview;
 mod problem;
 mod prose;
+mod pull;
 mod ready;
 mod refusal;
 mod rehydrate;
@@ -408,6 +410,9 @@ fn main() -> ExitCode {
                 .map_or((None, false), |g| (g.worker.clone(), g.json));
             work::run(root, &config, work.with_gate(as_run, json))
         }
+        Subcommand::Checks => {
+            pull::check_merge(root, &config).and_then(|()| checks(root, &config.commands.checks))
+        }
         Subcommand::Plan(args) => plan::run(root, &config, &args),
         Subcommand::Status(args) => status::run(root, &config, &args),
         Subcommand::Context(args) => context::run(root, &config, &args),
@@ -666,8 +671,8 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
             );
             print_json(&command.json(root)?)?;
         }
-        Subcommand::Checks => return checks(root, &commands.checks),
-        Subcommand::Plan(_)
+        Subcommand::Checks
+        | Subcommand::Plan(_)
         | Subcommand::Status(_)
         | Subcommand::Context(_)
         | Subcommand::Charter(_)

@@ -5,7 +5,7 @@
 //!
 //! The host is played by files at the project's root: `land.pr_state` and
 //! `land.pr_ready` read `prs.cfg` with git itself, `land.pr_wait` blocks
-//! until `wake.<branch>` is there, and a stand-in `gh` lists `ended.json`
+//! until `wake.<branch>` is there, and a stand-in `gh` ([`on_github`]) has the ended ones
 //! and can't list the open ones, so `land.pr_state` says which are.
 //! A pull request is squash-merged on `origin` without touching the
 //! conductor's checkout, as a host does it.
@@ -19,7 +19,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-const GH: &str = if cfg!(windows) { "gh.cmd" } else { "gh.sh" };
+mod on_github;
+
+use on_github::GH;
 
 /// The project's `land.pr_state`.
 const STATE: &str = "git config --file prs.cfg --default none pr.{branch}";
@@ -209,9 +211,9 @@ impl Course {
             .join("hosted")
             .join(name);
         let _ = fs::remove_dir_all(&root);
-        // `origin` reads as GitHub's, by its path, so `gh` is asked.
+        // `origin` is on GitHub, so `gh` is asked.
         let dir = root.join("main");
-        let origin = root.join("github.com").join("r.git");
+        let origin = root.join("r.git");
         fs::create_dir_all(dir.join("fp")).unwrap_or_else(|e| panic!("{e}"));
         let ids: Vec<String> = (1..=ready).map(|i| format!("{i:04}")).collect();
         let items: Vec<Value> = ids
@@ -250,15 +252,11 @@ impl Course {
                                        "reasons": []}], "resources": []});
             write(&dir, &format!("fp/{id}.json"), &fp.to_string());
         }
-        let gh = if cfg!(windows) {
-            "@echo off\r\nif \"%~4\"==\"open\" (exit /b 1) else if \"%~4\"==\"closed\" \
-             (type ended.json) else (echo [])\r\n"
-        } else {
-            "#!/bin/sh\nif [ \"$4\" = open ]; then exit 1; elif [ \"$4\" = closed ]; \
-             then cat ended.json; else echo '[]'; fi\n"
-        };
-        write(&dir, GH, gh);
-        executable(&dir.join(GH));
+        on_github::gh(&dir);
+        // The open ones can't be listed.
+        for file in ["open.json", "pulls.json", "github.json"] {
+            fs::remove_file(dir.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+        }
         git(&dir, &["init", "--quiet", "--initial-branch=main"]);
         for (key, value) in [
             ("user.name", "test"),
@@ -271,11 +269,13 @@ impl Course {
         git(&dir, &["add", "."]);
         git(&dir, &["commit", "--quiet", "-m", "start"]);
         // The host's side, which no commit holds.
-        write(&dir, "ended.json", "[]");
+        on_github::has(&dir, &[]);
         write(&dir, "prs.cfg", "");
-        let origin = origin.to_string_lossy().replace('\\', "/");
-        git(&dir, &["init", "--quiet", "--bare", &origin]);
-        git(&dir, &["remote", "add", "origin", &origin]);
+        git(
+            &dir,
+            &["init", "--quiet", "--bare", &origin.to_string_lossy()],
+        );
+        on_github::origin(&dir, &origin);
         git(&dir, &["push", "--quiet", "origin", "main"]);
         Self { dir }
     }
@@ -312,6 +312,13 @@ impl Course {
 
     fn acked(&self, args: &[&str]) -> String {
         self.acked_in(&self.dir, args)
+    }
+
+    /// Has `origin` be its folder, on no host.
+    fn elsewhere(&self) {
+        let url = self.dir.with_file_name("r.git");
+        let url = url.to_string_lossy().replace('\\', "/");
+        git(&self.dir, &["config", "remote.origin.url", &url]);
     }
 
     fn step(&self, args: &[&str]) -> Value {
@@ -470,11 +477,9 @@ impl Course {
             &self.dir,
             &["push", "--quiet", "origin", "--delete", &branch],
         );
-        let pr = json!([{"number": 7, "url": "https://github.com/o/r/pull/7",
-            "state": "MERGED", "mergedAt": "2099-01-01T00:00:00Z",
-            "mergeCommit": {"oid": merge}, "headRefName": branch, "headRefOid": tip,
-            "headRepository": {"name": "r"}, "headRepositoryOwner": {"login": "github.com"}}]);
-        write(&self.dir, "ended.json", &pr.to_string());
+        let pr = on_github::pr(7, &branch, &tip, base);
+        let pr = on_github::merged(pr, "2099-01-01T00:00:00Z", &merge);
+        on_github::has(&self.dir, &[pr]);
         merge
     }
 
@@ -1021,10 +1026,12 @@ fn without_a_listener_the_merge_is_heard_at_the_next_timed_pass() {
     }
 }
 
-/// A project that names neither command: one note, and nothing listens.
+/// A project on another host that names neither command: one note, and
+/// nothing listens.
 #[test]
 fn a_project_without_the_commands_is_told_once_and_listens_for_nothing() {
     let c = Course::new("neither", 1, "1", "");
+    c.elsewhere();
     c.work("0001");
     c.hand_back("0001");
     let before = c.events().len();
@@ -1040,6 +1047,55 @@ fn a_project_without_the_commands_is_told_once_and_listens_for_nothing() {
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 1, "{out}");
     assert!(lines[0].contains("\"kind\":\"finish\""), "{out}");
+}
+
+/// Of two runs `land.pr_state` says merged by a squash, GitHub's answer for
+/// one can't be read: it stays a run and is said, and the other is closed.
+#[test]
+fn one_unread_pull_request_keeps_no_other_from_its_proof() {
+    let c = Course::new("one-unread", 2, "2", &hears());
+    for item in ["0001", "0002"] {
+        let at = c.worktree(item);
+        write(&at, &format!("{item}.txt"), "work\n");
+        git(&at, &["add", "."]);
+        git(&at, &["commit", "--quiet", "-m", "work"]);
+        git(&at, &["push", "--quiet", "origin", &branch(item)]);
+        c.pr(item, "merged");
+    }
+    let row = |item: &str| {
+        let tip = git(&c.worktree(item), &["rev-parse", "HEAD"]);
+        let pr = on_github::pr(7, &branch(item), &tip, "0");
+        on_github::merged(pr, "2099-01-01T00:00:00Z", "0")
+    };
+    let mut unread = row("0002");
+    unread["state"] = json!("NEW_WORD");
+    on_github::has(&c.dir, &[row("0001"), unread]);
+    let out = c.crew_in(&c.dir, &["status"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(c.landings("0001").len(), 1, "{out:?}");
+    assert_eq!(c.landings("0002").len(), 0, "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("GitHub's answer can't be read"), "{err}");
+}
+
+/// Ticket 0254: on GitHub, one that names neither has its merge proven and
+/// its run closed all the same, by Shuyi Crew's own reading, and the watcher
+/// says nothing of a missing command.
+#[test]
+fn a_project_on_github_that_names_nothing_has_its_merge_heard_and_its_run_closed() {
+    let c = Course::new("own-merge", 1, "1", "");
+    c.work("0001");
+    c.hand_back("0001");
+    let commit = c.squash("0001");
+    let (out, err) = c.watch("1").ended();
+    c.let_go("0001");
+    let why = c.landings("0001")[0]["why"].to_string();
+    assert!(
+        why.contains("pull/7") && why.contains(&commit[..12]),
+        "{why}"
+    );
+    assert!(!err.contains("land.pr_state"), "{err}");
+    assert!(out.contains("0001"), "{out}");
 }
 
 /// Moved here from 0185: a listener's exit has the verdicts read at once,
@@ -1239,10 +1295,8 @@ fn a_close_between_two_watchers_is_heard_by_the_next() {
     let c = Course::new("closed-between", 1, "1", &hears());
     c.work("0001");
     let tip = git(&c.dir, &["rev-parse", "t0001-x"]);
-    let pr = json!([{"number": 7, "url": "https://github.com/o/r/pull/7", "state": "CLOSED",
-        "headRefName": "t0001-x", "headRefOid": tip,
-        "headRepository": {"name": "r"}, "headRepositoryOwner": {"login": "github.com"}}]);
-    write(&c.dir, "ended.json", &pr.to_string());
+    let pr = on_github::pr(7, "t0001-x", &tip, "0");
+    on_github::has(&c.dir, &[on_github::closed(pr, "2099-01-01T00:00:00Z")]);
     c.pr("0001", "closed");
     let (out, _) = c.watch_with("600", &c.last(), &["--prose"]).ended();
     assert!(
@@ -1257,9 +1311,8 @@ fn a_close_between_two_watchers_is_heard_by_the_next() {
 fn a_ref_origin_refuses_to_delete_is_tried_again() {
     let c = Course::new("refused-delete", 1, "1", &hears());
     c.work("0001");
-    let origin = git(&c.dir, &["remote", "get-url", "origin"]);
     // Its hook refuses every deletion.
-    let hooks = Path::new(&origin).join("hooks");
+    let hooks = c.dir.with_file_name("r.git").join("hooks");
     fs::create_dir_all(&hooks).unwrap_or_else(|e| panic!("{e}"));
     write(
         &hooks,
@@ -1370,6 +1423,7 @@ fn append(c: &Course, event: &Value) {
 #[test]
 fn a_run_started_while_a_landed_branch_is_released_keeps_its_claims() {
     let c = Course::new("restarted", 1, "1", &hears());
+    c.elsewhere();
     c.ok(&["journal", "finish", "0001", "landed", "--branch", "t0001-x"]);
     // The first read of `origin` waits, once, until it is told to go on.
     write(
