@@ -1122,6 +1122,7 @@ pub fn pane_snapshot(root: &Path, cap: Option<CapLine>) -> Result<shuyi_crew_pla
         ids,
         branches,
         me,
+        conductor: crate::scope::conductor(&store),
         threads: crate::work::talks(&store, &events),
     };
     Ok(shuyi_crew_plan::pane(&input))

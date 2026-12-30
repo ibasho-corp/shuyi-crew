@@ -194,9 +194,23 @@ Say whether that one line is fine.
 - The dot is drawn as nothing in any chat that ran the conduct skill,
   after the course too, so that old dots don't come back.
 
-**Unverified:** step 1, the look in the desktop app: how it draws the line
-a drop leaves, whether its event arrives with the origin `sdk`, and
-whether a dot drawn as nothing leaves a gap. If the origin is another, the
-event gets through as before.
+- **The first try in the main chat (2026-12-30) held nothing.** Its Crew had
+  no `journal held` yet, and then the chat had no conductor's mark: it had
+  loaded the conduct skill on 20 December, the lasting mark came with 0190
+  on 23 December, and only the skill's load wrote it. Once the skill was
+  loaded again, the next event (#235) was held. Now Crew's pane answer names
+  the session that last ran `step` (`conductor`), and the mod marks its own
+  chat by it at each reading. The session is used and not the course's
+  `worktree`, as a second chat may be open in that folder.
+- A preview loads the mod alone, so `land` and `preview` say when the
+  branch changes Shuyi Crew too.
+
+**Guard:** `studio/tests/notices.test.tsx`, "a chat that Crew says conducts
+holds both back, the skill not loaded since the mod did", and
+`the_pane_names_the_session_that_conducts` in `crates/shuyi-crew/tests/status.rs`.
+
+**Unverified:** whether a dot drawn as nothing leaves a gap in the desktop
+app. Seen there: a dropped event arrives with the origin `sdk` and leaves
+the short line.
 
 Follow-ups: 0263 (the end of the watcher, the other half)

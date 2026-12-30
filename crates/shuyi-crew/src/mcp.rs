@@ -443,6 +443,7 @@ pub fn every_user_text() -> Vec<String> {
         groups: Vec::new(),
         plan_age: None,
         me: Some("0001".to_owned()),
+        conductor: None,
     };
     let mut texts: Vec<String> = [UNREADABLE, EMPTY, TITLE, DESCRIPTION]
         .iter()
@@ -510,6 +511,7 @@ mod tests {
             groups: Vec::new(),
             plan_age: None,
             me: None,
+            conductor: None,
         }
     }
 

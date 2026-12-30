@@ -152,6 +152,8 @@ type Machine = {
   hasRon?: boolean
   /** Whether the chat ran the conduct skill; true when left out. */
   isConductor?: boolean
+  /** This chat's session id. */
+  session?: string
   board?: Snapshot
   /** How `shuyi-crew journal held` goes wrong. */
   held?: 'fails' | 'slow' | 'missing'
@@ -175,6 +177,7 @@ function machine(on: any, extra: Partial<Machine> = {}): Machine {
   on('clock.every', () => ({ value: {} }))
   on('clock.sleep', () => ({ value: undefined }))
   on('clock.now', () => ({ value: 1798400000000 }))
+  on('session.id', () => ({ value: m.session ?? 'chat-1' }))
   on('session.usage', () => ({ value: { startedAt: 0, rateLimits: [] } }))
   on('skill.prompt', (_: unknown, e: { text: string }) => ({ text: e.text }))
   on('turn.complete', () => ({ text: '' }))
@@ -246,6 +249,22 @@ for (const [what, extra] of REPORTS) {
   })
 }
 
+// The chat this was first tried in loaded the skill days before the mod kept
+// the mark, and nothing marked it again: every notice got through.
+test('a chat that Crew says conducts holds both back, the skill not loaded since the mod did', async ($, on) => {
+  const marks: unknown[] = []
+  on('state.set', { plugin: 'shuyi-studio', key: 'isConductor' }, (_: unknown, e: any, next: any) => {
+    marks.push([e.value, e.lasts])
+    return next(e)
+  })
+  const m = await chat($, on, { isConductor: false, board: { ...SKETCH, conductor: 'chat-1' } })
+  expect((await $.agent.report(report())).consumed).toBeDefined()
+  expect((await submit($, EMPTY)).drop).toBe("CodeRabbit won't review #7.")
+  expect(m.counted).toEqual(['worker-waits --from a1', 'no-review --from #7'])
+  // Kept with the chat, once.
+  expect(marks).toEqual([[true, 'transcript']])
+})
+
 test('CodeRabbit that reviews nothing takes no turn; its text goes once with the next prompt that enters', async ($, on) => {
   const m = await chat($, on)
   expect((await submit($, EMPTY)).drop).toBe("CodeRabbit won't review #7.")
@@ -294,6 +313,7 @@ const QUIET: Snapshot = { ...SKETCH, goal: null, runs: SKETCH.runs.filter(r => r
 
 for (const [where, extra, calls] of [
   ["in a chat that isn't the conductor's", { isConductor: false }, 0],
+  ['in a chat beside the one that conducts', { isConductor: false, session: 'chat-2', board: { ...SKETCH, conductor: 'chat-1' } }, 0],
   ['with no course and no run', { board: QUIET }, 0],
   ['in a repository with no shuyi-crew.ron', { hasRon: false }, 0],
   ['when the count fails', { held: 'fails' }, 2],

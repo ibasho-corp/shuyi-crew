@@ -333,8 +333,9 @@ a hold code: a test checks every string the pane draws.
   press on its desk drafts no question, and says that it needs a yes or no
   in the main chat. No checklist is drawn. For a change of the pane, the
   mod tells Crew its own folder
-  (`shuyi-crew preview --mod <$.plugin.root>`) at `session.start` and when
-  the conduct skill runs: only in the conductor's chat, and only for a
+  (`shuyi-crew preview --mod <$.plugin.root>`) at `session.start`, when
+  the conduct skill runs and when Crew's answer first names the chat as
+  the one that conducts (0262): only in the conductor's chat, and only for a
   copy under `.claude/dev-mods/`, which is that chat's alone. An installed
   plugin is shared by every chat, so Crew never changes one. What Crew does
   there is in [`land.md`](land.md#the-users-look).

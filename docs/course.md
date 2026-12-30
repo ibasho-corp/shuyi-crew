@@ -595,9 +595,9 @@ hook loops in its workflow script or skill only.
 ### Notices that need nothing
 
 Some notices start a turn of the conductor's chat with nothing to do in
-it, and each such turn reads the whole chat again to answer "·". In a chat
-that ran the conduct skill, while a course has a title or a run is open,
-Shuyi Studio's mod holds back two of them (ticket 0262,
+it, and each such turn reads the whole chat again to answer "·". In the chat
+that conducts, while a course has a title or a run is open, Shuyi Studio's
+mod holds back two of them (ticket 0262,
 `studio/hooks/notices.ts`):
 
 - `worker-waits`: Claude Code's notice that an agent "is waiting on its own
@@ -614,6 +614,12 @@ event that ends no watcher and continues no turn; if that fails or takes
 over 3 seconds, the notice gets through. What was held goes to the model
 beside the next prompt that enters. `shuyi-crew journal held` prints how
 many of each kind were held since the course began.
+
+The chat that conducts is the one that ran the conduct skill since the mod
+loaded, or the one whose session last ran `shuyi-crew step`, which the
+pane's answer names ([`status.md`](status.md), `conductor`). The second
+holds after a resume, a compaction, a restart of the app and an update of
+the mod.
 
 A reply that is only "·" or "." is drawn as nothing in that chat in the
 desktop app; the message stays in the chat's record.

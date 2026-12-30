@@ -75,6 +75,8 @@ export type Snapshot = {
   plan_age: number | null
   /** The `item` of this worktree's run, a key never drawn (0080); absent from a CLI before it. */
   me?: string | null
+  /** The id of the session that conducts, a key never drawn (0262); absent from a CLI before it. */
+  conductor?: string | null
 }
 
 /**
@@ -185,7 +187,7 @@ declare module 'claude-code' {
       asksAutoUpdate: boolean
       /** Whether the desktop knob's region failed since this load (0109): the pane draws the stops' buttons in its place. */
       isKnobDown: boolean
-      /** Whether this chat ran the conduct skill: the mod asks for its compaction at 400K tokens (0122). Kept with the chat, so a resume brings it back (0190). */
+      /** Whether this chat conducts: it ran the conduct skill, or Crew names it as the one that runs the course (0262). The mod asks for its compaction at 400K tokens (0122). Kept with the chat, so a resume brings it back (0190). */
       isConductor: boolean
       /** Whether the band asks for `/compact`, as the mod's call can't shorten the chat, or the person hid that line; null under the point (0190). */
       longChat: Shaped<LongChat | null>

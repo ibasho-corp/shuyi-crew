@@ -954,6 +954,7 @@ async function readStudio($: any, mine: Reading, found: Cli, isAsked: boolean): 
   lastGood = { tick: mine.started, look }
   failingSince = null
   if ((await read($, oldReading)) !== null && !isOver()) await update($, oldReading, () => null)
+  if (!isOver()) await markConductor($, answer === 'unchanged' ? before : answer)
   if (answer === 'unchanged' || isOver()) return null
   // A press's line goes once its run reads otherwise (0186).
   const said: Unopened | null = await read($, unopened)
@@ -1091,9 +1092,9 @@ async function canHold($: any, text: string): Promise<boolean> {
 
 /**
  * Keeps a notice that needs nothing from the conductor's chat (0262), for
- * its next prompt: whether it was kept. Only in a chat that ran the conduct
- * skill while a course or a run is on, and only once Crew has counted it.
- * In doubt it isn't, and the notice gets through.
+ * its next prompt: whether it was kept. Only in the chat that conducts,
+ * while a course or a run is on, and only once Crew has counted it. In
+ * doubt it isn't, and the notice gets through.
  */
 async function keepNotice($: any, kind: 'worker-waits' | 'no-review', from: string, text: string): Promise<boolean> {
   if (active?.crew !== 'runs' || !(await read($, isConductor)) || !isConducting(await read($, snapshot))) return false
@@ -1192,6 +1193,23 @@ function signOffRows(ui: { Box: any; Text: any; Button: any; Link: any }, $: any
 
 /** How long Crew may take to load the change that waits for this folder. */
 const PREVIEW_MS = 120000
+
+/**
+ * Marks this chat as the conductor's where Crew names it as the session
+ * that runs the course (0262). The conduct skill marks it too, but only
+ * while it loads: a chat that loaded it before the mod kept the mark, or
+ * whose kept mark was lost, is known by this at its next reading.
+ */
+async function markConductor($: any, board: Snapshot | null): Promise<void> {
+  if (typeof board?.conductor !== 'string' || board.conductor === '') return
+  try {
+    if ((await read($, isConductor)) || (await $.session.id()) !== board.conductor) return
+    await update($, isConductor, () => true, { lasts: 'transcript' })
+    void tellFolder($)
+  } catch {
+    // Not marked: the next reading asks again.
+  }
+}
 
 /**
  * Tells Crew the folder the conductor's chat loads this plugin from
