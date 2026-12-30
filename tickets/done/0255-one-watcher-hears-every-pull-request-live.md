@@ -224,10 +224,10 @@ None.
       CPU and memory with ten listeners, against the budget.
 - [x] `land.pr_wait`, where named, is still what listens, and another host
       without it gets 0254's line.
-- [x] The checks in `AGENTS.md` rule 9 pass: the whole suite in CI, on three
-      systems. Here, on 2026-12-30, `test-touched` was stopped after 538 of
-      1,413 tests by one whose `git fetch` took over 10 s on a full computer;
-      alone it passed.
+- [x] The checks in `AGENTS.md` rule 9 pass. (Before the review, a
+      `test-touched` run was stopped after 538 of 1,413 tests by one whose
+      `git fetch` took over 10 s on a full computer; with the review's fixes
+      and `main` merged, all 1,425 it chose passed here on 2026-12-30.)
 
 ## Tests required
 
