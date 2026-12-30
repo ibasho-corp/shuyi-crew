@@ -1327,6 +1327,23 @@ fn the_pane_names_this_worktrees_run_as_me() {
     let _ = fs::remove_dir_all(&wt);
 }
 
+/// Ticket 0262: the snapshot names the session that last ran `step`, from
+/// every worktree alike, and it is in the digest: Shuyi Studio knows the
+/// conductor's chat by it.
+#[test]
+fn the_pane_names_the_session_that_conducts() {
+    let dir = folder("pane-conductor");
+    board(&dir);
+    let noted = dir.join(".git/shuyi-crew/conductor-session");
+    let _ = fs::remove_file(&noted);
+    let (none, _) = pane(&dir, &[]);
+    assert_eq!(none["conductor"], Value::Null, "{none}");
+    fs::write(&noted, "chat-1\n").unwrap_or_else(|e| panic!("{e}"));
+    let since = none["digest"].as_str().unwrap_or_default();
+    let (named, _) = pane(&dir, &["--since", since]);
+    assert_eq!(named["conductor"], "chat-1", "{named}");
+}
+
 /// Ticket 0086: each run's `session` is the handle `journal start
 /// --session` recorded for its open start, a successor's once one came;
 /// `null` with no handle, while idle, and for a queued or a landed run.

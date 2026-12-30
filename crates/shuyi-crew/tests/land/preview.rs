@@ -206,6 +206,41 @@ fn a_studio_change_is_loaded_and_the_users_yes_puts_mains_back_and_lands_it() {
     }
 }
 
+/// Ticket 0262: a studio change that changes Shuyi Crew too is shown with
+/// the studio alone, and the hold says that the chat's Crew is the old one.
+#[test]
+fn a_studio_change_that_needs_a_new_crew_says_the_chat_runs_the_old_one() {
+    let (one, _host, _live) = project("preview/crew", SIDE_BY_SIDE, None);
+    git(&one, &["switch", "--quiet", "main"]);
+    let ron = read(&one, "shuyi-crew.ron");
+    let end = ron.rfind(')').unwrap_or_else(|| panic!("{ron}"));
+    let crew =
+        "    crew: Some((path: \"none/crew\", sources: [\"crates\"], build: \"make crew\")),\n";
+    commit_file(
+        &one,
+        "shuyi-crew.ron",
+        &format!("{}{crew}{}", &ron[..end], &ron[end..]),
+    );
+    git(&one, &["push", "--quiet", "origin", "main"]);
+    git(&one, &["switch", "--quiet", "a"]);
+    git(&one, &["rebase", "--quiet", "origin/main"]);
+    change_studio(&one, "a");
+    pushed(&one, "a", "0001");
+    let said = held(&one, "a", "0001");
+    assert!(said.contains("in the studio pane"), "{said}");
+    assert!(!said.contains("changes Shuyi Crew too"), "{said}");
+
+    write(&one.join("crates/new.rs"), "// new\n");
+    git(&one, &["add", "--all"]);
+    git(&one, &["commit", "--quiet", "-m", "a new call"]);
+    pushed(&one, "a", "0001");
+    let said = held(&one, "a", "0001");
+    assert!(
+        said.contains("0001 changes Shuyi Crew too") && said.contains("`make crew`"),
+        "{said}"
+    );
+}
+
 /// An item whose own branch lists it no more, as one that moved its ticket
 /// to done, is still the user's to sign off: the clone's other tree says so.
 #[test]

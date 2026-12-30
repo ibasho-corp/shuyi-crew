@@ -43,7 +43,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Cli, FailedLook, Failure, Install, LongChat, OldReading, Reason, Refusal, Run, Snapshot, Unopened } from '../types'
+import type { Cli, FailedLook, Failure, HeldNotices, Install, LetThrough, LongChat, OldReading, Reason, Refusal, Run, Snapshot, Unopened, WhyThrough } from '../types'
 import {
   BAR_HEIGHT,
   CHIP_HEIGHT,
@@ -137,6 +137,7 @@ import {
 } from './model'
 import type { BandSegment } from './model'
 import { CHATS_WINDOW, COMPACT_INSTRUCTIONS, LONG_CHAT_LINE, SHELL_TOOLS, asksForCompact, asksForNext, compactsNow, goesOn, isConductSkill, isUnavailable, ownInstructions } from './compact'
+import { HELD_MS, HELD_SPARE_MS, NONE_HELD, droppedLine, hasRoom, isConducting, isDot, noReview, noReviewLine, noticeWords, onlyWaits, reported, whyFailed, whyRefused, withThrough, without } from './notices'
 
 /** How long a toast about what needs the person stays (0208), in milliseconds: long enough to read a sentence. */
 const TOAST_MS = 8000
@@ -198,6 +199,8 @@ const unopened = atom({ plugin: 'shuyi-studio', key: 'unopened' } as const, null
 const agents = atom({ plugin: 'shuyi-studio', key: 'agents' } as const, [], { shape: 'agents-1' })
 const canSplit = atom({ plugin: 'shuyi-studio', key: 'canSplit' } as const, false)
 const heldPeers = atom({ plugin: 'shuyi-studio', key: 'heldPeers' } as const, [], { shape: 'heldPeers-1' })
+const heldNotices = atom({ plugin: 'shuyi-studio', key: 'heldNotices' } as const, NONE_HELD, { shape: 'heldNotices-1' })
+const letThrough = atom({ plugin: 'shuyi-studio', key: 'letThrough' } as const, [], { shape: 'letThrough-1' })
 const isNoticeHidden = atom({ plugin: 'shuyi-studio', key: 'isNoticeHidden' } as const, false)
 const isKnobDown = atom({ plugin: 'shuyi-studio', key: 'isKnobDown' } as const, false)
 const isConductor = atom({ plugin: 'shuyi-studio', key: 'isConductor' } as const, false)
@@ -948,11 +951,13 @@ async function readStudio($: any, mine: Reading, found: Cli, isAsked: boolean): 
   if (isOver()) return null
   if (answer !== 'unchanged') await update($, snapshot, (kept: Snapshot | null) => (isOver() ? kept : answer))
   if (isOver()) return null
-  void holdWindow($)
   lastRead = at
   lastGood = { tick: mine.started, look }
   failingSince = null
   if ((await read($, oldReading)) !== null && !isOver()) await update($, oldReading, () => null)
+  if (!isOver()) await markConductor($, answer === 'unchanged' ? before : answer)
+  // After the mark: a chat known by it alone has its window from this reading (0244).
+  void holdWindow($)
   if (answer === 'unchanged' || isOver()) return null
   // A press's line goes once its run reads otherwise (0186).
   const said: Unopened | null = await read($, unopened)
@@ -1088,6 +1093,55 @@ async function canHold($: any, text: string): Promise<boolean> {
   return ours !== null && !canMeet(note.files, ours)
 }
 
+/** Which notice that needs nothing. */
+type NoticeKind = 'worker-waits' | 'worker-reported' | 'no-review'
+
+/**
+ * Keeps a notice that needs nothing from the conductor's chat (0262), for
+ * its next prompt: whether it was kept. Only in the chat that conducts,
+ * while a course or a run is on, and only once Crew has counted it. In
+ * doubt it isn't, and the notice gets through, its reason noted.
+ */
+async function keepNotice($: any, kind: NoticeKind, from: string, text: string): Promise<boolean> {
+  const through = await whyNotKept($, kind, from, text)
+  if (through === null) {
+    const add = (held: HeldNotices): HeldNotices =>
+      kind === 'worker-waits' ? { ...held, waits: [...held.waits, text] } : { ...held, events: [...held.events, text] }
+    try {
+      await update($, heldNotices, add, { lasts: 'transcript' })
+    } catch {
+      // Counted, so it stays held: only its line for the next prompt is lost.
+    }
+    return true
+  }
+  try {
+    const one: LetThrough = { at: await $.clock.now(), kind, from, ...through }
+    // Kept with the chat: its transcript has each, dated, and nothing draws it.
+    await update($, letThrough, (all: LetThrough[]) => withThrough(all, one), { lasts: 'transcript' })
+  } catch {
+    // Not noted: the notice gets through all the same.
+  }
+  return false
+}
+
+/** Why a notice can't be kept (0262), or null once Crew has counted it. */
+async function whyNotKept($: any, kind: NoticeKind, from: string, text: string): Promise<{ why: WhyThrough; said?: string } | null> {
+  try {
+    if (active?.crew !== 'runs') return { why: 'no-crew' }
+    if (!(await read($, isConductor))) return { why: 'not-conductor' }
+    if (!isConducting(await read($, snapshot))) return { why: 'no-course' }
+    if (!hasRoom(await read($, heldNotices), text)) return { why: 'no-room' }
+    // Past the limit the process Claude Code stops may have left one of its
+    // own running, so Crew is told when to stop counting.
+    const by: number = (await $.clock.now()) + HELD_MS - HELD_SPARE_MS
+    const argv = ['shuyi-crew', 'journal', 'held', kind, '--from', from, '--by', String(by)]
+    const ran = await $.process.run(argv, { cwd: active.root, timeoutMs: HELD_MS })
+    return ran.exitCode === 0 ? null : whyRefused(String(ran.stderr))
+  } catch (err) {
+    return whyFailed(err instanceof Error ? err.message : String(err))
+  }
+}
+
 /** Leaves the line under the map that says why the press on `run` opened nothing (0186), and with it the ring round its desk (0208); the line. */
 async function sayWhy($: any, run: Run): Promise<string> {
   const line = whyClosed(run)
@@ -1174,6 +1228,23 @@ function signOffRows(ui: { Box: any; Text: any; Button: any; Link: any }, $: any
 
 /** How long Crew may take to load the change that waits for this folder. */
 const PREVIEW_MS = 120000
+
+/**
+ * Marks this chat as the conductor's where Crew names it as the session
+ * that runs the course (0262). The conduct skill marks it too, but only
+ * while it loads: a chat that loaded it before the mod kept the mark, or
+ * whose kept mark was lost, is known by this at its next reading.
+ */
+async function markConductor($: any, board: Snapshot | null): Promise<void> {
+  if (typeof board?.conductor !== 'string' || board.conductor === '') return
+  try {
+    if ((await read($, isConductor)) || (await $.session.id()) !== board.conductor) return
+    await update($, isConductor, () => true, { lasts: 'transcript' })
+    void tellFolder($)
+  } catch {
+    // Not marked: the next reading asks again.
+  }
+}
 
 /**
  * Tells Crew the folder the conductor's chat loads this plugin from
@@ -1751,13 +1822,51 @@ export const register: Register = on => {
     return { consumed: 'kept for the next turn, as this chat waits for its user' }
   }).catch(($, e, next) => next(e))
 
-  // A prompt entered (0097): the messages kept go beside it.
+  // A worker of the conductor's that only waits on its own background work
+  // (0262): its notice takes no turn. Its real report comes through.
+  on('agent.report', async ($, e, next) => {
+    if (active === null || !onlyWaits(e)) return next(e)
+    if (!(await keepNotice($, 'worker-waits', e.agentId, e.agentId))) return next(e)
+    return { consumed: 'kept for the next turn, as the agent only waits on its own background work' }
+  }).catch(($, e, next) => next(e))
+
+  // The line Claude Code leaves for an event `prompt.submit` dropped below, in short (0262).
+  on('session.append', { door: 'notice' }, async ($, e, next) => {
+    const [block, ...rest] = e.message.content
+    if (active === null || rest.length > 0 || block?.type !== 'text' || typeof block.text !== 'string') return next(e)
+    const line = droppedLine(block.text)
+    if (line === null) return next(e)
+    return next({ ...e, message: { ...e.message, content: [{ ...block, text: line }] } })
+  }).catch(($, e, next) => next(e))
+
+  // A reply that is only a dot, in the conductor's chat (0262): the app
+  // draws nothing for it. The message itself stays as it is.
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+    if (e.surface !== 'desktop' || !isDot(e.props.text) || (await started($)) === null || !(await read($, isConductor))) return next(e)
+    const { Box } = $.ui.resolve(e)
+    return <Box />
+  })
+
+  // The app's event for CodeRabbit's comment that it won't review, and the
+  // notice of an agent whose report came before it, take no turn in the
+  // conductor's chat (0262). Beside any other prompt go the
+  // messages (0097) and notices kept.
   on('prompt.submit', async ($, e, next) => {
     // A command may never reach the model.
-    const held: string[] = active === null || e.command !== undefined ? [] : await read($, heldPeers)
-    if (held.length === 0) return next(e)
-    const done = await next({ ...e, context: [...(e.context ?? []), heldWords(held)] })
-    if (done.drop === undefined) await update($, heldPeers, (all: string[]) => all.slice(held.length))
+    if (active === null || e.command !== undefined) return next(e)
+    const pr = noReview(e)
+    if (pr !== null && (await keepNotice($, 'no-review', `#${pr}`, noReviewLine(pr)))) return { drop: noReviewLine(pr) }
+    const told = reported(e)
+    if (told !== null && (await keepNotice($, 'worker-reported', told.agentId, told.line))) return { drop: told.line }
+    const held: string[] = await read($, heldPeers)
+    const notices: HeldNotices = await read($, heldNotices)
+    const words = noticeWords(notices)
+    const beside = [...(held.length === 0 ? [] : [heldWords(held)]), ...(words === null ? [] : [words])]
+    if (beside.length === 0) return next(e)
+    const done = await next({ ...e, context: [...(e.context ?? []), ...beside] })
+    if (done.drop !== undefined) return done
+    if (held.length > 0) await update($, heldPeers, (all: string[]) => all.slice(held.length))
+    if (words !== null) await update($, heldNotices, (all: HeldNotices) => without(all, notices), { lasts: 'transcript' })
     return done
   }).catch(($, e, next) => next(e))
 

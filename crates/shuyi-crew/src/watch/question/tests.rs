@@ -536,6 +536,32 @@ fn a_run_that_only_waits_is_told_with_its_verdict_or_alone_in_two_minutes() {
 
 /// 28 December 2026: what the watcher ended on with nothing to do is passed
 /// over, then counted and said at the next end.
+/// Holding a notice back must not wake the chat it was held from.
+#[test]
+fn a_held_notice_ends_nothing_and_hides_no_news() {
+    let held = |n, notice: &str| {
+        event(
+            n,
+            A,
+            json!({"kind": "notice-held", "notice": notice, "from": "a1"}),
+        )
+    };
+    let mut events = both_wait();
+    let n = events.last().map_or(0, overlap::number);
+    let kinds = ["worker-waits", "worker-reported", "no-review"];
+    events.extend((n + 1..).zip(kinds).map(|(n, kind)| held(n, kind)));
+    let alone = ask(&events, &asking(n), None);
+    assert!(!alone.any());
+    assert_eq!(alone.passed_over(n), None, "it is counted elsewhere");
+
+    let news = json!({"kind": "rework", "item": "0001", "caused_by": "0002"});
+    events.push(event(n + 4, A, news));
+    events.push(held(n + 5, "worker-waits"));
+    let beside = ask(&events, &asking(n), None);
+    assert_eq!(ids(&beside.wakes), [format!("E{}", n + 4)]);
+    assert_eq!(beside.passed_over(n), None);
+}
+
 #[test]
 fn what_was_passed_over_is_counted_and_said_at_the_next_end() {
     let mut events = both_wait();

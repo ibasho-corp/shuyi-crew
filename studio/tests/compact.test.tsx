@@ -338,6 +338,17 @@ test('a resumed conductor of a course of chats has its window lowered before its
   expect(m.variable).toBe('400000')
 })
 
+test('a chat known as the conductor by Crew alone has its window lowered before its first turn', async ($, on) => {
+  const m: Machine = { tokens: 100_000, compacted: [], marks: [], pane: { ...CHATS, conductor: 'chat-1' } }
+  machine(on, m)
+  on('session.id', () => ({ value: 'chat-1' }))
+  // No skill loaded, no mark kept, no turn yet (0262).
+  await start($)
+  await settle()
+  expect(m.marks).toEqual([[true, 'transcript']])
+  expect(m.variable).toBe('400000')
+})
+
 test("a window the person set lower stays theirs, and a chat that conducts nothing keeps its own", async ($, on) => {
   const m: Machine = { tokens: 100_000, compacted: [], pane: CHATS, window: 200_000 }
   machine(on, m)

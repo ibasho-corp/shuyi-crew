@@ -148,6 +148,11 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
             let shown = show(root, &store, &onto, &what)?;
             if let Shown::Loaded(url) = &shown {
                 println!("{}", loaded_line(item, url.as_deref()));
+                if url.is_none()
+                    && let Some(line) = crew_line(root, &onto, &what)?
+                {
+                    println!("{line}");
+                }
                 return Ok(ExitCode::SUCCESS);
             }
             Err(refusal::text(&held(item, &shown)))
@@ -346,7 +351,14 @@ pub fn ask(
     {
         return Ok(Asked::Push);
     }
-    show(root, store, onto, &what).map(|shown| Asked::Held(held(item, &shown)))
+    let shown = show(root, store, onto, &what)?;
+    let mut why = held(item, &shown);
+    if matches!(shown, Shown::Loaded(None))
+        && let Some(line) = crew_line(root, onto, &what)?
+    {
+        why = format!("{line}\n{why}");
+    }
+    Ok(Asked::Held(why))
 }
 
 /// What came of showing an item.
@@ -368,6 +380,27 @@ fn loaded_line(item: &str, url: Option<&str>) -> String {
         None => format!("{item} needs the user: its change is in the studio pane"),
         Some(url) => format!("{item} needs the user: its change is at {url}"),
     }
+}
+
+/// What a preview in the studio pane can't show yet (ticket 0262): only the
+/// mod is loaded there, so a change of Shuyi Crew's own sources (`crew` in
+/// `shuyi-crew.ron`) isn't in the program the chat calls.
+fn crew_line(root: &Path, onto: &Onto, what: &What<'_>) -> Result<Option<String>, String> {
+    let (Some(crew), Some(tip)) = (&onto.config.crew, what.tip.as_deref()) else {
+        return Ok(None);
+    };
+    let fork = git::text(root, &["merge-base", &onto.commit, tip])?;
+    let mut diff = vec!["diff", "--name-only", &fork, tip, "--"];
+    diff.extend(crew.sources.iter().map(String::as_str));
+    if crew.sources.is_empty() || git::text(root, &diff)?.trim().is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "{} changes Shuyi Crew too, and the preview loads the studio alone: the chat still calls \
+         its own checkout's Shuyi Crew, so what needs the new one doesn't work there until the \
+         branch is merged into that checkout and `{}` ran",
+        what.item, crew.build
+    )))
 }
 
 /// Why `item` is held once `land` tried to show it, what to do last.

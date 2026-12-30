@@ -225,6 +225,7 @@ The answer, its schema
 | `groups` | one per group the conductor named, in its order, `{name, ready, running, waiting, landed, line}`: the course's items in it queued in the last plan, with a worker at work, held in the last plan or their open run paused or with no worker at work, and landed since the course's event; the items in no group count under `name: null`. `[]` without a course |
 | `plan_age` | the journal events since the last plan was written; `null` when none was |
 | `me` | the `item` of the open run on the branch of the worktree the command runs in; `null` on `main`, on a detached `HEAD` or on a branch with no open run (ticket 0080). A key, never drawn |
+| `conductor` | the harness's id of the session that conducts, the one that last ran `shuyi-crew step` ([`scope.md`](scope.md#what-is-kept)); `null` when none is noted (ticket 0262). A key, never drawn, and in the digest. The mod marks its own chat as the conductor's by it, so the mark outlives a resume, a compaction, a restart of the app and an update of the mod |
 
 **A run's `session`** (ticket 0086) is the journal's handle for the
 item's open start: the one `journal start <item> --session <handle>` or

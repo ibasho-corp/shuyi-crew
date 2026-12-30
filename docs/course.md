@@ -592,6 +592,54 @@ conductor that set it (the course event's `worktree`). It fails open
 prints nothing and exits 0, and the turn ends. A harness with no `Stop`
 hook loops in its workflow script or skill only.
 
+### Notices that need nothing
+
+Some notices start a turn of the conductor's chat with nothing to do in
+it, and each such turn reads the whole chat again to answer "·". In the chat
+that conducts, while a course has a title or a run is open, Shuyi Studio's
+mod holds back three of them (ticket 0262,
+`studio/hooks/notices.ts`):
+
+- `worker-waits`: Claude Code's notice that an agent "is waiting on its own
+  background work". The agent's report, when it comes, gets through.
+- `worker-reported`: Claude Code's notice that an agent stopped, when all it
+  says is that the agent's report came as a message before it. One that
+  tells of a refused second report, or of a message that came too late,
+  gets through. Claude Code writes most of these to the chat with no turn;
+  the mod holds, and counts, only one that would start a turn: of an agent
+  that stopped with work still running, or once more after its report.
+- `no-review`: the desktop app's event for CodeRabbit's comment that it
+  won't review a pull request, when that comment is all the event tells of.
+  The chat shows one line, `CodeRabbit won't review #228.`
+
+Each is known by its whole text, so anything else gets through: a report,
+a failure, a question, a failed check, a conflict, any other comment, a
+person's message. Before it holds one, the mod counts it with `shuyi-crew
+journal held <kind> --from <agent id or #pull request>`, a `notice-held`
+event that ends no watcher and continues no turn; if that fails or takes
+over 10 seconds, the notice gets through. Crew is told (`--by`) to stop
+counting a second before that, so a notice is counted only when it was
+held, but for a write to disk that itself takes longer than that second. What was held goes to the model
+beside the next prompt that enters, one line for each event and one for
+the workers that wait. `shuyi-crew journal held` prints how
+many of each kind were held since the course began.
+
+Why one of the three got through is kept with the chat and drawn nowhere:
+the mod's state `letThrough`, the latest 20, each with its time (`at`),
+`kind`, `from`, `why` (`no-crew`, `not-conductor`, `no-course`, `no-room`,
+`refused`, `too-slow` or `failed`) and what Crew or the system `said`. Each
+write is a `state:kept` row of the chat's transcript, so `grep letThrough`
+there finds them.
+
+The chat that conducts is the one that ran the conduct skill since the mod
+loaded, or the one whose session last ran `shuyi-crew step`, which the
+pane's answer names ([`status.md`](status.md), `conductor`). The second
+holds after a resume, a compaction, a restart of the app and an update of
+the mod.
+
+A reply that is only "·" or "." is drawn as nothing in that chat in the
+desktop app; the message stays in the chat's record.
+
 ## The conductor's own context (0122)
 
 The conductor's chat holds only the conducting, so it stays fast and
@@ -717,6 +765,7 @@ Each in [`../crates/shuyi-crew/schemas/journal-event.v1.json`](../crates/shuyi-c
 | `pull-request-added`, `pull-request-dropped` | `pr --add`, `pr --drop`, the watcher | a pull request with no item joined the course, or left it, merged, closed or dropped ([`live-state.md`](live-state.md#a-merge-heard-by-the-watcher)) |
 | `mode` | `mode` | `attended` or `hands-off` |
 | `sign-off` | `sign-off` | the item and its patch's identity, `sha256:<hex>` |
+| `notice-held` | `journal held`, which Shuyi Studio calls | a notice kept from the conductor's chat ([above](#notices-that-need-nothing)): which (`notice`), and the agent or `#<pull request>` it came `from` |
 | `preview` | `land`, `preview`, `plan`, the watcher | what became of showing a sign-off item to the user ([`land.md`](land.md#the-users-look)) |
 | `retry` | `retry` | the item, which fix attempt, the failing event it answers |
 | `failed-cleared` | `clear-failed` | the item and its last failing event |

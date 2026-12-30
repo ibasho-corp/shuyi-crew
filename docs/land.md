@@ -602,7 +602,9 @@ the item is a snag, and its worker takes `main` in.
   (`preview --mod`), and only one made for that chat alone. Only files git
   tracks are written or removed, those that were there kept in the store
   (`preview/main`), never beside the mod, where a second copy would load
-  too.
+  too. Only the mod is loaded: where the branch changes Shuyi Crew's own
+  sources too (`crew` in `shuyi-crew.ron`), the chat still calls its
+  checkout's build, and the hold says so (ticket 0262).
 - **Any other change** is given to the project's `land.preview`
   ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#having-land-show-a-change)),
   whose address is the user's link. An address others could open is

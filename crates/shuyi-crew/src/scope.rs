@@ -415,10 +415,16 @@ fn conducting(store: &Store) -> Result<String, String> {
     Ok(session)
 }
 
+/// The id of the session noted as the conductor's, if one is.
+pub fn conductor(store: &Store) -> Option<String> {
+    let noted = std::fs::read_to_string(store.dir().join(CONDUCTOR)).ok()?;
+    let id = noted.trim();
+    (!id.is_empty()).then(|| id.to_owned())
+}
+
 /// Whether `session` is the one noted as the conductor's.
 pub fn is_conductor(store: &Store, session: &str) -> bool {
-    let conductor = std::fs::read_to_string(store.dir().join(CONDUCTOR)).unwrap_or_default();
-    !session.is_empty() && conductor.trim() == session
+    conductor(store).is_some_and(|id| id == session)
 }
 
 pub fn own_session() -> Option<String> {

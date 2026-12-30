@@ -91,6 +91,10 @@ shuyi-crew journal owe --what <text> --to <user or item> --due <when>
                                                   something is owed: a promise made for later (ticket 0136)
 shuyi-crew journal owe --kept E<n>                ... and was done
 shuyi-crew journal owe --dropped E<n> --why <text> ... or the user no longer wants it
+shuyi-crew journal held <kind> --from <agent id or #pull request> [--by <ms since the epoch>]
+                                                  Shuyi Studio held a notice that needs nothing (ticket 0262);
+                                                  after `--by` it isn't counted
+shuyi-crew journal held                           ... and how many of each kind, since the course began
 shuyi-crew journal --compacted [--as <worker>]   <worker>'s chat was compacted (charter.md)
 ```
 
@@ -131,7 +135,9 @@ Each line is a JSON object, its schema
   `answered`, a `session` or a `finish` of its start), and `paused` and
   `resumed`, a run the conductor paused on the user's word (ticket 0130,
   below), and `owed`, `owed-kept` and `owed-dropped`, a promise made for
-  later and its close (ticket 0136, below), and `denied`, a
+  later and its close (ticket 0136, below), and `notice-held`, a notice
+  Shuyi Studio kept from the conductor's chat (ticket 0262,
+  [`course.md`](course.md#notices-that-need-nothing)), and `denied`, a
   conductor's worker's call denied while nobody answers a prompt
   ([`studio-hooks.md`](studio-hooks.md)), and `scope-amended`,
   `scope-accepted` and `scope-declined`, the user's scope change to a

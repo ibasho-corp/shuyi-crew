@@ -1492,3 +1492,82 @@ fn owe_journals_a_promise_and_only_a_line_closes_it() {
     assert!(close(&why).status.success());
     refused(&close(&why), "nothing is owed");
 }
+
+/// Ticket 0262: `journal held` counts each kind of notice Shuyi Studio held
+/// back since the course began, and one held ends no watcher.
+#[test]
+fn a_held_notice_is_counted_since_the_course_began_and_wakes_nobody() {
+    let main = folder("held-notice").join("repo");
+    fs::create_dir_all(&main).unwrap_or_else(|e| panic!("{e}"));
+    repo(&main);
+    let held = |args: &[&str]| crew(&main, &[&["journal", "held"][..], args].concat());
+    for (args, says) in [
+        (&["worker-waits"][..], "takes nothing, "),
+        (
+            &["finish", "--from", "a1"],
+            "worker-waits, worker-reported, no-review",
+        ),
+        (&["worker-waits", "--from", ""], "the id of the agent"),
+        (&["worker-waits", "--from", "a b"], "the id of the agent"),
+        (&["no-review", "--from", "7"], "`#<number>`"),
+        (&["no-review", "--from", "#x"], "`#<number>`"),
+        (
+            &["no-review", "--from", "#7", "--by", "soon"],
+            "milliseconds",
+        ),
+        (&["--by", "1"], "takes nothing, "),
+    ] {
+        let out = held(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert!(stderr(&out).contains(says), "{args:?}: {out:?}");
+    }
+    assert_eq!(events(&main).len(), 0);
+
+    // Past its caller's limit the notice got through: it isn't counted.
+    let late = held(&["no-review", "--from", "#6", "--by", "1"]);
+    assert!(!late.status.success(), "{late:?}");
+    assert!(stderr(&late).contains("too late: "), "{late:?}");
+    assert_eq!(events(&main).len(), 0);
+
+    // With no course, the whole journal counts; a course starts over.
+    let by = "99999999999999";
+    ok(
+        &main,
+        &["journal", "held", "no-review", "--from", "#6", "--by", by],
+    );
+    let count = || ok(&main, &["journal", "held"]).trim().replace('\r', "");
+    assert_eq!(count(), "worker-waits 0\nworker-reported 0\nno-review 1");
+    course(&main, &["0001"]);
+    assert_eq!(count(), "worker-waits 0\nworker-reported 0\nno-review 0");
+    let last = events(&main)
+        .last()
+        .and_then(|e| e["id"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| panic!("no event"));
+
+    let log = main.with_file_name("watcher.log");
+    let mut child = watcher(&main, &last, &log);
+    for args in [
+        ["worker-waits", "--from", "a864b29536a904eaf"],
+        ["worker-waits", "--from", "a864b29536a904eaf"],
+        ["worker-reported", "--from", "a864b29536a904eaf"],
+        ["no-review", "--from", "#7"],
+    ] {
+        assert!(held(&args).status.success());
+    }
+    assert_eq!(count(), "worker-waits 2\nworker-reported 1\nno-review 1");
+    let journal = events(&main);
+    let written = of_kind(&journal, "notice-held");
+    assert_eq!(written.len(), 5);
+    assert_eq!(written[4]["notice"], "no-review");
+    assert_eq!(written[4]["from"], "#7");
+    std::thread::sleep(std::time::Duration::from_millis(2_500));
+    assert!(
+        child.try_wait().unwrap_or_else(|e| panic!("{e}")).is_none(),
+        "a held notice ended it"
+    );
+    // What it does end on is told without them.
+    ok(&main, &["journal", "rework", "0001", "--caused-by", "0002"]);
+    let printed = ended(child, &log);
+    assert!(printed.contains("\"rework\""), "{printed}");
+    assert!(!printed.contains("notice-held"), "{printed}");
+}

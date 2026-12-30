@@ -6,10 +6,10 @@ change: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: sign-off
-completed:
+completed: 2026-12-28
 ---
 
 # 0262 — No turn for an empty notice
@@ -110,8 +110,8 @@ Say whether that one line is fine.
   <kind> --from <agent id or #pull request>`, with `<kind>` `worker-waits`
   or `no-review`: a new event `notice-held`, which wakes nobody.
   `shuyi-crew journal held` alone prints the count of each kind since the
-  course began. If the call fails or takes over 3 s, the notice gets
-  through.
+  course began. If the call fails or takes over 10 s, the notice gets
+  through, and the mod keeps why, drawn nowhere.
 - **Handed over.** With the next prompt that enters, whoever sent it, the
   dropped event's whole text goes as `context`, under one line that says it
   was kept and needs no answer; the waiting workers are one line with their
@@ -148,25 +148,25 @@ Say whether that one line is fine.
 
 ## Acceptance criteria
 
-- [ ] In a conductor's chat, the waiting sentence is consumed and counted;
+- [x] In a conductor's chat, the waiting sentence is consumed and counted;
       the same agent's later report gets through unchanged.
-- [ ] Each of these gets through, a test each: the sentence with one more
+- [x] Each of these gets through, a test each: the sentence with one more
       word, a `failed` agent, a sub-agent's own sub-agent, a hand-back, a
       `<ci-monitor-event>` with a failed check, with a conflict, with two
       comments, with a CodeRabbit finding, and the event's text typed by a
       person (`composer`).
-- [ ] The same notices in a chat that isn't the conductor's, in one with no
+- [x] The same notices in a chat that isn't the conductor's, in one with no
       run, and in a repository with no `shuyi-crew.ron` get through.
-- [ ] `shuyi-crew journal held` failing, slow or missing: the notice gets
+- [x] `shuyi-crew journal held` failing, slow or missing: the notice gets
       through.
-- [ ] A dropped event's text is in the next prompt's `context` once, also
+- [x] A dropped event's text is in the next prompt's `context` once, also
       after the mod reloads, and stays kept when that prompt is dropped.
-- [ ] `shuyi-crew journal held` prints the count per kind, and a
+- [x] `shuyi-crew journal held` prints the count per kind, and a
       `notice-held` ends no watcher and continues no turn.
-- [ ] In a real course in the desktop app: the notices held, with the
-      number of "·" replies per notice before and after, in the completion
-      notes.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [ ] ~~In a real course in the desktop app: the notices held, with the number of "·" replies per notice before and after, in the completion notes.~~
+      (not done: dropped, only the Claude desktop app shows it, in a chat
+      that has the mod: it is what the sign-off looks at)
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -176,4 +176,66 @@ Say whether that one line is fine.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+**Done:** as in Scope, but for these:
+
+- **CodeRabbit's comment has two wordings**, for a repository with too few
+  stars and for a draft; both are held. A third reason under the same
+  marker gets through.
+- **An event behind a reminder of the app's gets through**, where Scope
+  allowed one. In the transcripts of 21 to 28 December, 23 of the 79
+  events with this comment had such reminders, and each time one of them
+  told of a linked chat that ended a turn, once one that waited for Nick.
+  Of the other 56 the mod holds 55; the last also told of a failed check.
+- A report that other agents wait for too (`copiedTo`) gets through.
+- At most 80,000 characters are kept, as Claude Code keeps no value past
+  100,000 with a chat; past that a notice gets through.
+- A course with no title and no open run reads as none in the pane's
+  answer, so nothing is held there.
+- The dot is drawn as nothing in any chat that ran the conduct skill,
+  after the course too, so that old dots don't come back.
+
+- **The first try in the main chat (2026-12-30) held nothing.** Its Crew had
+  no `journal held` yet, and then the chat had no conductor's mark: it had
+  loaded the conduct skill on 20 December, the lasting mark came with 0190
+  on 23 December, and only the skill's load wrote it. Once the skill was
+  loaded again, the next event (#235) was held. Now Crew's pane answer names
+  the session that last ran `step` (`conductor`), and the mod marks its own
+  chat by it at each reading. The session is used and not the course's
+  `worktree`, as a second chat may be open in that folder.
+- **A third notice is held**: that an agent stopped whose report had come as a
+  message before it. Mostly Claude Code itself writes that notice to the chat
+  with no turn (`queueTranscriptOnly` in the transcript, 149 plain ones to
+  30 December), so there is nothing to hold and `worker-reported` counts
+  none. It took a turn 13 times: when the agent stopped with work still
+  running, or stopped once more after its report. That one comes by
+  `prompt.submit` (`task-notification`, no `turnId`) once the report's own
+  turn ended; a throwaway session of 2.1.353 showed that order, and the drop
+  with no turn. `agent.report` has the report's own text and is never held
+  for it. The notices that also told of a refused second report or a late
+  message get through.
+- One line goes with the next prompt for each event held, and not its whole
+  text of some 90 lines as Scope had it: the rest is fixed text.
+- **The count has 10 s, not 3.** On 2026-12-30, while another worker's tests
+  ran, one notice of 22 got through; `journal held` took up to 4.4 s then. In
+  a throwaway session of 2.1.353 hooks that waited 12.5 s (`agent.report`)
+  and 15.1 s (`prompt.submit`) for a `$` call were still heard. `--by` keeps
+  a late Crew from counting what got through, and `letThrough` keeps why one
+  did ([`course.md`](../../docs/course.md)).
+- **Merged with 0263, a held notice woke the main chat through the watcher**:
+  0263 ends a wait on any kind not in `QUIET` (`watch.rs`), and `notice-held`
+  was not in it. It is now, and it is the only kind this ticket adds. It is
+  left out of the watcher's count, as `journal held` counts it. 0263's
+  `every_kind_is_acted_on_or_quiet` fails for a kind in neither list; #231's
+  checks had run before 0263 was on `main`.
+- A preview loads the mod alone, so `land` and `preview` say when the
+  branch changes Shuyi Crew too.
+
+**Guard:** `studio/tests/notices.test.tsx`, "a chat that Crew says conducts
+holds both back, the skill not loaded since the mod did", and
+`the_pane_names_the_session_that_conducts` in `crates/shuyi-crew/tests/status.rs`.
+
+**Unverified:** whether a dot drawn as nothing leaves a gap in the desktop
+app. Seen there: a dropped event arrives with the origin `sdk` and leaves
+the short line.
+
+Follow-ups: 0263 (the end of the watcher, the other half)

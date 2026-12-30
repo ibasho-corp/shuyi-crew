@@ -140,7 +140,13 @@ has run them yet, as installing it needs a sign-in (ticket 0162).
   Claude Code's own compaction point to 400K for that one chat instead, as
   the app might start no more workers after a `/compact`. If it fails,
   the band says once the chat is past 400K, and you type `/compact`
-  yourself.
+  yourself. In that same chat, while a
+  course or a run is on, two notices that need nothing start no turn: a
+  worker that only waits on its own background work, and CodeRabbit's
+  comment that it won't review a pull request, which leaves one line. Both
+  are counted (`shuyi-crew journal held`) and go with the next prompt, and
+  a reply that is only "·" isn't drawn in the desktop app (ticket 0262,
+  `hooks/notices.ts`).
 - **`plugin.json`, `mcp.json` and `hooks/codex.json`**, Codex's
   manifest, its MCP server and its hooks ([*In Codex*](#in-codex)).
 - **`.cursor-plugin/plugin.json` and `hooks/grok-build.json`**, Grok

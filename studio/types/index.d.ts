@@ -77,6 +77,8 @@ export type Snapshot = {
   plan_age: number | null
   /** The `item` of this worktree's run, a key never drawn (0080); absent from a CLI before it. */
   me?: string | null
+  /** The id of the session that conducts, a key never drawn (0262); absent from a CLI before it. */
+  conductor?: string | null
 }
 
 /**
@@ -148,6 +150,22 @@ export type Install = { state: 'running' | 'failed' | 'no-cargo' | 'no-answer'; 
 /** The band's line on a chat past its compaction point (0190): drawn, or hidden by the person. */
 export type LongChat = 'said' | 'hidden'
 
+/**
+ * The notices kept from the conductor's chat until its next prompt (0262):
+ * the agent of each that only waits, and one line for each event.
+ */
+export type HeldNotices = { waits: string[]; events: string[] }
+
+/**
+ * Why a notice that needs nothing got through all the same (0262): Crew
+ * wasn't found, this chat isn't the one that conducts, no course or run is
+ * on, no more can be kept, Crew said no, it took too long, or the call failed.
+ */
+export type WhyThrough = 'no-crew' | 'not-conductor' | 'no-course' | 'no-room' | 'refused' | 'too-slow' | 'failed'
+
+/** One such notice: when, in milliseconds since the epoch, which, what it came from, why, and what Crew or the system said. */
+export type LetThrough = { at: number; kind: string; from: string; why: WhyThrough; said?: string }
+
 declare module 'claude-code' {
   interface PluginState {
     'shuyi-studio': {
@@ -171,6 +189,10 @@ declare module 'claude-code' {
       canSplit: boolean
       /** In a worker's own chat: the peers' messages kept while it waits for the person, for its next turn (0097). */
       heldPeers: Shaped<string[]>
+      /** In the conductor's chat: the notices that need nothing, kept for its next prompt (0262). Kept with the chat, so a resume brings them back. */
+      heldNotices: Shaped<HeldNotices>
+      /** The latest notices that need nothing and got through all the same, each with why (0262): never drawn, and kept with the chat for a later look. */
+      letThrough: Shaped<LetThrough[]>
       /** Whether the person hid the band's notice. */
       isNoticeHidden: boolean
       /** The band's install or update of shuyi-crew, while it runs or once it failed (0115). */
@@ -179,7 +201,7 @@ declare module 'claude-code' {
       asksAutoUpdate: boolean
       /** Whether the desktop knob's region failed since this load (0109): the pane draws the stops' buttons in its place. */
       isKnobDown: boolean
-      /** Whether this chat ran the conduct skill: the mod compacts it at 400K tokens (0122). Kept with the chat, so a resume brings it back (0190). */
+      /** Whether this chat conducts: it ran the conduct skill, or Crew names it as the one that runs the course (0262). The mod compacts it at 400K tokens (0122). Kept with the chat, so a resume brings it back (0190). */
       isConductor: boolean
       /** Whether the band asks for `/compact`, as the mod can't shorten the chat, or the person hid that line; null under the point (0190). */
       longChat: Shaped<LongChat | null>

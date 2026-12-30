@@ -442,6 +442,9 @@ pub struct PaneInput {
     /// The item of the open run on the branch of the worktree the command
     /// runs in (ticket 0080), if one is.
     pub me: Option<String>,
+    /// The harness's id of the session that conducts (ticket 0262), if one
+    /// is noted.
+    pub conductor: Option<String>,
     /// The pairs of live runs with unread messages (ticket 0167).
     pub threads: Vec<Thread>,
 }
@@ -526,6 +529,9 @@ pub struct Pane {
     /// The `item` of the run of the worktree the command runs in (ticket
     /// 0080): a key, never drawn; `null` when no run on the board is its.
     pub me: Option<String>,
+    /// The harness's id of the session that conducts (ticket 0262): a key,
+    /// never drawn; `null` when none is noted.
+    pub conductor: Option<String>,
 }
 
 /// Whether a worker is at work on the item `s` says (tickets 0089, 0186):
@@ -614,6 +620,7 @@ pub fn pane(input: &PaneInput) -> Pane {
         groups,
         plan_age: input.plan_age,
         me,
+        conductor: input.conductor.clone(),
     }
 }
 
