@@ -43,3 +43,29 @@ What follows:
 - 3730 and 3731 (`say`, `inbox`, and the hooks that deliver them) stay
   the journal-backed channel the mechanism moves to; 0066 keeps their
   message shapes.
+
+## 2026-12-28: Shuyi Crew reads GitHub's pull requests itself, and watches each one live by default
+
+Source: Nick, asking for live watching (ticket 0254 has the whole
+request):
+
+> "Make Shuyi Crew watch every open pull request of a course live, by
+> default, and enforce it."
+
+> "On by default. For a project on GitHub that lands by pull request,
+> Crew watches with no project commands. `land.pr_state` and
+> `land.pr_wait` stay as overrides for other hosts."
+
+> "I want it in 0.4.0."
+
+What follows:
+
+- Where `origin` is on `github.com`, Shuyi Crew reads a pull request
+  itself, through `gh` with the sign-in it has. This is the one exception
+  to `AGENTS.md` rule 4, and it replaces the rule of ticket 0011 that Crew
+  calls no host's API itself.
+- A project's own commands win where it names them, on GitHub too, and are
+  the only way on any other host.
+- A merge gets no easier: `land.merge` still needs the project's own
+  `land.pr_ready`.
+- Tickets 0254 to 0261 carry it, all in 0.4.0.

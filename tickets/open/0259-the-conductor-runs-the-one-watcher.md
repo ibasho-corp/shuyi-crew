@@ -41,7 +41,10 @@ None: the skill's text isn't part of how Studio looks (0132).
 
 **In:**
 - **Step 4 of the skill**: the one watcher hears every open pull request of
-  the course by itself, with nothing for the project to name. The
+  the course by itself, on `github.com` with nothing for the project to
+  name. On another host it hears only what `land.pr_state` and
+  `land.pr_wait` tell it, and the skill says so: with neither named, no
+  pull request there is watched. The
   conductor and its workers never run `gh event listen`, `gh pr checks
   --watch` or a loop of their own for a course's merge, and never count
   listeners. A worker still waits for its own checks before it hands back.

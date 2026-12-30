@@ -57,7 +57,9 @@ course with the `conduct` skill.
    `shuyi.ron`, of Rust or of asset files. A project is reached only
    through the commands its `shuyi-crew.ron` names
    ([`docs/shuyi-crew-ron.md`](docs/shuyi-crew-ron.md)), and their
-   output.
+   output. One exception (Nick, 2026-12-28; ticket 0254): where `origin`
+   is on `github.com`, Shuyi Crew reads a pull request itself, through
+   `gh`.
 5. **Its state is its own.** Shuyi Crew keeps its state under
    `refs/shuyi-crew/*` and `<git common dir>/shuyi-crew/`, never under
    `refs/shuyi/*` or `<git common dir>/shuyi/`, which are Shuyi

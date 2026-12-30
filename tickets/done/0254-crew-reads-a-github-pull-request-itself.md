@@ -6,10 +6,10 @@ change: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-28
 ---
 
 # 0254 — Crew reads a GitHub pull request itself
@@ -196,31 +196,31 @@ None. The decision above is made; the rest is technical.
 
 ## Acceptance criteria
 
-- [ ] On a fixture whose `origin` is on `github.com` and whose
+- [x] On a fixture whose `origin` is on `github.com` and whose
       `shuyi-crew.ron` names no `land.pr_*`, `pr <item>` answers from the
       stand-in `gh`: `ready`, `waiting` and `needs a fix`, each with its
       reason (a test each: a draft, a conflict, a failed check, a check
       still running, no check, a review asked for).
-- [ ] A pull request that merged since the last `ready` is never offered
+- [x] A pull request that merged since the last `ready` is never offered
       again: the next `pr`, `step` and `status` say `merged` or leave it
       out, and none prints `ready` for it (a test each).
-- [ ] A push between two readings never shows the old head's checks: with
+- [x] A push between two readings never shows the old head's checks: with
       the new head's checks not started, the answer is `waiting` though
       the old head's were green (a test).
-- [ ] A merge is proven and its run closed with no `land.pr_state`, a
+- [x] A merge is proven and its run closed with no `land.pr_state`, a
       squash of a later push frees the land lock (0252's cases, run on the
       built-in reading).
-- [ ] The host is told apart for the https, ssh and scp forms, and
+- [x] The host is told apart for the https, ssh and scp forms, and
       `github.com.example.org` or a folder named `github.com` isn't GitHub.
-- [ ] A project that names the fields gets today's answers, and one on
+- [x] A project that names the fields gets today's answers, and one on
       another host without them is told once that nothing watches there.
-- [ ] `land.merge` with `land.pr_ready` and no `land.pr_state` merges on
+- [x] `land.merge` with `land.pr_ready` and no `land.pr_state` merges on
       GitHub, never a draft, and is refused on another host (a test each).
-- [ ] No source file but the one function reads `config.land.pr_state` to
+- [x] No source file but the one function reads `config.land.pr_state` to
       learn a pull request's state (a test that fails on a new reader).
-- [ ] `docs/land.md` no longer has the old sentence; `AGENTS.md` rule 4
+- [x] `docs/land.md` no longer has the old sentence; `AGENTS.md` rule 4
       and `docs/decisions.md` have the new one with its date.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -231,4 +231,40 @@ None. The decision above is made; the rest is technical.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+**Done:**
+- `github.rs` reads every branch asked for in one `gh api graphql` call and
+  judges an open pull request. A commit without checks costs one call more,
+  for when it was pushed.
+- The one function the readers go through is a module of its own,
+  `pull.rs` (`Reader`: the project's command, GitHub, or nobody). It
+  answers in the words of a `land.pr_state`, so each caller's parser is
+  unchanged.
+- `pr <item>` asks a named `land.pr_state` before `land.pr_ready` too, so
+  this repository's calls run one command more.
+- A closed pull request frees a land lock on the built-in reading only
+  when its head has the recorded push: a push after the close isn't its.
+- `checks` and `land` refuse `land.merge` where nobody reads the state;
+  the file's reading no longer does.
+- A pull request that ended before its run started is an earlier run's:
+  `pr <item>` says `its branch has no pull request`.
+- Read against GitHub itself once by hand, in a scratch clone with no
+  `land.pr_*`: three open pull requests, each as GitHub shows it.
+
+- The open pull requests of a branch are asked for apart from its newest,
+  so one older than five others is still found.
+- A failed check too counts only once `origin`'s branch is read to be at
+  the commit it ran on.
+- After review, 0255's two timings, 0258's blockers (0256 too) and 0259's
+  words on other hosts were corrected here.
+
+Touched beyond **Touches**: `pull.rs`, `rerun.rs` (a base's and a branch's
+tips, for the in-memory merge), `docs/fix.md`, `docs/status.md`, and the
+tests' `on_github/mod.rs`, `course.rs` and `landed.rs`. Their `origin` was a
+folder named `github.com`, which no longer passes for GitHub: it is now
+`git@github.com:o/r.git`, reached by a stand-in `ssh`.
+
+Guard: `pull.rs`'s `nothing_else_reads_the_projects_command_or_guesses_the_host`,
+and `tests/ready.rs`'s `one_that_merged_since_is_never_offered_again` and
+`a_push_between_two_readings_never_shows_the_old_heads_checks`.
+
+Follow-ups: none

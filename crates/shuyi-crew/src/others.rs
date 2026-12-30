@@ -291,43 +291,10 @@ fn prs_within(root: &Path, state: &str, secs: u64) -> Result<(Vec<Pr>, bool), St
     Ok((prs, count < PR_LIMIT))
 }
 
-/// The merged and closed pull requests whose head is a branch on `origin`,
-/// each with its head's commit and its merge's time, by the one `gh pr list --state closed` read
-/// (ticket 0183: this clone's runs whose pull request merged at their tip;
-/// ticket 0195: those whose pull request closed unmerged).
-pub fn ended_prs(root: &Path) -> Result<Vec<crate::merged::EndedPr>, String> {
-    let (closed, _) = prs(root, "closed")?;
-    Ok(closed
-        .into_iter()
-        .filter_map(|pr| {
-            Some(crate::merged::EndedPr {
-                oid: pr.oid?,
-                branch: pr.branch,
-                url: pr.url,
-                merged: pr.merged,
-                merged_at: pr.merged_at,
-                commit: pr.commit,
-            })
-        })
-        .collect())
-}
-
-/// The branches on `origin` with an open pull request, every one read: an
-/// error when `gh`'s list may be cut.
-pub fn open_branches(root: &Path) -> Result<BTreeSet<String>, String> {
-    let (open, complete) = prs(root, "open")?;
-    if !complete {
-        return Err(format!(
-            "`gh pr list` gave {PR_LIMIT} open pull requests, perhaps not all"
-        ));
-    }
-    Ok(open.into_iter().map(|pr| pr.branch).collect())
-}
-
 /// Each open pull request's branch and body, where `origin` is on GitHub
 /// (ticket 3752): the waits a body names.
 pub fn open_bodies(root: &Path) -> Result<Vec<(String, String)>, String> {
-    if !git::text(root, &["remote", "get-url", REMOTE]).is_ok_and(|u| u.contains("github.com")) {
+    if crate::github::repo(root).is_none() {
         return Ok(Vec::new());
     }
     let limit = PR_LIMIT.to_string();
@@ -407,15 +374,16 @@ impl Host {
     }
 }
 
-/// Looks at the host of `origin` for `main`. The tip is read last, so it is
-/// never older than a merge the lists have.
-pub fn host(root: &Path, main: &str) -> Host {
+/// Looks at the host of `origin` for `main`, the open pull requests only
+/// where `open` says so. The tip is read last, so it is never older than a
+/// merge the lists have.
+pub fn host(root: &Path, main: &str, open: bool) -> Host {
     if !git::has_remote(root, REMOTE).unwrap_or(false) {
         return Host::default();
     }
     let secs = deadline::get().network_git;
     let ended = ended_into(root, main, secs).ok();
-    let open = open_prs(root, secs).ok();
+    let open = open.then(|| open_prs(root, secs).ok()).flatten();
     let name = format!("refs/heads/{main}");
     let base = git::text(root, &["ls-remote", REMOTE, &name])
         .ok()
@@ -480,7 +448,7 @@ fn parse_ended(text: &str) -> Result<Vec<Ended>, String> {
 
 /// What `gh args` prints in `root` within `secs`; `name` is how an error
 /// names it. The tests put their own `gh` in `SHUYI_CREW_GH`.
-fn gh(root: &Path, args: &[&str], secs: u64, name: &str) -> Result<String, String> {
+pub fn gh(root: &Path, args: &[&str], secs: u64, name: &str) -> Result<String, String> {
     let program = std::env::var_os("SHUYI_CREW_GH").unwrap_or_else(|| "gh".into());
     let mut command = Command::new(program);
     command
@@ -488,6 +456,7 @@ fn gh(root: &Path, args: &[&str], secs: u64, name: &str) -> Result<String, Strin
         .current_dir(root)
         .env("GH_PROMPT_DISABLED", "1")
         .stdin(Stdio::null());
+    no_window(&mut command);
     let out = deadline::output(&mut command, secs, name)?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
@@ -499,6 +468,19 @@ fn gh(root: &Path, args: &[&str], secs: u64, name: &str) -> Result<String, Strin
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
+
+/// Has `command` open no console window on Windows, where this process has
+/// none of its own to share.
+#[cfg(windows)]
+fn no_window(command: &mut Command) {
+    use std::os::windows::process::CommandExt as _;
+    /// `CREATE_NO_WINDOW`.
+    const NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+fn no_window(_: &mut Command) {}
 
 /// `gh pr list --json number,url,state,mergedAt,mergeCommit,headRefName,headRefOid,
 /// headRepository,headRepositoryOwner`'s answer read: the pull requests whose head's
