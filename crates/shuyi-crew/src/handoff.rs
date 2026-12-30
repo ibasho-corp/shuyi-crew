@@ -25,7 +25,7 @@
 use std::ffi::OsString;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{ExitCode, Stdio};
 use std::time::SystemTime;
 
 use serde::Deserialize;
@@ -273,7 +273,10 @@ pub fn run(args: &[String]) -> Option<ExitCode> {
             // The build stops with the call that a caller stops (0229).
             #[cfg(windows)]
             let leash = (words.first() == Some(&"run")).then(share::Leash::new);
-            let ran = Command::new(&build).args(args).env(GUARD, "1").status();
+            let ran = shuyi_crew::process::command(&build)
+                .args(args)
+                .env(GUARD, "1")
+                .status();
             #[cfg(windows)]
             if let Some(leash) = leash {
                 leash.release();
@@ -328,7 +331,7 @@ fn hook_output(
     args: &[String],
     input: &[u8],
 ) -> std::io::Result<std::process::Output> {
-    let mut child = Command::new(build)
+    let mut child = shuyi_crew::process::command(build)
         .args(args)
         .env(GUARD, "1")
         .stdin(Stdio::piped())

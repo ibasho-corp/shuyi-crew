@@ -11,7 +11,6 @@
 //! GitHub is reached through [`Statuses`], so the tests feed it.
 
 use std::fmt::Write as _;
-use std::process::Command;
 
 use crate::deadline;
 
@@ -131,7 +130,7 @@ pub struct Gh {
 /// `gh api <path> --paginate --jq <jq>`'s lines.
 fn gh_lines(path: &str, jq: &str) -> Result<Vec<String>, String> {
     let name = format!("`gh api {path}`");
-    let mut command = Command::new("gh");
+    let mut command = crate::process::command("gh");
     command
         .args(["api", path, "--paginate", "--jq", jq])
         .stdin(std::process::Stdio::null());

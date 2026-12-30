@@ -43,6 +43,7 @@ use serde::{Deserialize, Serialize};
 use shuyi_crew::conduct::WAITS_ON_MERGE;
 
 use crate::git;
+use crate::process;
 use crate::refusal::text as refused;
 
 /// The folder's name in the git common directory.
@@ -70,6 +71,14 @@ const CLONE_ID: &str = "clone-id";
 const WATCH_PASS: &str = "watch.pass";
 const HANDLED: &str = "handled";
 const STOP_HOOK: &str = "stop-hook.json";
+/// Held by the one watcher of the clone while it lives (ticket 0255).
+const WATCHER_LOCK: &str = "watcher.lock";
+/// What it says of itself, beside its lock, which none but it can read.
+const WATCHER: &str = "watcher.json";
+/// The watcher that waits to take over, by its process.
+const WATCHER_NEXT: &str = "watcher.next";
+/// The subscriptions on the host this clone's listeners made.
+const SUBSCRIPTIONS: &str = "subscriptions.json";
 /// The last plan `plan` or `status` wrote, for the pane (ticket 0045).
 const PANE_PLAN: &str = "pane/plan.json";
 
@@ -1118,6 +1127,40 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pr: Option<String>,
     },
+    /// Something about the open pull request of `item`'s run `start`
+    /// changed (ticket 0255), read from the host by the watcher: once for a
+    /// commit and a change, and never of a commit that isn't its head any
+    /// more.
+    PullRequestChanged {
+        /// The item.
+        item: String,
+        /// The run's `start` event.
+        start: String,
+        /// The pull request's URL.
+        pr: String,
+        /// Its head commit, which this is about.
+        commit: String,
+        /// `conflict`, with its base; `check-failed`, one, others perhaps
+        /// still running; or `checks-finished`, every one.
+        change: String,
+        /// Which: the checks that failed, the base, or how many finished.
+        what: String,
+    },
+    /// The watcher stopped hearing pull requests live, or does again (ticket
+    /// 0255), each reason said once. It wakes nobody.
+    Watching {
+        /// Whether they are heard live again.
+        live: bool,
+        /// Why not: `no-gh`, `signed-out`, `too-old`, `not-enabled`,
+        /// `limit`, `too-many` or `stream`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+        /// Which pull requests, `#<n>`; none for every one.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        prs: Vec<String>,
+        /// The line said.
+        line: String,
+    },
     /// A kind this build doesn't know, written by a newer one (ticket
     /// 0040): read, its id counted, and passed over by every reader, so
     /// a newer build's events never make the journal unreadable. Never
@@ -1697,6 +1740,48 @@ impl Drop for LandLock {
     }
 }
 
+/// The clone's one watcher (ticket 0255), until this is dropped or its
+/// process ends, however it ends.
+#[derive(Debug)]
+pub struct WatcherLock {
+    _lock: File,
+}
+
+/// How long a watcher waits for the one before it to end.
+const TAKE_OVER: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// How one pull request of the course is watched, in the watcher's record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Watched {
+    /// The item, and its run's branch here.
+    pub item: String,
+    /// The branch.
+    pub branch: String,
+    /// Its pull request's URL, where the host gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<String>,
+    /// `live`, `polled`, or `no`: it couldn't be read at all.
+    pub heard: String,
+    /// Why it isn't `live`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
+/// What the watcher says of itself in `watcher.json`. It lives while
+/// `watcher.lock` is held.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WatcherRecord {
+    /// The harness' session that started it, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// Its process.
+    pub process: u32,
+    /// Its last look at the host, in seconds since the epoch.
+    pub looked: u64,
+    /// The course's open pull requests as it watches them.
+    pub prs: Vec<Watched>,
+}
+
 /// The store, its lock held until this is dropped.
 pub struct Locked<'a> {
     store: &'a Store,
@@ -1823,7 +1908,8 @@ impl Store {
     /// most the lock's bound (`deadlines.lock_wait_secs`), then fails
     /// naming its holder. Once held, its holder record is written.
     pub fn lock(&self) -> Result<Locked<'_>, String> {
-        self.lock_within(shuyi_crew::deadline::get().lock_wait)
+        use shuyi_crew::deadline;
+        self.lock_within(deadline::at_most(deadline::get().lock_wait))
     }
 
     /// [`Store::lock`], waiting at most `secs` seconds.
@@ -2058,6 +2144,100 @@ impl Store {
             .trim()
             .parse()
             .ok()
+    }
+
+    /// Makes this process the clone's one watcher, waiting for the one before
+    /// it to see that and end. `None` when a later one took this one's turn
+    /// meanwhile.
+    pub fn watcher(&self) -> Result<Option<WatcherLock>, String> {
+        let path = self.dir.join(WATCHER_LOCK);
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let pid = std::process::id();
+        let me = format!("{pid} {}\n", process::started(pid).unwrap_or(0));
+        let next = self.dir.join(WATCHER_NEXT);
+        let end = std::time::Instant::now() + TAKE_OVER;
+        let mut asked = false;
+        loop {
+            let mine = !asked || fs::read_to_string(&next).is_ok_and(|now| now == me);
+            match file.try_lock() {
+                Ok(()) => {
+                    if asked && mine {
+                        let _ = fs::remove_file(&next);
+                    }
+                    return Ok(Some(WatcherLock { _lock: file }));
+                }
+                Err(std::fs::TryLockError::WouldBlock) => {}
+                Err(std::fs::TryLockError::Error(e)) => {
+                    return Err(format!("{}: can't lock: {e}", path.display()));
+                }
+            }
+            if !mine {
+                return Ok(None);
+            }
+            if !asked {
+                self.write_small(WATCHER_NEXT, &me)?;
+                asked = true;
+            }
+            if std::time::Instant::now() >= end {
+                let _ = fs::remove_file(&next);
+                let old = self.watcher_record().map_or(0, |r| r.process);
+                return Err(format!(
+                    "the watcher before this one (process {old}) didn't end within {} s: end \
+                     that process, then start this one again",
+                    TAKE_OVER.as_secs()
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
+    /// Whether another watcher waits to take this one's place.
+    pub fn watcher_is_replaced(&self) -> bool {
+        let path = self.dir.join(WATCHER_NEXT);
+        let Ok(text) = fs::read_to_string(&path) else {
+            return false;
+        };
+        let mut words = text.split_whitespace().map(str::parse::<u64>);
+        let (Some(Ok(pid)), Some(Ok(at))) = (words.next(), words.next()) else {
+            return false;
+        };
+        let waits = u32::try_from(pid).is_ok_and(|pid| process::alive(pid, at));
+        if !waits {
+            // It ended while it waited: nobody takes over.
+            let _ = fs::remove_file(&path);
+        }
+        waits
+    }
+
+    /// What the last watcher said of itself.
+    pub fn watcher_record(&self) -> Option<WatcherRecord> {
+        let text = fs::read_to_string(self.dir.join(WATCHER)).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    /// Writes what this watcher says of itself.
+    pub fn set_watcher_record(&self, record: &WatcherRecord) -> Result<(), String> {
+        let text = serde_json::to_string(record).map_err(|e| e.to_string())?;
+        self.write_small(WATCHER, &(text + "\n"))
+    }
+
+    /// The subscriptions on the host this clone's listeners made.
+    pub fn subscriptions(&self) -> Vec<crate::listen::Subscription> {
+        fs::read_to_string(self.dir.join(SUBSCRIPTIONS))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    /// Keeps `all` as [`Self::subscriptions`]: the watcher's alone to write.
+    pub fn keep_subscriptions(&self, all: &[crate::listen::Subscription]) -> Result<(), String> {
+        let text = serde_json::to_string(all).map_err(|e| e.to_string())?;
+        self.write_small(SUBSCRIPTIONS, &(text + "\n"))
     }
 
     /// The stop hook's record (ticket 3732): the reasons it continued the
@@ -4357,7 +4537,7 @@ mod tests {
             Kind::Compacted { worker: w() },
         ]
         .into_iter()
-        .chain(samples_3708())
+        .chain(samples_3708().into_iter().chain(samples_0255()))
         .chain(samples_3732())
         .chain(overlap_samples().into_iter().chain(merge_samples()))
         .chain(samples_3730())
@@ -4518,6 +4698,28 @@ mod tests {
             },
         ]);
         all
+    }
+
+    /// What the watcher hears of a pull request, and that it can't (ticket
+    /// 0255).
+    fn samples_0255() -> [Kind; 2] {
+        let w = || "w".to_owned();
+        [
+            Kind::PullRequestChanged {
+                item: w(),
+                start: w(),
+                pr: w(),
+                commit: w(),
+                change: w(),
+                what: w(),
+            },
+            Kind::Watching {
+                live: false,
+                why: None,
+                prs: vec![],
+                line: w(),
+            },
+        ]
     }
 
     /// The user's scope change and its answers (ticket 0158).

@@ -6,9 +6,55 @@
 //! And whose memory is whose: what the processes of each worktree hold
 //! ([`held`], ticket 0188).
 
+use std::ffi::OsStr;
 use std::path::Path;
+use std::process::Command;
 
 use crate::deadline::{Bytes, Proc, Resident, descendants};
+
+/// `program`, to be started with no console window of its own (ticket 0255):
+/// the one way this crate starts a process, which a test below holds.
+///
+/// Windows gives a console program a window when its parent has no console
+/// to share, as a harness' background command may not. Where there is one it
+/// is shared, so a Ctrl-C still reaches both.
+pub fn command(program: impl AsRef<OsStr>) -> Command {
+    command_with(program, 0)
+}
+
+/// [`command`], with Windows' creation `flags` too: set beside it, they
+/// would take the place of its own.
+#[cfg(windows)]
+pub fn command_with(program: impl AsRef<OsStr>, flags: u32) -> Command {
+    use std::os::windows::process::CommandExt as _;
+    let mut command = Command::new(program);
+    command.creation_flags(flags | windowless(has_console()));
+    command
+}
+
+/// [`command`]; no flags exist here.
+#[cfg(not(windows))]
+pub fn command_with(program: impl AsRef<OsStr>, _flags: u32) -> Command {
+    Command::new(program)
+}
+
+/// The flag that keeps a window away, where there is no console to share.
+#[cfg(windows)]
+const fn windowless(shared: bool) -> u32 {
+    /// `CREATE_NO_WINDOW`.
+    const NO_WINDOW: u32 = 0x0800_0000;
+    if shared { 0 } else { NO_WINDOW }
+}
+
+/// Whether this process has a console: only then can its output be opened.
+#[cfg(windows)]
+fn has_console() -> bool {
+    static HAS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HAS.get_or_init(|| {
+        let mut out = std::fs::OpenOptions::new();
+        out.write(true).open("CONOUT$").is_ok()
+    })
+}
 
 /// When the process `pid` started, in seconds since the Unix epoch, if it
 /// runs.
@@ -223,6 +269,53 @@ mod tests {
         assert_eq!(first_in(&table, tree), Some(13));
         table[2].program = Some(PathBuf::from("/w/main/.worktrees/1/target/t"));
         assert_eq!(first_in(&table, tree), Some(12));
+    }
+
+    /// Ticket 0255: no process of the watcher's, nor of any other call,
+    /// opens a console window. Each is started by [`command`].
+    #[test]
+    fn every_process_is_started_without_a_window() {
+        let mut wrong = Vec::new();
+        let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut seen = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap_or_else(|e| panic!("{e}")) {
+                let path = entry.unwrap_or_else(|e| panic!("{e}")).path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|e| e != "rs") || path.ends_with("process.rs") {
+                    continue;
+                }
+                seen += 1;
+                let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+                for (n, line) in text.lines().enumerate() {
+                    // A test's own processes come after its module begins.
+                    if line.starts_with("mod tests {") {
+                        break;
+                    }
+                    let code = line.split("//").next().unwrap_or_default();
+                    let own = code.replace("ProjectCommand::new", "");
+                    if own.contains("Command::new(") || own.contains(".creation_flags(") {
+                        wrong.push(format!("{}:{}: {line}", path.display(), n + 1));
+                    }
+                }
+            }
+        }
+        assert!(seen > 50, "{seen}");
+        assert!(
+            wrong.is_empty(),
+            "start it by `process::command`:\n{}",
+            wrong.join("\n")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_process_without_a_console_gives_its_own_no_window() {
+        assert_eq!(windowless(false), 0x0800_0000);
+        assert_eq!(windowless(true), 0);
     }
 
     #[test]

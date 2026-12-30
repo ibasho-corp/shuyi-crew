@@ -30,7 +30,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{ExitCode, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -457,7 +457,7 @@ pub fn start(
 pub(crate) fn launch(env: &[(&str, &str)]) -> Result<(), String> {
     use std::os::unix::process::CommandExt as _;
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut command = Command::new(me);
+    let mut command = process::command(me);
     command
         .arg(SUPERVISE)
         .envs(env.iter().copied())
@@ -484,7 +484,7 @@ pub(crate) fn launch(env: &[(&str, &str)]) -> Result<(), String> {
     let script = format!(
         "Start-Process -WindowStyle Hidden -FilePath $env:{SELF} -ArgumentList '{SUPERVISE}'"
     );
-    let mut command = Command::new("powershell.exe");
+    let mut command = process::command("powershell.exe");
     command
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .envs(env.iter().copied())
@@ -569,7 +569,7 @@ pub fn supervise() -> ExitCode {
         // Waited for whole (the one such wait `deadline`'s guard lets
         // through here): it is the same `land` a caller would run, which
         // keeps every deadline itself, and nobody waits on this process.
-        let status = Command::new(me)
+        let status = process::command(me)
             .args([ACCEPTED, start.as_str()])
             .args(&words)
             .stdin(Stdio::null())

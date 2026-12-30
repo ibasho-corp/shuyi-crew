@@ -59,6 +59,8 @@
     { "$ref": "#/$defs/detached-finish" },
     { "$ref": "#/$defs/pull-requests" },
     { "$ref": "#/$defs/pull-request-closed" },
+    { "$ref": "#/$defs/pull-request-changed" },
+    { "$ref": "#/$defs/watching" },
     { "$ref": "#/$defs/report" },
     { "$ref": "#/$defs/problem" },
     { "$ref": "#/$defs/resolved" },
@@ -696,6 +698,30 @@
         "start": { "type": "string", "pattern": "^E[1-9][0-9]*$", "description": "The run's `start` event." },
         "tip": { "type": "string", "description": "The branch's tip in this clone then." },
         "pr": { "type": "string", "description": "The pull request's URL, when the host's list gave it." }
+      }
+    },
+    "pull-request-changed": {
+      "description": "Something about the open pull request of the run `start` changed, read from the host by the watcher (ticket 0255). Once for a commit and a change, but for `checks-finished` once more when checks run again on that commit end otherwise; never of a commit that isn't the pull request's head any more.",
+      "required": ["kind", "item", "start", "pr", "commit", "change", "what"],
+      "properties": {
+        "kind": { "const": "pull-request-changed" },
+        "item": { "type": "string" },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$", "description": "The run's `start` event." },
+        "pr": { "type": "string", "description": "The pull request's URL." },
+        "commit": { "type": "string", "description": "The pull request's head commit, which this is about." },
+        "change": { "enum": ["conflict", "check-failed", "checks-finished"], "description": "`conflict`: it conflicts with its base; `check-failed`: a check failed, others may still run; `checks-finished`: every check ended." },
+        "what": { "type": "string", "description": "The base, the checks that failed, or how many checks finished and which failed." }
+      }
+    },
+    "watching": {
+      "description": "The watcher stopped hearing pull requests live and reads them every 15 s instead, or hears them live again (ticket 0255). Each reason is said once. It wakes nobody.",
+      "required": ["kind", "live", "line"],
+      "properties": {
+        "kind": { "const": "watching" },
+        "live": { "type": "boolean" },
+        "why": { "enum": ["no-gh", "signed-out", "too-old", "not-enabled", "limit", "too-many", "stream"], "description": "Why not; left out once they are live again." },
+        "prs": { "type": "array", "items": { "type": "string" }, "description": "The pull requests, `#<n>`; left out for every one." },
+        "line": { "type": "string", "description": "What was said." }
       }
     },
     "pull-requests": {
