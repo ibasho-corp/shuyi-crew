@@ -109,13 +109,13 @@ counts; the pane draws them.
 | Section | Reads | A button does |
 | --- | --- | --- |
 | Today's goal, with "automatic, up to N at once" | the course's title, which the conductor writes in the user's words and `course` records (3732), the cap | nothing |
-| The studio map: today's goal at the hub, ringed by one segment per piece; a room per group on a spoke; pixel workers in each room, in their state's pose and colour; a thread where two sessions talk; under it, a legend of every emote at a fixed size | the store-only snapshot (`status --pane --json`): runs, states, the conductor's groups, unread threads | a click on a worker opens it, on the desktop (0086), one that needs the person too, in whose chat its question waits (0097), and a click on an empty desk drafts a question (0089, 0173); hovering a room, a worker or a thread says what it is |
+| The studio map: today's goal at the hub, ringed by one segment per piece; a room per group with a desk; pixel workers in each room, in their state's pose and colour; a speech bubble beside each of two workers that talk (0227); under it, a legend of every emote at a fixed size | the store-only snapshot (`status --pane --json`): runs, states, the conductor's groups, unread threads | a click on a worker opens it, on the desktop (0086), one that needs the person too, in whose chat its question waits (0097), and a click on an empty desk drafts a question (0089, 0173); hovering a room or a worker says what it is |
 | Needs you: the question, both options playing in step, what the answer frees | `questions --json` (3751, which adds this card), each option's clip from the project's clip command (0047) | puts the person's answer in the chat as their own words; "Full size" opens the real video beside the chat |
 | Up next, by group: a bar as wide as the map, and a small chip per group with work to come, wrapping by the pane's width, never ticket titles | the snapshot's `groups`: the CLI's count of each group's ready, running, waiting and landed work, with the conductor's line ("Shadows · 3 next · after your answer") | nothing |
 | How much I ask you: a slider, its track, four labelled, colour-coded stops and a knob on the level in force; with none set, on Director, marked as the default | `status` (3710's `direction`) | on the desktop, a drag of the knob, or a press anywhere on the bar, puts "Set the level to <the nearest stop>." in the chat (0099) |
 
 States and their colours, everywhere: working blue, needs you coral,
-waiting amber, snag red, landed gray, talking a dashed purple thread.
+waiting amber, snag red, landed gray.
 The user never reads an event id, a branch, a file path, a ticket id or
 a hold code: a test checks every string the pane draws.
 
@@ -140,8 +140,8 @@ a hold code: a test checks every string the pane draws.
   studio is the conductor's view: its pieces are the course's items, and
   only them, whatever else the journal holds. With no course in force the
   CLI answers an empty board (no runs, no groups), and the pane draws its
-  whole UI with no one at work: the map's one room, empty, its hub at
-  "0/0", every count 0, up next empty, the cap and the level slider as
+  whole UI with no one at work: the map's ring alone, at
+  "0/0" (0227), every count 0, up next empty, the cap and the level slider as
   always, ready for a course to start, never "Reading the studio…" or a
   blank. The band, which only counts pieces, draws nothing until a course
   has one.
@@ -223,9 +223,35 @@ a hold code: a test checks every string the pane draws.
 - **Fails open.** `register` hooks only `session.start`, which checks
   for `shuyi-crew.ron` and only then opens the rest. A hook that throws
   is skipped alone.
-- **No thread button.** The map draws the talking thread; the pane draws
-  no button under it (Nick's review, 2026-12-17, in place of 0046's
-  thread buttons).
+- **Two workers that talk each have a speech bubble at their own desk**
+  (Nick, 2026-12-25; built by 0227, in place of the dashed threads across
+  the map). A pair of the snapshot's `threads` draws only while both runs
+  have a live worker at a desk: one small bubble with three dots beside
+  each one's head, over its screen and clear of its state's mark. So there
+  are never more bubbles than workers, and never one alone; a thread to an
+  empty desk or to a piece with no desk draws nothing. The legend says
+  "talking to each other" while a bubble is drawn.
+  No count and no "unread" is said: Nick read it as a notice for him, and
+  it is the agents' mail. The pane draws no thread button (Nick's review,
+  2026-12-17).
+- **A talking worker's lines show while the pointer is on it** (Nick,
+  2026-12-25; built by 0227, on the desktop only). At rest the map has no
+  line. On a worker with a bubble, one line runs from its desk to each
+  worker it talks with; nothing is drawn round a bubble. The way is the
+  floor: under the desks, up or down a room's left edge, between the rooms
+  and round the hub, so it crosses no title, worker, mark or crate, which
+  a test holds. They are thin bars, each a still `Svg` in a hidden Box of
+  the worker's own keyed Box, shown as a hover card is, so no hook runs.
+  Three things Nick's probe of 2026-12-25 showed: hidden Boxes of a hover
+  group (`hover.scope`) never appear in the app; a hidden Box in the
+  worker's own does; and a picture is drawn no wider than its Box, which
+  without a `width` gets only what its parent leaves it, so each bar's Box
+  has its own `width` in columns, or it shrinks to the worker's desk. Such
+  a Box takes no `key`, as it would then wait for a pointer on itself. The
+  bars are thin because a shown Box takes the pointer over all it spans.
+  A talking worker has a small card with its name and state, at the nearest
+  place over nothing drawn, often beside the ring; where there is none, in
+  room the pane keeps under the map.
 - **A click on a worker opens it** (Nick's choice, 2026-12-17; built by
   0086). Each run in the snapshot carries `session`, the handle the
   conductor recorded for its worker (the Agent tool's `agentId`), a key
@@ -279,10 +305,14 @@ a hold code: a test checks every string the pane draws.
 - **A room is as big as it needs** (0173): at most as wide as its desks
   at full size with its crates, or its name on one line, and as tall as
   its name and its rows of desks; a row narrower than the map is centred.
-  A room with no desk keeps its place, as its name and one line of its
-  counts ("3 waiting"). The space over the rooms for a thread's bubble is
-  there only while a thread from a top room is drawn. The header, the map,
-  the "Up next" bar and the slider end at one right edge.
+  The header, the map, the "Up next" bar and the slider end at one right
+  edge.
+- **A room only with a desk** (Nick, 2026-12-25; built by 0227). A group
+  whose pieces all wait, are queued or have landed has no room: the legend
+  and its "Up next" chip count what waits, the ring what landed, and the
+  map's text for a screen reader names every group. The other rooms take
+  the space, in the same order and colours. With no desk anywhere the ring
+  stands alone. Messages never change the map's size.
 - **A click on a desk always answers** (Nick, 2026-12-21; built by
   0186). A press on a worker that can't be opened leaves one line under
   the map (under the dots on the terminal), naming the piece by its title,

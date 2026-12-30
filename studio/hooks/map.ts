@@ -1,15 +1,17 @@
 // The studio map and the pane's other drawings, as SVG text: pure
 // functions of the snapshot, laid out as pane-v4.html shows. Today's goal
 // glows at the hub, ringed by one segment per piece in its state's colour;
-// a room per group with a piece on the map sits around it, no bigger than
-// its desks and its name need (0173); pixel workers sit at desks in each
-// room, each state in its pose; a piece that needs the user with no session
-// at work is an empty desk with its state's mark, and one that only waits
-// is counted, not drawn; a dashed thread joins two runs that talk. The legend of every emote is drawn
-// under it, as fixed-size items like the chips (`legendItems`).
+// a room per group with a desk sits around it, no bigger than its desks and
+// its name need (0173, 0227); pixel workers sit at desks in each room, each
+// state in its pose; a piece that needs the user with no session at work is
+// an empty desk with its state's mark, and one that only waits is counted,
+// not drawn; two workers that talk each have one small speech bubble at
+// their own desk, and nothing is drawn between desks until the pointer is on
+// one of them (0227, `talkHover`). The legend of every emote is drawn under
+// it, as fixed-size items like the chips (`legendItems`).
 
-import { COLOR, LEGEND, LEVELS, TALK, atWork, countStates, countedWords, groupName, isShown, runName, stateCount } from './model'
-import type { Group, Run, RunState, Snapshot, Thread } from './model'
+import { COLOR, LEGEND, LEVELS, atWork, countStates, countedWords, groupName, isShown, runName, stateCount } from './model'
+import type { Group, Run, RunState, Snapshot } from './model'
 import { SPRITE_CSS, SYMBOLS } from './sprites'
 
 /** The map's width, in its own units. */
@@ -46,18 +48,8 @@ const ROOM_MIN = 64
  */
 const CRATE = { w: 20, share: 0.7, min: 6, most: 4 }
 
-/**
- * A room with no desk (0173): its line of counts' font size, its first
- * line's baseline under the name row and each line's height, the room it
- * leaves at its left, the gap before what has landed, and the room under it.
- */
-const COUNTS = { size: 10, baseline: 10, line: 13, left: 8, gap: 6, foot: 5 }
-
 /** The "+n landed" line: its font size, its baseline under the name row, and the height it takes over the crates. */
 const MORE = { size: 9, baseline: 8, h: 14 }
-
-/** The room the map keeps over its top rooms while a thread from one of them is drawn: its bubble reaches 30 units over them. */
-const THREAD_TOP = 38
 
 /**
  * How far in from the map's edges the rooms are laid (0119): a room's
@@ -97,9 +89,16 @@ const ROOMS = [
   { wall: '#26215C', floor: '#3C3489', edge: '#7F77DD', text: '#EEEDFE', chip: '#EEEDFE', ink: '#26215C', icon: 'chibi-ic-shadows' },
   { wall: '#04342C', floor: '#085041', edge: '#1D9E75', text: '#E1F5EE', chip: '#E1F5EE', ink: '#04342C', icon: 'chibi-ic-materials' },
   { wall: '#173404', floor: '#27500A', edge: '#639922', text: '#EAF3DE', chip: '#EAF3DE', ink: '#173404', icon: 'chibi-ic-tests' },
+  { wall: '#4B1528', floor: '#72243E', edge: '#D4537E', text: '#FBEAF0', chip: '#FBEAF0', ink: '#4B1528', icon: 'shuyi-ic-heart' },
+  { wall: '#042C53', floor: '#0C447C', edge: '#378ADD', text: '#E6F1FB', chip: '#E6F1FB', ink: '#042C53', icon: 'shuyi-ic-drop' },
 ]
 
-/** The room style of the `index`th room. */
+/** The icons of the rooms past the sketch's four, drawn for 0227. */
+const ICONS =
+  '<symbol id="shuyi-ic-heart" viewBox="0 0 12 12" shape-rendering="crispEdges"><path fill="#2C2C2A" d="M1 1h3v1h-3zM8 1h3v1h-3zM0 2h1v1h-1zM4 2h1v1h-1zM7 2h1v1h-1zM11 2h1v1h-1zM0 3h1v1h-1zM5 3h2v1h-2zM11 3h1v1h-1zM0 4h1v1h-1zM11 4h1v1h-1zM0 5h1v1h-1zM11 5h1v1h-1zM0 6h1v1h-1zM11 6h1v1h-1zM1 7h1v1h-1zM10 7h1v1h-1zM2 8h1v1h-1zM9 8h1v1h-1zM3 9h1v1h-1zM8 9h1v1h-1zM4 10h1v1h-1zM7 10h1v1h-1zM5 11h2v1h-2z"/><path fill="#D4537E" d="M1 2h3v1h-3zM8 2h3v1h-3zM1 3h1v1h-1zM3 3h2v1h-2zM7 3h4v1h-4zM1 4h1v1h-1zM3 4h8v1h-8zM1 5h8v1h-8zM1 6h8v1h-8zM2 7h6v1h-6zM3 8h4v1h-4zM4 9h2v1h-2z"/><path fill="#F4C0D1" d="M2 3h1v1h-1zM2 4h1v1h-1z"/><path fill="#993556" d="M9 5h2v1h-2zM9 6h2v1h-2zM8 7h2v1h-2zM7 8h2v1h-2zM6 9h2v1h-2zM5 10h2v1h-2z"/></symbol>' +
+  '<symbol id="shuyi-ic-drop" viewBox="0 0 12 12" shape-rendering="crispEdges"><path fill="#2C2C2A" d="M5 0h2v1h-2zM5 1h2v1h-2zM4 2h1v1h-1zM7 2h1v1h-1zM4 3h1v1h-1zM7 3h1v1h-1zM3 4h1v1h-1zM8 4h1v1h-1zM2 5h1v1h-1zM9 5h1v1h-1zM2 6h1v1h-1zM9 6h1v1h-1zM1 7h1v1h-1zM10 7h1v1h-1zM1 8h1v1h-1zM10 8h1v1h-1zM1 9h1v1h-1zM10 9h1v1h-1zM2 10h1v1h-1zM9 10h1v1h-1zM3 11h6v1h-6z"/><path fill="#378ADD" d="M5 2h2v1h-2zM5 3h2v1h-2zM4 4h4v1h-4zM3 5h1v1h-1zM5 5h4v1h-4zM3 6h1v1h-1zM5 6h4v1h-4zM2 7h1v1h-1zM4 7h4v1h-4zM2 8h1v1h-1zM4 8h4v1h-4zM2 9h5v1h-5zM3 10h2v1h-2z"/><path fill="#B5D4F4" d="M4 5h1v1h-1zM4 6h1v1h-1zM3 7h1v1h-1zM3 8h1v1h-1z"/><path fill="#185FA5" d="M8 7h2v1h-2zM8 8h2v1h-2zM7 9h3v1h-3zM5 10h4v1h-4z"/></symbol>'
+
+/** The room style of the `index`th room; past the sixth they begin again. */
 export function roomStyle(index: number) {
   return ROOMS[index % ROOMS.length]!
 }
@@ -120,7 +119,7 @@ const TYPISTS = ['chibi-w1-type', 'chibi-w6-type', 'chibi-w2-type']
 
 /** The map's own animations, beside the sprites'. */
 const MAP_CSS =
-  '@keyframes th{to{stroke-dashoffset:-12}}.th{animation:th 1s linear infinite}' +
+  '@keyframes tk{50%{transform:translateY(-.8px)}}.shuyi-talk{animation:tk 3s ease-in-out infinite}' +
   '@keyframes gl{50%{opacity:.08}}.gl{animation:gl 2.6s ease-in-out infinite}' +
   'text{font-family:system-ui,sans-serif}'
 
@@ -137,8 +136,8 @@ function n(value: number): string {
 /** A room: its group and the runs in it. */
 export type Room = { name: string; line: string | null; runs: Run[]; index: number }
 
-/** The rooms, in the conductor's order; a run in no named group goes to "Other". */
-export function rooms(snapshot: Snapshot): Room[] {
+/** Each group and its runs, in the conductor's order; a run in no named group goes to "Other". */
+function groupsOf(snapshot: Snapshot): Room[] {
   const list: Room[] = snapshot.groups.map((group: Group, index) => ({
     name: groupName(group.name),
     line: group.line,
@@ -153,13 +152,17 @@ export function rooms(snapshot: Snapshot): Room[] {
     }
     room.runs.push(run)
   }
-  // A group with no piece on the map draws no room (0156: Nick saw an
-  // empty room); an empty board (0110, no course in force) still draws
-  // its one room, with no one in it, ready for a course to start.
-  // Each keeps its group's index, so its colour still matches its chip.
-  const kept = list.filter(r => r.runs.length > 0)
-  if (kept.length === 0) return [{ name: groupName(null), line: null, runs: [], index: 0 }]
-  return kept
+  return list
+}
+
+/**
+ * The rooms the map draws: each group with a desk (0227: Nick saw empty
+ * rooms, twice). What waits in the others is in the legend and "Up next",
+ * what landed in the ring; with no desk anywhere the ring stands alone.
+ * Each keeps its group's index, so its colour still matches its chip.
+ */
+export function rooms(snapshot: Snapshot): Room[] {
+  return groupsOf(snapshot).filter(r => r.runs.some(atDesk))
 }
 
 /**
@@ -178,15 +181,6 @@ export function atDesk(run: Run): boolean {
 function countWords(runs: Run[]): string[] {
   const counts = countStates(runs)
   return LEGEND.filter(([state]) => counts[state] > 0).map(([state]) => stateCount(state, counts[state]))
-}
-
-/**
- * What a room with no desk says under its name (0173): its counts, but
- * the landed, which its crates say; '' for a room with a desk.
- */
-function deskless(room: Room): string {
-  if (room.runs.some(atDesk)) return ''
-  return countWords(room.runs.filter(run => run.state !== 'landed')).join(', ')
 }
 
 /** A room's counts in words, for its hover. */
@@ -210,11 +204,6 @@ type Label = { lines: string[]; bottom: number }
 /** About how wide `text` draws at the map's 11-unit name size, with `NAME_SLACK`'s margin. */
 export function nameTextWidth(text: string): number {
   return [...text].reduce((sum, c) => sum + charWidth(c), 0) * NAME_SLACK
-}
-
-/** About how wide `text` draws at `size` units, with the same margin. */
-function textWidth(text: string, size: number): number {
-  return (nameTextWidth(text) * size) / 11
 }
 
 /**
@@ -293,6 +282,46 @@ export function badgeWidth(r: Room): number {
   return pills.length === 0 ? 0 : -pills[0].box.x + PILL.before
 }
 
+/** The most characters of another worker's name on a hover (0227): a title can be a whole sentence. */
+const SHORT_NAME = 32
+
+/** `name`, cut at a word with an ellipsis where it is over `most` characters. */
+function shortName(name: string, most = SHORT_NAME): string {
+  if (name.length <= most) return name
+  const head = name.slice(0, most)
+  const space = head.lastIndexOf(' ')
+  return `${head.slice(0, space > 0 ? space : most).replace(/[\s,:;.]+$/, '')}…`
+}
+
+/** Whether a live worker sits at a desk on `run`. */
+function isSeated(run: Run): boolean {
+  return atDesk(run) && atWork(run)
+}
+
+/**
+ * The runs the worker on `run` talks with (0227): the others of its threads
+ * with a live worker at a desk, as `run` must have, so a bubble is never
+ * alone on the map, and a line always has a desk at both ends.
+ */
+function partnersOf(snapshot: Snapshot, run: Run): Run[] {
+  if (!isSeated(run)) return []
+  return snapshot.runs
+    .filter(other => other.item !== run.item && isSeated(other))
+    .filter(other => snapshot.threads.some(t => t.unread > 0 && t.runs.includes(run.item) && t.runs.includes(other.item)))
+}
+
+/**
+ * Whom the worker on `run` talks with, in plain words, or null for no one
+ * (0227). It says no count and nothing of unread: what the agents have to
+ * read is no notice to the user.
+ */
+export function talkOf(snapshot: Snapshot, run: Run): string | null {
+  const names = partnersOf(snapshot, run).map(other => `“${shortName(runName(other))}”`)
+  if (names.length === 0) return null
+  const last = names.pop()!
+  return `Talking with ${names.length === 0 ? last : `${names.join(', ')} and ${last}`}`
+}
+
 /**
  * One worker at its desk, as the map places it (ticket 0086): its run, its
  * place among the room's desks, its body, the emote over its head (none
@@ -300,15 +329,15 @@ export function badgeWidth(r: Room): number {
  * wide from under the room's name to the room's floor. The drawing and
  * the pane's buttons both read it, so a click lands on the worker drawn.
  * `desk` is a piece with no session at work (0089): its body is an empty
- * desk, never a person, its state's mark over it.
+ * desk, never a person, its state's mark over it. `talk` is whom a
+ * worker talks with and where its bubble is, null for no one (0227).
  */
-export type PlacedWorker = { item: string; run: Run; slot: number; body: Box; emote: Box | null; hit: Box; desk: boolean }
+export type PlacedWorker = { item: string; run: Run; slot: number; body: Box; emote: Box | null; talk: { words: string; box: Box } | null; hit: Box; desk: boolean }
 
 /**
  * One room as the map places it: its box, where its floor starts, its
  * workers at desks and its landed crates, with how many landed pieces
- * have no crate drawn (`more`) and where that is said (its right end). A
- * room with no desk has its `counts` in lines under its name (0173).
+ * have no crate drawn (`more`) and where that is said (its right end).
  * `need` is how tall the room itself must be; its box is its row's tallest.
  */
 export type PlacedRoom = {
@@ -317,7 +346,6 @@ export type PlacedRoom = {
   need: number
   label: Label
   floor: number
-  counts: string[]
   workers: PlacedWorker[]
   crates: { run: Run; box: Box }[]
   more: number
@@ -345,9 +373,9 @@ function leastDesk(mapWidth: number, mapHeight: number): Least {
 type Desks = { count: number; perRow: number; rows: number; ww: number; rowH: number }
 
 /** A crate's width beside desks `ww` wide, the smallest body among them a person's or an empty desk's. */
-function crateWidth(ww: number, isEmptyDesk: boolean, share: number): number {
+function crateWidth(ww: number, isEmptyDesk: boolean): number {
   const body = ((isEmptyDesk ? DESK.empty : DESK.person) * ww) / DESK.w
-  return Math.min(CRATE.w, ww, (share * body) / 1.25)
+  return Math.min(CRATE.w, ww, (CRATE.share * body) / 1.25)
 }
 
 /**
@@ -359,13 +387,12 @@ function crateWidth(ww: number, isEmptyDesk: boolean, share: number): number {
 function setDesks(r: Room, w: number, least: Least): Desks {
   const desk = r.runs.filter(atDesk)
   const avail = w - 2 * PAD
-  if (desk.length === 0) return { count: 0, perRow: 0, rows: 0, ww: 0, rowH: 0 }
   const fit = Math.max(1, Math.min(desk.length, Math.floor(avail / least.w + 1e-9)))
   const rows = Math.ceil(desk.length / fit)
   const perRow = Math.ceil(desk.length / rows)
   let ww = Math.min(DESK.w, avail / perRow)
   if (r.runs.some(run => run.state === 'landed')) {
-    const column = crateWidth(ww, desk.some(run => !atWork(run)), CRATE.share) + 1
+    const column = crateWidth(ww, desk.some(run => !atWork(run))) + 1
     if (avail - perRow * ww < column) {
       const strip = Math.min(column, avail - perRow * Math.min(ww, least.w))
       if (strip >= CRATE.min + 1) ww = (avail - strip) / perRow
@@ -385,7 +412,7 @@ function deskCrates(r: Room, w: number, desks: Desks, tall: number): { strip: nu
   const landed = r.runs.filter(run => run.state === 'landed').length
   const strip = w - 2 * PAD - desks.perRow * desks.ww
   const isEmptyDesk = r.runs.some(run => atDesk(run) && !atWork(run))
-  const crateW = Math.min(crateWidth(desks.ww, isEmptyDesk, CRATE.share), strip - 1)
+  const crateW = Math.min(crateWidth(desks.ww, isEmptyDesk), strip - 1)
   if (landed === 0 || crateW < CRATE.min) return { strip, crateW, count: 0, across: 0 }
   const columns = Math.max(1, Math.floor(strip / (crateW + 1) + 1e-9))
   const fit = (room: number) => Math.min(landed, CRATE.most, columns * Math.max(1, Math.floor(room / (crateW * 1.25 + 1) + 1e-9)))
@@ -399,52 +426,23 @@ function headHeight(lines: number): number {
   return 20 + NAME.line * (lines - 1)
 }
 
-/**
- * How a room with no desk is set out (0173), `w` wide: its counts in
- * lines, one unless its row leaves it too little; beside them its landed
- * crates in one row, `crateW` wide each, under a "+n landed" line for
- * those not drawn; where not even that fits beside, one line of it under
- * the counts. `h` is the height it all takes under the room's name.
- */
-type Compact = { counts: string[]; crateW: number; crates: number; isUnder: boolean; h: number }
-
-function setCompact(r: Room, w: number, least: Least): Compact {
-  const said = deskless(r)
-  const avail = Math.max(1, w - COUNTS.left - PAD)
-  const counts = said === '' ? [] : nameLines(said, (avail * 11) / COUNTS.size)
-  const countsH = counts.length * COUNTS.line
-  const landed = r.runs.filter(run => run.state === 'landed').length
-  const crateW = crateWidth(least.desk, false, 1)
-  if (landed === 0) return { counts, crateW, crates: 0, isUnder: false, h: countsH + COUNTS.foot }
-  const across = Math.max(0, ...counts.map(line => textWidth(line, COUNTS.size)))
-  const strip = avail - (counts.length === 0 ? 0 : across + COUNTS.gap)
-  const crates = Math.min(landed, CRATE.most, Math.floor(strip / (crateW + 1) + 1e-9))
-  if (crates < 1 || (crates < landed && moreWidth(landed - crates) > strip)) {
-    return { counts, crateW, crates: 0, isUnder: true, h: countsH + MORE.h + COUNTS.foot }
-  }
-  const cratesH = (crates < landed ? MORE.h : 2) + crateW * 1.25 + 6
-  return { counts, crateW, crates, isUnder: false, h: Math.max(countsH + COUNTS.foot, cratesH) }
-}
-
 /** The "+n landed" line's words, and about how wide they draw. */
 function moreWords(count: number): string {
   return `+${count} landed`
 }
 
 function moreWidth(count: number): number {
-  return textWidth(moreWords(count), MORE.size)
+  return (nameTextWidth(moreWords(count)) * MORE.size) / 11
 }
 
 /**
- * How tall a room `w` wide must be (0173): its name and its rows of desks,
- * or, with no desk, its line of counts and its crates. A room whose desks
- * wrap is always taller than one row of them at full size, a least row for
- * each row after the first (0153).
+ * How tall a room `w` wide must be (0173): its name and its rows of
+ * desks. A room whose desks wrap is always taller than one row of them at
+ * full size, a least row for each row after the first (0153).
  */
 function roomNeed(r: Room, w: number, least: Least): number {
   const head = headHeight(nameLines(r.name, nameWidth(w, badgeWidth(r))).length)
   const desks = setDesks(r, w, least)
-  if (desks.count === 0) return head + setCompact(r, w, least).h
   // A "+n landed" line wider than the crates' strip runs over the desks:
   // each row grows by what keeps their emotes under it.
   const { strip, count } = deskCrates(r, w, desks, desks.rows * desks.rowH)
@@ -465,11 +463,19 @@ const EMOTE: Partial<Record<RunState, [number, number, number]>> = {
 const DESK_MARK = 34
 
 /**
+ * A talking worker's speech bubble (0227), in a worker's 68 units from its
+ * body's top left: beside its head, the tail at the head, over its screen
+ * and left of every emote, inside its slot. Its sprite's 9 by 8 pixels are
+ * the worker's own size, 2 units each.
+ */
+const TALK = { x: 5, y: -9, w: 18, h: 16 }
+
+/**
  * Places the worker in `slot` of a room at `box`: its desk in its row,
  * the rows sharing the room from under its name to its foot, each `rowH`
  * tall. Its hit area is its whole slot, so slots tile the room's rows.
  */
-function placeWorker(run: Run, slot: number, box: Box, label: Label, desks: Desks, rowH: number): PlacedWorker {
+function placeWorker(run: Run, slot: number, box: Box, label: Label, desks: Desks, rowH: number, words: string | null): PlacedWorker {
   const ww = desks.ww
   const x = box.x + PAD + (slot % desks.perRow) * ww
   const top = label.bottom + Math.floor(slot / desks.perRow) * rowH
@@ -493,7 +499,8 @@ function placeWorker(run: Run, slot: number, box: Box, label: Label, desks: Desk
           h: anchor[2] * s,
         }
   const hit = { x, y: top, w: ww, h: rowH }
-  return { item: run.item, run, slot, body, emote, hit, desk }
+  const talk = words === null ? null : { words, box: { x: x + TALK.x * s, y: body.y + TALK.y * s, w: TALK.w * s, h: TALK.h * s } }
+  return { item: run.item, run, slot, body, emote, talk, hit, desk }
 }
 
 /** The mark of `state` over a worker or an empty desk, at `e`. */
@@ -508,6 +515,13 @@ function mark(state: RunState, e: Box): string {
     default:
       return ''
   }
+}
+
+/** A talking worker's bubble at its own desk, with its words on hover (0227); '' for none. */
+function talkMark({ talk }: PlacedWorker): string {
+  if (talk === null) return ''
+  const { x, y, w, h } = talk.box
+  return `<g class="shuyi-talk"><title>${esc(talk.words)}</title><use href="#chibi-em-talk" x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}"/></g>`
 }
 
 /** Each state's screen colour at a desk: its own, but waiting's darker amber. */
@@ -571,13 +585,11 @@ function worker(placed: PlacedWorker): string {
 /**
  * Places a room at `box`: its workers at desks first, then its landed
  * crates in the width the desks leave at the room's right (0153). A crate
- * is never wider nor taller than the smallest worker body in the room (a
- * worker at the least size, in a room with none); with little room the
- * crates shrink, then stack, and those that still don't fit are counted
- * in `more`. No crate lies under a desk's hit area. A room with no desk is
- * placed as `setCompact` sets it out (0173).
+ * is never wider nor taller than the smallest worker body in the room;
+ * with little room the crates shrink, then stack, and those that still don't fit are counted
+ * in `more`. No crate lies under a desk's hit area.
  */
-function placeRoom(r: Room, box: Box, least: Least): PlacedRoom {
+function placeRoom(snapshot: Snapshot, r: Room, box: Box, least: Least): PlacedRoom {
   const { x, y, w, h } = box
   const lines = nameLines(r.name, nameWidth(w, badgeWidth(r)))
   const badge = badgePills(r).map(p => ({ ...p, box: { ...p.box, x: x + w - NAME.right + p.box.x, y: y + p.box.y } }))
@@ -592,27 +604,15 @@ function placeRoom(r: Room, box: Box, least: Least): PlacedRoom {
     w: cw,
     h: cw * 1.25,
   })
-  if (desk.length === 0) {
-    const { counts, crateW, crates: drawn, isUnder } = setCompact(r, w, least)
-    const more = landed.length - drawn
-    const text = Math.max(counts.length * COUNTS.line, more > 0 && !isUnder ? MORE.h : 0) + (isUnder ? MORE.h : 0)
-    // The floor at the room's foot, or, where that would run through its
-    // words, from under its name.
-    const foot = y + h - 34
-    const floor = foot >= label.bottom + text ? foot : label.bottom
-    const crates = landed.slice(0, drawn).map((run, i) => ({ run, box: crateBox(drawn - i, 0, crateW) }))
-    if (isUnder) moreAt.y += counts.length * COUNTS.line
-    return { room: r, box, need, label, floor, counts, workers: [], crates, more, moreAt, badge }
-  }
   const desks = setDesks(r, w, least)
   const foot = y + h - 2
   const rowH = (foot - label.bottom) / desks.rows
-  const workers = desk.map((run, slot) => placeWorker(run, slot, box, label, desks, rowH))
+  const workers = desk.map((run, slot) => placeWorker(run, slot, box, label, desks, rowH, talkOf(snapshot, run)))
   // The floor starts behind the first row's workers and runs to the room's foot.
   const floor = label.bottom + rowH - 32
   const { crateW, count, across } = deskCrates(r, w, desks, foot - label.bottom)
   const crates = landed.slice(0, count).map((run, i) => ({ run, box: crateBox(across - (i % across), Math.floor(i / across), crateW) }))
-  return { room: r, box, need, label, floor, counts: [], workers, crates, more: landed.length - crates.length, moreAt, badge }
+  return { room: r, box, need, label, floor, workers, crates, more: landed.length - crates.length, moreAt, badge }
 }
 
 /** A room, its workers and its landed crates, as `placed` puts them. */
@@ -636,12 +636,6 @@ function room(placed: PlacedRoom): string {
           `<text x="${n(x + NAME.left)}" y="${n(y + NAME.baseline + NAME.line * i)}" font-size="11" font-weight="500" fill="${style.text}">${esc(line)}</text>`,
       )
       .join('') +
-    placed.counts
-      .map(
-        (line, i) =>
-          `<text x="${n(x + COUNTS.left)}" y="${n(placed.label.bottom + COUNTS.baseline + COUNTS.line * i)}" font-size="${COUNTS.size}" fill="${style.text}">${esc(line)}</text>`,
-      )
-      .join('') +
     '</g>'
   for (const pill of placed.badge) {
     const b = pill.box
@@ -650,7 +644,7 @@ function room(placed: PlacedRoom): string {
       `<rect x="${n(b.x)}" y="${n(b.y)}" width="${n(b.w)}" height="${n(b.h)}" rx="${n(b.h / 2)}" fill="${pill.color}"/>` +
       `<text x="${n(b.x + b.w / 2)}" y="${n(b.y + 9)}" font-size="9" font-weight="600" fill="#FFFFFF" text-anchor="middle">${esc(pill.text)}</text></g>`
   }
-  for (const placedWorker of placed.workers) out += worker(placedWorker)
+  for (const placedWorker of placed.workers) out += worker(placedWorker) + talkMark(placedWorker)
   for (const crate of placed.crates) {
     const c = crate.box
     out += `<use href="#shuyi-landed" x="${n(c.x)}" y="${n(c.y)}" width="${n(c.w)}" height="${n(c.h)}"><title>${esc(runName(crate.run))}</title></use>`
@@ -692,32 +686,6 @@ function hub(snapshot: Snapshot, cx: number, cy: number): string {
   return out
 }
 
-/** The two runs `t` joins, or null when one isn't on the map: then no thread is drawn. */
-function threadRuns(t: Thread, runs: Run[]): [Run, Run] | null {
-  const [a, b] = t.runs.map(item => runs.find(run => run.item === item))
-  return a === undefined || b === undefined ? null : [a, b]
-}
-
-/** A thread between two rooms, dashed purple, with what it is on hover. */
-function thread(t: Thread, runs: Run[], boxes: Map<string, Box>): string {
-  const ends = threadRuns(t, runs)
-  if (ends === null) return ''
-  const [a, b] = ends
-  const [ba, bb] = [boxes.get(groupName(a.group)), boxes.get(groupName(b.group))]
-  if (ba === undefined || bb === undefined) return ''
-  const [x1, y1, x2, y2] = [ba.x + ba.w * 0.25, ba.y + 2, bb.x + bb.w * 0.75, bb.y + 2]
-  const top = Math.min(y1, y2) - 20
-  // The curve's highest point; the bubble sits on it, not across it.
-  const apex = (y1 + y2 + 6 * top) / 8
-  const unread = t.unread > 0 ? ` (${t.unread} unread)` : ''
-  return (
-    `<path class="th" d="M${n(x1)} ${n(y1)} C${n(x1)} ${n(top)} ${n(x2)} ${n(top)} ${n(x2)} ${n(y2)}" fill="none" ` +
-    `stroke="${TALK}" stroke-width="1.5" stroke-dasharray="4 4"><title>${esc(`${runName(a)} is talking with ${runName(b)}${unread}`)}</title></path>` +
-    `<circle cx="${n(x1)}" cy="${n(y1)}" r="2" fill="${TALK}"/><circle cx="${n(x2)}" cy="${n(y2)}" r="2" fill="${TALK}"/>` +
-    `<use class="chibi-bob" href="#chibi-em-talk" x="${n((x1 + x2) / 2 - 9)}" y="${n(apex - 17)}" width="18" height="16"/>`
-  )
-}
-
 /**
  * The snapshot as the map draws it just after a refused edit of this
  * session's (0080): its own run (`me`), while at work, waits, in the
@@ -746,13 +714,12 @@ function bandRoom(count: number): number {
  * The width a room asks of its row (0153): its desks on one row at the
  * least width, and its name's longest word on one line, never under
  * `ROOM_MIN` nor over the map. A room of many desks asks the whole row,
- * and wraps them. What a room with no desk says isn't in it, so the rooms
- * keep their rows as a worker starts or ends (0173).
+ * and wraps them.
  */
 function roomWant(r: Room, least: Least): number {
   const desks = r.runs.filter(atDesk).length
   const word = Math.max(0, ...r.name.split(/\s+/).map(nameTextWidth))
-  return Math.min(bandRoom(1), Math.max(ROOM_MIN, NAME.left + NAME.right + badgeWidth(r) + word + 1, 2 * PAD + Math.max(1, desks) * least.w))
+  return Math.min(bandRoom(1), Math.max(ROOM_MIN, NAME.left + NAME.right + badgeWidth(r) + word + 1, 2 * PAD + desks * least.w))
 }
 
 /**
@@ -772,28 +739,13 @@ function roomWantLines(r: Room, least: Least, lines: number): number {
 }
 
 /**
- * The width a room with no desk asks for its counts on one line, with its
- * crates and its "+n landed" beside them (0173); 0 for a room with a desk.
- */
-function compactWidth(r: Room, least: Least): number {
-  if (r.runs.some(atDesk)) return 0
-  const said = deskless(r)
-  const landed = r.runs.filter(run => run.state === 'landed').length
-  const crates = Math.min(landed, CRATE.most) * (crateWidth(least.desk, false, 1) + 1)
-  const beside = landed > CRATE.most ? Math.max(crates, moreWidth(landed - CRATE.most)) : crates
-  const gap = said !== '' && landed > 0 ? COUNTS.gap : 0
-  return Math.min(bandRoom(1), COUNTS.left + textWidth(said, COUNTS.size) + gap + beside + PAD + 0.01)
-}
-
-/**
  * The most a room is wide (0173), what it needs: its desks at full size
- * with its crates beside them, or, with none, its line of counts with its
- * crates; its name on one line with its badge; never under `want`, what it asks.
+ * with its crates beside them; its name on one line with its badge; never under `want`, what it asks.
  */
-function roomMost(r: Room, least: Least, want: number): number {
+function roomMost(r: Room, want: number): number {
   const desks = r.runs.filter(atDesk).length
   const landed = r.runs.filter(run => run.state === 'landed').length
-  const row = desks === 0 ? compactWidth(r, least) : 2 * PAD + desks * DESK.w + Math.min(landed, CRATE.most) * (CRATE.w + 1)
+  const row = 2 * PAD + desks * DESK.w + Math.min(landed, CRATE.most) * (CRATE.w + 1)
   const title = NAME.left + NAME.right + badgeWidth(r) + nameTextWidth(r.name) + 1
   return Math.max(want, Math.min(bandRoom(1), Math.max(title, row)))
 }
@@ -855,18 +807,17 @@ function band(list: Room[], least: Least): Band {
   // A room is never so narrow that a worker's emote covers its name.
   const weights = list.map(r => Math.max(1.4, r.runs.filter(atDesk).length + 0.35 * r.runs.filter(run => run.state === 'landed').length))
   // A room asks for its name on two lines where the row has the room, then
-  // for its counts on one (0173), then for its name on one, else only its
-  // longest word (0161): a badge never leaves a name one word to a line
-  // beside empty space.
+  // on one, else only its longest word (0161): a badge never leaves a name
+  // one word to a line beside empty space.
   const room = bandRoom(list.length)
   const wants = list.map(r => roomWant(r, least))
-  for (const asked of [(r: Room) => roomWantLines(r, least, 2), (r: Room) => compactWidth(r, least), (r: Room) => roomWantLines(r, least, 1)]) {
+  for (const asked of [(r: Room) => roomWantLines(r, least, 2), (r: Room) => roomWantLines(r, least, 1)]) {
     list.forEach((r, i) => {
       const ask = asked(r)
       if (wants.reduce((sum, w) => sum + w, 0) - wants[i]! + ask <= room + 1e-9) wants[i] = Math.max(wants[i]!, ask)
     })
   }
-  const widths = shares(room, weights, wants, list.map((r, i) => roomMost(r, least, wants[i]!)))
+  const widths = shares(room, weights, wants, list.map((r, i) => roomMost(r, wants[i]!)))
   const h = Math.max(...list.map((r, i) => roomNeed(r, widths[i]!, least)))
   return { rooms: list, widths, h }
 }
@@ -885,16 +836,14 @@ function bandBoxes(b: Band, y: number): [Room, Box][] {
 /**
  * Where the map's parts go, for desks no smaller than `least`: the rows
  * of rooms, half of them (the first, for an odd count) above the hub and
- * the rest below it, and the map's height. `talking` names the rooms a
- * thread is drawn from.
+ * the rest below it, and the map's height. With no room the hub stands
+ * alone, the same few units clear above and below (0227).
  */
-function stack(list: Room[], least: Least, talking: Set<string>) {
+function stack(list: Room[], least: Least) {
   const bands = intoBands(list, least).map(chunk => band(chunk, least))
   const above = Math.ceil(bands.length / 2)
   const boxes: [Room, Box][] = []
-  // Room above the top rooms for a thread's arc and its bubble, only
-  // while one of them has a thread (0173).
-  let y = bands[0]!.rooms.some(r => talking.has(r.name)) ? THREAD_TOP : INSET
+  let y = INSET
   bands.slice(0, above).forEach((b, i) => {
     if (i > 0) y += GAP
     boxes.push(...bandBoxes(b, y))
@@ -922,22 +871,20 @@ function stack(list: Room[], least: Least, talking: Set<string>) {
  */
 function arrange(snapshot: Snapshot, mapWidth: number) {
   const list = rooms(snapshot)
-  const ends = snapshot.threads.flatMap(t => threadRuns(t, snapshot.runs) ?? [])
-  const talking = new Set(ends.map(run => groupName(run.group)))
   let tall = 0
   for (let pass = 0; ; pass++) {
     const least = leastDesk(mapWidth, tall)
-    const made = stack(list, least, talking)
+    const made = stack(list, least)
     const px = Math.round((mapWidth * made.height) / WIDTH)
     if (px <= tall || pass >= 8) return { ...made, least }
     tall = px
   }
 }
 
-/** What the map says, for a reader that can't see it. */
+/** What the map says, for a reader that can't see it: every group's counts, those with no room too (0227). */
 export function mapAlt(snapshot: Snapshot): string {
   const head = `Studio map: ${countStates(snapshot.runs).landed} of ${snapshot.runs.length} pieces landed`
-  return [head, ...rooms(snapshot).map(roomWords)].join('; ')
+  return [head, ...groupsOf(snapshot).filter(r => r.runs.length > 0).map(roomWords)].join('; ')
 }
 
 /** How tall the map is for each unit of its width, drawn `mapWidth` CSS pixels wide. */
@@ -959,7 +906,7 @@ export type MapPlace = { width: number; height: number; hubY: number; rooms: Pla
  */
 export function placeMap(snapshot: Snapshot, mapWidth: number): MapPlace {
   const { boxes, hubY, height, least } = arrange(snapshot, mapWidth)
-  return { width: WIDTH, height, hubY, rooms: boxes.map(([r, box]) => placeRoom(r, box, least)) }
+  return { width: WIDTH, height, hubY, rooms: boxes.map(([r, box]) => placeRoom(snapshot, r, box, least)) }
 }
 
 /** Each worker at a desk and its hit area, in the map's own units: what the pane lays a button over. */
@@ -969,6 +916,9 @@ export function hitMap(snapshot: Snapshot, mapWidth: number): { item: string; hi
 
 /** About how many CSS pixels one of the pane's columns is on the desktop (a ruler in the pane: 83 columns, about 630 pixels). */
 export const PX_PER_COLUMN = 7.5
+
+/** How many CSS pixels one of the pane's rows is on the desktop (measured, `docs/research/0081-clickable-map.md`). */
+export const PX_PER_ROW = 20
 
 /**
  * The map's width in CSS pixels for a pane body `bodyColumns` wide
@@ -995,8 +945,12 @@ export const HOVER_MIN = 12
 
 /** A worker's words on its hover card (0086): its map title's, and its state's legend words. */
 export function hoverWords(run: Run): string {
-  const state = LEGEND.find(([s]) => s === run.state)?.[1] ?? run.state
-  return `${workerWords(run)} · ${state}`
+  return `${workerWords(run)} · ${stateWords(run.state)}`
+}
+
+/** A state in the legend's words. */
+function stateWords(state: RunState): string {
+  return LEGEND.find(([s]) => s === state)?.[1] ?? state
 }
 
 /**
@@ -1007,14 +961,17 @@ export function hoverWords(run: Run): string {
  * worker's slot; the card at that corner, in CSS pixels, back to the hit
  * area's near edges; and the hover card's side and its offset in columns
  * from the card, one clear column away, and its width in columns: the
- * words' or the room the map leaves on that side, whichever is less.
+ * words' or the room the map leaves on that side, whichever is less. A
+ * talking worker has its lines and a small card instead (`talk`, 0227), as a
+ * card beside it would cover the lines and whom they reach.
  */
 export type HitButton = {
   item: string
   run: Run
   span: { width: string; height: string }
   card: { width: number; height: number }
-  hover: { side: 'left' | 'right'; offset: number; width: number; words: string }
+  hover: { side: 'left' | 'right'; offset: number; width: number; words: string } | null
+  talk: TalkHover | null
 }
 
 /** A share of the map in whole percent, rounded down (a Box takes `/^\d{1,3}%$/`). */
@@ -1038,11 +995,16 @@ export function hitButtons(snapshot: Snapshot, mapWidth: number, mapHeight: numb
   return place.rooms
     .flatMap(r => r.workers.map(w => ({ ...w, box: r.box })))
     .sort((a, b) => b.box.y - a.box.y || b.box.x - a.box.x || b.hit.y - a.hit.y || b.hit.x - a.hit.x)
-    .map(({ item, run, hit }) => {
+    .map(({ item, run, hit, talk }) => {
       const [across, down] = [percent(hit.x + hit.w, place.width), percent(hit.y + hit.h, place.height)]
       const card = {
         width: Math.max(1, Math.floor((across * mapWidth) / 100 - hit.x * kx)),
         height: Math.max(1, Math.floor((down * mapHeight) / 100 - hit.y * ky)),
+      }
+      if (talk !== null) {
+        const corner = { x: (across * mapWidth) / 100 - card.width, y: (down * mapHeight) / 100 - card.height }
+        const worker = place.rooms.flatMap(r => r.workers).find(w => w.item === item)!
+        return { item, run, span: { width: `${across}%`, height: `${down}%` }, card, hover: null, talk: talkHover(snapshot, place, worker, mapWidth, corner) }
       }
       const words = hoverWords(run)
       // The card's border and padding, then the words on one line.
@@ -1063,6 +1025,7 @@ export function hitButtons(snapshot: Snapshot, mapWidth: number, mapHeight: numb
         span: { width: `${across}%`, height: `${down}%` },
         card,
         hover: { side, offset, width, words },
+        talk: null,
       }
     })
 }
@@ -1076,6 +1039,258 @@ export function hitButtons(snapshot: Snapshot, mapWidth: number, mapHeight: numb
 function hoverOffset(side: 'left' | 'right', hit: Box, kx: number, far: number, width: number): number {
   const reach = side === 'right' ? (hit.x + hit.w) * kx - (far - width) : far - hit.x * kx
   return Math.ceil(reach / PX_PER_COLUMN - 1e-9) + 1
+}
+
+/** A point on the map, in its own units. */
+export type Point = { x: number; y: number }
+
+/** The lines' colour (0227). */
+export const TALK_LINE = '#AFA9EC'
+
+/** How far over a desk's slot's foot its lines run (0227): under the desks, over nothing. */
+const LANE = 2.5
+
+/** How far in from a room's left edge a line runs up or down it: beside its icon, its name and its desks. */
+const SIDE = 2
+
+/** The room a line keeps from the hub's ring. */
+const HUB_CLEAR = 5
+
+/**
+ * The way from the desk `a` to the desk `b`, as corners of a line that runs
+ * like a cable on the floor (0227): out under the desk, along the foot of
+ * its row, up or down a room at its left edge, between the rooms and round
+ * the ring. So it never crosses a title, a worker, a mark or a crate.
+ */
+function wayBetween(place: MapPlace, a: PlacedWorker, b: PlacedWorker): Point[] {
+  const roomOf = (w: PlacedWorker) => place.rooms.find(r => r.workers.includes(w))!
+  const [ra, rb] = [roomOf(a), roomOf(b)]
+  const middle = (w: PlacedWorker) => w.hit.x + w.hit.w / 2
+  const foot = (w: PlacedWorker) => w.body.y + w.body.h
+  const lane = (w: PlacedWorker) => w.hit.y + w.hit.h - LANE
+  const side = (r: PlacedRoom) => r.box.x + SIDE
+  const way: Point[] = [{ x: middle(a), y: foot(a) }, { x: middle(a), y: lane(a) }]
+  const end: Point[] = [{ x: middle(b), y: lane(b) }, { x: middle(b), y: foot(b) }]
+  if (ra === rb) {
+    if (a.hit.y !== b.hit.y) way.push({ x: side(ra), y: lane(a) }, { x: side(ra), y: lane(b) })
+    return [...way, ...end]
+  }
+  const tops = [...new Set(place.rooms.map(r => r.box.y))].sort((p, q) => p - q)
+  const rows = tops.map(top => place.rooms.filter(r => r.box.y === top))
+  const [ia, ib] = [tops.indexOf(ra.box.y), tops.indexOf(rb.box.y)]
+  const bottomOf = (i: number) => rows[i]![0]!.box.y + rows[i]![0]!.box.h
+  // The corridor under row `i`, as heights near it and near the next row:
+  // one line's, but round the ring's two sides.
+  const isHub = (i: number) => bottomOf(i) < place.hubY && tops[i + 1]! > place.hubY
+  const under = (i: number) => (isHub(i) ? bottomOf(i) + HUB_GAP / 2 : (bottomOf(i) + tops[i + 1]!) / 2)
+  const over = (i: number) => (isHub(i - 1) ? tops[i]! - HUB_GAP / 2 : under(i - 1))
+  // Leaving or entering a room at `y`: straight under a desk of its last
+  // row where `y` is below the room, else along its left edge.
+  const isStraight = (r: PlacedRoom, w: PlacedWorker, y: number) => y > r.box.y && r.workers.every(o => o.hit.y <= w.hit.y)
+  const door = (r: PlacedRoom, w: PlacedWorker, y: number) => (isStraight(r, w, y) ? middle(w) : side(r))
+  const isDown = ib > ia || (ib === ia && ia < rows.length - 1)
+  let at = { x: 0, y: isDown ? under(ia) : over(ia) }
+  at.x = door(ra, a, at.y)
+  if (at.x !== middle(a)) way.push({ x: at.x, y: lane(a) })
+  way.push(at)
+  const go = (x: number, y: number) => {
+    way.push({ x, y: at.y }, { x, y })
+    at = { x, y }
+  }
+  // Across the ring's gap: at the wanted side, but clear of the ring.
+  const round = (x: number) => {
+    const clear = HUB_R + HUB_CLEAR
+    return Math.abs(x - WIDTH / 2) >= clear ? x : WIDTH / 2 + (x + at.x < WIDTH ? -clear : clear)
+  }
+  const last = ib > ia ? over(ib) : ib < ia ? under(ib) : at.y
+  const enter = door(rb, b, last)
+  const step = ib > ia ? 1 : -1
+  for (let i = ia; i !== ib; i += step) {
+    // The gap between row `i` and the next, then that row, if it isn't `b`'s, by a room's left edge.
+    const far = step === 1 ? over(i + 1) : under(i - 1)
+    const through = i + step === ib ? enter : rows[i + step]!.map(side).reduce((p, q) => (Math.abs(q - at.x) < Math.abs(p - at.x) ? q : p))
+    if (Math.abs(far - at.y) > 1e-9) go(round(through), far)
+    if (i + step !== ib) go(through, step === 1 ? under(i + 1) : over(i - 1))
+  }
+  way.push({ x: enter, y: at.y })
+  if (enter !== middle(b)) way.push({ x: enter, y: lane(b) })
+  return [...way, ...end]
+}
+
+/** `way` without corners that turn nothing. */
+function corners(way: Point[]): Point[] {
+  const kept: Point[] = []
+  for (const p of way) {
+    const [q, r] = [kept.at(-1), kept.at(-2)]
+    if (q !== undefined && Math.abs(q.x - p.x) < 1e-6 && Math.abs(q.y - p.y) < 1e-6) continue
+    const isOn = (k: 'x' | 'y') => q !== undefined && r !== undefined && Math.abs(q[k] - p[k]) < 1e-6 && Math.abs(r[k] - q[k]) < 1e-6
+    if (isOn('x') || isOn('y')) kept.pop()
+    kept.push(p)
+  }
+  return kept
+}
+
+/** The lines of the worker on `item` (0227): one to each worker it talks with, from its desk to theirs. */
+export function talkWays(snapshot: Snapshot, place: MapPlace, item: string): { to: string; way: Point[] }[] {
+  const seats = new Map(place.rooms.flatMap(r => r.workers).map(w => [w.item, w]))
+  const from = seats.get(item)
+  if (from === undefined) return []
+  const ways = partnersOf(snapshot, from.run).map(other => ({ to: other.item, way: corners(wayBetween(place, from, seats.get(other.item)!)) }))
+  // A line straight down out of the room takes the ones along the same row
+  // of desks with it, so two never run side by side there.
+  const room = place.rooms.find(r => r.workers.includes(from))!
+  const under = ways.map(({ way }) => way[1]!).find(p => p.y > room.box.y + room.box.h && Math.abs(p.x - ways[0]!.way[0]!.x) < 1e-6)?.y
+  return ways.map(({ to, way }) => {
+    const other = seats.get(to)!
+    if (under === undefined || !room.workers.includes(other) || other.hit.y !== from.hit.y) return { to, way }
+    const [a, b] = [way[0]!, way.at(-1)!]
+    return { to, way: [a, { x: a.x, y: under }, { x: b.x, y: under }, b] }
+  })
+}
+
+/**
+ * A still drawing laid over the map: its corner from a Box's top left in
+ * cells, its size in CSS pixels, and its Box's width in columns. The app
+ * draws a picture no wider than its Box, and gives an absolute Box with no
+ * width only what its parent has right of `left`: without `columns` a line
+ * shrinks to its worker's own desk, and one past it is gone (0227).
+ */
+export type Piece = { left: number; top: number; columns: number; width: number; height: number; source: string }
+
+/** What the pane shows while the pointer is on a talking worker (0227): its lines, and a card with its name, `under` pixels below the map where no place on it is free. */
+export type TalkHover = { lines: Piece[]; label: Piece & { words: string; under: number } }
+
+/** A talking worker's card (0227): text as big as the pane's, in CSS pixels. */
+const CARD = { font: 12, line: 17, padX: 9, padY: 6, gap: 6, widths: [200, 160, 130], far: 170 }
+
+/** One box of words, each line in its colour. */
+function cardOf(lines: { text: string; color: string }[], edge: string): { source: string; width: number; height: number } {
+  const long = (text: string) => Math.ceil(cardText(text))
+  const width = Math.max(...lines.map(l => long(l.text))) + 2 * CARD.padX
+  const height = lines.length * CARD.line + 2 * CARD.padY
+  const texts = lines.map((l, i) => `<text x="${CARD.padX}" y="${CARD.padY + i * CARD.line + 13}" fill="${l.color}" textLength="${long(l.text)}" lengthAdjust="spacing">${esc(l.text)}</text>`)
+  const source =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">` +
+    `<rect x=".5" y=".5" width="${width - 1}" height="${height - 1}" rx="6" fill="#2C2C2A" stroke="${edge}"/>` +
+    `<g font-size="${CARD.font}" font-family="system-ui,sans-serif">${texts.join('')}</g></svg>`
+  return { source, width, height }
+}
+
+/** About how wide `text` draws on a card. */
+function cardText(text: string): number {
+  return ([...text].reduce((sum, c) => sum + charWidth(c), 0) * CARD.font) / 11
+}
+
+/**
+ * Where on the map a card `w` by `h` CSS pixels is over nothing that is
+ * drawn, nearest to `me`, or null where that is nowhere near: beside the
+ * ring, or on a wall with no desk. It touches no `block` and no room's edge.
+ */
+function freePlace(place: MapPlace, k: number, me: Box, blocks: Box[], w: number, h: number): Point | null {
+  const [right, down] = [place.width * k - w, place.height * k - h]
+  const rooms = place.rooms.map(r => grown(r.box, k, 0))
+  const isFree = (x: number, y: number) => {
+    const near = Math.hypot(Math.max(x - (WIDTH / 2) * k, 0, (WIDTH / 2) * k - x - w), Math.max(y - place.hubY * k, 0, place.hubY * k - y - h))
+    if (near < HUB_R * k + CARD.gap) return false
+    const touches = (b: Box, g: number) => x < b.x + b.w + g && b.x < x + w + g && y < b.y + b.h + g && b.y < y + h + g
+    if (blocks.some(b => touches(b, 0))) return false
+    return rooms.every(b => !touches(b, 4) || (x >= b.x + 4 && x + w <= b.x + b.w - 4 && y >= b.y + 4 && y + h <= b.y + b.h - 4))
+  }
+  // Only the places near enough, and only those nearer than the best so far are looked at.
+  const step = 6
+  const first = (edge: number) => Math.max(0, Math.ceil(edge / step) * step)
+  let best: { far: number; at: Point } | null = null
+  for (let y = first(me.y - h - CARD.far); y <= Math.min(down, me.y + me.h + CARD.far); y += step) {
+    const above = Math.max(y - me.y - me.h, 0, me.y - y - h)
+    if (above >= (best?.far ?? Infinity)) continue
+    for (let x = first(me.x - w - CARD.far); x <= Math.min(right, me.x + me.w + CARD.far); x += step) {
+      const gap = Math.hypot(Math.max(x - me.x - me.w, 0, me.x - x - w), above)
+      const far = gap + Math.abs(x + w / 2 - me.x - me.w / 2) / 4
+      if (gap <= CARD.far && far < (best?.far ?? Infinity) && isFree(x, y)) best = { far, at: { x, y } }
+    }
+  }
+  return best?.at ?? null
+}
+
+/** A box of the map in CSS pixels, `by` wider on each side. */
+function grown(b: Box, k: number, by: number): Box {
+  return { x: b.x * k - by, y: b.y * k - by, w: b.w * k + 2 * by, h: b.h * k + 2 * by }
+}
+
+/**
+ * A talking worker's lines and card (0227), placed from its button's top
+ * left (`from`, in CSS pixels). A line is thin bars, one for each stretch,
+ * from the underside of one desk's top to the other's: a Box takes the
+ * pointer over all it spans, so a drawing the size of the map would hold the
+ * hover on. Nothing is drawn round a bubble, whoever is hovered (Nick's review).
+ */
+function talkHover(snapshot: Snapshot, place: MapPlace, worker: PlacedWorker, mapWidth: number, from: Point): TalkHover {
+  const k = mapWidth / place.width
+  const thick = Math.max(2, Math.round(1.2 * k))
+  const pieceAt = (x: number, y: number, size: { width: number; height: number; source: string }): Piece => ({
+    left: (x - from.x) / CELL_PX,
+    top: (y - from.y) / PX_PER_ROW,
+    columns: Math.ceil(size.width / CELL_PX),
+    ...size,
+  })
+  // Both ends of a bar round as every other bar's do, so two bars that meet at a corner end flush.
+  const edge = (at: number) => Math.round(at * k - thick / 2)
+  const bar = (p: Point, q: Point): Box => {
+    const [x, y] = [edge(Math.min(p.x, q.x)), edge(Math.min(p.y, q.y))]
+    return { x, y, w: edge(Math.max(p.x, q.x)) + thick - x, h: edge(Math.max(p.y, q.y)) + thick - y }
+  }
+  const workers = place.rooms.flatMap(r => r.workers)
+  const seats = new Map(workers.map(w => [w.item, w]))
+  // A desk's legs are 5 of its 34 pixels' width tall: a line ends under its top.
+  const upTo = (w: PlacedWorker, p: Point) => ({ x: p.x, y: p.y - (5 * w.body.w) / 34 })
+  const bars = talkWays(snapshot, place, worker.item).flatMap(({ to, way }) => {
+    const other = seats.get(to)!
+    const line = [upTo(worker, way[0]!), ...way.slice(1, -1), upTo(other, way.at(-1)!)]
+    return line.slice(1).map((q, i) => bar(line[i]!, q))
+  })
+  // Two lines that share a stretch draw it once.
+  const once = [...new Map(bars.map(b => [`${b.x} ${b.y} ${b.w} ${b.h}`, b])).values()]
+  const lines = once.map(b =>
+    pieceAt(b.x, b.y, { width: b.w, height: b.h, source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${b.w} ${b.h}" width="${b.w}" height="${b.h}"><rect width="${b.w}" height="${b.h}" fill="${TALK_LINE}"/></svg>` }),
+  )
+  const blocks = [
+    ...once.map(b => grown(b, 1, CARD.gap)),
+    ...workers.map(w => grown(w.hit, k, 2)),
+    ...place.rooms.flatMap(r => [
+      { x: r.box.x * k, y: r.box.y * k, w: r.box.w * k, h: (r.label.bottom - r.box.y) * k },
+      ...r.crates.map(c => grown(c.box, k, 4)),
+      ...(r.more > 0 ? [grown({ x: r.moreAt.x - moreWidth(r.more), y: r.moreAt.y - MORE.h, w: moreWidth(r.more), h: MORE.h + 4 }, k, 4)] : []),
+    ]),
+  ]
+  const color = COLOR[worker.run.state]
+  const me = grown(worker.hit, k, 0)
+  const cards = CARD.widths.map(most => {
+    let name = SHORT_NAME
+    while (name > 8 && cardText(shortName(runName(worker.run), name)) + 2 * CARD.padX > Math.min(most, mapWidth)) name--
+    const texts = [
+      { text: shortName(runName(worker.run), name), color: '#F1EFE8' },
+      { text: stateWords(worker.run.state), color },
+    ]
+    return { ...cardOf(texts, color), words: texts.map(t => t.text).join(' · ') }
+  })
+  for (const card of cards) {
+    const at = freePlace(place, k, me, blocks, card.width, card.height)
+    if (at !== null) return { lines, label: { ...pieceAt(at.x, at.y, card), words: card.words, under: 0 } }
+  }
+  // No free place near it: under the map, in the room the pane keeps there.
+  const card = cards[0]!
+  const x = Math.max(0, Math.min(mapWidth - card.width, me.x + me.w / 2 - card.width / 2))
+  return { lines, label: { ...pieceAt(Math.round(x), Math.round(place.height * k) + 4, card), words: card.words, under: card.height + 4 } }
+}
+
+/** The room to keep under the map for the cards no place on it is free for (0227), in CSS pixels. */
+export function hoverStrip(buttons: HitButton[]): number {
+  return Math.max(0, ...buttons.map(b => b.talk?.label.under ?? 0))
+}
+
+/** A clear drawing `height` CSS pixels tall: room that is kept. */
+export function gapSvg(height: number): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 ${height}" width="1" height="${height}"></svg>`
 }
 
 /** The near-invisible card a worker's button holds (0081): one still rect at 0.01 opacity, which takes the press over its whole box. */
@@ -1103,14 +1318,12 @@ export function mapSvg(snapshot: Snapshot, mapWidth: number, marked: string | nu
   const place = placeMap(snapshot, mapWidth)
   const { height, hubY, rooms: placed } = place
   const cx = WIDTH / 2
-  const boxes = new Map(placed.map(p => [p.room.name, p.box]))
   return (
     // Its own size, which the pane scales to the `width` the mod gives it,
     // the height following (the size probes, 2026-12-17).
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${n(height)}" width="${WIDTH}" height="${n(height)}">` +
-    `<style>${SPRITE_CSS}${MAP_CSS}</style><defs>${SYMBOLS}${LANDED}</defs>` +
+    `<style>${SPRITE_CSS}${MAP_CSS}</style><defs>${SYMBOLS}${ICONS}${LANDED}</defs>` +
     placed.map(room).join('') +
-    snapshot.threads.map(t => thread(t, snapshot.runs, boxes)).join('') +
     hub(snapshot, cx, hubY) +
     ring(placed, marked) +
     '</svg>'
@@ -1195,7 +1408,7 @@ export function chipSvg(group: Group, index: number): { source: string; width: n
   const words = chipWords(group)
   const textWidth = Math.round([...words].reduce((sum, c) => sum + charWidth(c), 0))
   const width = 21 + textWidth + 7
-  const symbol = SYMBOLS.match(new RegExp(`<symbol id="${style.icon}"[^]*?</symbol>`))?.[0] ?? ''
+  const symbol = `${SYMBOLS}${ICONS}`.match(new RegExp(`<symbol id="${style.icon}"[^]*?</symbol>`))?.[0] ?? ''
   const source =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${CHIP_HEIGHT}" width="${width}" height="${CHIP_HEIGHT}">` +
     `<defs>${symbol}</defs><rect width="${width}" height="${CHIP_HEIGHT}" rx="7" fill="${style.chip}"/>` +
@@ -1230,7 +1443,7 @@ function legendItem(mark: string, markWidth: number, count: string, countColor: 
 
 /**
  * The map's legend: every emote with how many pieces show it, then the
- * talking thread, each a fixed-size item (Nick's review: the legend keeps
+ * speech bubble, each a fixed-size item (Nick's review: the legend keeps
  * its size as the map grows), which the pane wraps by its width. A change
  * to sign off has its own line over the map (0166), so its emote is named
  * here and only the other pieces are counted.
@@ -1241,8 +1454,8 @@ export function legendItems(snapshot: Snapshot): { source: string; width: number
     id === 'shuyi-landed'
       ? `${SYMBOLS.match(/<symbol id="chibi-crate"[^]*?<\/symbol>/)?.[0] ?? ''}${LANDED}`
       : (SYMBOLS.match(new RegExp(`<symbol id="${id}"[^]*?</symbol>`))?.[0] ?? '')
-  // Only the states some piece is in (0156), and "talking" only while
-  // the map draws a thread: one whose two runs are both on it.
+  // Only the states some piece is in (0156), and the speech
+  // bubble only while the map draws one (0227).
   const listed = countStates(snapshot.runs.filter(run => !isShown(run)))
   const items = LEGEND.filter(([state]) => counts[state] > 0).map(([state]) => {
     const words = countedWords(state, listed[state] || 1)
@@ -1254,11 +1467,10 @@ export function legendItems(snapshot: Snapshot): { source: string; width: number
     const markWidth = emote === undefined ? 10 : Math.ceil(emote[1] * 1.4)
     return legendItem(mark, markWidth, listed[state] === 0 ? '' : String(listed[state]), COLOR[state], words, emote === undefined ? '' : symbol(emote[0]))
   })
-  const talk =
-    `<use href="#chibi-em-talk" x="0" y="3" width="14" height="12"/>` +
-    `<path d="M16 9h12" stroke="${TALK}" stroke-width="1.5" stroke-dasharray="3 2"/>`
-  const talking = snapshot.threads.some(t => t.runs.every(item => snapshot.runs.some(run => run.item === item)))
-  if (talking) items.push(legendItem(talk, 28, '', TALK, 'talking', symbol('chibi-em-talk')))
+  if (snapshot.runs.some(run => talkOf(snapshot, run) !== null)) {
+    const bubble = `<use href="#chibi-em-talk" x="0" y="3" width="14" height="12.44"/>`
+    items.push(legendItem(bubble, 14, '', '', 'talking to each other', symbol('chibi-em-talk')))
+  }
   return items
 }
 
