@@ -10,7 +10,9 @@
 //! keeps one `land.pr_wait` running beside each open pull request, whose
 //! exit means only "look now". On GitHub, with no command named, it keeps
 //! listeners of its own ([`crate::listen`], ticket 0255), and tells of a
-//! conflict, a failed check and all checks finished too.
+//! conflict, a failed check and all checks finished too. One added to the
+//! course with no item (ticket 0256) is heard there as any other; its end
+//! only takes it off the course.
 //!
 //! Two holes a listener alone would have are closed here. A listener hears
 //! nothing from before it attached, so the state is read as it starts, and
@@ -33,6 +35,7 @@ use shuyi_crew::fix::{PrState, pr_word};
 use shuyi_crew_plan::Target;
 
 use crate::config::Config;
+use crate::course::AddedPr;
 use crate::fix_cmd::plain_branch;
 use crate::github::{self, Pr, Sought};
 use crate::landing::number;
@@ -87,13 +90,17 @@ const FAILURES: u32 = 3;
 /// costs no more than none.
 const SOON: Duration = Duration::from_secs(2);
 
-/// A run whose pull request is listened for.
+/// A run whose pull request is listened for, or a pull request with no item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Heard {
+    /// Its item, or `#<n>` of one that has none.
     item: String,
-    /// Its last start.
+    /// Its last start, or its `pull-request-added`.
     start: String,
+    /// Its branch, or `#<n>` again: two may have one branch.
     branch: String,
+    /// The pull request itself, where it has no item (ticket 0256).
+    added: Option<AddedPr>,
     /// Its branch's tip here.
     tip: String,
     /// The commit it started at, when its start says.
@@ -105,11 +112,25 @@ pub struct Heard {
 }
 
 impl Heard {
+    fn with_no_item(added: AddedPr) -> Self {
+        Self {
+            item: added.id(),
+            start: added.event.clone(),
+            branch: added.id(),
+            tip: String::new(),
+            from: None,
+            open: true,
+            waits: false,
+            added: Some(added),
+        }
+    }
+
     /// What its pull request is found by: its tip too, once it made one.
     fn sought(&self) -> Sought<'_> {
         let made = self.from.as_ref().is_some_and(|from| *from != self.tip);
         Sought {
             branch: &self.branch,
+            number: self.added.as_ref().map(|a| a.number),
             tip: made.then_some(self.tip.as_str()),
         }
     }
@@ -119,7 +140,8 @@ impl Heard {
 /// branch, whatever became of its session, but one that landed. With no
 /// course, this clone's open starts, and a closed one only while `origin`
 /// has its branch. A branch whose name isn't `plain` is left out where it
-/// would be put in a command's line.
+/// would be put in a command's line, and so is a pull request with no item,
+/// which no command is given.
 fn runs(root: &Path, events: &[Event], plain: bool) -> Vec<Heard> {
     let course = crate::course::now(events);
     let landed = landed_branches(events);
@@ -158,9 +180,35 @@ fn runs(root: &Path, events: &[Event], plain: bool) -> Vec<Heard> {
             from: start.head.clone(),
             open: is_open,
             waits: waits(events, start) == Some(Waits::Merge),
+            added: None,
         });
     }
+    if !plain {
+        let added = crate::course::added(events).into_iter();
+        // An item that took its branch up since has it.
+        let own: Vec<Heard> = added
+            .filter(|a| !found.iter().any(|h| h.branch == a.branch))
+            .map(Heard::with_no_item)
+            .collect();
+        found.extend(own);
+    }
     found
+}
+
+/// The item of the course whose run has the pull request `pr`, if one has.
+pub fn item_of(root: &Path, events: &[Event], pr: &Pr) -> Option<String> {
+    let given = crate::course::now(events)?.branches;
+    let own = |h: &Heard| {
+        h.added.is_none() && (h.branch == pr.branch || h.sought().tip == Some(pr.head.commit()))
+    };
+    runs(root, events, false)
+        .into_iter()
+        .find(own)
+        .map(|h| h.item)
+        .or_else(|| {
+            let given = given.into_iter().find(|g| g.branch == pr.branch);
+            given.map(|g| g.item)
+        })
 }
 
 /// One branch's `land.pr_wait`.
@@ -265,6 +313,32 @@ struct Change {
     what: String,
 }
 
+impl Change {
+    /// Its event, and what writes it: the pull request's head.
+    fn event(self) -> (Kind, Writer) {
+        let commit = self.pr.head.commit().to_owned();
+        let branch = match &self.run.added {
+            Some(_) => self.pr.branch,
+            None => self.run.branch,
+        };
+        let writer = Writer {
+            branch: Some(branch),
+            head: Some(commit.clone()),
+            unreadable: None,
+        };
+        let kind = Kind::PullRequestChanged {
+            item: self.run.item,
+            title: self.run.added.map(|added| added.title),
+            start: self.run.start,
+            pr: self.pr.url,
+            commit,
+            change: self.kind.to_owned(),
+            what: self.what,
+        };
+        (kind, writer)
+    }
+}
+
 /// When something is read again, and until when.
 type Again = (Instant, Instant);
 
@@ -300,6 +374,9 @@ pub struct Hosted {
     older: BTreeSet<(String, String)>,
     /// The branches whose state is read again: when next, and until when.
     fresh: BTreeMap<String, Again>,
+    /// How much of the journal was looked through for a pull request added
+    /// or dropped.
+    journal: Option<u64>,
     /// What was said on standard error, each thing once.
     said: Said,
 }
@@ -321,6 +398,7 @@ impl Hosted {
         store: &Store,
         timed: bool,
     ) -> Result<bool, String> {
+        self.journal.get_or_insert_with(|| store.journal_len());
         let before = store.events()?.last().map_or(0, number);
         let runs = if let Reader::GitHub(_) = Reader::of(root, config) {
             self.hear(root, config, store)?
@@ -515,19 +593,7 @@ impl Hosted {
             if told(&events, &change) {
                 continue;
             }
-            let writer = Writer {
-                branch: Some(change.run.branch.clone()),
-                head: Some(commit.to_owned()),
-                unreadable: None,
-            };
-            let kind = Kind::PullRequestChanged {
-                item: change.run.item,
-                start: change.run.start,
-                pr: change.pr.url.clone(),
-                commit: commit.to_owned(),
-                change: change.kind.to_owned(),
-                what: change.what,
-            };
+            let (kind, writer) = change.event();
             lock.append(kind, &writer)?;
         }
         Ok(())
@@ -570,7 +636,8 @@ impl Hosted {
         store: &Store,
         runs: &[Heard],
     ) -> Result<(), String> {
-        let all: Vec<&Heard> = runs.iter().collect();
+        // Git alone doesn't know a pull request by its number.
+        let all: Vec<&Heard> = runs.iter().filter(|r| r.added.is_none()).collect();
         self.landed_by(root, config, store, &all, &|late| {
             merged::close_by_git(root, config, store, late)
         })
@@ -601,7 +668,8 @@ impl Hosted {
             };
             let (heard, why) = if let Some(off) = self.listen.off().filter(|_| self.listen.by_git())
             {
-                ("polled", Some(off))
+                let heard = if run.added.is_some() { "no" } else { "polled" };
+                (heard, Some(off))
             } else if self.unread.contains(&run.branch) {
                 ("no", Some("unread"))
             } else if let Some(pr) = pr {
@@ -613,7 +681,9 @@ impl Hosted {
             };
             Some(Watched {
                 item: run.item.clone(),
-                branch: run.branch.clone(),
+                branch: (run.added.as_ref())
+                    .map_or(&run.branch, |a| &a.branch)
+                    .clone(),
                 pr: pr.map(|pr| pr.url.clone()),
                 heard: heard.to_owned(),
                 why: why.map(str::to_owned),
@@ -676,6 +746,11 @@ impl Hosted {
         let now = Instant::now();
         for (run, state) in runs.iter().zip(states) {
             let was = self.last.get(&run.branch).cloned();
+            if let (Some(added), PrState::Merged | PrState::Closed) = (&run.added, &state) {
+                over(root, store, added, state == PrState::Merged)?;
+                self.last.insert(run.branch.clone(), state);
+                continue;
+            }
             match &state {
                 // What `gh` lacks is said once, by the listeners.
                 PrState::Unknown(_) if self.hears && self.listen.by_git() => continue,
@@ -885,12 +960,14 @@ impl Hosted {
     }
 
     /// Waits until `until`, holding nothing; ends at once when a listener
-    /// says something, when a fresh read does or is due, or when `replaced`
-    /// says that another watcher takes over.
+    /// says something, when a fresh read does or is due, when a pull request
+    /// is added to the course in `store` or dropped, or when `replaced` says
+    /// that another watcher takes over.
     pub fn wait(
         &mut self,
         root: &Path,
         config: &Config,
+        store: Option<&Store>,
         until: Instant,
         replaced: &dyn Fn() -> bool,
     ) -> Woke {
@@ -919,7 +996,9 @@ impl Hosted {
             if replaced() {
                 return Woke::Replaced;
             }
-            if heard || self.changed(root, config) || self.own_word() {
+            let journal = store.zip(self.journal.as_mut());
+            let joined = journal.is_some_and(|(store, from)| store.pull_requests_since(from));
+            if joined || heard || self.changed(root, config) || self.own_word() {
                 return Woke::Look;
             }
             let now = Instant::now();
@@ -1032,7 +1111,7 @@ pub fn until_ended(root: &Path, config: &Config, branch: &str) -> Result<String,
         hosted.last.insert(branch.to_owned(), PrState::Open);
         hosted.listen_to(root, config, std::iter::once(branch), timed);
         let until = Instant::now() + EVERY;
-        timed = hosted.wait(root, config, until, &|| false) == Woke::Due;
+        timed = hosted.wait(root, config, None, until, &|| false) == Woke::Due;
     }
 }
 
@@ -1144,6 +1223,23 @@ fn closed(store: &Store, run: &Heard, open_at: u64, pr: Option<String>) -> Resul
         },
     )?;
     Ok(())
+}
+
+/// Journals that the pull request `added`, which has no item, merged or
+/// closed: it is on the course no more, and nothing else is done for it.
+fn over(root: &Path, store: &Store, added: &AddedPr, merged: bool) -> Result<(), String> {
+    let writer = Writer::here(root);
+    let lock = store.lock()?;
+    // Another watcher wrote it, or it was dropped, while this one looked.
+    if !crate::course::added(&lock.events()?).contains(added) {
+        return Ok(());
+    }
+    let kind = Kind::PullRequestDropped {
+        number: added.number,
+        title: added.title.clone(),
+        ended: Some(if merged { "merged" } else { "closed" }.to_owned()),
+    };
+    lock.append(kind, &writer).map(|_| ())
 }
 
 /// Lets go of what landed runs still hold: their claims here and on

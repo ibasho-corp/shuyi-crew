@@ -868,3 +868,22 @@ fn every_pull_request_is_read_in_one_call() {
     // One for what merged, one for the lines.
     assert_eq!(asked(), before + 2);
 }
+
+/// Ticket 0256: one by its number, read afresh, whoever's it is.
+#[test]
+fn a_pull_request_is_answered_for_by_its_number() {
+    let p = on_github("own-number", "main: \"main\"");
+    assert_eq!(p.pr("#161"), "#161 change 161: ready");
+    assert_eq!(p.pr("161"), "#161 change 161: ready");
+    assert_eq!(
+        p.pr("https://github.com/o/r/pull/161"),
+        "#161 change 161: ready"
+    );
+    // An item's id stays the item's.
+    assert_eq!(p.pr("0002"), "0002 #161: ready");
+    let merged = on_github::merged(p.pull("0002"), "2099-01-01T00:00:00Z", "0123456789abcdef");
+    p.github(&[merged]);
+    assert_eq!(p.pr("#161"), "#161 change 161: merged as 0123456789ab");
+    let out = p.crew(&p.dir, &["pr", "#99"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+}

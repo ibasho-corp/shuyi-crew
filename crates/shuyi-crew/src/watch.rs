@@ -30,7 +30,7 @@ mod overlap;
 /// (a failed one is its to fix; a session that ends on it writes the
 /// `finish` that wakes), a `land-queued`, a non-blocking `problem`
 /// ([`after`]), an `ask` or `answered`, a peer's message.
-pub const ACTS_ON: [&str; 17] = [
+pub const ACTS_ON: [&str; 18] = [
     // The course's open pull requests answered for (ticket 0185); one with
     // no line in it is the watcher's own note ([`after`]).
     "pull-requests",
@@ -39,6 +39,9 @@ pub const ACTS_ON: [&str; 17] = [
     // One conflicts, a check of it failed, or all have finished (ticket
     // 0255).
     "pull-request-changed",
+    // One with no item merged or closed (ticket 0256); one that `pr --drop`
+    // took off wakes nobody ([`after`]).
+    "pull-request-dropped",
     "conflict",
     "cleared",
     // Two runs on one resource before a commit (ticket 0126); its
@@ -91,6 +94,7 @@ pub fn after(events: &[Event], after: u64) -> Vec<&Event> {
             // from the journal: it needs nothing of the conductor now.
             Kind::Problem { blocking, .. } => *blocking,
             Kind::PullRequests { prs, .. } => !prs.is_empty(),
+            Kind::PullRequestDropped { ended, .. } => ended.is_some(),
             Kind::Compacted { .. } => crate::owed::comes_due_at(events, e),
             Kind::Preview { action, .. } => {
                 matches!(action.as_str(), "loaded" | "conflict" | "none")
@@ -105,6 +109,17 @@ pub fn after(events: &[Event], after: u64) -> Vec<&Event> {
                 .unwrap_or(false)
         })
         .collect()
+}
+
+/// Whether `e` is only about pull requests with no item (ticket 0256),
+/// which no step has anything to do for.
+pub fn has_no_item(e: &Event) -> bool {
+    match &e.kind {
+        Kind::PullRequestDropped { .. } => true,
+        Kind::PullRequestChanged { item, .. } => item.starts_with('#'),
+        Kind::PullRequests { prs, .. } => prs.iter().all(|pr| pr.item.starts_with('#')),
+        _ => false,
+    }
 }
 
 /// The branches whose conflicts are the conductor's (ticket 0121): the
@@ -168,6 +183,9 @@ fn pull_requests(events: &[&Event]) -> Vec<String> {
     let (mut ended, mut moved) = (Vec::new(), false);
     let mut last: Vec<crate::store::PrLine> = Vec::new();
     for e in events {
+        if let Kind::PullRequestDropped { number, .. } = &e.kind {
+            last.retain(|l| l.item != format!("#{number}"));
+        }
         if let Kind::PullRequests {
             ended: more,
             moved: again,
@@ -183,7 +201,7 @@ fn pull_requests(events: &[&Event]) -> Vec<String> {
                 last.clear();
             }
             for pr in prs {
-                last.retain(|l| l.branch != pr.branch);
+                last.retain(|l| l.key() != pr.key());
                 last.push(pr.clone());
             }
         }
@@ -294,11 +312,26 @@ fn preview_said(e: &Kind) -> String {
     }
 }
 
-/// What `said` says of a `pull-request-changed` event.
+/// What `said` says of a `pull-request-changed` event, or of a pull request
+/// with no item that ended.
 fn changed(kind: &Kind) -> String {
     use crate::prose::short;
+    if let Kind::PullRequestDropped {
+        number,
+        title,
+        ended,
+    } = kind
+    {
+        let how = match ended.as_deref() {
+            Some("merged") => "merged",
+            Some(_) => "was closed unmerged",
+            None => "was dropped",
+        };
+        return format!("#{number} {} {how}.", short(title, crate::ready::TITLE));
+    }
     let Kind::PullRequestChanged {
         item,
+        title,
         pr,
         change,
         what,
@@ -307,11 +340,15 @@ fn changed(kind: &Kind) -> String {
     else {
         return String::new();
     };
-    let (pr, what) = (short(pr, 150), short(what, 200));
+    let what = short(what, 200);
+    let of = match title {
+        Some(title) => format!("{item} {}", short(title, crate::ready::TITLE)),
+        None => format!("{item}'s pull request {}", short(pr, 150)),
+    };
     match change.as_str() {
-        "conflict" => format!("{item}'s pull request {pr} conflicts with `{what}`."),
-        "check-failed" => format!("A check failed on {item}'s pull request {pr}: {what}."),
-        _ => format!("Every check has finished on {item}'s pull request {pr}: {what}."),
+        "conflict" => format!("{of} conflicts with `{what}`."),
+        "check-failed" => format!("A check failed on {of}: {what}."),
+        _ => format!("Every check has finished on {of}: {what}."),
     }
 }
 
@@ -367,7 +404,7 @@ fn said(e: &Event) -> String {
             pr.as_ref()
                 .map_or_else(String::new, |pr| format!(" {}", short(pr, 150)))
         ),
-        kind @ Kind::PullRequestChanged { .. } => changed(kind),
+        kind @ (Kind::PullRequestChanged { .. } | Kind::PullRequestDropped { .. }) => changed(kind),
         Kind::Landed { item, pr, .. } => format!(
             "{item} landed{}, and a run waits on it: `shuyi-crew woke` says whom to wake.",
             pr.as_ref()
