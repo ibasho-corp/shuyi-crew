@@ -24,6 +24,9 @@ real course of chats shows it: that the app still lets the main chat start
 the next chats after such a watcher journaled a merge. The app decides that
 by what opened the turn (0097), and nothing here can play it.
 
+**Ready on landing:** it waits on nothing but 0258 and Nick's setup below,
+which its session asks for when it starts.
+
 ## Nick input
 
 **Setup:** in a chat of the Claude desktop app on this repository, ask for
