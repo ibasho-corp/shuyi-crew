@@ -1,7 +1,7 @@
 ---
 id: "0264"
-title: "The watcher's timed pass costs next to nothing while no branch, worktree or pull request changed"
-type: feature
+title: "The watcher's pass over a big course takes seconds: every pair is merged by one git, and a pair whose two commits didn't move isn't merged again, by this watcher or the next"
+type: bug
 change: fix
 milestone: "0.4.1"
 model: opus-5.6 / gpt-6.1-sol
@@ -16,25 +16,41 @@ completed:
 
 ## Context
 
-0255 set a budget for the course's watcher: under 1% of one core over ten
-minutes, idle, with ten pull requests. Its listeners keep to it. The pass
-the watcher makes every 60 s does not, and is older than 0255.
+**High priority, the first of the two** (0291 is the other). With about 50
+open runs the pass takes 13 minutes and nothing is heard meanwhile: Nick's
+Shuyi Engine chat reported it on 2026-12-31, on 0.4.0. This alone brings
+the pass well under the 180 s after which a watcher counts as stopped.
 
-Measured on Nick's computer on 2026-12-28, a debug build, two runs and two
-open pull requests, every process the watcher started counted (a Windows
-job's own accounting):
+**The cause.** `merge` in `watch.rs` goes through the pairs one after the
+other, and `conflicts` starts five git processes for each: `commit_of`
+twice, each a `git show-ref --exists` (`git::has_branch`) and a `git
+rev-parse --verify`, then one `git merge-tree`. With *n* runs there are
+*n*(*n*+1)/2 pairs, the base's included. Nothing is kept: the next pass
+asks it all again, and so does the next watcher, which each wake starts.
 
-- with a pass every 60 s: 1.65 s of CPU and 48 processes a minute, 2.7% of
-  one core;
-- with none (`--every 600`): 0.02 s and no process a minute, 0.03%.
+**Measured on Shuyi Engine on 2026-12-31** (Windows, git 2.55, the computer
+busy with other work), by its store and journal, reading only:
 
-31 of the 48 are the branches' pass (`watch::pass`): for each live branch
-its state, its changes and its worktree's status, then a `merge-tree` for
-each pair, whether or not a tip moved. So it grows with the square of the
-runs. The rest are the pull requests' and the verdicts' timed reads.
+- 55 live runs, so 1,540 pairs and about 7,700 git processes. The first
+  pass ended 792 s after the watcher began: about ten processes a second.
+- Its runs were 53 branches with an open start and two with a claim alone.
+- `git merge-tree --write-tree --stdin`, one process given all 1,431 pairs
+  of the 53 and the base, answered in 22.9 s.
 
-**Ready on landing:** it changes only what the pass repeats, and no ticket
-has to come before it.
+**Measured on this repository on 2026-12-28** (a debug build, two runs, two
+open pull requests, every process counted): a pass every 60 s is 1.65 s of
+CPU and 48 processes a minute, 2.7% of one core; without it 0.03%. 0255's
+budget is under 1% with ten pull requests. 31 of the 48 are this pass.
+
+**Not by skipping pairs that share no file**, as the report asks. 417 of
+those 1,378 pairs of runs share a path by their own commits, but the others
+can conflict too: the 53 runs had 9 different forks, and a branch with a
+newer one brings the base's changes since; and a folder renamed on one side
+conflicts with a file added in it on the other. One process makes that, and
+running a few at a time, unneeded.
+
+**Ready on landing:** it changes only how a pass asks, and no ticket has to
+come before it.
 
 ## Nick input
 
@@ -42,39 +58,63 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/git.rs`, `crates/shuyi-crew/tests/watch.rs`, `docs/live-state.md`, `changelog/0264.md`
+**Touches:** `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/claim.rs`, `crates/shuyi-crew/src/git.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/tests/watch.rs`, `docs/live-state.md`, `changelog/0264.md`
 
 **In:**
-- A pair whose two tips are those of the last pass isn't merged again: its
-  last answer stands, kept in the watcher's memory.
-- The branches' tips and the base's are read in one call, not some for each
-  branch.
-- Whatever else the measurement shows to be repeated for nothing.
+- Every branch's commit, the base's and those of other clones' runs are
+  read in one `git for-each-ref` a pass. The sweep's look for a gone branch
+  (`gone` in `claim.rs`) and `marks` use it too.
+- All pairs left to merge go to one `git merge-tree --stdin`. Where it ends
+  early, the pairs it didn't answer are merged one by one, so a pair git
+  can't merge is still one note and stops no other (0017).
+- The answer of each pair of commits is kept in a file of the store, read
+  by the next pass and the next watcher. A pass drops what it didn't use. A
+  file that can't be read, or is of another version, counts as none.
+- What a pass finds stays the same: the same `conflict` and `cleared`, with
+  the same marks, for the same branches.
 
 **Out (do not do):**
-- A longer time between passes, or a change in what a pass finds.
-- The listeners (0255).
+- A longer time between passes, or a pair left out by a guess.
+- What the watcher does while a pass runs (0291).
+- The listeners (0255), and the time a project's own commands take.
 
 ## Implementation steps
 
-1. Count the processes of a pass by a test's stand-in or `GIT_TRACE`.
-2. Keep each pair's answer by its two tips.
-3. Measure again as above, and write the numbers down.
+1. Count a pass's processes with `tests/trace/`, before and after.
+2. The one read of the refs, then the one merge, then the kept answers. A
+   conflict's marks hang on the base and the `resources` command too, so
+   they are not kept with it.
+3. Look at the reads for each worktree (`overlap::changes`, about six
+   processes a run) and join those that can be.
+4. Measure again as above, and write the numbers down.
 
 ## Acceptance criteria
 
-- [ ] A second pass with nothing changed merges no pair (a test that counts).
-- [ ] A tip that moved has its pairs merged at the next pass, and no other
-      (a test).
+- [ ] A first pass over 50 runs starts one `merge-tree`, and git processes
+      that grow with the runs, not the pairs: at most a fixed number a run
+      and a fixed number more (a test that counts).
+- [ ] A second pass with nothing changed merges no pair, and neither does
+      the first pass of a new watcher (a test that counts).
+- [ ] A commit that moved has its pairs merged at the next pass, and no
+      other (a test).
+- [ ] A pair git can't merge is a note, and the others are answered (a
+      test).
 - [ ] The completion notes have the CPU of an idle watcher with two and with
-      ten runs, against 1% of one core.
+      ten runs, against 1% of one core, and the time of a first pass with 50.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
-- The two named, in `tests/watch.rs`.
+- Those named, in `tests/watch.rs`. The time limit the report asks for is a
+  limit on the git processes, counted by `tests/trace/`: a time would fail
+  on a loaded computer and pass on a fast one with the bug back. The 50
+  worktrees are made with `--no-checkout`.
 
-**Estimated size:** small.
+**Guard (planned):** the count with 50 runs fails once a pass starts a
+process for each pair again; the count of a new watcher's pass fails once
+the answers are no longer kept.
+
+**Estimated size:** medium.
 
 ## Completion notes
 
