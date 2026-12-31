@@ -55,13 +55,15 @@ below that says background, watcher or sub-agent holds there.
   turn, a `finish` that frees a slot among the events it ends on, and
   the stop hook continues no turn.
 - **The stop hook** (Shuyi Studio's mod, `shuyi-crew hook <harness>
-  Stop`), only where the harness has no such wake, continues your turn
+  Stop`), where the harness has no such wake, continues your turn
   when `plan` admits an item into a free slot, or an event the
   journal-event table acts on comes after the one you last handled (the
   `--after E<n>` you gave `watch --until-event`). With the cap full, it
   lets your turn end: the harness's notification of a worker's end
   resumes you. It continues once per reason, so a reason you don't act
-  on ends the turn; act on what it names.
+  on ends the turn; act on what it names. With such a wake too, it holds
+  your turn while a pull request of the course is open and no watcher
+  runs (ticket 0257): run the command it gives, and nothing else.
 - **What needs the user**, attended (ticket 0089): `plan` offers the
   item to run, and you start it as any other. Its worker asks in its
   own session, which the map draws needs-you and opens with a click: a

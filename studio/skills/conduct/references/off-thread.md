@@ -83,6 +83,10 @@ never read into its chat), then `shuyi-crew course --add <id> --group
 --prose --ack R<n>` in the background ([`course.md`](course.md), *Adding to it*). Its exit is a
 wake turn: launch the row it prints.
 
+**A pull request that only adds tickets** has no item: whoever opens it
+runs `shuyi-crew pr --add <number>` in the same turn, so the course's
+watcher hears it (ticket 0256).
+
 ## A step past its bound
 
 When the step's prose is its counts and the file its rows are in (more

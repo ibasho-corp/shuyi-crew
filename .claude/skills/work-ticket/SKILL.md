@@ -101,7 +101,8 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    - **A publisher that can't publish**: no `ack waits` by your next
      turn (its session is gone, archived, or another clone's), or no
      `tell` entry has that ticket (no session works it). Then, and only
-     then, watch GitHub yourself: `cargo xtask tickets wait-landed <ids>
+     then, watch GitHub yourself (never for a run of your course: its
+     watcher hears it): `cargo xtask tickets wait-landed <ids>
      --interval 900` in the background; its exit wakes you, and exit 0
      reads as `[shuyi-landed]` for each id it prints `landed` or
      `dropped`.
@@ -434,12 +435,8 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
      → <theirs>: ack waits`.
    - **Watch your own PR** once it is open, every PR, waiter or not
      (ticket 0113): `cargo xtask tickets watch-own <your id>` in the
-     background. It waits on GitHub's event stream (`gh event listen
-     --resource <its url> --event
-     com.github.pull_request.state.changed.v1`), reads the state on each
-     event (`gh pr view --json state,mergeCommit`), listens again while
-     it is open, and polls as `wait-landed` does where `gh` has no
-     `event listen`. Its exit wakes you when the PR is merged on
+     background. It hears GitHub's live events, or polls as `wait-landed`
+     does where `gh` can't. Its exit wakes you when the PR is merged on
      GitHub, which wakes no session on its own: it prints `landed
      <sha>`, `dropped`, or `unknown: <why>` (exit 3).
      A conductor's worker runs none and leaves its pull request to the

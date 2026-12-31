@@ -6,10 +6,10 @@ change: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: ["0256", "0257"]
 nick_input: none
-completed:
+completed: 2026-12-31
 ---
 
 # 0259 — The conductor runs the one watcher
@@ -37,7 +37,7 @@ None: the skill's text isn't part of how Studio looks (0132).
 
 ## Scope
 
-**Touches:** `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/journal-events.md`, `studio/skills/conduct/references/worker-brief.md`, `studio/skills/conduct/references/course.md`, `.claude/skills/work-ticket/SKILL.md`, `.claude/skills/write-ticket/SKILL.md`, `xtask/tests/skills.rs`, `docs/course.md`, `changelog/0259.md`
+**Touches:** `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/journal-events.md`, `studio/skills/conduct/references/worker-brief.md`, `studio/skills/conduct/references/course.md`, `studio/skills/conduct/references/off-thread.md`, `.claude/skills/work-ticket/SKILL.md`, `.claude/skills/write-ticket/SKILL.md`, `xtask/tests/skills.rs`, `docs/course.md`, `changelog/0259.md`
 
 **In:**
 - **Step 4 of the skill**: the one watcher hears every open pull request of
@@ -75,12 +75,12 @@ None: the skill's text isn't part of how Studio looks (0132).
 
 ## Acceptance criteria
 
-- [ ] No skill tells an agent to start or track a listener for a course's
+- [x] No skill tells an agent to start or track a listener for a course's
       pull request, and the test fails when such a line is put back.
-- [ ] Each wake 0255 can give has its row, and each command named exists
+- [x] Each wake 0255 can give has its row, and each command named exists
       (the existing test of the skills' commands).
-- [ ] `SKILL.md` is no longer than before, in bytes.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] `SKILL.md` is no longer than before, in bytes.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -90,4 +90,22 @@ None: the skill's text isn't part of how Studio looks (0132).
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+The conduct skill's step 4 says the one watcher hears every open pull
+request of the course, that nobody starts or counts a listener, how a pull
+request with no item joins, and what to do when the `Stop` hook holds the
+turn. `journal-events.md` has a row for each wake of 0255, in the words the
+commands print: "… conflicts with `main`.", "A check failed on …", all checks
+finished, "Pull requests aren't watched live …" and "A newer `shuyi-crew
+watch` of this clone took over from this one."
+
+- `references/off-thread.md` joined Touches: Scope names its brief.
+- `docs/course.md` needed no change: 0256 to 0258 had brought it up to date.
+- `work-ticket` keeps `watch-own` and no longer spells out the `gh` command
+  it runs, so the test can refuse `gh event listen`, `gh pr checks` and
+  "listener" in every skill, but for the one sentence that forbids them. A
+  worker's brief, which Crew writes, still has it wait for its own checks.
+- `SKILL.md` went from 36,679 to 36,664 bytes; what was cut was said twice.
+
+Coordinated: no peers
+
+Follow-ups: none

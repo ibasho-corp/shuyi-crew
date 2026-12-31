@@ -137,7 +137,8 @@ the conducting, so it stays fast and its compactions are rare:
     on `ready`. Never judge it from checks, comments or reviews you read
     yourself, nor from an earlier answer.
   - When a verdict turns back (the watcher's line, or `pr`), withdraw
-    the ask in one line, with what it waits for.
+    the ask in one line, with what it waits for. A line that says `merged`
+    ends the ask: never offer it again.
   - When a pull request merges or closes, the watcher wakes you with
     what ended and one line for each other open one of the course. Tell
     the user each of them **in the same turn**, unasked, "still ready"
@@ -426,19 +427,26 @@ degrades to the CLI's own check, never to no check.
    notifies on a background command's exit, run `shuyi-crew watch
    --until-event --after E<n> --harness <h> --prose` in the background
    (`--fetch` too for a project landing by pull request, so other clones'
-   runs are seen; where the project names `land.pr_state`, it hears a
-   merge or a close on the host by itself, at once with `land.pr_wait`,
-   ticket 0134; the base is the `main` `land` lands on),
+   runs are seen; the base is the `main` `land` lands on),
    `E<n>` the last event this turn handled, and end the turn. One
    watcher runs at a time: start it only when none of yours is running.
-   Before it exits it runs `step`: it wakes you with the events, one
+   **That one watcher hears every open pull request of the course by
+   itself**: on `github.com` with nothing to name, on another host only
+   what `land.pr_state` and `land.pr_wait` tell it (with neither named,
+   none there is watched). You and your workers never run `gh event
+   listen`, `gh pr checks --watch` or a loop of your own for a course's
+   merge, and never count listeners. A worker still waits for its own
+   checks before it hands back.
+   **A pull request with no item** (one that only adds tickets) joins in
+   the turn it is opened: `shuyi-crew pr --add <number>`.
+   **When the `Stop` hook holds your turn**, run the command it gives, and
+   nothing else.
+   Before the watcher exits it runs `step`: it wakes you with the events, one
    prose line each (or their counts), the next `--after`, and the
    step's prose at the end (a `finish`
-   frees a slot, so the next item's launch is there). That turn is the
-   wake turn above: the user, the launches, the one call, the watcher
-   again after the last event it printed. A step line saying the step
-   failed: run `step` yourself once, and if it fails
-   again, say so to the user with its words. Where
+   frees a slot, so the next item's launch is there). A step line that
+   says it failed: run `step` yourself once; if that fails too, tell the
+   user in its words. Where
    the harness doesn't notify, run `shuyi-crew watch --once` at each
    step you take anyway, add no polling of your own, and know a conflict
    is seen a step late.
@@ -469,9 +477,9 @@ degrades to the CLI's own check, never to no check.
    branch's tip is what merged (0183), lets go of the claims, and its
    step does the rest and wakes you with one line. A worker's session
    needn't be alive for it. Where the project names `land.merge`, the
-   worker's `land` merges the pull request once it is ready, and the
-   watcher hears that merge as any other. Where the project names no `land.pr_state`,
-   the next `step` or `status` does the same. Never write that `finish`
+   worker's `land` merges the pull request once it is ready. On another
+   host with no `land.pr_state`, the next `step` or `status` does the
+   same. Never write that `finish`
    from the pull request's state alone (`journal-events.md`). A failed landing is its
    worker's to fix there; you neither land nor retry an item whose
    session is at work.
@@ -507,18 +515,12 @@ degrades to the CLI's own check, never to no check.
    (`retry`, `journal-events.md`), which lands it.
    On its `finish landed`, the step has removed its worktree (never
    forced: one with uncommitted changes is `kept`) and its branch, run
-   the project's `land.landed`, and started the next item. **Each ended session's usage** goes in the handles' call, by
-   its handle, whenever the harness reports it, before or after the
-   `finish`: `--usage <handle>` followed by only what the harness
-   reported (Claude Code: a sub-agent's end gives `--tokens
-   <total_tokens> --tool-calls <tool_uses> --wall-ms <duration_ms>`); a
-   number it didn't report is left out, never made up, and a bare
-   `--usage <handle>` when it reported none. The step keys it to the
-   start that handle is on, with the effort it was launched at, and
-   journals one session's usage once. Keep its record and report.
-7. **Again** from 1 at the next wake, until the stop condition. A turn
-   that has started what is admitted and acted on what the watcher
-   printed has done its step: it ends.
+   the project's `land.landed`, and started the next item.
+   **Each ended session's usage** goes in the handles' call, before or
+   after the `finish`: `--usage <handle>` with only what the harness
+   reported (Claude Code: `--tokens <total_tokens> --tool-calls
+   <tool_uses> --wall-ms <duration_ms>`), bare when it reported none.
+7. **Again** from 1 at the next wake, until the stop condition.
 
 When the environment or the ticket, not the code, is what's wrong,
 report it (`shuyi-crew problem <item> --kind env|tool|ticket|other
