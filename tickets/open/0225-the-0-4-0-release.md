@@ -6,7 +6,7 @@ milestone: "0.4.0"
 release: "0.4.0"
 model: sonnet-5.6 / gpt-6.1-terra
 effort: medium
-status: todo
+status: in-progress
 blocked_by: ["0097", "0130", "0131", "0132", "0136", "0147", "0151", "0152", "0158", "0166", "0167", "0168", "0189", "0212", "0220", "0223", "0224", "0226", "0227", "0229", "0230", "0238", "0244", "0248", "0252", "0254", "0255", "0256", "0257", "0258", "0259", "0260", "0261", "0262", "0263", "0265", "0276", "0279"]
 nick_input: setup
 completed:
@@ -124,3 +124,14 @@ id, or saying `Follow-ups: none`. A `bug` adds a `Guard:`
 line: what now fails if the problem comes back, or `Guard: none, <why>`.
 A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
 moved to NNNN)` or `(not done: dropped, <why>)`.)*
+
+## Progress
+
+- Step 1 done: versions at `0.4.0`, the changelog's `0.4.0` section
+  collected (0132 had landed without an entry and got one first).
+- Dry run (`cargo publish --dry-run -p shuyi-crew-plan -p shuyi-crew`):
+  `shuyi-crew-plan` 26 files, 391.1 KiB (96.4 KiB compressed);
+  `shuyi-crew` 156 files, 4.7 MiB (1.1 MiB compressed). Both verified
+  and stopped at "aborting upload due to dry run".
+- Next: after the version PR merges, run `engine-profile.yml` on its
+  merge commit and wait for it and `ci.yml` there.

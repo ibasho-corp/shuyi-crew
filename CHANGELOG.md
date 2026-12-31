@@ -9,6 +9,357 @@ an empty `## Unreleased` (`docs/releasing.md`).
 
 ## Unreleased
 
+## 0.4.0 — pull requests that merge themselves, and each worker in its own chat
+
+A project can now have Crew merge each pull request itself, once it is
+ready. In the Claude desktop app each worker is a chat of its own, which
+asks you its questions there and goes on to the next ticket while others
+still work. On GitHub, a course's open pull requests are watched live, so a
+merge, a conflict or a failed check is heard within seconds. The main chat
+takes fewer turns, the Studio map is tidier, and *Update Shuyi Crew* works
+on Windows while other chats use it.
+
+### `shuyi-crew`
+
+- A course takes the tickets its own work leaves: once an item lands,
+  each ticket its worker's report names in `proposed` joins the course
+  with what it waits on, written once as a `course-grown` event, and a
+  later wave runs it. Follow-ups past `course.follow_up_generations` in
+  `shuyi-crew.ron` (2 by default) are held `follow-up-depth` until a
+  `course --add` names them. The end report and `status` list the ones
+  taken, the ones held and the ideas nobody ticketed (0055).
+- `harnesses.ron` has a row for linked sessions, and `harness launch`
+  says which kind of worker to start (`worker`): a session of its own in
+  the Claude desktop app, a sub-agent elsewhere. `step --prose` names
+  each launch's effort. A worker's brief says how to ask in a chat of its
+  own, and that its pull request is bound to that chat, with Auto-fix on
+  there (0097).
+- `watch --now` is one look at everything since the last event handled,
+  with the step's launches, for a course whose workers are chats: the app
+  lets the next ones start only while nothing runs in the conductor's
+  background, so `watch --until-event` is refused beside them. `pr <item>
+  --wait` blocks until a pull request merged or closed, for the worker's
+  own chat (0097).
+- `course --chats` is a course whose workers are chats of their own: Crew
+  makes them no worktree, `step` says how the app is to (`use_worktree`, a
+  `branch_name`, never a folder), and each chat's `journal start` takes
+  the worktree and branch it is in, brought to the current `main`. Crew
+  leaves both to the app after the landing (0097).
+- A wrong flag prints one line that names `shuyi-crew --help`, not the
+  whole help. `step --prose` names the worktrees a process still runs in
+  on one line, and says once what to check before an unlaunched start
+  (0097).
+- A run can be paused and resumed: `journal pause <item>` keeps its start,
+  its claims and its slot, and until `journal resume <item>` the map and
+  the band draw it as waiting, with why, and no step starts another worker
+  for it (0130).
+- A project can have `land` merge an item's pull request itself, once it
+  is ready: name the command in `land.merge` of `shuyi-crew.ron`, beside
+  `land.pr_state` and `land.pr_ready`. Off by default: without it the
+  user merges, as before. `land` merges only an item of a run, never a
+  draft, a sign-off item or a change to `shuyi-crew.ron`, and leaves
+  nothing for the host to merge later. While the checks run it exits 3,
+  and is run again when they have ended. `land.pr_state` may answer
+  `draft` (0131).
+- Before it merges a pull request, `land` asks whether it is ready last,
+  right before the merge, so a comment or a review given while it was
+  landing still holds the merge (0132).
+- What a chat promises for later is kept in the journal: `journal owe`
+  writes it with whom it is for and when it is due, `status` and `step` say
+  it once it is, so does the hook after a chat's compaction, and the end
+  report lists what is still open, until `journal owe --kept` or
+  `--dropped` closes it (0136).
+- `watch --fetch` takes a claim ref on `origin` whose item is done for no
+  live run, though its branch never had a pull request: the new, optional
+  `commands.done` in `shuyi-crew.ron` names the items done on the main
+  branch, one a line. Without it, nothing changes (0147).
+- A claim another run holds stops a landing, never a commit (0151): the
+  commit's hook and `claim --staged` let the commit go ahead, claim what
+  is free, and say once per resource and holder that the branch can't
+  land before that run does. An agent's own `claim <path>` and an edit's
+  check are refused as before.
+- `claim --share <resource> --with <item>` lets another open run of the
+  clone in on a resource this run holds (0151): both hold it, neither's
+  commit or landing waits for the other, and a new journal event `share`
+  records it.
+- `course`, `course --add` and `groups` answer with a `regroup:` line for
+  each thing out of balance in the course's groups, and `status` has them
+  as `regroup`: an item in no group, a group of one, a group far larger
+  than the others, more than six groups. Landed items don't count, and
+  nothing is refused or moved (0152).
+- `scope` carries a scope change the user types in the main chat to a
+  running worker (0158): `scope amend` journals the user's own words, and
+  refuses any the harness doesn't say the user typed there since the item
+  started; `scope <item>` prints them, and the worker answers with `scope
+  accept` or `scope decline`. A new optional command, `context.amend`,
+  writes the words into the item. New journal events: `scope-amended`,
+  `scope-accepted`, `scope-declined`.
+- `hook claude-code UserPromptSubmit` records the digests of a prompt, and
+  no text (0158).
+- An item the user signs off is shown as the change itself, not as a list
+  to check. Once its pull request is green, `land` loads a change of Shuyi
+  Studio, merged with the main branch, into the conductor's own pane, and
+  gives any other change to the project's new `land.preview`, whose
+  localhost or private address is the user's link. One is shown at a time;
+  the user's yes (`sign-off`) or no (`preview --decline <item> --why
+  <text>`) takes it down, and so does the next `plan` after a crash. New:
+  `preview <item>`, `preview --restore` (0166).
+- By pull request, with `land.pr_ready` named, an item waiting for the
+  user's sign-off is pushed so that its checks run. Once signed off, `land`
+  merges it where the project names `land.merge` (0166).
+- `status` shows the unread messages of its worktree's run: how many, the
+  oldest one's ref, and each thread with the other run in it (`inbox` in
+  `--json`, left out when there is none). The studio map's snapshot now
+  has each pair of live runs with unread messages between them (0167).
+- `fix claim` and `fix release` journal a new event, `fix`, which every
+  live run of the clone reads in its inbox (0168): the check, its owner,
+  and whether it was claimed, released or given up. A run that starts
+  later reads a claim too, while it is still open.
+- The memory the cap sets aside for a worker is learned: from 5 runs on
+  whose checks passed under `land` or `shuyi-crew checks`, it is the most
+  one of the last 20 held on this machine, and a quarter. A
+  `session.memory_mib` in `shuyi-crew.ron` still wins, and until then the
+  4 GiB default stands. `cap` prints the number and whose it is on a
+  `memory:` line, and `status` has it in `cap.memory` (0189).
+- After a merge, a pull request that is already green keeps its checks
+  unless they depend on what merged: a file both changed, or a path the
+  project names in the new `land.rerun_on`. Then its line is `needs a fix:
+  take in the base`, naming the file, and `step` offers its run again, as
+  it does for a conflict. `land` run again on a green pull request leaves
+  it as pushed instead of starting its checks over (0212).
+- With `land.host_checks`, one landing of a clone at a time runs the
+  project's commands; `land.local_at_once` says how many. The next one
+  waits its turn (0212).
+- Without `land.host_checks`, a queued `land` by pull request names the
+  field that ends the queue (0212).
+- On Windows the cap can weigh a worker's committed memory against the room
+  under the commit limit, beside its resident memory against free memory:
+  the new, optional `session.commit_mib` in `shuyi-crew.ron` says what one
+  worker commits, `shuyi-crew cap` prints its line, and `sessions_bound` in
+  `status --json` may be `commit`. Without the field, and on Linux and
+  macOS, the cap is as before (0220).
+- On Linux and Windows, what a call past its deadline, or a stopped
+  watcher's `land.pr_wait`, starts while it is being stopped is stopped
+  with it (0224). One look at
+  the process table missed it, and it ran on by itself.
+- While you are away (hands-off), a worker in a chat of its own has a
+  permission prompt denied and journaled, as a sub-agent's is, where you
+  installed the hook of `shuyi-crew harness allowlist claude-code`. The
+  conductor's prompts and those of a chat you started stay yours (0226).
+- `run -- <command>` runs a build, a lint or a test on the session's
+  share of the machine, with the command's own streams and exit code: the
+  cores divided by the runs at work, never less than 2, and a priority
+  below that of the person's own programs, which every process it starts
+  inherits. On Windows all it started ends when it is stopped (0229).
+- `checks` and `land`'s steps that build take the same share, where they
+  took all the cores whatever else ran; `{jobs}` is that share (0229).
+- `shuyi-crew.ron`'s `session` takes two new, optional fields (0229):
+  `jobs_env`, the environment variables set to the share, and `priority`,
+  `BelowNormal` (the default) or `Normal`. A project that names neither
+  still has its checks and landings run below normal.
+- `harness allowlist` proposes each check also after `shuyi-crew run --`,
+  and never `run` with any other command (0229).
+- A call handed off to a checkout's own build ends with that build's exit
+  code also when it is past 255, as Windows' are (0229).
+- `run -- <command>` keeps the CPU and the time each command took, in a
+  clone with a journal, and says in one line on standard error when one
+  took more than twice its usual CPU, or more than half of the machine
+  beside other runs. It never stops a command or changes its exit code,
+  and keeps no argument's value (0230).
+- `run --report` prints those commands by the CPU they took, biggest
+  first (0230).
+- On Linux and macOS `run` now waits for the command instead of becoming
+  it: it passes on the signals that ask it to stop, and ends by the signal
+  that ended the command. A `run` killed with `kill -9` leaves the command
+  running (0230).
+- `status`, `plan`, `step` and `cap` spend far less CPU sizing worktrees:
+  a `status` beside big `target/` folders took 19.6 s of its own CPU and
+  takes about 4 s, and 0.4 s when asked again within ten minutes. They
+  open no file to size it and keep a size for ten minutes, and all but
+  `cap` walk no running worker's worktree when the disk can't bind the cap
+  (0234).
+- `next <item>` gives a worker's own chat, once it handed `<item>` in, the
+  course's next item, from the step's own plan and under its lock, so none
+  is given out twice. It gives one only while another chat of the course is
+  at work, as the app has the conductor start fresh chats otherwise. A
+  start's journal event has the `model` it was launched with, and an item of
+  another model or effort is left for a fresh chat (0238).
+- `status --pane --json` has `chats`, `true` when the course's workers are
+  chats of their own and left out otherwise (0244).
+- A follow-up planned for another milestone than the items a course's
+  goal names stays off the course, unless something on it waits for the
+  follow-up, and one that had joined comes off while no run works it. The
+  end report and `status` name each one left out, and `shuyi-crew course
+  --add <id>` takes it in (0248).
+- `land` lets go of the land lock when a later push of its branch merged, a
+  squash too: by the commit `land.pr_state` may now name on a second line,
+  `head <commit>`, after `merged`, else by what `origin` shows. A lock it
+  keeps says why and what frees it. `none` from `land.pr_state` no longer
+  holds the lock for good (0252).
+- On `github.com`, Shuyi Crew reads a course's pull requests itself,
+  through `gh`, so a project there names no `land.pr_state` or
+  `land.pr_ready`: `pr <item>`, `step`, `status` and the watcher say
+  `ready`, `waiting` or `needs a fix` with the reason, and a merge closes
+  its run and frees its land lock. A command the project names is still
+  asked in its place. `pr <item>` reads where the pull request stands
+  first, so one that merged or closed is never called ready, and one that
+  can't be read is `waiting`, saying why. `land.merge` no longer needs
+  `land.pr_state` there, and still needs `land.pr_ready` (0254).
+- On `github.com`, `watch --until-event` hears every open pull request of the
+  course live, with no `land.pr_*` named: it keeps one `gh event listen`
+  beside each and wakes the conductor within seconds of a merge, a close, a
+  conflict, a failed check, and all checks finished (the new event
+  `pull-request-changed`, never of an old commit). Merges close together are
+  one wake, and a merge no longer waits for the other pull requests to
+  settle. Where it can't listen (no `gh`, not signed in, `gh` older than
+  2.105.0, live events not enabled, too many subscriptions, a stream that
+  fails), it says so once and reads every 15 s. One watcher runs per clone:
+  a second `watch --until-event` takes over from the first (0255).
+- `shuyi-crew pr --add <number>` puts a pull request that has no item, such
+  as one that only adds tickets, on the course, on `github.com`: the watcher
+  hears it like any other until it merges, closes or is taken off with
+  `pr --drop <number>`. `shuyi-crew pr <number>` says whether any pull request
+  can be merged (0256).
+- `step`, `status` and `status --pane` name each open pull request of the
+  course that isn't watched live, and why; with no watcher running, the
+  command that starts one (0257). `status --pane --json` has them as
+  `unwatched`.
+- The main chat doesn't end its turn while a pull request of the course is
+  open and no watcher runs: it is told to start one, three times a turn at
+  most. Then the turn ends with one line, "These pull requests aren't
+  watched: #12, #14.", which the end report repeats (0257).
+- A course whose workers are chats of the Claude desktop app is watched live
+  too: `course --chats` and `watch --now` start a watcher outside the main
+  chat, which has each merge, conflict and failed check in the journal within
+  seconds and ends no turn. The main chat hears of it at its next turn (0258).
+- `pr <item> --wait` listens itself only while no watcher hears that pull
+  request (0258).
+- In a course of chats too, the main chat doesn't end its turn while a pull
+  request is open and nothing watches it. It is told to run `shuyi-crew watch
+  --now --prose` (0258).
+- `status --pane --json` says since when each pull request in `unwatched`
+  isn't watched live, as `since`, across the gap between two watchers (0260).
+- `journal held <kind> --from <agent id or #pull request>` counts a notice
+  kept from the conductor's chat, and `journal held` prints how many of
+  each kind were since the course began (0262). With `--by <time>`, one not
+  written by then isn't counted.
+- `status --pane --json` names the session that conducts, as `conductor`
+  (0262).
+- When the change of a sign-off item is shown in the studio pane and also
+  changes Shuyi Crew, `land` and `preview` say that the chat still runs the
+  old Shuyi Crew (0262).
+- `watch --until-event` ends only when there is something for the
+  conductor to do or tell, so a course that only waits starts no turn.
+  It passes over a conflict or an overlap between two runs, which their
+  workers settle as they land, a clearing that no paused run waited for,
+  and a pull request whose verdict is the one last told, its finished
+  checks too. A conflict with the main branch ends it only when no
+  worker is on that run. A worker that only waits for its merge is told
+  once, with its pull request's verdict. A read that failed is no
+  verdict: after 10 minutes of failures one line says so. The next end
+  counts what was passed over, `Passed over since E12: 4 overlaps, 1
+  cleared`. `watch --now` and the `Stop` hook ask the same question
+  (0263).
+- `land`, while it waits for the land lock, and the course's watcher say a
+  fetch that `origin` refuses once, whichever way git words the refusal
+  (0265).
+- Live listeners of merged and closed pull requests no longer fill the GitHub
+  account's limit: `watch` deletes each one of this repository 2 minutes after
+  its pull request ended, whoever made it, also where the project names its
+  own `land.pr_state` and `land.pr_wait` (0276).
+- A run says what it waits for (`wait-for <item|#PR>`, or `reply --kind
+  waits`) and hears in its inbox when that item is on `main`, whether
+  `land` or a merge on GitHub put it there, and what to do next. Runs whose
+  item, agreement or pull request waits on it hear it without asking, and
+  so do runs working on what it changed. `woke` and `status` list the
+  waiters that haven't heard, and one sender wakes each (3752).
+- `land` doesn't merge the pull request of a paused item: it pushes it,
+  and merges it once it is resumed and landed again (3752).
+
+### `shuyi-crew-plan`
+
+- `Course` has its follow-ups' `generations` and the last that runs;
+  `Code::FollowUpDepth` holds one past it (0055).
+- `regroup` reports what is out of balance in a course's groups, and
+  `StatusInput` and `Status` carry it (0152).
+- `CapLine::memory`, a `MemoryLine`: the memory a session needs, and
+  whose number it is (0189).
+- `PaneInput` and `Pane` have `chats` (0244).
+- `FollowUpKind::LeftOut`, a follow-up off the course for its milestone
+  (0248).
+
+### Shuyi Studio
+
+- In the Claude desktop app, the `conduct` skill starts each worker as a
+  chat of its own, linked to the conductor's, and later chats start by
+  themselves as earlier ones finish. A click on one that needs you opens
+  its chat, where its question waits with a button for each answer. The
+  answer never goes through the conductor's chat, though the app's own
+  notice there can quote the question (0097).
+- Other workers' messages wake no chat that waits for you, unless they
+  concern its files (0097).
+- The `conduct` skill says how to pause a worker or the whole course and go
+  on with it, whether the workers are sub-agents or chats of their own
+  (0130).
+- Where a project has `land` merge, a worker opens its pull request and
+  lands again until it is merged, and no agent ever merges one by hand
+  (0131).
+- The `conduct` skill journals each promise it makes you in the same turn,
+  never only in the chat or in a memory note (0136).
+- The conductor puts an item that joins a course in a group already
+  chosen, else in one it reshapes, and in a new one only when neither
+  fits; it regroups until nothing is out of balance (0152).
+- A `UserPromptSubmit` hook runs `shuyi-crew hook` on each prompt while
+  items run, and the conduct skill sends a scope change by `scope amend`
+  (0158).
+- A change to sign off is one line, "Needs you: <its title>": it is loaded
+  in the pane, or "Open it" is its link. The "needs you" count leaves it
+  out (0166).
+- *Update Shuyi Crew* works on Windows while other chats use
+  `shuyi-crew`: it builds first, then sets the old program aside for the
+  moment the install takes. An update that fails, or is cut short, leaves
+  or puts back the old version, and two chats that press at once take
+  turns. Every press in Studio now answers at once or within two seconds,
+  while its work goes on, so none is reported as failed for taking long
+  (0223).
+- The `conduct` skill starts workers in chats of their own while you are
+  away too, in the Claude desktop app (0226).
+- The map draws a room only while it has a desk, so no empty room is left;
+  with no desk anywhere the ring stands alone. Two workers that talk each
+  have one small speech bubble at their own desk, in place of the dashed
+  lines and floating bubbles across the map. On the desktop, hovering one
+  shows lines to the workers it talks with. The fifth and sixth room have
+  a colour and an icon of their own (0227).
+- Studio starts `shuyi-crew` only when the journal, the plan or the branch
+  changed, and once a minute otherwise, not every 5 seconds in every open
+  chat (0232).
+- In a course of chats, a chat that is done while others still work goes on
+  to the next ticket itself, in that ticket's own worktree. Its context is
+  shortened between the two, and what tells it to go on says it is the
+  plugin (0238).
+- In the Claude desktop app the conductor's chat is compacted past 400K
+  tokens with nothing typed, as in the terminal. In a course whose workers
+  are chats of their own, Claude Code compacts it inside a turn, near 367K,
+  so the app can go on starting them (0244).
+- The conduct skill says the course's one watcher hears every open pull
+  request by itself: the main chat and its workers start no listener of
+  their own. A pull request that only adds tickets joins the course in the
+  turn it is opened, and one that merged is never offered for merging
+  again (0259).
+- The pane says "Not watched live: #12" under the map once a pull request of
+  the course hasn't been watched live for more than five minutes, with the
+  reason on hover, and nothing otherwise (0260).
+- The main chat takes no turn for a worker that only waits on its own
+  background work, for the notice that follows a worker's report, nor for
+  CodeRabbit's comment that it won't review a pull
+  request, which leaves one line. What was held goes with the next prompt.
+  A reply that is only "·" isn't drawn in the desktop app (0262).
+- The main chat is known as the one that conducts after a resume, a restart
+  of the app or an update of the mod, also when it loaded the conduct skill
+  long before (0262).
+- The `conduct` skill wakes the chats that wait on an item once it lands
+  (3752).
+
 ## 0.3.1 — merges heard by themselves, and a studio that says when it is out of date
 
 A course now hears a merged pull request by itself, and a project can have
