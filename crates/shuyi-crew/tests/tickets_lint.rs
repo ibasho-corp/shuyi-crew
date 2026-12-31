@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use shuyi_crew::tickets::lint::{Gh, Numbers, Report, Siblings, lint};
-use shuyi_crew::tickets::{Rules, of_project};
+use shuyi_crew::tickets::{Folder, Rules, of_project};
 
 /// The sections of the ticket, as Shuyi Engine and the game would write them.
 const ENGINE: &str = r#"
@@ -116,8 +116,12 @@ impl Tickets {
         self
     }
 
+    fn folder(&self) -> Folder {
+        Folder::at(&self.0.join("tickets")).unwrap_or_else(|e| panic!("{e}"))
+    }
+
     fn lint(&self, settings: &str) -> Report {
-        lint(&self.0.join("tickets"), &rules(settings), &Fed::default()).0
+        lint(&self.folder(), &rules(settings), &Fed::default()).0
     }
 }
 
@@ -760,7 +764,7 @@ fn a_sibling_is_asked_once_and_only_when_a_ticket_names_it() {
         "siblings: {\"one\": LookUp(\"a/one\"), \"two\": LookUp(\"a/two\"), \"form\": ByForm}",
     );
     let fed = Fed::default();
-    let (report, _) = lint(&dir.0.join("tickets"), &rules, &fed);
+    let (report, _) = lint(&dir.folder(), &rules, &fed);
     assert_eq!(*fed.0.borrow(), ["a/one"]);
     let [unknown, blocked] = report.errors.as_slice() else {
         panic!("{report:?}");
@@ -1031,7 +1035,7 @@ fn a_gh_that_isnt_there_is_a_warning() {
         program: "shuyi-crew-no-such-gh-program".into(),
     };
     let rules = rules("siblings: {\"engine\": LookUp(\"a/b\")}");
-    let (report, read) = lint(&dir.0.join("tickets"), &rules, &gh);
+    let (report, read) = lint(&dir.folder(), &rules, &gh);
     assert!(report.passes(), "{report:?}");
     assert_eq!((report.warnings.len(), read.len()), (1, 1), "{report:?}");
 }
@@ -1086,7 +1090,7 @@ fn a_linked_folder_is_refused_and_never_read() {
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         assert!(
             text(&out.stderr).contains("tickets.folder: ")
-                && text(&out.stderr).contains("goes through a link"),
+                && text(&out.stderr).contains("is a link"),
             "{out:?}"
         );
         assert_eq!(text(&out.stdout), "", "{folder}");

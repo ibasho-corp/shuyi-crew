@@ -21,7 +21,7 @@ use std::path::Path;
 
 use shuyi_crew::tickets::lint::{Report, Siblings, read};
 use shuyi_crew::tickets::{
-    Rules, Ticket, file_number, is_number, list_items, notes_line, of_project, placeholder,
+    Folder, Rules, Ticket, file_number, is_number, list_items, notes_line, of_project, placeholder,
 };
 
 use crate::changelog;
@@ -53,8 +53,9 @@ pub fn rules() -> Result<Rules, String> {
 /// `done/`): Shuyi Crew's checker, a sibling's numbers read from
 /// `siblings`, then this repository's own rules.
 pub fn lint(tickets: &Path, siblings: &dyn Siblings) -> Report {
-    let rules = match rules() {
-        Ok(rules) => rules,
+    let named = rules().and_then(|rules| Ok((rules, Folder::at(tickets)?)));
+    let (rules, tickets) = match named {
+        Ok(named) => named,
         Err(e) => {
             return Report {
                 errors: vec![e],
@@ -62,7 +63,7 @@ pub fn lint(tickets: &Path, siblings: &dyn Siblings) -> Report {
             };
         }
     };
-    let (mut report, read) = shuyi_crew::tickets::lint::lint(tickets, &rules, siblings);
+    let (mut report, read) = shuyi_crew::tickets::lint::lint(&tickets, &rules, siblings);
     check_changes(&read, &mut report.errors);
     check_release_kinds(&read, &mut report.errors);
     check_changelog_touches(&read, &mut report.errors);
@@ -337,10 +338,10 @@ pub const READY_ON_LANDING: &str = "**Ready on landing:**";
 ///   nothing reads a done ticket's notes again (ticket 0135). Done
 ///   tickets already on the base aren't read.
 ///
-/// A file that can't be read is [`lint`]'s error, not this one's.
+/// A file or folder that can't be read is [`lint`]'s error, not this one's.
 pub fn landing(tickets: &Path, base: &[String]) -> Vec<String> {
     let mut unread = Vec::new();
-    let read = read(tickets, &mut unread);
+    let read = Folder::at(tickets).map_or_else(|_| Vec::new(), |at| read(&at, &mut unread));
     let on_base = |folder: &str| -> BTreeSet<String> {
         let prefix = format!("tickets/{folder}/");
         base.iter()
@@ -407,7 +408,7 @@ pub(crate) fn worked(
     changed: &[String],
 ) -> Result<Vec<Ticket>, String> {
     let mut unread = Vec::new();
-    let read = read(tickets, &mut unread);
+    let read = read(&Folder::at(tickets)?, &mut unread);
     if let Some(first) = unread.into_iter().next() {
         return Err(first);
     }

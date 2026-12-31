@@ -4,11 +4,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 
 use super::{
-    Estimate, FIELDS, FOLDERS, Models, Rules, Sibling, Since, Ticket, file_number, is_date,
+    Estimate, FIELDS, FOLDERS, Folder, Models, Rules, Sibling, Since, Ticket, file_number, is_date,
     is_number, is_slug, list_items, names, notes_line, parse, placeholder, raw_items, section,
     unfenced,
 };
@@ -116,12 +116,12 @@ impl Report {
 /// `done/`) by `rules`. A sibling is asked for its numbers once, and only
 /// when a ticket names one of them. The tickets read come back with the
 /// report, for the project's own rules.
-pub fn lint(tickets: &Path, rules: &Rules, siblings: &dyn Siblings) -> (Report, Vec<Ticket>) {
+pub fn lint(tickets: &Folder, rules: &Rules, siblings: &dyn Siblings) -> (Report, Vec<Ticket>) {
     let mut report = Report::default();
-    if !tickets.is_dir() {
+    if !tickets.path().is_dir() {
         report.errors.push(format!(
             "{}: no tickets folder there: make it, or name the right one",
-            tickets.display()
+            tickets.path().display()
         ));
         return (report, Vec::new());
     }
@@ -146,10 +146,10 @@ pub fn lint(tickets: &Path, rules: &Rules, siblings: &dyn Siblings) -> (Report, 
 
 /// The ticket files of `open/` and `done/` under `tickets`, by name; one
 /// that can't be read is an error. A `README.md` there is no ticket.
-pub fn read(tickets: &Path, errors: &mut Vec<String>) -> Vec<Ticket> {
+pub fn read(tickets: &Folder, errors: &mut Vec<String>) -> Vec<Ticket> {
     let mut read = Vec::new();
     for folder in FOLDERS {
-        let dir = tickets.join(folder);
+        let dir = tickets.path().join(folder);
         // A link may lead to a file that is no ticket, which is never read.
         if dir.is_symlink() {
             errors.push(format!(

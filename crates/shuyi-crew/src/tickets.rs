@@ -219,22 +219,10 @@ impl Rules {
     ///
     /// # Errors
     ///
-    /// A part of it is a link (a Windows junction too), which may lead to
-    /// files that are no tickets of this project.
-    pub fn folder_in(&self, root: &Path) -> Result<PathBuf, String> {
-        let mut folder = root.to_owned();
-        for part in Path::new(&self.folder).components() {
-            folder.push(part);
-            if folder.is_symlink() {
-                return Err(format!(
-                    "shuyi-crew.ron: tickets.folder: `{}` goes through a link, {}: name the folder \
-                     itself, as only this project's ticket files are read",
-                    self.folder,
-                    folder.display()
-                ));
-            }
-        }
-        Ok(folder)
+    /// [`Folder::of`]'s, naming the setting.
+    pub fn folder_in(&self, root: &Path) -> Result<Folder, String> {
+        Folder::of(root, Path::new(&self.folder))
+            .map_err(|e| format!("shuyi-crew.ron: tickets.folder: {e}"))
     }
 
     /// Whether every ticket has the field `name` by these rules.
@@ -249,6 +237,51 @@ impl Rules {
             .chain(self.blocks.then_some("blocks"))
             .chain(self.more_fields.iter().map(String::as_str))
             .collect()
+    }
+}
+
+/// A folder of tickets that is reached through no link, the only kind the
+/// reader ([`lint::read`]) takes: so no caller can have it read what a link
+/// leads to, which may be no ticket of the project (Nick's limit).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folder(PathBuf);
+
+impl Folder {
+    /// The folder `folder`, written from the project's root `root`.
+    ///
+    /// # Errors
+    ///
+    /// A part of it below `root` is a link, a Windows junction too: which.
+    pub fn of(root: &Path, folder: &Path) -> Result<Self, String> {
+        let mut path = root.to_owned();
+        for part in folder.components() {
+            path.push(part);
+            if path.is_symlink() {
+                return Err(format!(
+                    "{}: is a link: put the folder itself there, as only this project's ticket \
+                     files are read",
+                    path.display()
+                ));
+            }
+        }
+        Ok(Self(path))
+    }
+
+    /// The folder `path`, right under its project's root.
+    ///
+    /// # Errors
+    ///
+    /// It is a link, or no folder's name.
+    pub fn at(path: &Path) -> Result<Self, String> {
+        let name = path
+            .file_name()
+            .ok_or_else(|| format!("{}: isn't a folder's name", path.display()))?;
+        Self::of(path.parent().unwrap_or(Path::new("")), Path::new(name))
+    }
+
+    /// Where it is.
+    pub fn path(&self) -> &Path {
+        &self.0
     }
 }
 

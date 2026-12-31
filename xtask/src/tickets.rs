@@ -31,7 +31,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use shuyi_crew::tickets::lint::{Gh, read};
-use shuyi_crew::tickets::{Ticket, is_number, list_items, placeholder};
+use shuyi_crew::tickets::{Folder, Ticket, is_number, list_items, placeholder};
 
 use crate::ticket::Hold;
 use crate::ticket_lint::ENGINE;
@@ -128,7 +128,7 @@ pub fn done(root: &Path, runner: &dyn sessions::Runner) -> Result<Vec<String>, S
 /// The tickets of `tickets/open/` and `tickets/done/`, by id.
 fn read_all(tickets: &Path) -> Result<BTreeMap<String, Ticket>, String> {
     let mut errors = Vec::new();
-    let all = read(tickets, &mut errors);
+    let all = read(&Folder::at(tickets)?, &mut errors);
     match errors.into_iter().next() {
         Some(first) => Err(first),
         None => Ok(all
