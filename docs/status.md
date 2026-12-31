@@ -159,10 +159,12 @@ unwatched    Not watched live: #12 (checked every 15 seconds: GitHub allows no m
 - **Watched live** means: a watcher holds its lock, it looked less than 3
   minutes ago, the conductor's own session started it, and its record says
   `live` for that pull request. One of another chat wakes nobody here, so
-  it counts as none.
+  it counts as none. The watcher Shuyi Crew starts beside a course of chats
+  counts by the course its record names (0258).
 - A line names ten at most, then how many more; `--json` has each.
 - With no watcher it is one line, which ends with the command to run. In a
-  course of chats, where that one is refused, it is `watch --now`.
+  course of chats, where that one is refused, it is `watch --now`, which
+  starts the watcher there.
 - With no watcher, `status` and `step` ask the host which are open, for 5 s
   at most; where it doesn't say, and always in `--pane`, the last watcher's
   record and the journal do. One opened since the watcher's last look is

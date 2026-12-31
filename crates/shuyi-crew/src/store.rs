@@ -75,6 +75,11 @@ const STOP_HOOK: &str = "stop-hook.json";
 const WATCHER_LOCK: &str = "watcher.lock";
 /// What it says of itself, beside its lock, which none but it can read.
 const WATCHER: &str = "watcher.json";
+/// When the conductor of a course of chats last called, in seconds since the
+/// epoch (ticket 0258).
+const CALLED: &str = "watcher.called";
+/// Why the last watcher beside such a course ended.
+const ENDED: &str = "watcher.ended";
 /// The watcher that waits to take over, by its process.
 const WATCHER_NEXT: &str = "watcher.next";
 /// The subscriptions on the host this clone's listeners made.
@@ -1822,6 +1827,10 @@ pub struct WatcherRecord {
     /// Its last look at the host, or its start before the first, in seconds
     /// since the epoch.
     pub looked: u64,
+    /// The course of chats it was started beside by Shuyi Crew itself
+    /// (ticket 0258): it is that conductor's, though its session isn't.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub course: Option<String>,
     /// The course's open pull requests as it watches them.
     pub prs: Vec<Watched>,
 }
@@ -2281,6 +2290,39 @@ impl Store {
         self.write_small(WATCHER, &(text + "\n"))
     }
 
+    /// Notes that the conductor of a course of chats called at `at`.
+    pub fn conductor_called(&self, at: u64) -> Result<(), String> {
+        // Two calls at once would write one file beside it.
+        let _one = self.lock()?;
+        self.write_small(CALLED, &format!("{at}\n"))
+    }
+
+    /// When it last did.
+    pub fn last_called(&self) -> Option<u64> {
+        let text = fs::read_to_string(self.dir.join(CALLED)).ok()?;
+        text.trim().parse().ok()
+    }
+
+    /// Notes that this watcher is about to end: its record is that of one
+    /// that no longer looks.
+    pub fn watcher_stops(&self) -> Result<(), String> {
+        let record = self.watcher_record().unwrap_or_default();
+        self.set_watcher_record(&WatcherRecord {
+            looked: 0,
+            ..record
+        })
+    }
+
+    /// Notes why the watcher beside a course of chats ended.
+    pub fn watcher_ended(&self, why: &str) -> Result<(), String> {
+        self.write_small(ENDED, &format!("{why}\n"))
+    }
+
+    /// The journal's length in bytes: it grows with each event.
+    pub fn journal_len(&self) -> u64 {
+        fs::metadata(self.dir.join(JOURNAL)).map_or(0, |m| m.len())
+    }
+
     /// The subscriptions on the host this clone's listeners made.
     pub fn subscriptions(&self) -> Vec<crate::listen::Subscription> {
         fs::read_to_string(self.dir.join(SUBSCRIPTIONS))
@@ -2391,7 +2433,7 @@ impl Store {
     pub fn pull_requests_since(&self, from: &mut u64) -> bool {
         use std::io::{Read as _, Seek as _, SeekFrom};
         let path = self.dir.join(JOURNAL);
-        if fs::metadata(&path).map_or(0, |m| m.len()) <= *from {
+        if self.journal_len() <= *from {
             return false;
         }
         let mut new = Vec::new();
@@ -3792,6 +3834,43 @@ mod tests {
         assert_eq!(landed(&events), ["a"]);
         events.push(event(6, "a", claim));
         assert_eq!(landed(&events), Vec::<String>::new());
+    }
+
+    // Ticket 0258: two calls of the conductor's at once are each noted.
+    #[test]
+    fn calls_of_the_conductor_at_once_are_each_noted() {
+        let store = temp("called-at-once");
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    for at in 1..=25 {
+                        let noted = store.conductor_called(at);
+                        noted.unwrap_or_else(|e| panic!("{e}"));
+                    }
+                });
+            }
+        });
+        assert_eq!(store.last_called(), Some(25));
+    }
+
+    // Ticket 0258: a watcher about to end counts as none, and what it knew of
+    // the pull requests stays.
+    #[test]
+    fn a_watcher_that_stops_counts_as_none_and_keeps_what_it_knew() {
+        use crate::unwatched::{Watcher, watcher};
+        let store = temp("watcher-stops");
+        let _lock = store.watcher().unwrap_or_else(|e| panic!("{e}"));
+        let record = WatcherRecord {
+            looked: now(),
+            process: 7,
+            ..WatcherRecord::default()
+        };
+        let set = store.set_watcher_record(&record);
+        set.unwrap_or_else(|e| panic!("{e}"));
+        assert!(matches!(watcher(&store, &[]), Watcher::Runs(_)));
+        store.watcher_stops().unwrap_or_else(|e| panic!("{e}"));
+        assert!(matches!(watcher(&store, &[]), Watcher::None(_)));
+        assert_eq!(store.watcher_record().map(|r| r.process), Some(7));
     }
 
     // Ticket 0024: the lock is waited for up to a bound, and its holder

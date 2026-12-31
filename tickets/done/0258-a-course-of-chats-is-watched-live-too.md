@@ -6,10 +6,10 @@ change: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: ["0255", "0256", "0257"]
 nick_input: none
-completed:
+completed: 2026-12-31
 ---
 
 # 0258 — A course of chats is watched live too
@@ -47,7 +47,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/now.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/process.rs`, `crates/shuyi-crew/src/ready.rs`, `crates/shuyi-crew/src/stophook.rs`, `crates/shuyi-crew/tests/hosted.rs`, `crates/shuyi-crew/tests/wake.rs`, `crates/shuyi-crew/tests/hook.rs`, `studio/skills/conduct/references/chats.md`, `xtask/tests/skills.rs`, `docs/course.md`, `docs/live-state.md`, `changelog/0258.md`
+**Touches:** `crates/shuyi-crew/src/beside.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/detach.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/unwatched.rs`, `docs/status.md`, `crates/shuyi-crew/src/now.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/process.rs`, `crates/shuyi-crew/src/ready.rs`, `crates/shuyi-crew/src/stophook.rs`, `crates/shuyi-crew/tests/hosted.rs`, `crates/shuyi-crew/tests/wake.rs`, `crates/shuyi-crew/tests/hook.rs`, `studio/skills/conduct/references/chats.md`, `xtask/tests/skills.rs`, `docs/course.md`, `docs/live-state.md`, `changelog/0258.md`
 
 **In:**
 - **Crew starts the watcher itself**: `course … --chats` and each `watch
@@ -90,20 +90,22 @@ None.
 
 ## Acceptance criteria
 
-- [ ] In a course of chats on the stand-in `gh`, a merge of an item with
+- [x] In a course of chats on the stand-in `gh`, a merge of an item with
       no worker's chat, and of a registered pull request, is in the journal
       within 10 s with nobody calling anything, and the next `watch --now`
       tells it (a test each).
-- [ ] Two `watch --now` at once leave one watcher; a killed one is named by
+- [x] Two `watch --now` at once leave one watcher; a killed one is named by
       `status` and started again by the next `watch --now` (tests).
-- [ ] It ends in each case in Scope (a test each, on a fake clock where
+- [x] It ends in each case in Scope (a test each, on a fake clock where
       time decides).
-- [ ] `pr <item> --wait` starts no listener while the watcher hears that
+- [x] `pr <item> --wait` starts no listener while the watcher hears that
       pull request, and still returns when the watcher is killed.
-- [ ] The Stop hook's action there names no background command (a test).
-- [ ] Seen by hand in the desktop app: no window, no turn opened by it, and
-      the conductor still starts the next chats after a merge.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The Stop hook's action there names no background command (a test).
+- [ ] ~~Seen by hand in the desktop app: no window, no turn opened by it, and
+      the conductor still starts the next chats after a merge.~~ (not done
+      in full: no window and no turn were seen, below; the next chats after
+      a merge need a real course of chats: moved to 0279)
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -113,4 +115,50 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+**Done:** as in Scope. The watcher is `beside.rs`, started through `land
+--detach`'s launch. It runs the pieces of 0255's loop but never `tell`: no
+`handled` is moved and no step runs. What a reader wouldn't expect:
+
+- **Whose it is** is the `course` its record names, and it names no
+  session. So one of a course that was replaced counts as none at once.
+- **It is started by `course --add` too**: a course whose watcher ended
+  with nothing open may launch there.
+- **It also ends when its worktree is gone**, and it works from the store's
+  folder, so the app can remove a chat's worktree while it runs.
+- **With nothing open it waits 10 s** after the conductor's last call, which
+  may be about to start a run. `watcher.called` has that call,
+  `watcher.ended` why the last one ended.
+- **The 12 hours are held by a unit test** on a given time, as the ends are
+  one pure function. The other ends are seen with a real process.
+- **The 10 s**: no test times a merge, as a loaded machine would fail it. The
+  two tests prove that it is heard live: the next timed pass is ten minutes
+  away. A unit test holds that the watcher's own waits after a merge add up
+  to under 10 s. What the host and the machine take isn't bounded: here it
+  was 1.4 s in all.
+- The line "its live connection is still starting" is left out for this
+  watcher: the very call that prints it started it.
+- `process.rs`, `tests/wake.rs` and `tests/hook.rs` needed no change. The
+  hook's test is in `tests/hosted.rs`, where a real watcher is.
+
+**Seen by hand** in a session of the Claude desktop app on Windows,
+2026-12-30:
+
+- Step 1: a process started as `land --detach` starts its supervisor, from a
+  foreground call, ran on for minutes over many later calls, with no window.
+- The real watcher, started by a foreground `watch --now --prose` on a
+  fixture course with the stand-in `gh`: the call ended in 6 s, the watcher
+  heard the pull request live after it, and neither it nor what it started
+  had a window. It ended by itself within seconds of `course --end`, and
+  opened no turn of the session.
+
+**CodeRabbit's review of #243** had 8 points, each fixed: a watcher that is
+about to end counts as none, so no call relies on it; one that fails still
+notes its subscriptions; a landing written by hand isn't taken for a merge by
+`pr --wait`; a step that only launches starts the watcher too; two calls at
+once write `watcher.called` in turn; and three points of the words and tests.
+The five in the code have a test each; all but the landing by hand's were
+seen to fail without the fix.
+
+Follow-ups: 0279 (a real course of chats: the main chat starts the next
+chats after a merge the watcher journaled), 0280 (a changed test file runs
+the guards that read it)

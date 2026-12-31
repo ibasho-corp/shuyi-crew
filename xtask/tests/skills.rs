@@ -444,6 +444,12 @@ const PHRASES: &[(&str, &str, &str)] = &[
     (CHATS, "every command runs in the foreground", CHAIN),
     (
         CHATS,
+        "**Shuyi Crew watches the course by itself**",
+        "a course of chats is watched live, ticket 0258,",
+    ),
+    (CHATS, "and still run no background command yourself", CHAIN),
+    (
+        CHATS,
         "**One call: `shuyi-crew watch --now --prose`**",
         CHAIN,
     ),

@@ -45,11 +45,11 @@ use crate::pull::{self, Reader};
 use crate::ready::asked;
 use crate::run::ProjectCommand;
 use crate::store::{
-    Event, GivenBranch, Kind, Store, Waits, Watched, WatcherRecord, Writer, landed_branches,
-    open_starts, start_item, waits,
+    Event, GivenBranch, Kind, Outcome, Store, Waits, Watched, WatcherRecord, Writer,
+    landed_branches, open_starts, start_item, waits,
 };
 use crate::unwatched::OpenPr;
-use crate::{claim, git, land, merged, refs, scope, watch};
+use crate::{claim, git, land, merged, refs, scope, unwatched, watch};
 
 /// How long after a listener's exit the host's answer may be an old one.
 const FRESH: Duration = Duration::from_secs(90);
@@ -386,9 +386,19 @@ pub struct Hosted {
     journal: Option<u64>,
     /// What was said on standard error, each thing once.
     said: Said,
+    /// The course of chats its watcher was started beside (ticket 0258).
+    beside: Option<String>,
 }
 
 impl Hosted {
+    /// Of the watcher beside `course`, a course of chats.
+    pub fn beside(course: &str) -> Self {
+        Self {
+            beside: Some(course.to_owned()),
+            ..Self::default()
+        }
+    }
+
     fn say(&mut self, note: impl Into<Note>) {
         self.said.say(note);
     }
@@ -700,11 +710,12 @@ impl Hosted {
             })
         };
         WatcherRecord {
-            session: scope::own_session(),
+            session: session(self.beside.as_deref()),
             process: std::process::id(),
             looked: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
+            course: self.beside.clone(),
             prs: runs.iter().filter_map(watched).collect(),
         }
     }
@@ -1091,12 +1102,66 @@ impl Hosted {
 /// How often [`until_ended`] reads the state with nothing heard.
 const EVERY: Duration = Duration::from_secs(60);
 
-/// Blocks until the pull request of `branch` merged or closed, and says
+/// Between two looks at the journal while a watcher hears the pull request.
+const JOURNAL: Duration = Duration::from_millis(500);
+
+/// Waits for the journal's word of how the pull request of the run of
+/// `start` ended, past the event `E<n>` for one that closed, while a live
+/// watcher hears it (ticket 0258). `None` once none does.
+fn journaled_end(store: &Store, start: &Event, n: u64) -> Result<Option<&'static str>, String> {
+    let branch = start.branch.as_deref().unwrap_or_default();
+    let mut read = None;
+    loop {
+        // Before the journal, as what ended is journaled before the watcher
+        // lets go of it.
+        let heard = unwatched::hears(store, branch);
+        let len = store.journal_len();
+        if read != Some(len) {
+            read = Some(len);
+            let events = store.events()?;
+            if let Some(said) = ended_in(&events, start, n) {
+                return Ok(Some(said));
+            }
+        }
+        if !heard {
+            return Ok(None);
+        }
+        std::thread::sleep(JOURNAL);
+    }
+}
+
+/// How the pull request of the run of `start` ended, by `events`: a landing
+/// Shuyi Crew proved. One written by hand says nothing of the host.
+fn ended_in(events: &[Event], start: &Event, n: u64) -> Option<&'static str> {
+    let at = events.iter().position(|e| e.id == start.id)?;
+    let proven = |e: &Event| {
+        matches!(&e.kind, Kind::Finish { outcome, start: Some(s), why, .. }
+            if *s == start.id
+                && Outcome::read(outcome) == Outcome::Landed
+                && merged::closed_here(why.as_deref()))
+    };
+    if events[at..].iter().any(proven) {
+        return Some("merged");
+    }
+    watch::after(events, n)
+        .iter()
+        .any(|e| matches!(&e.kind, Kind::PullRequestClosed { start: s, .. } if *s == start.id))
+        .then_some("closed without merging")
+}
+
+/// Blocks until the pull request of the run of `start` merged or closed, and says
 /// which (`pr <item> --wait`, ticket 0097): a worker in a chat of its own
 /// waits so for its merge, in its own background, and its chat's ending
 /// turn wakes the conductor. It journals nothing: that is the conductor's
-/// next look, on proof.
-pub fn until_ended(root: &Path, config: &Config, branch: &str) -> Result<String, String> {
+/// next look, on proof. While a watcher hears that pull request, it waits on
+/// the journal, and listens itself only when none does (ticket 0258).
+pub fn until_ended(
+    root: &Path,
+    config: &Config,
+    store: &Store,
+    start: &Event,
+) -> Result<String, String> {
+    let branch = start.branch.as_deref().unwrap_or_default();
     let reader = Reader::of(root, config);
     if config.land.to != Target::PullRequest || !reader.reads() {
         return Err(format!(
@@ -1111,6 +1176,7 @@ pub fn until_ended(root: &Path, config: &Config, branch: &str) -> Result<String,
     let mut hosted = Hosted::default();
     let mut timed = true;
     loop {
+        let last = store.events()?.last().map_or(0, number);
         let state = states(root, config, &reader, &[branch]).pop();
         match state.unwrap_or_else(|| PrState::Unknown(pull::NOBODY.to_owned())) {
             PrState::Merged => return Ok("merged".to_owned()),
@@ -1125,6 +1191,15 @@ pub fn until_ended(root: &Path, config: &Config, branch: &str) -> Result<String,
             }
             PrState::Open => {}
         }
+        if unwatched::hears(store, branch) {
+            // Its own listener, from before, ends.
+            hosted.listeners.clear();
+            match journaled_end(store, start, last)? {
+                Some(said) => return Ok(said.to_owned()),
+                // Whatever it was, the host is asked before it is listened to.
+                None => continue,
+            }
+        }
         hosted.last.insert(branch.to_owned(), PrState::Open);
         hosted.listen_to(root, config, std::iter::once(branch), timed);
         let until = Instant::now() + EVERY;
@@ -1132,10 +1207,17 @@ pub fn until_ended(root: &Path, config: &Config, branch: &str) -> Result<String,
     }
 }
 
+/// The session a watcher's end wakes: none, for one `beside` a course of
+/// chats, whatever session's call started it.
+fn session(beside: Option<&str>) -> Option<String> {
+    scope::own_session().filter(|_| beside.is_none())
+}
+
 /// Notes in `store`, as this process becomes its watcher, that one runs from
 /// now on: its first look, which says how each pull request is watched, may
 /// take a while (ticket 0257).
-pub fn begin(store: &Store) {
+/// `beside`, the course of chats it was started beside, if it was.
+pub fn begin(store: &Store, beside: Option<&str>) {
     let before = store.watcher_record().unwrap_or_default();
     let starting = |pr: Watched| Watched {
         heard: "polled".to_owned(),
@@ -1143,9 +1225,10 @@ pub fn begin(store: &Store) {
         ..pr
     };
     let record = WatcherRecord {
-        session: scope::own_session(),
+        session: session(beside),
         process: std::process::id(),
         looked: watch::question::now(),
+        course: beside.map(str::to_owned),
         prs: before.prs.into_iter().map(starting).collect(),
     };
     // The watcher goes on without its record.
@@ -1359,6 +1442,37 @@ pub fn settle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ticket 0258: a merge is journaled within 10 s. What this watcher
+    /// itself waits for is less, a listener's word seen late and one old
+    /// answer of the host's read again: the rest is the host and the machine.
+    #[test]
+    fn a_merge_heard_waits_under_ten_seconds_of_the_watchers_own() {
+        assert!(CHECK + AGAIN < Duration::from_secs(10));
+    }
+
+    /// Ticket 0258: `pr --wait` takes only a landing Shuyi Crew proved.
+    #[test]
+    fn a_landing_written_by_hand_is_no_merge() {
+        let event = |id: &str, rest: &str| -> Event {
+            serde_json::from_str(&format!(
+                "{{\"v\":1,\"id\":\"{id}\",\"at\":1,\"branch\":\"b\",\"head\":\"h\",\
+                 \"item\":\"i\",{rest}}}"
+            ))
+            .unwrap_or_else(|e| panic!("{e}"))
+        };
+        let start = event("E1", "\"kind\":\"start\",\"worktree\":\"w\"");
+        let landed = |why: &str| {
+            let rest = "\"kind\":\"finish\",\"outcome\":\"landed\",\"start\":\"E1\"";
+            event("E2", &format!("{rest},\"why\":\"{why}\""))
+        };
+        let said = |why: &str| ended_in(&[start.clone(), landed(why)], &start, 1);
+        assert_eq!(said("done"), None);
+        assert_eq!(
+            said("pull request #7: closed by `shuyi-crew`"),
+            Some("merged")
+        );
+    }
 
     const CONFIG: &str = "(version: 1, commands: (items: \"list\", footprint: \"footprint {id}\", \
         conflicts: \"conflicts {ids}\", checks: [\"check\"]), land: (to: PullRequest, pr_state: Some(\"state {branch}\")))";

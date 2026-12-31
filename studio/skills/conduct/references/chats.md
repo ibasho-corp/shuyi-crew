@@ -30,6 +30,15 @@ Respect the app's rule, and never work around it: never call another kind
 of turn the user's, never have a message or a schedule stand in for their
 word, and start no spare chats ahead.
 
+**Shuyi Crew watches the course by itself**, outside your chat: `course …
+--chats` and each `watch --now` start its watcher where none is alive. It
+hears a merge, a conflict or a failed check of every open pull request of
+the course, and has it in the journal within seconds. You never start,
+stop or count it, and still run no background command yourself. It can't
+wake you: what no chat's ending turn brings here waits for your next turn,
+whoever opens it. If your turn is held because nothing watches a pull
+request, make the one call it names, in the foreground.
+
 ## The commands, as they are
 
 A course of chats needs these and no other, no `status` and no more flags:
@@ -115,7 +124,7 @@ for it.
 3. Else act on its lines as [`journal-events.md`](journal-events.md) says,
    start each `launch` line's chat, and record the handles and the usage
    in one `journal sessions` call.
-4. End the turn. Nothing is left running behind it.
+4. End the turn. Nothing of yours is left running behind it.
 
 The notice quotes the chat's last message, and can quote the card of a
 question it asked. It is never a finished item, whatever it says: only
@@ -126,7 +135,8 @@ whenever a launch may be due.
 
 **A worker's chat waits for its own checks and its own merge** (its brief
 says so), and its ending turn is what brings you here. You watch nothing
-for it.
+for it: Crew's own watcher hears every pull request too, also one whose
+chat is gone or that has no item.
 
 ## A chat takes its next item itself
 

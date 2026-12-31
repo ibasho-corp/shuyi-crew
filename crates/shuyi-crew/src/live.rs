@@ -207,7 +207,9 @@ pub const HELP: &str = "\
                                   store keeps (E<n>: again from there), then
                                   `step` when it may have something to do.
                                   It waits for no event; with nothing new it
-                                  says so and starts nothing
+                                  says so and launches nothing. Where none is
+                                  alive it starts the watcher beside such a
+                                  course, a process of its own (ticket 0258)
 ";
 
 /// A live-state subcommand, its arguments checked.
@@ -1127,7 +1129,7 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
             println!("{REPLACED}");
             return Ok(());
         };
-        crate::hosted::begin(store);
+        crate::hosted::begin(store, None);
         Some(lock)
     } else {
         None
