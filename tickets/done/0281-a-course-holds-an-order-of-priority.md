@@ -5,10 +5,10 @@ type: feature
 milestone: "0.5.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-31
 ---
 
 # 0281 — A course holds an order of priority
@@ -184,38 +184,38 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] With groups A, B and C in that order, a free slot starts an item of A
+- [x] With groups A, B and C in that order, a free slot starts an item of A
       while A has one that can start, even one of a lower critical path or
       only speculative; then of B; then of C.
-- [ ] Where every item left in A is blocked or overlaps with running work,
+- [x] Where every item left in A is blocked or overlaps with running work,
       the slot goes to B in the same step, and no slot stays empty while any
       item of the course can start.
-- [ ] `course --order` in the middle of a course changes what the next free
+- [x] `course --order` in the middle of a course changes what the next free
       slot takes, and every run open before it is still open, unpaused and
       in its worktree. The same holds for `course --next`.
-- [ ] `course --next <id>` puts that ticket ahead of every group without
+- [x] `course --next <id>` puts that ticket ahead of every group without
       setting the course again, and `course --next "<group>"` a whole
       group; `--not-next` takes it back.
-- [ ] A marked ticket that is blocked: its open blockers on the course start
+- [x] A marked ticket that is blocked: its open blockers on the course start
       before anything else, through two levels. One not on the course is
       named, by the call and by `status`.
-- [ ] `course --add <id> --next <id> --harness <h>` with one free slot
+- [x] `course --add <id> --next <id> --harness <h>` with one free slot
       starts that ticket, not an earlier group's.
-- [ ] The order and the marks are read from the journal alone: a new process
+- [x] The order and the marks are read from the journal alone: a new process
       with no other state plans and shows the same.
-- [ ] `status` and `status --pane` show the groups in order, one with
+- [x] `status` and `status --pane` show the groups in order, one with
       nothing started included, and the marks; `named` doesn't change on a
       reorder.
-- [ ] A launch that passed over an earlier group carries the line, in the
+- [x] A launch that passed over an earlier group carries the line, in the
       step's prose and its JSON, and `shuyi-crew next` prints it. A launch
       that passed over nothing carries none.
-- [ ] A rename keeps the group's place and mark, and a mark ends once what
+- [x] A rename keeps the group's place and mark, and a mark ends once what
       it names has landed.
-- [ ] A plan with no group and no mark is byte for byte what it was.
-- [ ] The `conduct` skill names the command for each of the user's phrases
+- [x] A plan with no group and no mark is byte for byte what it was.
+- [x] The `conduct` skill names the command for each of the user's phrases
       above, and no page of it tells a conductor to keep an order in notes
       or to pause runs so that one goes first.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -237,55 +237,33 @@ A suggested plan.
 - In `tests/conduct.rs`, if a guard fits there: the skill names `--order`
   and `--next`.
 
-## Progress
-
-Written at a hand-off (the worker's chat was compacted, E6085).
-
-**Done, in code:** the planner (`order.rs`: places, tiers, the passed-over
-line; five golden cases, a property test) and the program:
-`course --order/--next/--not-next` alone or with `--add`
-(`course/order.rs`), the `course-ordered` event and its fold
-(`groups::in_force`), the marks in `status` and `status --pane`, the
-passed-over line in `plan --json`, `step` and `next`, and the hand-written
-schemas. The unit tests of both crates (686) and clippy on
-`shuyi-crew --all-targets` pass.
-
-**Not run yet:** any other integration test of `shuyi-crew`, the program itself
-with the new flags, `test-touched` on this stage, the rest of rule 9.
-
-**Next:**
-1. `cargo xtask crew`, then the integration tests of the schemas, `course`,
-   `status`, `step` and `next`. `docs/schemas/plan.v1.json` is blessed,
-   and the tests named for the schemas pass.
-2. Write the tests *Tests required* asks for: in `tests/course.rs`, in
-   `tests/next.rs`, and the guard in `tests/conduct.rs`. The fold's unit
-   test covers the order, the marks and their end; a rename and
-   `not_next` are tested only in the planner's `pane.rs`.
-3. Docs (`course.md` with its event table and what a call refuses,
-   `status.md`, `live-state.md`), the conduct skill's text, and
-   `changelog/0281.md`.
-4. Tick the criteria, completion notes, `ticket done`, rule 9, the report,
-   the pull request, Auto-fix, `land`.
-
-**What the branch doesn't show:**
-- The intent to 0271 (`aa9a8c04d1c022348`) was never sent, whatever
-  `announce`'s `coordinated` line says: send it, and word the pull
-  request's `Coordinated:` line so. 0271 edits `main.rs` and `lib.rs` of
-  `shuyi-crew`, so `order` is a module of `course.rs` and touches neither.
-- A group's mark holds the items the group had when marked, less those it
-  gave up since. A run that ended early and is offered again can be marked;
-  one at work, or done and waiting, needs no mark.
-- `next` is left out of `status` and its pane when nothing is marked.
-- The pull request is likely past 300 lines of shipping code: CodeRabbit
-  once, when `land` says so.
-
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each already written and each item starting with its
-id, or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+A course holds its order: the planner gives each free slot by place (marks,
+groups, no group, off the course), `course --order/--next/--not-next` write
+one `course-ordered` event, alone or with `--add`, and `status`, its pane,
+`step` and `next` show the order, the marks and why a later one started.
+The docs, the `conduct` skill and its guard in `tests/conduct.rs` go with it.
+
+What a reader wouldn't expect:
+
+- The marks print in `status` after `marked next`, as `next` is already the
+  label of the next action there; the JSON field is `next`.
+- Where some of a passed-over group already runs, the line says "the rest of
+  the docs group", not "everything in the docs group".
+- A rename needs the old name removed in the same call (`"<old>="`), as a
+  rename did before. A group left empty without that stays, and the new name
+  is a new group.
+- An item in no group now comes after every group, so a course with one
+  group and ungrouped items starts the group's first. One older test
+  (`a_course_keeps_the_users_limit_for_every_later_call`) expected the
+  lower id, and now expects the group's item.
+- A group's mark holds the items it had when it was marked, less those it
+  gave up since.
+- The groups' and marks' order has no use while no course is in force:
+  `course --order` is refused then.
+
+For Nick: the pane still draws groups as before; 0282 draws the order and
+the marks, with his sign-off.
+
+Follow-ups: none

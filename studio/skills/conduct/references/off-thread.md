@@ -80,8 +80,9 @@ no reading:
 <id>: <title>" && git worktree remove <worktree>` (the ticket file is
 never read into its chat), then `shuyi-crew course --add <id> --group
 "<name>=<id>" --branch <id>=<branch> [--pr <id>=<n>] --harness <h>
---prose --ack R<n>` in the background ([`course.md`](course.md), *Adding to it*). Its exit is a
-wake turn: launch the row it prints.
+--prose --ack R<n>` in the background ([`course.md`](course.md), *Adding to it*),
+with `--next <id>` when the user wants it as soon as possible (either
+kind of ticket). Its exit is a wake turn: launch the row it prints.
 
 **A pull request that only adds tickets** has no item: whoever opens it
 runs `shuyi-crew pr --add <number>` in the same turn, so the course's

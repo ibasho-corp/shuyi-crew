@@ -1148,7 +1148,7 @@ fn course_text(status: &Status, out: &mut String) {
     }
     for n in &status.next {
         let said = [alloc::vec![n.name()], n.blockers()].concat();
-        let _ = writeln!(out, "next         {}", said.join("; "));
+        let _ = writeln!(out, "marked next  {}", said.join("; "));
     }
     for l in &status.lines {
         let _ = writeln!(out, "line         {}: {}", l.item, l.line);

@@ -976,7 +976,8 @@ fn a_course_keeps_the_users_limit_for_every_later_call() {
     ];
     let said = ok(&dir, &[&watch[..], &after[..]].concat());
     let woke = step_answer(said.lines().last().unwrap_or_default());
-    assert_eq!(items_of(&woke["launches"]), ready[most..=most], "{woke}");
+    // 0006 is in the course's one group, which goes before what is in none.
+    assert_eq!(items_of(&woke["launches"]), ["0006"], "{woke}");
     assert_eq!(cap(&dir, &[])["agents"], 3);
 }
 
@@ -3320,4 +3321,217 @@ fn follow_ups_that_cant_be_read_keep_the_course_open_and_are_said() {
     );
     fs::write(&file, text).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(plan(&dir, "1")["run"], json!(["0002"]));
+}
+
+// ---- A course's order of priority (ticket 0281) ---------------------------
+
+/// The course's `status --pane`, as JSON.
+fn pane(dir: &Path) -> Value {
+    let out = ok(dir, &["status", "--pane", "--json"]);
+    serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"))
+}
+
+/// Each group of the pane by name, with its unchanging place.
+fn named(pane: &Value) -> Vec<(String, u64)> {
+    let groups = pane["groups"].as_array().into_iter().flatten();
+    groups
+        .filter_map(|g| Some((g["name"].as_str()?.to_owned(), g["named"].as_u64()?)))
+        .collect()
+}
+
+/// The store without the files a call makes again from the journal, as after
+/// a restart that lost them.
+fn forget_caches(dir: &Path) {
+    let store = dir.join(".git/shuyi-crew");
+    fs::remove_file(store.join("landed.json")).unwrap_or_else(|e| panic!("{e}"));
+    fs::remove_dir_all(store.join("pane")).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// `ids` all write one schema, so only one of them runs at once.
+fn overlapping(dir: &Path, ids: &[&str]) {
+    for id in ids {
+        let fp = json!({
+            "paths": [{"path": format!("src/{id}.rs"), "planned": false, "reasons": []}],
+            "resources": [{"id": "schema", "kind": "Exclusive", "reasons": []}],
+        });
+        write(dir, &format!("fp/{id}.json"), &fp.to_string());
+    }
+}
+
+/// The `course` call's step, its answer's last line.
+fn stepped(said: &str) -> Value {
+    step_answer(said.lines().last().unwrap_or_default())
+}
+
+/// A free slot goes to the first group with an item that can start; past a
+/// group that overlaps with running work it goes on, and says why. A new
+/// order in the middle of the course changes only what starts next.
+#[test]
+fn a_free_slot_goes_to_the_first_group_and_a_new_order_stops_no_run() {
+    let dir = folder("order");
+    let ready = ["0001", "0002", "0003", "0004", "0005"];
+    let items: Vec<Value> = ready
+        .iter()
+        .map(|id| {
+            json!({"id": id, "title": "x", "branch": format!("t{id}-x"),
+                   "model": "opus-5.5 / gpt-6.1-sol", "effort": "high"})
+        })
+        .collect();
+    project(&dir, &json!({ "items": items }), &ready);
+    overlapping(&dir, &["0003", "0004"]);
+    let course = "course 0001-0005 --group docs=0003,0004 --group sound=0001,0002 \
+                  --group art=0005 --harness claude-code --agents 2";
+    let first = stepped(&acked(&dir, &course.split_whitespace().collect::<Vec<_>>()));
+    assert_eq!(items_of(&first["launches"]), ["0003", "0001"], "{first}");
+    assert_eq!(first["launches"][0]["passed_over"], Value::Null, "{first}");
+    assert_eq!(
+        first["launches"][1]["passed_over"],
+        "0001 started: the rest of the docs group overlaps with running work"
+    );
+    let before = named(&pane(&dir));
+    let places = |of: &[(&str, u64)]| -> Vec<(String, u64)> {
+        of.iter().map(|(n, at)| ((*n).to_owned(), *at)).collect()
+    };
+    assert_eq!(before, places(&[("docs", 0), ("sound", 1), ("art", 2)]));
+
+    let said = acked(&dir, &["course", "--order", "art", "--order", "sound"]);
+    assert!(
+        said.contains("groups: art (1), sound (2), docs (2)"),
+        "{said}"
+    );
+    // The two runs are as they were: open, unpaused, in their worktrees.
+    assert_eq!(running_in_status(&dir), ["0001", "0003"]);
+    assert_eq!((count(&dir, "start"), count(&dir, "pause")), (2, 0));
+    let worktree = dir.join(".worktrees/0001");
+    assert!(worktree.is_dir() && dir.join(".worktrees/0003").is_dir());
+    // The journal alone holds the order, and a group's place never moves.
+    forget_caches(&dir);
+    let after = places(&[("art", 2), ("sound", 1), ("docs", 0)]);
+    assert_eq!(named(&pane(&dir)), after);
+    let status = ok(&dir, &["status"]);
+    assert!(
+        status.contains("groups       art (0005); sound (0001, 0002); docs (0003, 0004)"),
+        "{status}"
+    );
+
+    ok(&worktree, &["journal", "finish", "0001", "landed"]);
+    ready_now(&dir, &["0002", "0003", "0004", "0005"]);
+    overlapping(&dir, &["0003", "0004"]);
+    let next = step(&dir, &["--agents", "2"]);
+    assert_eq!(items_of(&next["launches"]), ["0005"], "{next}");
+    assert_eq!(next["launches"][0]["passed_over"], Value::Null, "{next}");
+}
+
+/// A marked ticket goes ahead of every group, what it waits for just before
+/// it, through two levels; a blocker nothing starts is named by the call and
+/// by `status`; and `--not-next` takes the mark back.
+#[test]
+fn a_ticket_marked_next_pulls_its_blockers_up_until_it_is_marked_no_more() {
+    let dir = folder("next");
+    let item = |id: &str, waits: &[&str]| json!({"id": id, "title": "x", "waits_for": waits});
+    let graph = |waits: &[&str]| {
+        json!({"items": [
+            item("0001", &[]), item("0002", &[]), item("0003", waits),
+            item("0004", &["0005"]), item("0005", &[]), item("0006", &[]),
+        ]})
+    };
+    let ready = ["0001", "0002", "0005", "0006"];
+    project(&dir, &graph(&["0004"]), &ready);
+    acked(
+        &dir,
+        &[
+            "course",
+            "0001-0005",
+            "--group",
+            "docs=0001,0002",
+            "--group",
+            "sound=0003,0004,0005",
+        ],
+    );
+    // Blockers the course never took in: one off it, one of another project.
+    let waits = ["0004", "0006", "other#0009"];
+    write(&dir, "graph.json", &graph(&waits).to_string());
+    assert_eq!(plan(&dir, "1")["run"], json!(["0001"]));
+
+    let said = acked(&dir, &["course", "--next", "0003"]);
+    let blockers = [
+        "moved up with it: 0004, 0005",
+        "waits for 0006, off the course: `shuyi-crew course --add 0006` puts it on",
+        "waits for other#0009, another project's",
+    ];
+    assert!(said.contains("next  0003  x  held"), "{said}");
+    forget_caches(&dir);
+    let status = ok(&dir, &["status"]);
+    for blocker in blockers {
+        assert!(said.contains(blocker), "{said}");
+        assert!(status.contains(blocker), "{status}");
+    }
+    assert_eq!(pane(&dir)["next"], json!([{"item": "0003"}]));
+    assert_eq!(plan(&dir, "1")["run"], json!(["0005"]));
+
+    acked(&dir, &["course", "--not-next", "0003"]);
+    assert_eq!(plan(&dir, "1")["run"], json!(["0001"]));
+    assert_eq!(pane(&dir)["next"], Value::Null);
+
+    // A whole group, which a rename neither moves nor unmarks.
+    acked(&dir, &["course", "--next", "sound"]);
+    assert_eq!(plan(&dir, "1")["run"], json!(["0005"]));
+    let rename = ["--group", "sound=", "--group", "The sound=0003,0004,0005"];
+    acked(&dir, &[&["groups"][..], &rename].concat());
+    assert_eq!(pane(&dir)["next"], json!([{"group": "The sound"}]));
+    assert_eq!(
+        named(&pane(&dir)),
+        [("docs".to_owned(), 0), ("The sound".to_owned(), 1)]
+    );
+    assert_eq!(plan(&dir, "1")["run"], json!(["0005"]));
+}
+
+/// What names nothing in force is refused with what to do, and writes
+/// nothing; a ticket at work needs no mark, which is no error.
+#[test]
+fn an_order_that_names_nothing_in_force_is_refused_and_writes_nothing() {
+    let dir = folder("order-refused");
+    project(&dir, &launchable(), &["0001", "0002", "0003", "0004"]);
+    let refused = |args: &[&str], why: &str| {
+        let read = read_id(&dir);
+        let out = crew(&dir, &[args, &["--ack", &read]].concat());
+        assert_ne!(out.status.code(), Some(0), "{args:?}: {out:?}");
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(said.contains(why), "{args:?}: {said}");
+        assert_eq!(count(&dir, "course-ordered"), 0, "{args:?}");
+    };
+    refused(&["course", "--next", "0001"], "no course is in force");
+    let course = "course 0001,0002 --group docs=0001,0002 --harness claude-code --agents 1";
+    acked(&dir, &course.split_whitespace().collect::<Vec<_>>());
+    refused(&["course", "--order", "sound"], "the course has `docs`");
+    refused(&["course", "--next", "sound"], "the course has `docs`");
+    refused(
+        &["course", "--next", "0003"],
+        "`shuyi-crew course --add 0003 --next 0003`",
+    );
+    let said = acked(&dir, &["course", "--next", "0001"]);
+    assert!(
+        said.contains("0001 runs already: it needs no mark"),
+        "{said}"
+    );
+    assert_eq!(count(&dir, "course-ordered"), 0);
+}
+
+/// Added and marked in one call that starts a worker, a ticket gets the one
+/// free slot, not an earlier group's.
+#[test]
+fn a_ticket_added_and_marked_in_one_call_gets_the_free_slot() {
+    let dir = folder("add-next");
+    project(&dir, &launchable(), &["0001", "0002", "0003", "0004"]);
+    acked(&dir, &["course", "0001,0002", "--group", "docs=0001,0002"]);
+    let add = "course --add 0004 --group later=0004 --next 0004 --harness claude-code --agents 1";
+    let first = stepped(&acked(&dir, &add.split_whitespace().collect::<Vec<_>>()));
+    assert_eq!(items_of(&first["launches"]), ["0004"], "{first}");
+    // It landed, so its mark ended and the first group's turn came.
+    let worktree = dir.join(".worktrees/0004");
+    ok(&worktree, &["journal", "finish", "0004", "landed"]);
+    ready_now(&dir, &["0001", "0002", "0003"]);
+    let next = step(&dir, &["--agents", "1"]);
+    assert_eq!(items_of(&next["launches"]), ["0001"], "{next}");
+    assert!(!ok(&dir, &["status"]).contains("\nmarked next "));
 }

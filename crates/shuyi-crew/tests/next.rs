@@ -665,3 +665,31 @@ fn a_chat_whose_change_the_user_looks_at_takes_the_next() {
         );
     }
 }
+
+/// Ticket 0281: a chat takes its next item by the course's order, and its
+/// answer says why when an item ahead stays for a chat of another effort.
+#[test]
+fn a_chat_takes_its_next_item_by_the_courses_order() {
+    let items = [
+        ("0001", "high"),
+        ("0002", "high"),
+        ("0003", "high"),
+        ("0004", "medium"),
+        ("0005", "high"),
+    ];
+    let dir = course("order", &items, 2);
+    let read = read_id(&dir);
+    let set = "course --add 0003 --group docs=0003 --group art=0004 --group sound=0005 \
+               --order art --order sound --ack";
+    let mut args: Vec<&str> = set.split_whitespace().collect();
+    args.push(&read);
+    ok(&dir, &args);
+    let at = chat(&dir, "0002");
+    hand_in(&at, "0002");
+    let given = ok(&at, &["next", "0002"]);
+    assert!(given.starts_with("`0005` (E"), "{given}");
+    assert!(
+        given.contains("0005 started: everything in the art group needs another model or effort"),
+        "{given}"
+    );
+}

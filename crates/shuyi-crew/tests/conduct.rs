@@ -204,6 +204,37 @@ fn the_skill_pauses_and_resumes_with_no_stand_in() {
     );
 }
 
+/// Ticket 0281: what the user wants first is told to Crew when they say it,
+/// each of their phrases by its flag, and never kept in notes or made by
+/// pausing the other runs.
+#[test]
+fn the_skill_gives_the_users_order_to_the_course() {
+    let steps = flat(&read(&skill().join("SKILL.md")));
+    let page = flat(&read(&skill().join("references/course.md")));
+    for (name, text) in [("SKILL.md", &steps), ("course.md", &page)] {
+        for (phrase, flag) in [
+            (
+                "\"first\", \"then\", \"in this order\"",
+                "--order \"<group>\"",
+            ),
+            ("\"near the end\", \"last\"", "goes into the last group"),
+            (
+                "\"as soon as possible\", \"next\", \"now\"",
+                "--next <id or group>",
+            ),
+        ] {
+            let after = text.split(phrase).nth(1);
+            let after = after.unwrap_or_else(|| panic!("{name} says nothing of {phrase}"));
+            let near: String = after.chars().take(300).collect();
+            assert!(near.contains(flag), "{name}, {phrase}: {near}");
+        }
+    }
+    assert!(steps.contains("never keep a group or an order in your notes"));
+    let pause = flat(&read(&skill().join("references/pause.md")));
+    assert!(pause.contains("pause nothing: `shuyi-crew course --next <id or group>"));
+    assert!(!pause.contains("pause the others"));
+}
+
 /// An `overlap` (ticket 0126) wakes the conductor (`tests/watch.rs`,
 /// `an_overlap_ends_watch_until_event`), and the table says what it
 /// does: tell the runs at work, never one that only waits (ticket 0205),

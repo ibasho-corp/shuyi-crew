@@ -34,7 +34,8 @@ quotes a fresh read id like every state-changing call
   item waits on that the listing doesn't hold (another repository's, or
   one the project couldn't read) is kept as `outside`: never planned
   here, and what waits on it stays blocked.
-- **`plan` takes the course's items first**, then orders them as
+- **`plan` takes the course's items first**, in the course's order of
+  priority ([below](#the-order-of-priority-0281)), then orders them as
   ADR-0187 §2 orders any items: rank, then critical-path length, so a
   top-level blocker comes first. Without `--fill`, a ready item off the
   course is held with code `off-course`, and a slot the course can't use
@@ -155,6 +156,60 @@ shuyi-crew course --branch <item>=<branch> [--pr <item>=<n>] ... --ack R<n>
   own commands where the item is. A worktree whose `graph` fails, or
   doesn't list the item, is said on standard error and the item is not
   planned.
+
+### The order of priority (0281)
+
+Which item gets the next free slot. The user says what they want first,
+and the course keeps it, so no conductor holds it in its notes.
+
+```text
+shuyi-crew course [--order "<group>"]... [--next <id or group>]...
+    [--not-next <id or group>]... [--harness <h>] --ack R<n>
+```
+
+- **`--order`** puts the named groups first, in the order given; the
+  others follow in the order they had. A course that is set takes the
+  order of its `--group` flags.
+- **`--next`** marks a ticket or a whole group to go ahead of everything
+  else, and `--not-next` takes the mark off. The last call's marks go
+  first, those of one call in the order given.
+- **With `--add`** they go in one call: the ticket joins, is grouped and
+  is marked under one lock, before the step `--harness` runs. Setting a
+  course takes none of the three.
+- **The order**: what is marked, then each group, then the course's items
+  in no group, then with `--fill` what is off the course; inside each,
+  rank, critical path and id. A slot goes to the first of these with an
+  item that can start, a speculative start included, so none stays empty
+  for an item that has to wait. With no group and no mark the plan is
+  what it was without an order.
+- **What a marked item waits for moves up with it**: every open blocker
+  on the course, through all levels, just ahead of it. A blocker off the
+  course is named with the `course --add` that puts it on, and one the
+  project doesn't list as another project's. A plain group order moves no
+  blocker.
+- **Nothing that runs is touched**: an order never stops, pauses or
+  replaces a run. It chooses what starts next.
+- **A mark lasts** until its item landed, or all the items its group held
+  when it was marked. One that joins the group later isn't marked.
+- **A group keeps its place** when `groups --group` changes its items. A
+  new one goes last. A rename (the new name with all the items, and the
+  old one removed with `"<old name>="`, in one call) keeps the place and
+  the mark.
+- **Its answer** lists the groups in their order, then each marked ticket
+  or group with what the plan does with it now, and its blockers. A
+  ticket that runs or landed needs no mark: the answer says so.
+- **It refuses, writing nothing,** with no course in force, a group that
+  isn't in force (naming those that are) or an item off the course
+  (naming `course --add <id> --next <id>`).
+- **A later one started**: where an item starts while a mark or an
+  earlier group still has one that hasn't, `plan --json` says so under
+  `passed_over`, and the launch's row in the step's answer, its prose and
+  `shuyi-crew next` have it in one line of at most 160 bytes: "3616
+  started: everything in the docs group overlaps with running work". Where
+  the reasons differ it counts them.
+
+The order is the journal's (`course-ordered`, below), folded like the
+groups, so a compaction or a restart loses nothing.
 
 ### Follow-ups join it
 
@@ -811,6 +866,7 @@ Each in [`../crates/shuyi-crew/schemas/journal-event.v1.json`](../crates/shuyi-c
 |---|---|---|
 | `course` | `course` | the goal, its items, `fill`, the title, the groups, `outside`, the conductor's worktree, the `milestones` of the items the goal names |
 | `course-added` | `course --add`, `course --branch` | the items added to the course in force, the groups it names, `outside`, each item's given branch with its pull request, and `agents`, the user's limit when given (alone, from `step` or `watch`: ticket 0193) |
+| `course-ordered` | `course --order`, `--next`, `--not-next` | the groups that go first (`order`), what is marked next (`next`) and what no more (`not_next`), each of these an `item` or a `group` (ticket 0281) |
 | `course-grown` | the first call that plans after a course item's `landed` | the `course` event, the landed item (`from`), the items `added` (each with its `generation`, and `blocks`, the follow-up that waits on it when it joined only for that), those `held` with their code, the `unknown` entries that name no item, `outside`, and those `left_out` with their milestone |
 | `course-ended` | `course --end` | no course now |
 | `pull-request-added`, `pull-request-dropped` | `pr --add`, `pr --drop`, the watcher | a pull request with no item joined the course, or left it, merged, closed or dropped ([`live-state.md`](live-state.md#a-merge-heard-by-the-watcher)) |
