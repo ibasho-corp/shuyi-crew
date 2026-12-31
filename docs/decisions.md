@@ -69,3 +69,33 @@ What follows:
 - A merge gets no easier: `land.merge` still needs the project's own
   `land.pr_ready`.
 - Tickets 0254 to 0261 carry it, all in 0.4.0.
+
+## 2026-12-30: Shuyi Crew has the one ticket checker, and may read a project's ticket files for it
+
+Source: Nick, asked whether the ticket checker, the pull request size
+check and the checks before a push should move into Shuyi Crew:
+
+> "PR size idk how we can have them separate as diff configs"
+
+Told that the tools live in Shuyi Crew and each project keeps its own
+limits and lists in its own `shuyi-crew.ron`, the ticket checker first, in
+a release after 0.4.0, he said: "Write the tickets".
+
+On 2026-12-31 he was asked whether Shuyi Crew may read a project's ticket
+files, within these limits: only the ticket files, only in projects that
+turn the checker on, a lookup of another project's ticket numbers on
+GitHub, never code or game files. He answered:
+
+> "Yes, within limits"
+
+What follows:
+
+- `shuyi-crew tickets lint` reads the `open/` and `done/` tickets of the
+  folder a project's `tickets` section names, and no other file. Without
+  the section it reads nothing. This is the second exception to `AGENTS.md`
+  rule 4, and no wider than the limits above.
+- What differs between projects is a setting of that section. A rule that
+  reads anything else stays in the project's own command.
+- Tickets 0271 (the checker), 0272 (what a pull request must do to its
+  ticket), 0273 (size) and 0275 (the checks before a push) carry it. Shuyi
+  Engine and the game move over when each is ready.

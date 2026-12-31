@@ -133,9 +133,13 @@ tickets.
   and 0272 are dropped. 0273 then loses only the engine's "say why it is
   big" line, which the engine keeps itself.
 
+**Answered** (Nick, 2026-12-31): "Yes, within limits": only the ticket
+files, only in projects that turn the checker on, a lookup of another
+project's ticket numbers on GitHub, never code or game files.
+
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/tickets.rs`, `crates/shuyi-crew/src/tickets/lint.rs`, `crates/shuyi-crew/src/lib.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/tests/tickets_lint.rs`, `xtask/src/ticket_lint.rs`, `xtask/src/main.rs`, `xtask/tests/ticket_lint.rs`, `shuyi-crew.ron`, `docs/tickets.md`, `docs/shuyi-crew-ron.md`, `docs/decisions.md`, `AGENTS.md`, `changelog/0271.md`
+**Touches:** `crates/shuyi-crew/src/tickets.rs`, `crates/shuyi-crew/src/tickets/lint.rs`, `crates/shuyi-crew/src/lib.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/tickets_cmd.rs`, `crates/shuyi-crew/tests/tickets_lint.rs`, `xtask/src/ticket_lint.rs`, `xtask/src/*.rs`, `xtask/tests/*.rs`, `xtask/tests/fixtures/clean/done/0003-third.md`, `shuyi-crew.ron`, `docs/tickets.md`, `docs/shuyi-crew-ron.md`, `docs/decisions.md`, `AGENTS.md`, `README.md`, `.claude/skills/work-ticket/SKILL.md`, `changelog/0271.md`
 
 **In:**
 - `shuyi-crew tickets lint [--json]`: the shared rules and the settings
@@ -217,19 +221,19 @@ tickets.
 
 ## Acceptance criteria
 
-- [ ] Each shared rule and each setting has a fixture that fails it and
+- [x] Each shared rule and each setting has a fixture that fails it and
       one that passes, and each setting left out reports nothing.
-- [ ] Fixtures in the engine's and the game's ticket shapes pass with the
+- [x] Fixtures in the engine's and the game's ticket shapes pass with the
       two sections above.
-- [ ] On this repository's tickets, `cargo xtask ticket-lint` refuses all
+- [x] On this repository's tickets, `cargo xtask ticket-lint` refuses all
       that it refused before: its present fixtures still fail, whichever
       half now holds the rule.
-- [ ] A `shuyi-crew.ron` with no `tickets` section: the command exits 0
+- [x] A `shuyi-crew.ron` with no `tickets` section: the command exits 0
       with one line, and every other command answers as before.
-- [ ] `xtask` has no second copy of a rule the library has.
-- [ ] A sibling that can't be read gives a warning and exit 0.
-- [ ] `AGENTS.md` rule 4 and `docs/decisions.md` say what Nick decided.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] `xtask` has no second copy of a rule the library has.
+- [x] A sibling that can't be read gives a warning and exit 0.
+- [x] `AGENTS.md` rule 4 and `docs/decisions.md` say what Nick decided.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -242,10 +246,27 @@ tickets.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each already written and each item starting with its
-id, or saying `Follow-ups: none`. A criterion that wasn't done stays
-unticked, `- [ ] ~~…~~ (not done: moved to NNNN)` or `(not done:
-dropped, <why>)`.)*
+`shuyi-crew tickets lint [--json]` is the shared checker
+(`shuyi_crew::tickets`, `docs/tickets.md`), and `cargo xtask ticket-lint`
+calls it by this repository's `tickets` section, then its own rules. Run on
+Shuyi Engine's 2,218 tickets of 2026-12-31 with its section (every done
+ticket's boxes read, not only the new ones): no error.
+
+What differs from Scope:
+
+- **`estimate.let_off` is a list of ids in `shuyi-crew.ron`, not a path.**
+  Nick's yes covers the ticket files and no other file, and a list in
+  `tools/` is one. The engine writes its ids there when it moves over; an id
+  no longer needed is only a warning, so they can go in one change.
+- `model` retired, a sibling's `ByForm` and the rest read as Scope says;
+  `blocks` holds in `done/` too, which the game has yet to try on its own
+  tickets.
+- A done ticket's blocker is read as still open only for this project's own
+  ids: a sibling's may have been reopened since.
+- A title still `Parked:` in `done/` is an error of its own.
+
+An older build of `shuyi-crew` refuses this repository's `shuyi-crew.ron`
+from now on: a checkout that merges this runs `cargo xtask crew` before
+anything else.
+
+Follow-ups: 0272

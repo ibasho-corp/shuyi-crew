@@ -5,25 +5,29 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use shuyi_crew::tickets::lint::{Gh, Numbers, Report, Siblings};
 use xtask::ticket_lint::{
-    EngineTickets, GhEngineTickets, ONE_POINT_ZERO_DECLARED, READY_ON_LANDING, Report, landing,
-    lint,
+    ENGINE as REPOSITORY, ONE_POINT_ZERO_DECLARED, READY_ON_LANDING, landing, lint,
 };
 
 /// Shuyi Engine with these ticket numbers.
 struct Engine(&'static [&'static str]);
 
-impl EngineTickets for Engine {
-    fn numbers(&self) -> Result<BTreeSet<String>, String> {
-        Ok(self.0.iter().map(|n| (*n).to_owned()).collect())
+impl Siblings for Engine {
+    fn numbers(&self, repository: &str) -> Result<Numbers, String> {
+        assert_eq!(repository, REPOSITORY);
+        Ok(Numbers {
+            open: self.0.iter().map(|n| (*n).to_owned()).collect(),
+            done: BTreeSet::new(),
+        })
     }
 }
 
 /// Shuyi Engine's tickets can't be read.
 struct Unreachable;
 
-impl EngineTickets for Unreachable {
-    fn numbers(&self) -> Result<BTreeSet<String>, String> {
+impl Siblings for Unreachable {
+    fn numbers(&self, _: &str) -> Result<Numbers, String> {
         Err("injected failure".to_owned())
     }
 }
@@ -75,7 +79,7 @@ fn an_id_that_isnt_the_file_names_number_fails() {
 fn two_files_with_one_id_fail() {
     fails_with(
         "duplicate-id",
-        "id \"0001\" is held by open/0001-first.md, done/0002-second.md",
+        "open/0001-first.md, done/0002-second.md: id \"0001\" is held by each of them",
     );
 }
 
@@ -126,7 +130,7 @@ fn an_engine_id_that_doesnt_exist_fails() {
         report
             .errors
             .iter()
-            .any(|e| e.contains("\"engine#3758\" is no ticket of Shuyi Engine")),
+            .any(|e| e.contains("\"engine#3758\" is no ticket of ibasho-corp/shuyi-engine")),
         "{report:?}"
     );
 }
@@ -145,8 +149,8 @@ fn unreadable_engine_tickets_warn_and_pass() {
 
 #[test]
 fn a_gh_that_cant_run_warns_and_passes() {
-    let gh = GhEngineTickets {
-        program: "shuyi-crew-no-such-gh-program".to_owned(),
+    let gh = Gh {
+        program: "shuyi-crew-no-such-gh-program".into(),
     };
     let report = lint(&fixture("clean"), &gh);
     assert!(report.passes(), "{report:?}");
@@ -164,7 +168,7 @@ fn fails_with_only(name: &str, expected: &[&str]) {
 fn no_other_half(a: &str, b: &str) -> String {
     format!(
         "open/{a}-t.md: its \"Either order with {b}\" has no other half: \
-         open/{b}-t.md doesn't name {a} below its frontmatter"
+         open/{b}-t.md doesn't name {a} below its frontmatter: say there what it does if {a} lands first"
     )
 }
 

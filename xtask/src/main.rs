@@ -3,8 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use shuyi_crew::tickets::lint::Gh;
 use xtask::ids::{self, Origin as _, Outcome};
-use xtask::ticket_lint::{self, GhEngineTickets, Pr};
+use xtask::ticket_lint::{self, Pr};
 
 const HELP: &str = "\
 cargo xtask: Shuyi Crew's own repository checks
@@ -376,7 +377,7 @@ fn ticket(rest: &[&str]) -> Option<ExitCode> {
                 ["--date", date] => (*date).to_owned(),
                 _ => return None,
             };
-            match ticket::done(&dir, id, &date, &GhEngineTickets::default()) {
+            match ticket::done(&dir, id, &date, &Gh::default()) {
                 Ok(done) => {
                     println!("done {}", done.path);
                     for warning in &done.lint.warnings {
@@ -549,7 +550,7 @@ fn held(root: &Path) -> std::collections::BTreeMap<String, xtask::ticket::Hold> 
 /// The tickets of `dir`, in the checkout `root`, as graph v1.
 fn graph(dir: &Path, root: &Path) -> Result<xtask::tickets::Answer<serde_json::Value>, String> {
     let on_main = xtask::tickets::done(root, &xtask::tickets::sessions::System);
-    xtask::tickets::graph(dir, &GhEngineTickets::default(), &held(root), &on_main)
+    xtask::tickets::graph(dir, &Gh::default(), &held(root), &on_main)
 }
 
 /// `cargo xtask tickets ...`; `None` on bad usage.
@@ -576,7 +577,7 @@ fn tickets(rest: &[&str]) -> Option<ExitCode> {
         .to_path_buf();
     let is_id = |w: &str| ids::parse_id(w).is_some();
     let result: Result<(Vec<String>, Vec<String>, bool), String> = match words.as_slice() {
-        ["ready"] => tickets::ready(&dir, &GhEngineTickets::default(), &held(&root)).map(|a| {
+        ["ready"] => tickets::ready(&dir, &Gh::default(), &held(&root)).map(|a| {
             let lines = if a.value.is_empty() {
                 vec![tickets::NONE_READY.to_owned()]
             } else {
@@ -827,7 +828,7 @@ fn ticket_lint(lint: &LintArgs) -> ExitCode {
         .dir
         .clone()
         .unwrap_or_else(|| repository_root().join("tickets"));
-    let mut report = ticket_lint::lint(&tickets, &GhEngineTickets::default());
+    let mut report = ticket_lint::lint(&tickets, &Gh::default());
     // The guard reads the repository the tickets folder is in; a folder
     // named without `--base` (a fixture) is linted alone.
     if lint.dir.is_none() || lint.base.is_some() {

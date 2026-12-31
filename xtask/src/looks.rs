@@ -11,8 +11,9 @@
 use std::path::Path;
 
 use serde_json::Value;
+use shuyi_crew::tickets::Ticket;
 
-use crate::ticket_lint::{self, Ticket};
+use crate::ticket_lint;
 use crate::touched;
 
 /// What of `studio/` draws nothing and says nothing to the user: the skills

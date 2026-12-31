@@ -210,7 +210,7 @@ fn the_lint_and_the_guard_read_one_file_name_rule() {
          status: todo\nblocked_by: []\nnick_input: none\ncompleted:\n---\n",
     )
     .unwrap_or_else(|e| panic!("{e}"));
-    let report = xtask::ticket_lint::lint(&dir, &xtask::ticket_lint::GhEngineTickets::default());
+    let report = xtask::ticket_lint::lint(&dir, &shuyi_crew::tickets::lint::Gh::default());
     assert!(
         report
             .errors

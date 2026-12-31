@@ -172,6 +172,11 @@ on standard error and exits 0, doing nothing, but those that need none:
         // says they aren't read.
         open: Option<String>,
     )>,
+    // The rules of the project's tickets, for `shuyi-crew tickets lint`:
+    // its settings and their defaults are docs/tickets.md's (ticket 0271).
+    // Left out, Shuyi Crew reads no ticket file. A `shuyi-crew` from before
+    // this section refuses a file that has it.
+    tickets: Option<(...)>,
     // The commands behind `shuyi-crew context`'s sections (docs/context.md),
     // each optional. Left out, `decisions`, `outlines` or `docs` is the
     // item's paths only, and `item` is the item's id and a line to read it
@@ -236,6 +241,8 @@ What the program checks when it reads the file:
   is below `below` and below what `digits` writes, and `below` at most
   that.
 - `session`'s fields, when given, are at least 1; so are `deadlines`'.
+- `tickets.folder` is a folder inside the project; a sibling's `LookUp` is
+  `<owner>/<repository>`; each `since` is a date; no list it names is empty.
 - No `read_id_uses`, at any level: a read id's uses are an eval arm's
   setting, never a project's ([`charter.md`](charter.md)).
 - `items_none`, `doubts`, `new_id`, `resources`, `charter`, `brief`,
@@ -1094,6 +1101,10 @@ shows of it changes (a name, a description, a `statusMessage`), so a
 release's version doesn't. A refactor has no way out: Nick is shown it like
 any other. Words the pane takes from `shuyi-crew`'s own answers aren't seen
 by this rule.
+
+**The ticket lint is Shuyi Crew's own checker** (ticket 0271,
+[`tickets.md`](tickets.md)): `cargo xtask ticket-lint` runs it by the
+`tickets` section, then the rules only this repository has.
 
 ### Feedback outside the threads
 
