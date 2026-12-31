@@ -2290,6 +2290,7 @@ fn a_subscription_goes_once_the_two_minutes_are_over() {
     let mut watcher = c.watch("600");
     watcher.until("it is deleted", || c.dir.join("deleted").exists());
     let took = began.elapsed();
+    // timed: 100 s over as it began, it is due 20 s later, never before.
     assert!(took > Duration::from_secs(18), "too soon: {took:?}");
     assert_eq!(deleted(&c), ["sub_soon"]);
 }
