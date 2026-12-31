@@ -6,10 +6,10 @@ change: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-31
 ---
 
 # 0276 — Listeners of ended pull requests don't pile up
@@ -70,7 +70,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/listen.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/github.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/tests/hosted.rs`, `crates/shuyi-crew/tests/on_github/mod.rs`, `docs/live-state.md`, `changelog/0276.md`
+**Touches:** `crates/shuyi-crew/src/listen.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/beside.rs`, `crates/shuyi-crew/src/github.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/tests/hosted.rs`, `crates/shuyi-crew/tests/on_github/mod.rs`, `docs/live-state.md`, `changelog/0276.md`
 
 **In:**
 - **The rule.** A subscription is deleted when its pull request is of this
@@ -119,24 +119,24 @@ None.
 
 ## Acceptance criteria
 
-- [ ] Over several watchers, one of them killed hard right after its
+- [x] Over several watchers, one of them killed hard right after its
       listener subscribed, and one with a subscription already there that
       `gh` reuses, none of an ended pull request is left once the next
       watcher has started and the 2 minutes are over (the guard).
-- [ ] The same where the project names `land.pr_state` and `land.pr_wait`,
+- [x] The same where the project names `land.pr_state` and `land.pr_wait`,
       whose stand-in leaves its subscription behind.
-- [ ] At the limit, another's subscription of an ended pull request goes and
+- [x] At the limit, another's subscription of an ended pull request goes and
       the refused listener attaches, with no `watching` event.
-- [ ] Kept: one of an open pull request, of another repository, of a pull
+- [x] Kept: one of an open pull request, of another repository, of a pull
       request that ended a minute ago, and of one GitHub didn't answer for
       (a test each).
-- [ ] A pull request closed and reopened is heard live again (a test).
-- [ ] A list or a deletion that hangs holds up no merge: the tests of 0255
+- [x] A pull request closed and reopened is heard live again (a test).
+- [x] A list or a deletion that hangs holds up no merge: the tests of 0255
       still pass.
-- [ ] With this build, a watcher of this clone leaves no subscription of an
+- [x] With this build, a watcher of this clone leaves no subscription of an
       ended pull request of this repository in `gh event subscription list
       --limit 200`: the counts before and after are in the completion notes.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -147,4 +147,46 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+`Listen::tidy` lists the account's subscriptions, reads from GitHub when each
+pull request of this repository among them ended, and deletes those over for 2
+minutes. The noting is gone, with the tests that held only it. What a reader
+wouldn't expect:
+
+- **The read is a query of its own** (`github::ended`), not `read_with`: that
+  one reads up to 100 checks of each pull request, which for a list of dozens
+  could take longer than a look may.
+- **A look takes 10 s at most** and begins no deletion after 4 s, or once a
+  listener of its own heard something. The rest goes 15 s later. A list or a
+  read that failed is tried again after 10 minutes, at a pass that comes
+  anyway: nothing is woken for it.
+- **It looks when a watched pull request ends too**, in the time the wake
+  waits anyway: older ones go then, and the new one's 2 minutes are known.
+- **A watcher that ends doesn't wait for the 2 minutes.** What it leaves goes
+  with the next watcher.
+- `beside.rs` (0258) had calls of the old noting, so it is in Touches too.
+- The stand-in `gh` never reused a subscription, as its `grep` had lost its
+  quotes. It does now, and the guard relies on it.
+
+**On the real account**, 2026-12-31, `gh event subscription list --limit 200`
+around a watcher of this build in a fresh clone of this repository (this
+clone's own watcher was at work for the running course, and a second one would
+have taken over from it):
+
+| | Before | After |
+|---|---|---|
+| All | 13 | 12 |
+| Of this repository's ended pull requests | 0 | 0 |
+| Of its open ones (#245) | 1 | 1 |
+
+The one fewer is Shuyi Engine's, whose sessions were at work meanwhile: Crew
+deletes none of another repository. As no ended one of this repository was
+there, no real deletion was seen, only that the list and the read work and
+that the others are kept. The new query was also run by hand on #244 (merged)
+and #245 (open).
+
+Guard: `no_subscription_of_an_ended_pull_request_outlives_the_next_watcher`
+in `tests/hosted.rs`, seen to fail on `main`, as
+`what_a_projects_own_wait_subscribed_to_is_deleted` and
+`at_the_limit_anothers_ended_subscription_makes_room` were.
+
+Follow-ups: none

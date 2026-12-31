@@ -274,6 +274,43 @@ pub fn of_number(root: &Path, repo: &str, number: u64, end: Instant) -> Result<O
     }
 }
 
+/// When each of `numbers` in `repo` merged or closed, by `end`, in seconds
+/// since the epoch, in one call that reads nothing else of them: one that is
+/// open, or that GitHub doesn't answer for, isn't among them.
+pub fn ended(
+    root: &Path,
+    repo: &str,
+    numbers: &BTreeSet<u64>,
+    end: Instant,
+) -> Result<BTreeMap<u64, u64>, String> {
+    use std::fmt::Write as _;
+    let mut body = String::new();
+    for number in numbers {
+        let _ = write!(body, "p{number}:pullRequest(number:{number}){{...e}} ");
+    }
+    let query = format!(
+        "query($owner:String!,$name:String!){{\
+         repository(owner:$owner,name:$name){{{body}}}}} \
+         fragment e on PullRequest{{number state mergedAt closedAt}}"
+    );
+    let text = ask(root, repo, ("h", &[]), &query, end)?;
+    let value: Value =
+        serde_json::from_str(text.trim()).map_err(|e| format!("GitHub answered no JSON: {e}"))?;
+    let all = &value["data"]["repository"];
+    let of = |number: &u64| {
+        let node = &all[format!("p{number}")];
+        let its = node["number"].as_u64() == Some(*number);
+        let over = its && matches!(node["state"].as_str(), Some("MERGED" | "CLOSED"));
+        Some((*number, over.then(|| ended_at(node)).flatten()?))
+    };
+    Ok(numbers.iter().filter_map(of).collect())
+}
+
+/// When `node`, a pull request, merged or closed.
+fn ended_at(node: &Value) -> Option<u64> {
+    seconds(&node["mergedAt"]).or_else(|| seconds(&node["closedAt"]))
+}
+
 /// The pull requests of `branch` alone.
 pub fn of_branch(root: &Path, repo: &str, branch: &str, end: Instant) -> Result<Vec<Pr>, String> {
     read(root, repo, &[branch], end)
@@ -545,7 +582,7 @@ fn pr(node: &Value) -> Option<Pr> {
         head: Head { commit, checks },
         opened: seconds(&node["createdAt"]),
         merged_at: seconds(&node["mergedAt"]),
-        ended_at: seconds(&node["mergedAt"]).or_else(|| seconds(&node["closedAt"])),
+        ended_at: ended_at(node),
         commit: node["mergeCommit"]["oid"].as_str().map(str::to_owned),
         tested: parent(0).zip(parent(1)),
         mergeable: text("mergeable"),

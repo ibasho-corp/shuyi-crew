@@ -13,9 +13,10 @@
 //!
 //! A listener ends with its watcher, however that ends ([`Kept`]), and by
 //! itself after [`LASTS`]. The subscription GitHub keeps for it lives a day,
-//! and an account may have only so many, which other sessions share: the ones
-//! this clone's listeners made, and no other, are deleted once their pull
-//! request has ended ([`Listen::tidy`]).
+//! and an account may have only so many, which other sessions share. So the
+//! ones of this repository's ended pull requests are deleted, by what GitHub
+//! says of each and whoever made it ([`Listen::tidy`], ticket 0276): who did
+//! can't be known, as `gh` gives one listener's to the next.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead as _, BufReader, Read};
@@ -24,11 +25,11 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use shuyi_crew::{deadline, process};
 
 use crate::prose::short;
-use crate::store::{Event, Kind, Store};
+use crate::store::{Event, Kind};
 use crate::{github, others};
 
 /// Between two reads of what isn't heard live.
@@ -75,11 +76,17 @@ const TIMED_OUT: i32 = 8;
 /// `gh`'s exit code when it isn't signed in.
 const SIGN_IN: i32 = 4;
 
-/// How long a subscription lives, in seconds.
-const A_DAY: u64 = 86_400;
+/// The most subscriptions read, as many as `gh` gives.
+const LISTED: &str = "200";
 
-/// The most subscriptions read; a list this long may be cut.
-const LISTED: usize = 200;
+/// How long a pull request must have been over before its subscriptions are
+/// deleted, in seconds: whoever listens still gets the event first.
+const OVER: u64 = 120;
+
+/// How long all of one [`Listen::tidy`] may take, and after how long it
+/// begins no other deletion.
+const TIDIES: Duration = Duration::from_secs(10);
+const DELETES: Duration = Duration::from_secs(4);
 
 /// The first `gh` that has `event listen`.
 const LISTENS: Version = (2, 105, 0);
@@ -110,8 +117,6 @@ pub struct Open {
     pub number: u64,
     /// Its URL.
     pub url: String,
-    /// Its head's branch, as the host names it.
-    pub branch: String,
 }
 
 /// Why a pull request is read every [`POLL`], and not heard.
@@ -406,24 +411,23 @@ fn tell(
 
 // ---- The subscriptions -----------------------------------------------------
 
-/// A subscription a listener of this clone made.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Subscription {
-    id: String,
-    /// The pull request's URL and its head's branch.
-    url: String,
-    branch: String,
-    /// When it was seen first, in seconds since the epoch.
-    at: u64,
-}
-
 /// One row of `gh event subscription list`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Row {
     id: String,
     resource_url: String,
-    event_types: Vec<String>,
+}
+
+/// When the subscriptions of ended pull requests are next looked for.
+#[derive(Debug, Clone, Copy)]
+enum Tidy {
+    /// At the next [`Listen::tidy`] from then on, which nothing is woken for.
+    Due(Instant),
+    /// Then, and that wakes the watcher.
+    At(Instant),
+    /// Once another pull request ends.
+    Done,
 }
 
 fn epoch() -> u64 {
@@ -432,48 +436,31 @@ fn epoch() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// The account's subscriptions; an error where the list may be cut.
-fn listed(root: &Path, secs: u64) -> Result<Vec<Row>, String> {
-    let limit = LISTED.to_string();
+/// The account's subscriptions, by `gh`, which may have cut the list.
+fn listed(root: &Path) -> Result<Vec<Row>, String> {
     let args = [
         "event",
         "subscription",
         "list",
         "--limit",
-        &limit,
+        LISTED,
         "--json",
-        "id,resourceUrl,eventTypes",
+        "id,resourceUrl",
     ];
+    let secs = TIDIES.as_secs();
     let text = others::gh(root, &args, secs, "`gh event subscription list`")?;
-    let rows: Vec<Row> = serde_json::from_str(text.trim()).map_err(|e| e.to_string())?;
-    if rows.len() >= LISTED {
-        return Err("the list may be cut".to_owned());
-    }
-    Ok(rows)
+    serde_json::from_str(text.trim()).map_err(|e| e.to_string())
+}
+
+/// The number of the pull request of `repo` at `url`, whatever the case; of
+/// anything else none.
+fn number_in(url: &str, repo: &str) -> Option<u64> {
+    let url = url.to_ascii_lowercase();
+    let own = format!("https://{}/{repo}/pull/", github::HOST).to_ascii_lowercase();
+    url.strip_prefix(&own)?.parse().ok()
 }
 
 // ---- All of them -----------------------------------------------------------
-
-/// Listeners started together, whose subscriptions aren't noted yet.
-#[derive(Debug, Clone)]
-struct Pending {
-    /// The account's subscriptions before they started: none of these is
-    /// theirs. Each group keeps its own, as a later one's may hold an
-    /// earlier listener's.
-    before: BTreeSet<String>,
-    /// Their pull requests, kept here as each may end first.
-    of: BTreeMap<u64, Open>,
-    /// How often noting them failed.
-    failed: usize,
-}
-
-/// The failures after which a subscription is left to end by itself, a day
-/// after it was made.
-const UNNOTED: usize = 5;
-
-/// How long a watcher that ends waits for the account's subscriptions, in
-/// seconds: what it has to tell waits as long.
-const LAST_LOOK: u64 = 10;
 
 /// What was heard since last asked.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -512,8 +499,7 @@ pub struct Listen {
     read: Instant,
     /// When `gh auth status` was last asked.
     asked: Option<Instant>,
-    /// The listeners whose subscriptions aren't known yet.
-    pending: Vec<Pending>,
+    tidy: Tidy,
     /// A listener was refused for the limit: the subscriptions of ended
     /// pull requests go before it is tried once more.
     full: bool,
@@ -533,7 +519,7 @@ impl Default for Listen {
             starts: 0,
             read: Instant::now(),
             asked: None,
-            pending: Vec::new(),
+            tidy: Tidy::Due(Instant::now()),
             full: false,
             types: Vec::new(),
         }
@@ -626,14 +612,7 @@ impl Listen {
     /// that a review or a comment may change what is said of one. With
     /// `hurry`, as something waits to be told, GitHub is asked nothing here
     /// and no listener starts: false, as that is still to be done.
-    pub fn tend(
-        &mut self,
-        root: &Path,
-        store: &Store,
-        open: Vec<Open>,
-        verdicts: bool,
-        hurry: bool,
-    ) -> bool {
+    pub fn tend(&mut self, root: &Path, open: Vec<Open>, verdicts: bool, hurry: bool) -> bool {
         self.settle();
         let now = Instant::now();
         self.ears
@@ -651,18 +630,16 @@ impl Listen {
         if hurry {
             return false;
         }
-        self.own(root, store);
         if self.off.is_some() || self.ears.is_empty() {
             return true;
         }
         if self.full {
             self.full = false;
-            self.tidy(root, store);
+            self.tidy = Tidy::Due(Instant::now());
+            self.tidy(root);
         }
         self.types(verdicts);
-        let due = self.pick(now);
-        self.before(root, store, &due);
-        for number in due {
+        for number in self.pick(now) {
             self.start(root, number);
         }
         true
@@ -896,6 +873,12 @@ impl Listen {
                         .any(|e| e.running.is_none() && e.next <= now && !self.is_kept_out(e))
             }
         };
+        if let Tidy::At(at) = self.tidy
+            && at <= now
+        {
+            self.tidy = Tidy::Due(now);
+            heard.look = true;
+        }
         if due || (self.reads() && self.read.elapsed() >= POLL) {
             heard.look = true;
         }
@@ -927,7 +910,11 @@ impl Listen {
                 .map(|e| e.next)
                 .min(),
         };
-        poll.into_iter().chain(next).min()
+        let tidy = match self.tidy {
+            Tidy::At(at) => Some(at),
+            Tidy::Due(_) | Tidy::Done => None,
+        };
+        poll.into_iter().chain(next).chain(tidy).min()
     }
 
     /// How the open pull request `number` is watched now: `live`, or
@@ -1012,200 +999,86 @@ impl Listen {
 
     // ---- The subscriptions ----
 
-    /// Reads the account's subscriptions before the listeners of `due` start,
-    /// for those whose own isn't known: one that is there already was made by
-    /// another.
-    fn before(&mut self, root: &Path, store: &Store, due: &[u64]) {
-        let kept = store.subscriptions();
-        let new: BTreeMap<u64, Open> = due
-            .iter()
-            .filter(|n| !self.pending.iter().any(|p| p.of.contains_key(n)))
-            .filter_map(|n| Some((*n, self.ears.get(n)?.open.clone())))
-            .filter(|(_, open)| !kept.iter().any(|s| s.url == open.url && !s.over()))
-            .collect();
-        if new.is_empty() {
+    /// A pull request ended: its subscriptions are looked for at the next
+    /// [`Self::tidy`].
+    pub fn ended(&mut self) {
+        if !matches!(self.tidy, Tidy::Due(_)) {
+            self.tidy = Tidy::Due(Instant::now());
+        }
+    }
+
+    /// Where that is due, deletes the account's subscriptions to this
+    /// repository's pull requests that GitHub says now were over [`OVER`]
+    /// ago, whoever made them and whatever they hear. What there is no time
+    /// for, or was over since, is left for a later look; what GitHub doesn't
+    /// tell of is kept. Nothing is said of what fails.
+    pub fn tidy(&mut self, root: &Path) {
+        let due = matches!(self.tidy, Tidy::Due(from) if from <= Instant::now());
+        if !due || self.off.is_some() {
             return;
         }
-        // Unread, none of them is ever taken for one of ours.
-        if let Ok(rows) = listed(root, deadline::get().network_git) {
-            self.pending.push(Pending {
-                before: rows.into_iter().map(|r| r.id).collect(),
-                of: new,
-                failed: 0,
-            });
-        }
-    }
-
-    /// Notes what isn't yet as its watcher ends, of every listener: the next
-    /// watcher would take a subscription left unnoted for another's.
-    pub fn finish(&mut self, root: &Path, store: &Store) {
-        // One still attaching ends first, so it makes none after the look.
-        for n in self.pending.iter().flat_map(|p| p.of.keys()) {
-            if let Some(ear) = self.ears.get_mut(n)
-                && ear.running.as_ref().is_some_and(|r| r.attached.is_none())
-            {
-                ear.running = None;
-            }
-        }
-        // One that just failed may well again.
-        let failed = self.pending.iter().any(|p| p.failed > 0);
-        let secs = if failed { LAST_LOOK / 3 } else { LAST_LOOK };
-        self.note(root, store, secs, |_, _| true);
-    }
-
-    /// Notes the subscriptions the listeners that attached since made, once
-    /// each of those started together has; and at once that of one whose
-    /// pull request ended, whatever the others wait for: unnoted, it would
-    /// never be deleted.
-    fn own(&mut self, root: &Path, store: &Store) {
-        let waits: BTreeSet<u64> = self
-            .ears
-            .iter()
-            .filter(|(_, e)| e.running.as_ref().is_some_and(|r| r.attached.is_none()))
-            .map(|(n, _)| *n)
-            .collect();
-        let here: BTreeSet<u64> = self.ears.keys().copied().collect();
-        self.note(root, store, deadline::get().network_git, |all, n| {
-            !here.contains(&n) || !all.of.keys().any(|n| waits.contains(n))
-        });
-    }
-
-    /// Notes the subscriptions of the pending listeners `ready` says: those
-    /// of their pull request and of these very types that weren't there
-    /// before. What couldn't be read or kept is tried again at the next pass.
-    fn note(
-        &mut self,
-        root: &Path,
-        store: &Store,
-        secs: u64,
-        ready: impl Fn(&Pending, u64) -> bool,
-    ) {
-        let (mut now, mut later) = (Vec::new(), Vec::new());
-        for mut group in std::mem::take(&mut self.pending) {
-            let ripe: BTreeSet<u64> = (group.of.keys().copied())
-                .filter(|n| ready(&group, *n))
-                .collect();
-            let (ripe, wait): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut group.of)
-                .into_iter()
-                .partition(|(n, _)| ripe.contains(n));
-            for (of, to) in [(ripe, &mut now), (wait, &mut later)] {
-                if !of.is_empty() {
-                    to.push(Pending {
-                        of,
-                        ..group.clone()
-                    });
-                }
-            }
-        }
-        self.pending = later;
-        if now.is_empty() {
-            return;
-        }
-        if self.noted(root, store, secs, &now).is_err() {
-            for group in &mut now {
-                group.failed += 1;
-            }
-            now.retain(|group| group.failed < UNNOTED);
-            self.pending.append(&mut now);
-        }
-    }
-
-    fn noted(
-        &self,
-        root: &Path,
-        store: &Store,
-        secs: u64,
-        groups: &[Pending],
-    ) -> Result<(), String> {
-        let rows = listed(root, secs)?;
-        let types: BTreeSet<&str> = self.types.iter().copied().collect();
-        let mut kept = store.subscriptions();
-        kept.retain(|s| !s.over());
-        for (group, open) in groups
-            .iter()
-            .flat_map(|g| g.of.values().map(move |o| (g, o)))
-        {
-            let own = rows.iter().find(|row| {
-                let its: BTreeSet<&str> = row.event_types.iter().map(String::as_str).collect();
-                row.resource_url.eq_ignore_ascii_case(&open.url)
-                    && its == types
-                    && !group.before.contains(&row.id)
-            });
-            if let Some(own) = own {
-                kept.retain(|s| s.url != open.url);
-                kept.push(Subscription {
-                    id: own.id.clone(),
-                    url: open.url.clone(),
-                    branch: open.branch.clone(),
-                    at: epoch(),
-                });
-            }
-        }
-        store.keep_subscriptions(&kept)
-    }
-
-    /// Deletes the subscriptions this clone's listeners made whose pull
-    /// request has ended, by GitHub's word now. A listener refused for the
-    /// limit is tried again once one went.
-    /// What there is no time for is left for the next time.
-    pub fn tidy(&mut self, root: &Path, store: &Store) {
-        let end = Instant::now() + Duration::from_secs(deadline::get().network_git);
-        let _all = deadline::share(end);
-        self.own(root, store);
-        let kept = store.subscriptions();
-        let gone = |s: &&Subscription| !self.ears.values().any(|e| e.open.url == s.url);
-        let maybe: Vec<&Subscription> = kept.iter().filter(gone).collect();
-        let Some(repo) = github::repo(root).filter(|_| !maybe.is_empty()) else {
+        self.tidy = Tidy::Done;
+        let Some(repo) = github::repo(root) else {
             return;
         };
-        let branches: Vec<&str> = maybe.iter().map(|s| s.branch.as_str()).collect();
-        let read = github::read(root, &repo, &branches, end);
-        let ended = |s: &Subscription| {
-            read.get(&s.branch)
-                .and_then(|prs| prs.as_ref().ok())
-                .and_then(|prs| prs.iter().find(|pr| pr.url == s.url))
-                .is_some_and(|pr| pr.state != github::State::Open)
+        let began = Instant::now();
+        let _all = deadline::share(began + TIDIES);
+        let Ok(over) = self.over(root, &repo, began + TIDIES) else {
+            self.tidy = Tidy::Due(Instant::now() + retry());
+            return;
         };
-        let mut gone = BTreeSet::new();
-        for own in maybe {
-            if own.over() {
-                gone.insert(own.id.clone());
-            } else if ended(own) {
-                let args = ["event", "subscription", "delete", &own.id];
-                let secs = deadline::get().network_git;
-                match others::gh(root, &args, secs, "`gh event subscription delete`") {
-                    Ok(_) => {
-                        gone.insert(own.id.clone());
-                    }
-                    Err(e) if e.contains("not found") => {
-                        gone.insert(own.id.clone());
-                    }
-                    // Tried again when the next one ends.
-                    Err(_) => {}
-                }
+        let mut later: Option<Duration> = None;
+        let mut again = |span: Duration| later = Some(later.map_or(span, |was| was.min(span)));
+        let mut gone = false;
+        for (id, at) in over {
+            let left = OVER.saturating_sub(epoch().saturating_sub(at));
+            if left > 0 {
+                again(Duration::from_secs(left));
+                continue;
+            }
+            // What a listener heard meanwhile is told first.
+            while let Ok(said) = self.from.try_recv() {
+                self.take(said);
+            }
+            if self.heard.event || began.elapsed() >= DELETES {
+                again(POLL);
+                break;
+            }
+            let args = ["event", "subscription", "delete", &id];
+            let secs = TIDIES.as_secs();
+            match others::gh(root, &args, secs, "`gh event subscription delete`") {
+                Ok(_) => gone = true,
+                Err(e) if e.to_lowercase().contains("not found") => gone = true,
+                Err(_) => again(retry()),
             }
         }
-        if gone.is_empty() {
-            return;
+        if let Some(span) = later {
+            self.tidy = Tidy::At(Instant::now() + span);
         }
-        let left: Vec<Subscription> = kept
-            .iter()
-            .filter(|s| !gone.contains(&s.id))
-            .cloned()
-            .collect();
-        let _ = store.keep_subscriptions(&left);
-        for ear in self.ears.values_mut() {
+        // One refused for the limit is tried again.
+        for ear in self.ears.values_mut().filter(|_| gone) {
             if ear.why == Some(Why::Limit) {
                 ear.next = Instant::now();
             }
         }
     }
-}
 
-impl Subscription {
-    /// Whether GitHub has let it go by itself.
-    fn over(&self) -> bool {
-        epoch().saturating_sub(self.at) >= A_DAY
+    /// The account's subscriptions to the ended pull requests of `repo`, each
+    /// its id and when its pull request ended. One a listener here is beside
+    /// was read as open just now.
+    fn over(&self, root: &Path, repo: &str, end: Instant) -> Result<Vec<(String, u64)>, String> {
+        let of: Vec<(String, u64)> = listed(root)?
+            .into_iter()
+            .filter_map(|row| Some((row.id, number_in(&row.resource_url, repo)?)))
+            .filter(|(_, number)| !self.ears.contains_key(number))
+            .collect();
+        if of.is_empty() {
+            return Ok(of);
+        }
+        let numbers = of.iter().map(|(_, number)| *number).collect();
+        let ended = github::ended(root, repo, &numbers, end)?;
+        let at = |(id, number)| Some((id, *ended.get(&number)?));
+        Ok(of.into_iter().filter_map(at).collect())
     }
 }
 
@@ -1285,7 +1158,6 @@ mod tests {
             let open = Open {
                 number,
                 url: format!("https://github.com/o/r/pull/{number}"),
-                branch: format!("t{number}"),
             };
             let ear = Ear {
                 open,
@@ -1305,6 +1177,21 @@ mod tests {
         assert!(news[0].line.contains("#33, #34"), "{news:?}");
         assert_eq!(listen.how(34), ("polled", Some("too-many")));
         assert!(listen.reads());
+    }
+
+    #[test]
+    fn only_a_pull_request_of_the_repository_is_its_own() {
+        let number = |url: &str| number_in(url, "Own/Repo");
+        assert_eq!(number("https://github.com/own/rEPO/pull/12"), Some(12));
+        for other in [
+            "https://github.com/own/repo2/pull/12",
+            "https://github.com/other/repo/pull/12",
+            "https://github.com/own/repo/issues/12",
+            "https://github.com/own/repo/pull/12/files",
+            "https://ghe.example/own/repo/pull/12",
+        ] {
+            assert_eq!(number(other), None, "{other}");
+        }
     }
 
     #[test]

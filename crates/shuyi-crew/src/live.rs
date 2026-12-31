@@ -1138,7 +1138,6 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
     let mut watching = crate::ready::Watching::live();
     let mut hosted = Hosted::default();
     let mut timed = true;
-    let mut tidied = false;
     let mut due = Instant::now();
     // When the verdicts are read again, the host having more to work out.
     let mut verdicts: Option<Instant> = None;
@@ -1181,7 +1180,6 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
             // open pull requests are answered for (ticket 0185).
             let news = hosted.pass(root, config, store, timed)?;
             if news && !gather(root, config, store, &mut hosted, &replaced) {
-                hosted.finish(root, store);
                 println!("{REPLACED}");
                 break;
             }
@@ -1198,13 +1196,10 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
             } else if asked {
                 verdicts = None;
             }
-            if tell(root, config, store, live, &mut hosted, &mut passing)? {
+            if tell(root, config, store, live, &mut passing)? {
                 break;
             }
-            if !tidied {
-                hosted.tidy(root, store);
-                tidied = true;
-            }
+            hosted.tidy(root);
         }
         // A listener that heard something is looked at once, the branches
         // merged again only on time.
@@ -1213,7 +1208,6 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
         match hosted.wait(root, config, Some(store), until, &replaced) {
             Woke::Due | Woke::Look => timed = due <= Instant::now(),
             Woke::Replaced => {
-                hosted.finish(root, store);
                 println!("{REPLACED}");
                 break;
             }
@@ -1268,7 +1262,7 @@ fn gather_by(
     let end = Instant::now() + GATHERED;
     let mut quiet = Instant::now() + QUIET;
     // In time that is waited anyway.
-    hosted.tidy(root, store);
+    hosted.tidy(root);
     loop {
         let woke = hosted.wait(root, config, Some(store), quiet.min(end), replaced);
         if woke == Woke::Replaced {
@@ -1308,7 +1302,6 @@ fn tell(
     config: &Config,
     store: &Store,
     live: &Live,
-    hosted: &mut Hosted,
     passing: &mut Passing,
 ) -> Result<bool, String> {
     let Live::Watch {
@@ -1351,7 +1344,6 @@ fn tell(
             .map(|at| Instant::now() + Duration::from_secs(at.saturating_sub(asking.now).max(1)));
         return Ok(false);
     }
-    hosted.finish(root, store);
     let next = |_| watch::next_watcher(&new);
     say(root, store, answer, &holds, &events, *prose, n, &next)?;
     Ok(true)

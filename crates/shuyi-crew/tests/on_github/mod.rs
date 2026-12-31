@@ -110,7 +110,12 @@ for f in refuse "refuse.$n"; do
 done
 mkdir -p subs
 list=$(printf '%s' "$types" | sed 's/,/","/g')
-if ! grep -l ""$url","eventTypes":\["$list"\]" subs/* >/dev/null 2>&1; then
+reused=
+for f in subs/*; do
+  if grep -qF "\"resourceUrl\":\"$url\"" "$f" 2>/dev/null &&
+    grep -qF "\"eventTypes\":[\"$list\"]" "$f"; then reused=$f; fi
+done
+if [ -z "$reused" ]; then
   if [ -e limit ] && [ "$(ls subs | wc -l)" -ge "$(cat limit)" ]; then
     echo 'could not subscribe: HTTP 422: Subscription limit exceeded' >&2
     exit 1
