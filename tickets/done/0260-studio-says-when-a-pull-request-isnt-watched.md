@@ -111,6 +111,8 @@ time says since when it does.
 Nick looked at the line before the five minutes were added; its words, place
 and hover card are as he saw them. The main chat records his sign-off.
 
-Coordinated: no peers
+Coordinated: no peers before the first edit; 0276 landed first (merged
+046a472d), this second: `store.rs`, `hosted.rs`, `tests/hosted.rs` and
+`docs/live-state.md`.
 
 Follow-ups: none

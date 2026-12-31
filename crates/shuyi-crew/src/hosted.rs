@@ -453,7 +453,7 @@ impl Hosted {
             self.open.clear();
             self.owed = !self
                 .listen
-                .tend(root, store, Vec::new(), false, deadline::is_shared());
+                .tend(root, Vec::new(), false, deadline::is_shared());
             self.listen.rest();
             return Ok(known);
         }
@@ -478,14 +478,13 @@ impl Hosted {
                 .map(|(_, pr)| Open {
                     number: pr.number,
                     url: pr.url.clone(),
-                    branch: pr.branch.clone(),
                 })
                 .collect();
             let verdicts = config.land.pr_ready.is_some();
             // Something to tell waits, now or since: what can be put off is.
             let news = !watch::after(&store.events()?, before).is_empty();
             let hurry = news || deadline::is_shared();
-            self.owed = !self.listen.tend(root, store, open, verdicts, hurry);
+            self.owed = !self.listen.tend(root, open, verdicts, hurry);
         }
         self.news(root, store)?;
         Ok(runs)
@@ -666,21 +665,10 @@ impl Hosted {
         })
     }
 
-    /// Deletes the subscriptions this clone's listeners made whose pull
-    /// request has ended.
-    pub fn tidy(&mut self, root: &Path, store: &Store) {
-        if !self.listen.by_git() {
-            self.listen.tidy(root, store);
-        }
-    }
-
-    /// Notes what this watcher's listeners subscribed to, before it ends, and
-    /// that nothing hears the pull requests from now on.
-    pub fn finish(&mut self, root: &Path, store: &Store) {
-        if let Err(e) = store.watcher_ends() {
-            self.say(e);
-        }
-        self.listen.finish(root, store);
+    /// Deletes the subscriptions of ended pull requests, whoever reads those
+    /// here, where that is due ([`Listen::tidy`]), in `most` at most.
+    pub fn tidy(&mut self, root: &Path, most: Duration) {
+        self.listen.tidy(root, most);
     }
 
     /// What this watcher says of itself: how each open pull request of
@@ -776,6 +764,10 @@ impl Hosted {
         let now = Instant::now();
         for (run, state) in runs.iter().zip(states) {
             let was = self.last.get(&run.branch).cloned();
+            let ended = matches!(state, PrState::Merged | PrState::Closed);
+            if ended && was == Some(PrState::Open) {
+                self.listen.ended();
+            }
             if let (Some(added), PrState::Merged | PrState::Closed) = (&run.added, &state) {
                 over(root, store, added, state == PrState::Merged)?;
                 self.last.insert(run.branch.clone(), state);

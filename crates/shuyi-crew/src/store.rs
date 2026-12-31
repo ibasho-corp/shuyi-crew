@@ -82,8 +82,6 @@ const CALLED: &str = "watcher.called";
 const ENDED: &str = "watcher.ended";
 /// The watcher that waits to take over, by its process.
 const WATCHER_NEXT: &str = "watcher.next";
-/// The subscriptions on the host this clone's listeners made.
-const SUBSCRIPTIONS: &str = "subscriptions.json";
 /// The last plan `plan` or `status` wrote, for the pane (ticket 0045).
 const PANE_PLAN: &str = "pane/plan.json";
 
@@ -1793,6 +1791,20 @@ impl Drop for LandLock {
 #[derive(Debug)]
 pub struct WatcherLock {
     _lock: File,
+    store: Store,
+}
+
+impl Drop for WatcherLock {
+    /// Notes, before another can take over, since when nothing hears the
+    /// pull requests this one heard (ticket 0260).
+    fn drop(&mut self) {
+        let own = self.store.watcher_record();
+        if let Some(record) = own.filter(|r| r.process == std::process::id())
+            && let Err(e) = self.store.set_watcher_record(&record.ended(now()))
+        {
+            eprintln!("shuyi-crew: {e}");
+        }
+    }
 }
 
 /// How long a watcher waits for the one before it to end.
@@ -2253,7 +2265,10 @@ impl Store {
                     if asked && mine {
                         let _ = fs::remove_file(&next);
                     }
-                    return Ok(Some(WatcherLock { _lock: file }));
+                    return Ok(Some(WatcherLock {
+                        _lock: file,
+                        store: self.clone(),
+                    }));
                 }
                 Err(std::fs::TryLockError::WouldBlock) => {}
                 Err(std::fs::TryLockError::Error(e)) => {
@@ -2344,15 +2359,6 @@ impl Store {
         })
     }
 
-    /// Notes when this watcher, about to end, last heard each pull request
-    /// (ticket 0260).
-    pub fn watcher_ends(&self) -> Result<(), String> {
-        match self.watcher_record() {
-            Some(record) => self.set_watcher_record(&record.ended(now())),
-            None => Ok(()),
-        }
-    }
-
     /// Notes why the watcher beside a course of chats ended.
     pub fn watcher_ended(&self, why: &str) -> Result<(), String> {
         self.write_small(ENDED, &format!("{why}\n"))
@@ -2361,20 +2367,6 @@ impl Store {
     /// The journal's length in bytes: it grows with each event.
     pub fn journal_len(&self) -> u64 {
         fs::metadata(self.dir.join(JOURNAL)).map_or(0, |m| m.len())
-    }
-
-    /// The subscriptions on the host this clone's listeners made.
-    pub fn subscriptions(&self) -> Vec<crate::listen::Subscription> {
-        fs::read_to_string(self.dir.join(SUBSCRIPTIONS))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
-    }
-
-    /// Keeps `all` as [`Self::subscriptions`]: the watcher's alone to write.
-    pub fn keep_subscriptions(&self, all: &[crate::listen::Subscription]) -> Result<(), String> {
-        let text = serde_json::to_string(all).map_err(|e| e.to_string())?;
-        self.write_small(SUBSCRIPTIONS, &(text + "\n"))
     }
 
     /// The stop hook's record (ticket 3732): the reasons it continued the
@@ -3911,6 +3903,39 @@ mod tests {
         store.watcher_stops().unwrap_or_else(|e| panic!("{e}"));
         assert!(matches!(watcher(&store, &[]), Watcher::None(_)));
         assert_eq!(store.watcher_record().map(|r| r.process), Some(7));
+    }
+
+    // Ticket 0260: however a watcher ends, it notes the time for those it
+    // heard live, and leaves the record of another be.
+    #[test]
+    fn a_watcher_that_ends_notes_since_when_nothing_hears_its_pull_requests() {
+        let store = temp("watcher-ends");
+        let ended = |process| {
+            let lock = store.watcher().unwrap_or_else(|e| panic!("{e}"));
+            let pr = |item: &str, heard: &str, since| Watched {
+                item: item.to_owned(),
+                branch: "b".to_owned(),
+                pr: None,
+                heard: heard.to_owned(),
+                why: None,
+                since,
+            };
+            let record = WatcherRecord {
+                looked: 1000,
+                process,
+                prs: vec![pr("0001", "live", None), pr("0002", "polled", Some(900))],
+                ..WatcherRecord::default()
+            };
+            let set = store.set_watcher_record(&record);
+            set.unwrap_or_else(|e| panic!("{e}"));
+            drop(lock);
+            let left = store.watcher_record().unwrap_or_default();
+            left.prs.iter().map(|w| w.since).collect::<Vec<_>>()
+        };
+        let own = ended(std::process::id());
+        assert!(own[0].is_some_and(|at| at > 1000), "{own:?}");
+        assert_eq!(own[1], Some(900));
+        assert_eq!(ended(u32::MAX), [None, Some(900)]);
     }
 
     // Ticket 0024: the lock is waited for up to a bound, and its holder
