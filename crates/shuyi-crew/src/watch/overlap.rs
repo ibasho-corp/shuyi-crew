@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use super::kept::{Kept, Range};
 use crate::claim;
 use crate::git;
 use crate::report::WORK_REPORT;
@@ -45,17 +46,20 @@ pub struct Changes {
 
 /// Reads what each of `runs` (branch, worktree) changes, outside the
 /// store's lock. A run whose worktree isn't here, or that git can't read,
-/// is a note and left out: its pairs keep their state.
+/// is a note and left out: its pairs keep their state. `base` is the base's
+/// commit: a run whose range since it `kept` knows costs one `git status`
+/// (ticket 0264).
 pub fn read_all(
     root: &Path,
     runs: &BTreeMap<String, String>,
     base: Option<&str>,
     resources: Option<&str>,
+    kept: &mut Kept,
     notes: &mut Vec<String>,
 ) -> BTreeMap<String, Changes> {
     let mut read = BTreeMap::new();
     for (branch, worktree) in runs {
-        match changes(root, branch, Path::new(worktree), base, resources) {
+        match changes(root, branch, Path::new(worktree), base, resources, kept) {
             Ok(Some(c)) => {
                 read.insert(branch.clone(), c);
             }
@@ -77,21 +81,25 @@ fn changes(
     worktree: &Path,
     base: Option<&str>,
     resources: Option<&str>,
+    kept: &mut Kept,
 ) -> Result<Option<Changes>, String> {
     if !worktree.is_dir() {
         return Ok(None);
     }
-    match git::current_branch(worktree)? {
+    let status = Status::read(worktree)?;
+    match &status.branch {
         Some(b) if b == branch => {}
         other => {
             return Err(format!(
                 "its worktree `{}` is on {}, not on it",
                 worktree.display(),
-                other.map_or_else(|| "a detached HEAD".to_owned(), |b| format!("`{b}`"))
+                other
+                    .as_ref()
+                    .map_or_else(|| "a detached HEAD".to_owned(), |b| format!("`{b}`"))
             ));
         }
     }
-    let paths = changed(worktree, base)?;
+    let paths = changed(worktree, base, status, kept)?;
     let mut c = Changes {
         paths,
         ..Changes::default()
@@ -167,95 +175,144 @@ fn resources_of(paths: &[String], listed: Option<serde_json::Value>) -> Result<M
     Ok((resources, regenerated))
 }
 
-/// The fork of `worktree`'s `HEAD` with `base`: `None` without a base,
-/// or when they share no commit (git's documented exit 1); any other
-/// failure of git is an error, so the run's pairs keep their state.
-fn fork_of(worktree: &Path, base: Option<&str>) -> Result<Option<String>, String> {
-    Ok(match base {
-        Some(base) => {
-            let args = ["merge-base", base, "HEAD"];
-            let out = git::run(worktree, &args)?;
-            match out.status.code() {
-                Some(0) => Some(String::from_utf8_lossy(&out.stdout).trim().to_owned()),
-                // No common commit, git's documented answer: nothing of
-                // the run is committed since a fork.
-                Some(1) if out.stdout.is_empty() => None,
-                _ => {
-                    return Err(format!(
-                        "`git {}` failed: {}",
-                        args.join(" "),
-                        git::reason(&out)
-                    ));
+/// A worktree's status, read by one git.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Status {
+    /// Its `HEAD`'s commit; `None` before the first.
+    head: Option<String>,
+    /// The branch it is on; `None` for a detached `HEAD`.
+    branch: Option<String>,
+    /// Each path's `XY`, X the index's, Y the worktree's, a space for no
+    /// change. A path can have two (`D ` and `??` for a tracked file
+    /// deleted from the index and written again).
+    paths: BTreeMap<String, Vec<(char, char)>>,
+}
+
+impl Status {
+    fn read(worktree: &Path) -> Result<Self, String> {
+        let args = [
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "--no-ahead-behind",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+        ];
+        Self::parse(&raw(worktree, &args)?)
+    }
+
+    /// Porcelain v2's entries: `# <header> <value>`, `? <path>`, and `1` or
+    /// `u`, then `XY`, more fields and the path.
+    fn parse(out: &str) -> Result<Self, String> {
+        let mut status = Self::default();
+        for entry in out.split('\0').filter(|e| !e.is_empty()) {
+            let unread = || format!("`git status` printed `{entry}`");
+            let (kind, rest) = entry.split_once(' ').ok_or_else(unread)?;
+            // How many fields come before the path.
+            let fields = match kind {
+                "#" => {
+                    let value = |name| rest.strip_prefix(name).map(str::to_owned);
+                    if let Some(oid) = value("branch.oid ") {
+                        status.head = Some(oid).filter(|o| o != "(initial)");
+                    } else if let Some(name) = value("branch.head ") {
+                        status.branch = Some(name).filter(|n| n != "(detached)");
+                    }
+                    continue;
                 }
-            }
+                "?" => 0,
+                "1" => 7,
+                "u" => 9,
+                _ => return Err(unread()),
+            };
+            let path = rest.splitn(fields + 1, ' ').nth(fields);
+            let path = path.ok_or_else(unread)?;
+            let xy = if fields == 0 {
+                ('?', '?')
+            } else {
+                let mut xy = rest.chars().map(|c| if c == '.' { ' ' } else { c });
+                (xy.next().unwrap_or(' '), xy.next().unwrap_or(' '))
+            };
+            status.paths.entry(path.to_owned()).or_default().push(xy);
         }
-        None => None,
-    })
+        Ok(status)
+    }
+}
+
+/// The fork of the commit `head` with `base`: `None` when they share no
+/// commit (git's documented exit 1); any other failure of git is an error,
+/// so the run's pairs keep their state.
+fn fork_of(worktree: &Path, base: &str, head: &str) -> Result<Option<String>, String> {
+    let args = ["merge-base", base, head];
+    let out = git::run(worktree, &args)?;
+    match out.status.code() {
+        Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())),
+        Some(1) if out.stdout.is_empty() => Ok(None),
+        _ => Err(format!(
+            "`git {}` failed: {}",
+            args.join(" "),
+            git::reason(&out)
+        )),
+    }
+}
+
+/// What the commits from the fork of `head` with `base` to `head` change;
+/// nothing when they share no commit.
+fn range_of(worktree: &Path, base: &str, head: &str) -> Result<Range, String> {
+    let Some(fork) = fork_of(worktree, base, head)? else {
+        return Ok(Range::default());
+    };
+    let commits = format!("{fork}..{head}");
+    let log = [
+        "log",
+        "-z",
+        "--no-renames",
+        "--name-only",
+        "--format=",
+        commits.as_str(),
+    ];
+    let touched = raw(worktree, &log)?
+        .split('\0')
+        .map(|p| p.trim_start_matches('\n'))
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let diff = [
+        "diff",
+        "--name-status",
+        "--no-renames",
+        "-z",
+        fork.as_str(),
+        head,
+    ];
+    let out = raw(worktree, &diff)?;
+    let mut fields = out.split('\0').filter(|f| !f.is_empty());
+    let mut net = BTreeMap::new();
+    while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
+        net.insert(path.to_owned(), status.chars().next().unwrap_or('M'));
+    }
+    Ok(Range { touched, net })
 }
 
 /// The paths changed in `worktree`: by a commit since its fork with
 /// `base` (none without a base, or with no common commit), and staged,
-/// unstaged or untracked, not ignored. A nested repository (an untracked
-/// folder git doesn't enter) and the worker's report are left out, and so
-/// is, during a merge, each path staged as the merged branch has it and
-/// not changed since ([`git::Merging`], ticket 0201).
-fn changed(worktree: &Path, base: Option<&str>) -> Result<BTreeMap<String, Path1>, String> {
-    let fork = fork_of(worktree, base)?;
+/// unstaged or untracked, not ignored (`status`). A nested repository (an
+/// untracked folder git doesn't enter) and the worker's report are left
+/// out, and so is, during a merge, each path staged as the merged branch
+/// has it and not changed since ([`git::Merging`], ticket 0201).
+fn changed(
+    worktree: &Path,
+    base: Option<&str>,
+    status: Status,
+    kept: &mut Kept,
+) -> Result<BTreeMap<String, Path1>, String> {
     // Committed: each path a commit of the range touches, and each path's
     // net status letter against the fork.
-    let mut touched: BTreeSet<String> = BTreeSet::new();
-    let mut net: BTreeMap<String, char> = BTreeMap::new();
-    if let Some(fork) = &fork {
-        let range = format!("{fork}..HEAD");
-        let log = [
-            "log",
-            "-z",
-            "--no-renames",
-            "--name-only",
-            "--format=",
-            range.as_str(),
-        ];
-        touched.extend(
-            raw(worktree, &log)?
-                .split('\0')
-                .map(|p| p.trim_start_matches('\n'))
-                .filter(|p| !p.is_empty())
-                .map(str::to_owned),
-        );
-        let diff = [
-            "diff",
-            "--name-status",
-            "--no-renames",
-            "-z",
-            fork.as_str(),
-            "HEAD",
-        ];
-        let out = raw(worktree, &diff)?;
-        let mut fields = out.split('\0').filter(|f| !f.is_empty());
-        while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
-            net.insert(path.to_owned(), status.chars().next().unwrap_or('M'));
-        }
-    }
-    // Uncommitted: `XY path`, X the index's, Y the worktree's; a path can
-    // have two entries (`D ` and `??` for a tracked file deleted from the
-    // index and written again).
-    let args = [
-        "status",
-        "--porcelain=v1",
-        "-z",
-        "--no-renames",
-        "--untracked-files=all",
-    ];
-    let out = raw(worktree, &args)?;
-    let mut status: BTreeMap<String, Vec<(char, char)>> = BTreeMap::new();
-    for entry in out.split('\0').filter(|e| e.len() > 3) {
-        let mut chars = entry.chars();
-        let (x, y) = (chars.next().unwrap_or(' '), chars.next().unwrap_or(' '));
-        status
-            .entry(entry[3..].to_owned())
-            .or_default()
-            .push((x, y));
-    }
+    let Range { touched, net } = match (base, &status.head) {
+        (Some(base), Some(head)) => kept.range(base, head, || range_of(worktree, base, head))?,
+        _ => Range::default(),
+    };
+    let status = status.paths;
     let merging = git::Merging::of(worktree)?;
     // Staged, with nothing in the worktree on top of it, as the merged
     // branch has it.
@@ -609,6 +666,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // Ticket 0264: one `git status` says the head, the branch and the paths.
+    #[test]
+    fn a_status_is_read_with_its_head_its_branch_and_paths_with_spaces() {
+        let hash = "78981922613b2afb6025042ff6bd878ac1994e85";
+        let out = format!(
+            "# branch.oid {hash}\0# branch.head a b\0# branch.upstream origin/a\0\
+             1 .M N... 100644 100644 100644 {hash} {hash} a file.txt\0\
+             1 D. N... 100644 000000 000000 {hash} {hash} gone\0\
+             u UU N... 100644 100644 100644 100644 {hash} {hash} {hash} both of us\0\
+             ? gone\0? new  one\0"
+        );
+        let status = Status::parse(&out).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(status.head.as_deref(), Some(hash));
+        assert_eq!(status.branch.as_deref(), Some("a b"));
+        let paths = [
+            ("a file.txt", vec![(' ', 'M')]),
+            ("both of us", vec![('U', 'U')]),
+            ("gone", vec![('D', ' '), ('?', '?')]),
+            ("new  one", vec![('?', '?')]),
+        ];
+        assert_eq!(status.paths, paths.map(|(p, xy)| (p.to_owned(), xy)).into());
+        let none = Status::parse("# branch.oid (initial)\0# branch.head (detached)\0");
+        assert_eq!(none, Ok(Status::default()));
+        assert!(Status::parse("2 R. what\0").is_err());
+    }
+
     // A `resources` command that fails is no mapping: the run isn't read,
     // so its pairs keep their state, never cleared by its files alone.
     #[test]
@@ -634,11 +717,18 @@ mod tests {
         let runs: BTreeMap<String, String> =
             [("a".to_owned(), dir.to_string_lossy().into_owned())].into();
         let mut notes = Vec::new();
-        let read = read_all(&dir, &runs, None, Some("exit 1"), &mut notes);
+        let read = read_all(
+            &dir,
+            &runs,
+            None,
+            Some("exit 1"),
+            &mut Kept::default(),
+            &mut notes,
+        );
         assert!(read.is_empty(), "{read:?}");
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(notes[0].contains("overlaps are kept"), "{notes:?}");
-        let read = read_all(&dir, &runs, None, None, &mut notes);
+        let read = read_all(&dir, &runs, None, None, &mut Kept::default(), &mut notes);
         assert!(read["a"].resources.contains_key("path:x.txt"), "{read:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -671,14 +761,24 @@ mod tests {
         git(&["switch", "--quiet", "--orphan", "other"]);
         commit("other");
         git(&["switch", "--quiet", "a"]);
-        assert_eq!(fork_of(&dir, Some("other")), Ok(None));
-        assert!(fork_of(&dir, Some("a")).is_ok_and(|f| f.is_some()));
-        let err = fork_of(&dir, Some("no-such-ref")).map_err(|e| e.contains("merge-base"));
+        assert_eq!(fork_of(&dir, "other", "a"), Ok(None));
+        assert!(fork_of(&dir, "a", "a").is_ok_and(|f| f.is_some()));
+        let err = fork_of(&dir, "no-such-ref", "a").map_err(|e| e.contains("merge-base"));
         assert_eq!(err, Err(true));
         let runs: BTreeMap<String, String> =
             [("a".to_owned(), dir.to_string_lossy().into_owned())].into();
         let mut notes = Vec::new();
-        assert!(read_all(&dir, &runs, Some("no-such-ref"), None, &mut notes).is_empty());
+        assert!(
+            read_all(
+                &dir,
+                &runs,
+                Some("no-such-ref"),
+                None,
+                &mut Kept::default(),
+                &mut notes
+            )
+            .is_empty()
+        );
         assert!(notes[0].contains("overlaps are kept"), "{notes:?}");
         // And the journal keeps the pair's overlap: no `overlap-cleared`
         // for a run left unread, though it is live.
@@ -693,7 +793,14 @@ mod tests {
         };
         lock.append(open, &writer())
             .unwrap_or_else(|e| panic!("{e}"));
-        let mut read = read_all(&dir, &runs, Some("no-such-ref"), None, &mut notes);
+        let mut read = read_all(
+            &dir,
+            &runs,
+            Some("no-such-ref"),
+            None,
+            &mut Kept::default(),
+            &mut notes,
+        );
         read.insert("b".to_owned(), changes(&[("x.txt", false, false)], None));
         let live: BTreeSet<String> = ["a".to_owned(), "b".to_owned()].into();
         let written = journal(&lock, &writer(), &read, &live, 1, |_, _| false);

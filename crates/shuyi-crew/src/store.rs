@@ -24,6 +24,8 @@
 //! - `clone-id`: this clone's id, written once at its first use
 //!   ([`Store::clone_id`]): a landing's attempt is `<clone>-<folder>`, so
 //!   two clones' attempts never share a name (ticket 0031).
+//! - `merges.json`: what a watcher's pass read of commits, for the next
+//!   (ticket 0264);
 //! - `watch.pass`: when a watcher's pass last ended, for `status`'s clock
 //!   (ticket 0017).
 //!
@@ -69,6 +71,9 @@ const LANDER_LOCK: &str = "lander.lock";
 const LANDER_HOLDER: &str = "lander.holder";
 const CLONE_ID: &str = "clone-id";
 const WATCH_PASS: &str = "watch.pass";
+
+/// What a watcher's pass read of commits, for the next one (ticket 0264).
+const MERGES: &str = "merges.json";
 const HANDLED: &str = "handled";
 const STOP_HOOK: &str = "stop-hook.json";
 /// Held by the one watcher of the clone while it lives (ticket 0255).
@@ -2223,6 +2228,26 @@ impl Store {
         let new = self.dir.join(format!("{WATCH_PASS}.new"));
         fs::write(&new, format!("{at}\n")).map_err(|e| format!("{}: {e}", new.display()))?;
         fs::rename(&new, &path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// What the last watcher's pass read of commits (`watch::kept`, ticket
+    /// 0264), if one kept any.
+    pub fn merges(&self) -> Option<String> {
+        fs::read_to_string(self.dir.join(MERGES)).ok()
+    }
+
+    /// Keeps `text` for the next pass, in place of the last one's. Two
+    /// watchers may write at once, so each writes a file of its own first.
+    pub fn keep_merges(&self, text: &str) -> Result<(), String> {
+        let path = self.dir.join(MERGES);
+        let new = self
+            .dir
+            .join(format!("{MERGES}.{}.new", std::process::id()));
+        let kept = fs::write(&new, text).and_then(|()| fs::rename(&new, &path));
+        kept.map_err(|e| {
+            let _ = fs::remove_file(&new);
+            format!("{}: {e}", path.display())
+        })
     }
 
     /// Records the conductor's last handled event, `E<n>` (ticket 3732):

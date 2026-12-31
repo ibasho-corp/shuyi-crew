@@ -4,7 +4,9 @@
 //! deadline (ticket 0024, [`crate::deadline`]), and a push that runs the
 //! project's pre-push hook under its own (ticket 0198).
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, PoisonError};
@@ -33,6 +35,21 @@ pub fn command(dir: &Path) -> Command {
 /// Runs `git args` in `dir` ([`command`], [`finish`]).
 pub fn run(dir: &Path, args: &[&str]) -> Result<Output, String> {
     finish(command(dir).args(args), args)
+}
+
+/// [`run`], with `input` on git's standard input.
+pub fn run_with(dir: &Path, args: &[&str], input: &str) -> Result<Output, String> {
+    let (read, mut write) =
+        std::io::pipe().map_err(|e| format!("`git {}` got no input: {e}", args.join(" ")))?;
+    std::thread::scope(|scope| {
+        // Beside git, which answers while it reads. When git ends early,
+        // the pipe closes and the write fails: git's exit says why.
+        scope.spawn(move || write.write_all(input.as_bytes()));
+        // It holds the pipe's other end, so it is dropped here, before the
+        // scope waits for the writer.
+        let mut git = command(dir);
+        finish(git.args(args).stdin(read), args)
+    })
 }
 
 /// Runs `git`, a [`command`] given `args`, to its end: a network call
@@ -387,6 +404,103 @@ pub fn has_ref(dir: &Path, name: &str) -> Result<bool, String> {
         Some(0) => Ok(true),
         Some(2) => Ok(false),
         _ => Err(failed(&args, &out)),
+    }
+}
+
+/// The clone's branches, and `origin`'s as last fetched, read by one git at
+/// one moment (ticket 0264), so a watcher's pass over many runs asks for
+/// them once. It only ever says that a ref is there: git leaves a broken
+/// one out of the list, so a name it doesn't have is asked for on its own.
+#[derive(Debug, Default)]
+pub struct Refs {
+    /// Each ref's full name, and the commit it is at.
+    at: BTreeMap<String, String>,
+    /// What each name not in `at` was found to be.
+    asked: RefCell<BTreeMap<String, Result<String, String>>>,
+}
+
+impl Refs {
+    /// The refs of the clone `dir` is in; none when git can't list them,
+    /// and each is asked for on its own then.
+    pub fn read(dir: &Path) -> Self {
+        let args = [
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/heads",
+            "refs/remotes/origin",
+            // `origin/<name>` names one of these first.
+            "refs/origin",
+            "refs/tags/origin",
+        ];
+        let listed = text(dir, &args).unwrap_or_default();
+        let at = listed
+            .lines()
+            .filter_map(|l| l.split_once(' '))
+            .map(|(name, commit)| (name.to_owned(), commit.to_owned()))
+            .collect();
+        Self {
+            at,
+            asked: RefCell::default(),
+        }
+    }
+
+    /// [`has_branch`], with no git when it was listed.
+    pub fn has_branch(&self, dir: &Path, name: &str) -> Result<bool, String> {
+        if self.at.contains_key(&format!("refs/heads/{name}")) {
+            return Ok(true);
+        }
+        has_branch(dir, name)
+    }
+
+    /// The commit `s` names: the branch `refs/heads/<s>` when there is
+    /// one, else `s` as given (the base). One git can't read is an error
+    /// naming it.
+    pub fn commit(&self, dir: &Path, s: &str) -> Result<String, String> {
+        if let Some(commit) = self.listed(s) {
+            return Ok(commit.clone());
+        }
+        if let Some(known) = self.asked.borrow().get(s) {
+            return known.clone();
+        }
+        let found = commit_of(dir, s);
+        self.asked.borrow_mut().insert(s.to_owned(), found.clone());
+        found
+    }
+
+    fn listed(&self, s: &str) -> Option<&String> {
+        let at = |folder: &str| self.at.get(&format!("refs/{folder}{s}"));
+        at("heads/").or_else(|| {
+            let first = at("").is_some() || at("tags/").is_some();
+            at("remotes/").filter(|_| !first)
+        })
+    }
+}
+
+/// The commit `s` names, asked of git ([`Refs::commit`]).
+fn commit_of(dir: &Path, s: &str) -> Result<String, String> {
+    let name = if has_branch(dir, s)? {
+        format!("refs/heads/{s}")
+    } else {
+        s.to_owned()
+    };
+    let args = [
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        &format!("{name}^{{commit}}"),
+    ];
+    let out = run(dir, &args)?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    } else {
+        Err(format!(
+            "`{s}` is no commit here (a branch deleted since the runs were read?): \
+             `git {}` exited {}",
+            args.join(" "),
+            out.status
+                .code()
+                .map_or_else(|| "on a signal".to_owned(), |c| c.to_string())
+        ))
     }
 }
 
