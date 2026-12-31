@@ -940,7 +940,11 @@ fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
     // From the store alone: the host isn't asked.
     let unwatched = crate::unwatched::offline(root, config, &store, &events);
     let watching = unwatched.lines();
-    let rows = unwatched.rows.into_iter().map(|r| r.pr).collect();
+    let with_since = |r: crate::unwatched::Row| shuyi_crew_plan::UnwatchedPr {
+        since: r.since,
+        ..r.pr
+    };
+    let rows = unwatched.rows.into_iter().map(with_since).collect();
     let snapshot = pane_snapshot(root, cap, rows)?;
     if !args.json {
         let why = note.as_ref().map(|n| n.why.as_str());

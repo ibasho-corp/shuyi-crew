@@ -1320,6 +1320,9 @@ lives. A second one takes over: the first ends with one line that says so.
 (as it starts, that it did: each pull request it knows of is `starting`),
 and for each open pull request whether it is heard `live`, `polled` and why,
 or `no`, not at all; without the lock held, it is what the last watcher said.
+It says when the watcher `began` too, and for each pull request not heard
+live, `since` when: a watcher that starts takes that over from the one
+before, and one that ends notes it for those it heard (0260).
 
 #### Beside a course of chats
 

@@ -1791,6 +1791,20 @@ impl Drop for LandLock {
 #[derive(Debug)]
 pub struct WatcherLock {
     _lock: File,
+    store: Store,
+}
+
+impl Drop for WatcherLock {
+    /// Notes, before another can take over, since when nothing hears the
+    /// pull requests this one heard (ticket 0260).
+    fn drop(&mut self) {
+        let own = self.store.watcher_record();
+        if let Some(record) = own.filter(|r| r.process == std::process::id())
+            && let Err(e) = self.store.set_watcher_record(&record.ended(now()))
+        {
+            eprintln!("shuyi-crew: {e}");
+        }
+    }
 }
 
 /// How long a watcher waits for the one before it to end.
@@ -1811,6 +1825,10 @@ pub struct Watched {
     /// Why it isn't `live`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// Since when nothing hears it live, in seconds since the epoch, kept
+    /// from one watcher to the next (ticket 0260); none while it is `live`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
 }
 
 /// What the watcher says of itself in `watcher.json`. It lives while
@@ -1829,8 +1847,35 @@ pub struct WatcherRecord {
     /// (ticket 0258): it is that conductor's, though its session isn't.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub course: Option<String>,
+    /// When it began, in seconds since the epoch (ticket 0260).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub began: Option<u64>,
     /// The course's open pull requests as it watches them.
     pub prs: Vec<Watched>,
+}
+
+impl WatcherRecord {
+    /// This record, written after `before`: each pull request not heard live
+    /// goes on from when it last was (ticket 0260).
+    pub fn after(mut self, before: Option<&Self>) -> Self {
+        for pr in &mut self.prs {
+            let was = before.and_then(|r| {
+                let its = r.prs.iter().find(|w| w.item == pr.item)?;
+                // `looked` is 0 once it stopped, which noted the time itself.
+                its.since.or((r.looked > 0).then_some(r.looked))
+            });
+            pr.since = (pr.heard != "live").then(|| was.unwrap_or(self.looked));
+        }
+        self
+    }
+
+    /// This record as its watcher ends at `at`: nothing hears any from then.
+    fn ended(mut self, at: u64) -> Self {
+        for pr in &mut self.prs {
+            pr.since.get_or_insert(at);
+        }
+        self
+    }
 }
 
 /// The store, its lock held until this is dropped.
@@ -2220,7 +2265,10 @@ impl Store {
                     if asked && mine {
                         let _ = fs::remove_file(&next);
                     }
-                    return Ok(Some(WatcherLock { _lock: file }));
+                    return Ok(Some(WatcherLock {
+                        _lock: file,
+                        store: self.clone(),
+                    }));
                 }
                 Err(std::fs::TryLockError::WouldBlock) => {}
                 Err(std::fs::TryLockError::Error(e)) => {
@@ -2304,7 +2352,7 @@ impl Store {
     /// Notes that this watcher is about to end: its record is that of one
     /// that no longer looks.
     pub fn watcher_stops(&self) -> Result<(), String> {
-        let record = self.watcher_record().unwrap_or_default();
+        let record = self.watcher_record().unwrap_or_default().ended(now());
         self.set_watcher_record(&WatcherRecord {
             looked: 0,
             ..record
@@ -3855,6 +3903,39 @@ mod tests {
         store.watcher_stops().unwrap_or_else(|e| panic!("{e}"));
         assert!(matches!(watcher(&store, &[]), Watcher::None(_)));
         assert_eq!(store.watcher_record().map(|r| r.process), Some(7));
+    }
+
+    // Ticket 0260: however a watcher ends, it notes the time for those it
+    // heard live, and leaves the record of another be.
+    #[test]
+    fn a_watcher_that_ends_notes_since_when_nothing_hears_its_pull_requests() {
+        let store = temp("watcher-ends");
+        let ended = |process| {
+            let lock = store.watcher().unwrap_or_else(|e| panic!("{e}"));
+            let pr = |item: &str, heard: &str, since| Watched {
+                item: item.to_owned(),
+                branch: "b".to_owned(),
+                pr: None,
+                heard: heard.to_owned(),
+                why: None,
+                since,
+            };
+            let record = WatcherRecord {
+                looked: 1000,
+                process,
+                prs: vec![pr("0001", "live", None), pr("0002", "polled", Some(900))],
+                ..WatcherRecord::default()
+            };
+            let set = store.set_watcher_record(&record);
+            set.unwrap_or_else(|e| panic!("{e}"));
+            drop(lock);
+            let left = store.watcher_record().unwrap_or_default();
+            left.prs.iter().map(|w| w.since).collect::<Vec<_>>()
+        };
+        let own = ended(std::process::id());
+        assert!(own[0].is_some_and(|at| at > 1000), "{own:?}");
+        assert_eq!(own[1], Some(900));
+        assert_eq!(ended(u32::MAX), [None, Some(900)]);
     }
 
     // Ticket 0024: the lock is waited for up to a bound, and its holder

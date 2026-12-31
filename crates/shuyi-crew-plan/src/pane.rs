@@ -460,6 +460,10 @@ pub struct UnwatchedPr {
     pub title: Option<String>,
     /// Why it isn't.
     pub why: String,
+    /// Since when, in seconds since the epoch, where that is known (ticket
+    /// 0260).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
 }
 
 /// One run on the board.
@@ -1135,6 +1139,7 @@ mod tests {
             number: Some(12),
             title: Some(title.to_owned()),
             why: "no watcher runs".to_owned(),
+            since: Some(1000),
         };
         let p = pane(&PaneInput {
             unwatched: vec![pr("Faster shadows"), pr("Split crates/plan/src/pane.rs")],

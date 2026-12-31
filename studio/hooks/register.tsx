@@ -43,7 +43,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Cli, FailedLook, Failure, HeldNotices, Install, LetThrough, LongChat, OldReading, Reason, Refusal, Run, Snapshot, Unopened, WhyThrough } from '../types'
+import type { Cli, FailedLook, Failure, HeldNotices, Install, LetThrough, LongChat, OldReading, Reason, Refusal, Run, Snapshot, Unopened, Unwatched, WhyThrough } from '../types'
 import {
   BAR_HEIGHT,
   CHIP_HEIGHT,
@@ -119,6 +119,7 @@ import {
   levelInForce,
   levelLine,
   lookExit,
+  longUnwatched,
   lookFailure,
   mainCheckout,
   needsYou,
@@ -133,6 +134,8 @@ import {
   readingTime,
   runFailure,
   runName,
+  textColumns,
+  unwatchedLine,
   whyClosed,
 } from './model'
 import type { BandSegment } from './model'
@@ -192,6 +195,7 @@ const snapshot = atom({ plugin: 'shuyi-studio', key: 'snapshot' } as const, null
 const cli = atom({ plugin: 'shuyi-studio', key: 'cli' } as const, null, { shape: 'cli-2' })
 const failedLooks = atom({ plugin: 'shuyi-studio', key: 'failedLooks' } as const, null, { shape: 'failedLooks-1' })
 const readFailure = atom({ plugin: 'shuyi-studio', key: 'readFailure' } as const, null, { shape: 'readFailure-1' })
+const unwatched = atom({ plugin: 'shuyi-studio', key: 'unwatched' } as const, [], { shape: 'unwatched-1' })
 const oldReading = atom({ plugin: 'shuyi-studio', key: 'oldReading' } as const, null, { shape: 'oldReading-1' })
 const refused = atom({ plugin: 'shuyi-studio', key: 'refused' } as const, {}, { shape: 'refused-1' })
 const refusal = atom({ plugin: 'shuyi-studio', key: 'refusal' } as const, null, { shape: 'refusal-1' })
@@ -935,6 +939,9 @@ async function readStudio($: any, mine: Reading, found: Cli, isAsked: boolean): 
   // `--whole`: the mod reads the snapshot past the conductor's bound (0122).
   const argv = ['shuyi-crew', 'status', '--pane', '--json', '--whole']
   if (before !== null) argv.push('--since', before.digest)
+  // How long one went unwatched counts to before the answer, never past it (0260).
+  const asked: number = await $.clock.now()
+  if (isOver()) return null
   mine.waitsOn = 'shuyi-crew status'
   let ran: { exitCode: number; stdout: string; stderr: string }
   try {
@@ -950,6 +957,8 @@ async function readStudio($: any, mine: Reading, found: Cli, isAsked: boolean): 
   const at: number = await $.clock.now()
   if (isOver()) return null
   if (answer !== 'unchanged') await update($, snapshot, (kept: Snapshot | null) => (isOver() ? kept : answer))
+  if (isOver()) return null
+  await keepUnwatched($, longUnwatched(answer === 'unchanged' ? before : answer, asked), isOver)
   if (isOver()) return null
   lastRead = at
   lastGood = { tick: mine.started, look }
@@ -972,6 +981,13 @@ async function readStudio($: any, mine: Reading, found: Cli, isAsked: boolean): 
     $.ui.toast(came.text, { timeoutMs: TOAST_MS })
   }
   return null
+}
+
+/** Keeps the pull requests the pane says aren't watched (0260); written only when they change, as a write draws the pane again. */
+async function keepUnwatched($: any, now: Unwatched[], isOver: () => boolean): Promise<void> {
+  const drawn: Unwatched[] = await read($, unwatched)
+  if (isOver() || JSON.stringify(drawn) === JSON.stringify(now)) return
+  await update($, unwatched, (kept: Unwatched[]) => (isOver() ? kept : now))
 }
 
 /** The CLI's user text for a refused edit of `path`, or null. */
@@ -1934,6 +1950,32 @@ export const register: Register = on => {
     // Why the last press on a desk opened nothing (0186), its desk marked (0208).
     const why: Unopened | null = await read($, unopened)
     const whyLine = why === null ? null : <Text color={COLOR.waiting} wrap="wrap">{why.line}</Text>
+    // The pull requests long not watched live, on one row, and why on hover (0260).
+    // The card opens upward, as a Box is painted only over those before it.
+    const columns = e.surface === 'terminal' ? bandColumns(e.props.bodyColumns, undefined) : columnsFor(mapWidth)
+    const notWatched = unwatchedLine(await read($, unwatched), columns)
+    const unwatchedRow = notWatched === null ? null : (
+      <Box key="unwatched" alignSelf="flex-start" {...edge}>
+        <Text dimColor wrap="truncate-end">{notWatched.line}</Text>
+        <Box
+          position="absolute"
+          bottom={1}
+          left={0}
+          width={Math.min(columns, Math.max(...notWatched.reasons.map(textColumns)) + 4)}
+          display="none"
+          hover={{ display: 'flex' }}
+          flexDirection="column"
+          borderStyle="round"
+          borderColor={COLOR.landed}
+          backgroundColor="#2C2C2A"
+          paddingX={1}
+        >
+          {notWatched.reasons.map((reason, i) => (
+            <Text key={`reason-${i}`} color="#F1EFE8" wrap="wrap">{reason}</Text>
+          ))}
+        </Box>
+      </Box>
+    )
     if (e.surface === 'terminal') {
       return (
         <Box flexDirection="column">
@@ -1959,6 +2001,7 @@ export const register: Register = on => {
               {g.line === null ? '' : ` · ${g.line}`}
             </Text>
           ))}
+          {unwatchedRow}
           {asks > 0 && <Text color={COLOR['needs-you']}>{asksWords(asks)}: {asks === 1 ? 'its worker asks in its own session' : 'each worker asks in its own session'}.</Text>}
           <Text>{`How much I ask you: ${LEVELS[levelInForce(now.level).index]!.label}${levelInForce(now.level).isDefault ? ' (the default)' : ''}`}</Text>
           {stopButtons({ Box, Text, Button }, $, now.level)}
@@ -2042,6 +2085,7 @@ export const register: Register = on => {
             ))}
           </Box>
           )}
+          {unwatchedRow}
         </Box>
         <Box flexDirection="column">
           <Text dimColor>Up next</Text>

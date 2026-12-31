@@ -60,6 +60,9 @@ export type Cap = {
   why?: string
 }
 
+/** An open pull request of the course that isn't watched live (0257): its number, null where nothing said it yet; why, in the CLI's words; and since when, in seconds since the epoch, absent where not known and from a CLI before 0260. */
+export type Unwatched = { number: number | null; title: string | null; why: string; since?: number }
+
 /** The answer of `shuyi-crew status --pane --json` (`shuyi-crew/status-pane/v1`). */
 export type Snapshot = {
   schema: 'shuyi-crew/status-pane/v1'
@@ -79,6 +82,8 @@ export type Snapshot = {
   me?: string | null
   /** The id of the session that conducts, a key never drawn (0262); absent from a CLI before it. */
   conductor?: string | null
+  /** The course's open pull requests that aren't watched live (0257); absent when none, and from a CLI before it. */
+  unwatched?: Unwatched[]
 }
 
 /**
@@ -177,6 +182,8 @@ declare module 'claude-code' {
       readFailure: Shaped<(Failure & { at: number }) | null>
       /** The pane's line on its old reading, while refreshes have failed for 30 s or more (0197). */
       oldReading: Shaped<OldReading | null>
+      /** The pull requests the pane says aren't watched live: those unwatched for more than five minutes at the last reading (0260). */
+      unwatched: Shaped<Unwatched[]>
       /** The CLI's user text of each refused edit, by its tool call's id. */
       refused: Shaped<Record<string, string>>
       /** This session's last refused edit, while the map still draws it amber. */
