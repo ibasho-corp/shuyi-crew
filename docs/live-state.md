@@ -1295,9 +1295,24 @@ too.
 | `no-watcher` | no watcher ran as the conductor's turn ended (ticket 0257), said by the `Stop` hook | nothing is read until one runs |
 
 GitHub keeps a subscription for a day, also after its pull request ended, and
-an account has a limited number of them. So the watcher deletes those its
-clone's listeners made (`subscriptions.json` in the store) once their pull
-request ended, and never another's.
+an account has a limited number of them, shared by every session, project and
+clone. So the watcher deletes each one of an ended pull request of this
+repository, whoever made it and whatever it hears (ticket 0276):
+
+- GitHub says, right before, that the pull request merged or closed 2 minutes
+  ago or more: whoever listens has the event by then. One reopened later gets
+  a new listener, as any open one does.
+- It looks as it starts, once a pull request it watched ended, once those 2
+  minutes are over, and before a listener refused for the limit is tried once
+  more. A look takes 10 s at most, and 3 s while something waits to be told;
+  the deletions it has no time for are left for the next one, 15 s later. A
+  deletion that failed is tried again after 10 minutes at the latest; a list
+  or a read that failed at the first pass after 10 minutes, or as soon as
+  another pull request ends or a listener is refused for the limit.
+- Where the project names `land.pr_state` or `land.pr_wait` too, with `origin`
+  on `github.com`. Without a `gh` that can, nothing is done and nothing said.
+- Never one of an open pull request, of another repository, or of a pull
+  request GitHub didn't answer for.
 
 **One watcher a clone.** `watch --until-event` holds `watcher.lock` while it
 lives. A second one takes over: the first ends with one line that says so.

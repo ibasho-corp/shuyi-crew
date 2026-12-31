@@ -1609,8 +1609,6 @@ fn a_project_with_no_land_pr_settings_still_gets_live_merges_on_github() {
     assert!(out.contains("0001"), "{out}");
     assert_eq!(text(&c.dir.join("on.7")).trim(), HEARD, "{err}");
     assert_eq!(c.of_kind("watching"), Vec::<Value>::new());
-    // Its subscription goes with its pull request.
-    assert_eq!(text(&c.dir.join("deleted")), "sub_own7\n", "{err}");
 }
 
 #[test]
@@ -1652,10 +1650,8 @@ fn a_merge_before_the_listener_attaches_or_during_a_reconnect_is_still_reported(
     watcher.until("its listener started", || c.count("on.7") == 1);
     on_github::has(&c.dir, &[c.merged("0001", 7, true).0]);
     fs::remove_file(c.dir.join("late.7")).unwrap_or_else(|e| panic!("{e}"));
-    let (_, err) = watcher.ended();
+    watcher.ended();
     c.let_go("0001");
-    // It attached and ended between two passes, and its subscription goes.
-    assert_eq!(text(&c.dir.join("deleted")), "sub_own7\n", "{err}");
 
     let (c, _) = live("reconnect", 1);
     let watcher = listening(&c, 7);
@@ -1667,27 +1663,6 @@ fn a_merge_before_the_listener_attaches_or_during_a_reconnect_is_still_reported(
     c.let_go("0001");
 }
 
-/// The first watcher ends while its listener still attaches: the next one
-/// must not take that subscription for another's.
-#[test]
-fn a_subscription_made_as_its_watcher_ends_is_still_deleted() {
-    let (c, _) = live("ends-early", 1);
-    write(&c.dir, "late.7", "");
-    let mut watcher = c.watch("600");
-    watcher.until("its subscription", || c.dir.join("subs/sub_own7").exists());
-    let checks = [("lint", Some("FAILURE")), ("test", None)];
-    on_github::has(&c.dir, &[c.open("0001", 7, &checks)]);
-    watcher.ended();
-    assert_eq!(c.count("up.7"), 0);
-    fs::remove_file(c.dir.join("late.7")).unwrap_or_else(|e| panic!("{e}"));
-
-    let watcher = listening(&c, 7);
-    on_github::has(&c.dir, &[c.merged("0001", 7, true).0]);
-    c.event(7);
-    let (_, err) = watcher.ended();
-    assert_eq!(text(&c.dir.join("deleted")), "sub_own7\n", "{err}");
-}
-
 /// The subscriptions deleted, in order.
 fn deleted(c: &Course) -> Vec<String> {
     let text = fs::read_to_string(c.dir.join("deleted")).unwrap_or_default();
@@ -1696,75 +1671,14 @@ fn deleted(c: &Course) -> Vec<String> {
     all
 }
 
-/// One listener still attaches when another starts: each one's
-/// subscription is known by what was there before its own start.
-#[test]
-fn a_listener_that_starts_later_leaves_an_earlier_ones_subscription_known() {
-    let c = Course::new("two-starts", 2, "2", "");
-    c.push("0001");
-    c.push("0002");
-    let first = c.open("0001", 7, NONE);
-    on_github::has(&c.dir, std::slice::from_ref(&first));
-    write(&c.dir, "late.7", "");
-    let mut watcher = c.watch("2");
-    watcher.until("the first's subscription", || {
-        c.dir.join("subs/sub_own7").exists()
-    });
-    on_github::has(&c.dir, &[c.open("0002", 8, NONE), first]);
-    watcher.until("the second attached", || c.count("up.8") == 1);
-    fs::remove_file(c.dir.join("late.7")).unwrap_or_else(|e| panic!("{e}"));
-    watcher.until("the first attached", || c.count("up.7") == 1);
-    let merged = [c.merged("0002", 8, true).0, c.merged("0001", 7, true).0];
-    on_github::has(&c.dir, &merged);
-    c.event(7);
-    let (_, err) = watcher.ended();
-    assert_eq!(deleted(&c), ["sub_own7", "sub_own8"], "{err}");
-}
-
-/// The account's list fails right after a listener attached: its
-/// subscription is looked for again.
-#[test]
-fn a_subscription_that_cant_be_noted_is_noted_later() {
-    let (c, _) = live("unlisted", 1);
-    write(&c.dir, "late.7", "");
-    let mut watcher = c.watch("600");
-    watcher.until("its subscription", || c.dir.join("subs/sub_own7").exists());
-    write(&c.dir, "unlisted", "");
-    fs::remove_file(c.dir.join("late.7")).unwrap_or_else(|e| panic!("{e}"));
-    watcher.until("the list was refused", || c.count("refused-list") >= 1);
-    take(&c.dir, "unlisted");
-    on_github::has(&c.dir, &[c.merged("0001", 7, true).0]);
-    c.event(7);
-    let (_, err) = watcher.ended();
-    assert_eq!(deleted(&c), ["sub_own7"], "{err}");
-}
-
-/// Another watcher takes over while the first gathers what it has to tell.
-#[test]
-fn a_watcher_replaced_while_it_gathers_notes_its_subscription() {
-    let (c, _) = live("replaced-gathering", 1);
-    write(&c.dir, "late.7", "");
-    let mut first = c.watch("600");
-    first.until("its subscription", || c.dir.join("subs/sub_own7").exists());
-    let checks = [("lint", Some("FAILURE")), ("test", None)];
-    on_github::has(&c.dir, &[c.open("0001", 7, &checks)]);
-    first.until("it has something to tell", || !c.changes().is_empty());
-    let mut second = c.watch("600");
-    first.ended();
-    fs::remove_file(c.dir.join("late.7")).unwrap_or_else(|e| panic!("{e}"));
-    second.until("its own listener attached", || c.count("up.7") >= 1);
-    on_github::has(&c.dir, &[c.merged("0001", 7, true).0]);
-    c.event(7);
-    let (_, err) = second.ended();
-    assert_eq!(deleted(&c), ["sub_own7"], "{err}");
-}
-
 #[test]
 fn a_deletion_that_hangs_holds_up_no_merge() {
     let (c, _) = live("slow-delete", 1);
+    subscribed(&c.dir, "sub_ended", 3);
     let watcher = listening(&c, 7);
     write(&c.dir, "slow-delete", "");
-    on_github::has(&c.dir, &[c.merged("0001", 7, true).0]);
+    // Not known at the watcher's start, it is left for this wake.
+    on_github::has(&c.dir, &[c.merged("0001", 7, true).0, ended(3, 3600)]);
     c.event(7);
     let told = Instant::now();
     watcher.ended();
@@ -1797,8 +1711,7 @@ fn a_remote_that_hangs_holds_up_nothing_already_found() {
     assert!(out.contains("pull/7"), "{out}");
 }
 
-/// The account's list hangs as the merge is found, its listener's
-/// subscription not noted yet.
+/// The account's list hangs as the merge is found.
 #[test]
 fn a_list_that_hangs_holds_up_no_merge() {
     let (c, _) = live("slow-list", 1);
@@ -1813,6 +1726,29 @@ fn a_list_that_hangs_holds_up_no_merge() {
     // timed: a network call's own 60 s is what it must not wait out.
     assert!(told.elapsed() < Duration::from_secs(55), "it waited");
     c.let_go("0001");
+}
+
+/// The account's list hangs as a wake gathers: what comes meanwhile is still
+/// in that wake. A failed check, as a second merge the wake's own step would
+/// find too.
+#[test]
+fn a_list_that_hangs_hides_nothing_that_comes_meanwhile() {
+    let (c, rows) = live("slow-list-two", 2);
+    let watcher = listening(&c, 7);
+    let merged = c.merged("0001", 7, true).0;
+    let failed = c.open("0002", 8, &[("lint", Some("FAILURE")), ("test", None)]);
+    write(&c.dir, "slow-list", "");
+    on_github::has(&c.dir, &[rows[1].clone(), merged.clone()]);
+    c.event(7);
+    until("the merge is journaled", || c.landings("0001").len() == 1);
+    on_github::has(&c.dir, &[failed, merged]);
+    c.event(8);
+    watcher.ended();
+    let changes = c.changes();
+    assert!(
+        changes.iter().any(|(change, _)| change == "check-failed"),
+        "{changes:?}"
+    );
 }
 
 /// Its last run gone and a retry due, a watcher waits, and another can take
@@ -2220,35 +2156,236 @@ fn at_the_limit_it_says_so_once_and_reads_the_host() {
 /// the very types Shuyi Crew listens for.
 fn subscribed(dir: &Path, id: &str, number: u32) {
     let types: Vec<&str> = HEARD.split(',').collect();
-    let row = json!({"id": id, "resourceUrl": format!("https://github.com/o/r/pull/{number}"),
-        "eventTypes": types});
+    subscribed_to(
+        dir,
+        id,
+        &format!("https://github.com/o/r/pull/{number}"),
+        &types,
+    );
+}
+
+/// The account has the subscription `id` to `url`, of `types`.
+fn subscribed_to(dir: &Path, id: &str, url: &str, types: &[&str]) {
+    fs::create_dir_all(dir.join("subs")).unwrap_or_else(|e| panic!("{e}"));
+    let row = json!({"id": id, "resourceUrl": url, "eventTypes": types});
     write(dir, &format!("subs/{id}"), &row.to_string());
 }
 
-/// At the limit its own subscriptions whose pull request ended go first, and
-/// no other: not another's of an ended one, nor its own of one still open.
-#[test]
-fn at_the_limit_only_its_own_ended_subscriptions_are_deleted() {
-    let (c, rows) = live("own-subs", 1);
-    fs::create_dir_all(c.dir.join("subs")).unwrap_or_else(|e| panic!("{e}"));
-    let at = SystemTime::now()
+/// `pr`, ended `ago` seconds ago.
+fn ended_ago(mut pr: Value, ago: u64) -> Value {
+    let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let own = |id: &str, number: u32| {
-        json!({"id": id, "url": format!("https://github.com/o/r/pull/{number}"),
-            "branch": format!("old-{number}"), "at": at})
-    };
-    let row = |number: u32| on_github::pr(number, &format!("old-{number}"), "0", "0");
-    let ended = |number| on_github::merged(row(number), "2026-12-25T00:00:00Z", "0");
-    for (id, number) in [("sub_ended", 3), ("sub_open", 4), ("sub_theirs", 5)] {
-        subscribed(&c.dir, id, number);
+    if pr["state"] == "OPEN" {
+        pr = on_github::closed(pr, "");
     }
-    let kept = json!([own("sub_ended", 3), own("sub_open", 4)]).to_string();
-    write(&c.dir, ".git/shuyi-crew/subscriptions.json", &kept);
-    write(&c.dir, "limit", "3");
-    on_github::has(&c.dir, &[rows[0].clone(), ended(5), row(4), ended(3)]);
+    if pr["state"] == "MERGED" {
+        pr["mergedAt"] = json!(now - ago);
+    }
+    pr["closedAt"] = json!(now - ago);
+    pr
+}
+
+/// A pull request `number` of no run here, merged `ago` seconds ago.
+fn ended(number: u32, ago: u64) -> Value {
+    let pr = on_github::pr(number, &format!("old-{number}"), "0", "0");
+    ended_ago(on_github::merged(pr, "", "0"), ago)
+}
+
+/// Ticket 0276's guard: whatever a watcher left behind and whoever made it,
+/// nothing of an ended pull request is left once the next one has started.
+#[test]
+fn no_subscription_of_an_ended_pull_request_outlives_the_next_watcher() {
+    let (c, rows) = live("left-behind", 3);
+    // One of the very types, which `gh` reuses, and a hint's two.
+    subscribed(&c.dir, "sub_reused", 8);
+    let two = [
+        "com.github.pull_request.review.submitted.v1",
+        "com.github.pull_request.state.changed.v1",
+    ];
+    // As GitHub writes the name, whatever `origin`'s URL has.
+    subscribed_to(&c.dir, "sub_hint", "https://github.com/O/R/pull/9", &two);
+    write(&c.dir, "late.7", "");
+    let mut first = c.watch("600");
+    first.until("its subscription", || c.dir.join("subs/sub_own7").exists());
+    // Killed, right after its listener subscribed.
+    drop(first);
+    take(&c.dir, "late.7");
+
+    let mut watcher = listening(&c, 7);
+    watcher.until("the others' too", || {
+        c.count("up.8") >= 1 && c.count("up.9") >= 1
+    });
+    assert_eq!(deleted(&c), Vec::<String>::new());
+    let mut merged = Vec::new();
+    for (n, row) in (1..).zip(&rows) {
+        let number = 6 + n;
+        assert_eq!(row["number"], number);
+        merged.push(c.merged(&format!("{n:04}"), number, true).0);
+    }
+    on_github::has(&c.dir, &merged);
+    c.event(7);
+    watcher.ended();
+    let merged: Vec<Value> = merged.into_iter().map(|pr| ended_ago(pr, 121)).collect();
+    on_github::has(&c.dir, &merged);
+    let mut next = c.watch("600");
+    next.until("none is left", || {
+        deleted(&c) == ["sub_hint", "sub_own7", "sub_own9", "sub_reused"]
+    });
+}
+
+/// Where the project's own commands read and wait, what its `land.pr_wait`
+/// leaves behind goes too.
+#[test]
+fn what_a_projects_own_wait_subscribed_to_is_deleted() {
+    let c = Course::new("own-wait", 1, "1", &hears());
+    let sub = json!({"id": "sub_wait", "resourceUrl": "https://github.com/o/r/pull/7",
+        "eventTypes": ["com.github.pull_request.state.changed.v1"]});
+    write(
+        &c.dir,
+        "wait.sh",
+        &format!("mkdir -p subs\nprintf '%s' '{sub}' > subs/sub_wait\n{WAIT_SH}"),
+    );
+    c.work("0001");
+    c.hand_back("0001");
+    c.pr("0001", "open");
+    let mut watcher = c.watch("600");
+    c.until_listeners("0001", 1, from_mut(&mut watcher));
+    c.merge("0001");
+    watcher.ended();
+    c.let_go("0001");
+    on_github::has(&c.dir, &[ended(7, 121)]);
+    let mut next = c.watch("600");
+    next.until("none is left", || deleted(&c) == ["sub_wait"]);
+}
+
+/// A watcher at work deletes that of an ended pull request, and leaves the
+/// one to `url` alone, `row` being what GitHub says of its pull request.
+fn kept(name: &str, url: &str, row: Option<Value>) {
+    let (c, mut rows) = live(name, 1);
+    subscribed_to(&c.dir, "sub_a", url, &["any"]);
+    // Listed last, so the other was passed over by then.
+    subscribed(&c.dir, "sub_z", 3);
+    rows.extend([ended(3, 3600)]);
+    rows.extend(row);
+    on_github::has(&c.dir, &rows);
+    let mut watcher = c.watch("600");
+    watcher.until("the ended one's is deleted", || {
+        c.dir.join("deleted").exists()
+    });
+    // Past a retry.
+    std::thread::sleep(Duration::from_secs(5));
+    assert_eq!(deleted(&c), ["sub_z"], "{}", watcher.said());
+}
+
+#[test]
+fn a_subscription_of_an_open_pull_request_is_kept() {
+    let open = on_github::pr(5, "old-5", "0", "0");
+    kept("kept-open", "https://github.com/o/r/pull/5", Some(open));
+}
+
+#[test]
+fn a_subscription_of_another_repository_is_kept() {
+    // Of the same number, which ended here.
+    let url = "https://github.com/o/r2/pull/5";
+    kept("kept-other", url, Some(ended(5, 3600)));
+}
+
+#[test]
+fn a_subscription_of_a_pull_request_just_ended_is_kept() {
+    let url = "https://github.com/o/r/pull/5";
+    kept("kept-fresh", url, Some(ended(5, 60)));
+}
+
+#[test]
+fn a_subscription_of_a_pull_request_github_didnt_answer_for_is_kept() {
+    kept("kept-unread", "https://github.com/o/r/pull/5", None);
+}
+
+/// GitHub fails the whole call for one number it has no pull request for:
+/// that one is kept, and the ended one's goes all the same.
+#[test]
+fn a_number_without_a_pull_request_keeps_no_other_from_its_deletion() {
+    let (c, mut rows) = live("mixed", 1);
+    subscribed(&c.dir, "sub_a", 5);
+    subscribed(&c.dir, "sub_z", 3);
+    write(&c.dir, "unresolved", "5");
+    rows.push(ended(3, 3600));
+    on_github::has(&c.dir, &rows);
+    let mut watcher = c.watch("600");
+    watcher.until("the ended one's is deleted", || {
+        c.dir.join("deleted").exists()
+    });
+    assert_eq!(deleted(&c), ["sub_z"], "{}", watcher.said());
+    assert!(c.dir.join("subs/sub_a").exists());
+}
+
+/// The same watcher deletes it once the 2 minutes are over, by itself.
+#[test]
+fn a_subscription_goes_once_the_two_minutes_are_over() {
+    let (c, mut rows) = live("two-minutes", 1);
+    subscribed(&c.dir, "sub_soon", 3);
+    let began = Instant::now();
+    rows.push(ended(3, 100));
+    on_github::has(&c.dir, &rows);
+    let mut watcher = c.watch("600");
+    watcher.until("it is deleted", || c.dir.join("deleted").exists());
+    let took = began.elapsed();
+    // timed: 100 s over as it began, it is due 20 s later, never before.
+    assert!(took > Duration::from_secs(18), "too soon: {took:?}");
+    assert_eq!(deleted(&c), ["sub_soon"]);
+}
+
+/// A pull request that ends while a watcher goes on is looked at then.
+#[test]
+fn a_watcher_that_goes_on_deletes_what_ended_meanwhile() {
+    let (c, _) = live("goes-on", 2);
+    c.of_chats("0001-0002");
+    c.beside(7);
+    let second = c.beside(8);
+    // Past what it looked at as it started.
+    std::thread::sleep(Duration::from_secs(3));
+    let merged = ended_ago(c.merged("0001", 7, true).0, 121);
+    on_github::has(&c.dir, &[c.open("0002", 8, NONE), merged]);
+    c.event(7);
+    until("its subscription is deleted", || {
+        deleted(&c) == ["sub_own7"]
+    });
+    assert_eq!(c.beside(8), second, "another one was started");
+}
+
+#[test]
+fn a_pull_request_reopened_is_heard_live_again() {
+    let (c, rows) = live("reopened", 1);
     let watcher = listening(&c, 7);
-    assert_eq!(text(&c.dir.join("deleted")), "sub_ended\n");
+    on_github::has(&c.dir, &[ended_ago(rows[0].clone(), 121)]);
+    c.event(7);
+    watcher.ended();
+    assert_eq!(c.of_kind("pull-request-closed").len(), 1);
+    let mut next = c.watch("2");
+    next.until("its subscription is deleted", || {
+        c.dir.join("deleted").exists() && !c.dir.join("subs/sub_own7").exists()
+    });
+    let up = c.count("up.7");
+    on_github::has(&c.dir, &rows);
+    next.until("it is heard again", || {
+        c.count("up.7") > up && c.record()["prs"][0]["heard"] == "live"
+    });
+    assert!(c.dir.join("subs/sub_own7").exists());
+}
+
+/// At the limit the subscriptions of ended pull requests go first, whoever
+/// made them, and none of an open one.
+#[test]
+fn at_the_limit_anothers_ended_subscription_makes_room() {
+    let (c, rows) = live("make-room", 1);
+    subscribed(&c.dir, "sub_ended", 3);
+    subscribed(&c.dir, "sub_open", 4);
+    write(&c.dir, "limit", "2");
+    let open = on_github::pr(4, "old-4", "0", "0");
+    on_github::has(&c.dir, &[rows[0].clone(), open, ended(3, 3600)]);
+    let watcher = listening(&c, 7);
+    assert_eq!(deleted(&c), ["sub_ended"]);
     assert_eq!(c.of_kind("watching"), Vec::<Value>::new());
     drop(watcher);
 }
@@ -2965,8 +3102,6 @@ fn a_course_of_chats_hears_a_merge_by_itself() {
     // With no run and no pull request left, it ends.
     c.beside_ended("nothing is open");
     assert_eq!(c.record()["process"], process, "another one was started");
-    // Its subscription goes with its pull request.
-    assert_eq!(text(&c.dir.join("deleted")), "sub_own7\n");
 }
 
 #[test]
@@ -3029,18 +3164,17 @@ fn the_watcher_beside_a_course_ends_with_it() {
     c.beside_ended("its course is over");
 }
 
-/// It fails while its listener still attaches: what that one subscribed to
-/// is known, so the next watcher deletes it.
+/// It says why, counts as none from then on, and the next look starts
+/// another.
 #[test]
-fn a_watcher_beside_a_course_that_fails_still_notes_its_subscription() {
+fn a_watcher_beside_a_course_that_fails_says_so_and_another_starts() {
     let (c, _) = live("chats-fails", 1);
-    write(&c.dir, "late.7", "");
     c.of_chats("0001");
-    until("its subscription", || c.dir.join("subs/sub_own7").exists());
+    c.beside(7);
     let journal = c.dir.join(".git/shuyi-crew/journal.jsonl");
     let kept = text(&journal);
     write(&c.dir, ".git/shuyi-crew/journal.jsonl", "not a journal\n");
-    fs::remove_file(c.dir.join("late.7")).unwrap_or_else(|e| panic!("{e}"));
+    c.event(7);
     let ended = c.dir.join(".git/shuyi-crew/watcher.ended");
     until("it failed", || {
         fs::read_to_string(&ended).is_ok_and(|said| said.starts_with("it failed: "))
@@ -3050,11 +3184,6 @@ fn a_watcher_beside_a_course_that_fails_still_notes_its_subscription() {
 
     c.ok(&["watch", "--now", "--prose"]);
     c.beside(7);
-    on_github::has(&c.dir, &[c.merged("0001", 7, true).0]);
-    c.event(7);
-    until("its subscription is deleted", || {
-        deleted(&c) == ["sub_own7"]
-    });
 }
 
 /// The first run of a course whose items weren't ready when it was set.

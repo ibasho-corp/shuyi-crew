@@ -82,8 +82,6 @@ const CALLED: &str = "watcher.called";
 const ENDED: &str = "watcher.ended";
 /// The watcher that waits to take over, by its process.
 const WATCHER_NEXT: &str = "watcher.next";
-/// The subscriptions on the host this clone's listeners made.
-const SUBSCRIPTIONS: &str = "subscriptions.json";
 /// The last plan `plan` or `status` wrote, for the pane (ticket 0045).
 const PANE_PLAN: &str = "pane/plan.json";
 
@@ -2321,20 +2319,6 @@ impl Store {
     /// The journal's length in bytes: it grows with each event.
     pub fn journal_len(&self) -> u64 {
         fs::metadata(self.dir.join(JOURNAL)).map_or(0, |m| m.len())
-    }
-
-    /// The subscriptions on the host this clone's listeners made.
-    pub fn subscriptions(&self) -> Vec<crate::listen::Subscription> {
-        fs::read_to_string(self.dir.join(SUBSCRIPTIONS))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
-    }
-
-    /// Keeps `all` as [`Self::subscriptions`]: the watcher's alone to write.
-    pub fn keep_subscriptions(&self, all: &[crate::listen::Subscription]) -> Result<(), String> {
-        let text = serde_json::to_string(all).map_err(|e| e.to_string())?;
-        self.write_small(SUBSCRIPTIONS, &(text + "\n"))
     }
 
     /// The stop hook's record (ticket 3732): the reasons it continued the

@@ -24,6 +24,7 @@ use crate::config::{self, Config};
 use crate::course;
 use crate::detach;
 use crate::hosted::{self, Hosted, Woke};
+use crate::listen::TIDIES;
 use crate::live;
 use crate::pull::Reader;
 use crate::ready::Watching;
@@ -156,8 +157,6 @@ fn watch(root: &Path, course: &str, store: &Store) -> Result<String, String> {
         // It looks no more: a call that comes now starts another.
         let _ = store.watcher_stops();
     }
-    // However it ended, so what its listeners subscribed to is known.
-    hosted.finish(root, store);
     ended.map(str::to_owned)
 }
 
@@ -173,7 +172,7 @@ fn watch_on(
     let mut watching = Watching::live();
     let mut verdicts: Option<Instant> = None;
     let mut due = Instant::now();
-    let (mut timed, mut tidied) = (true, false);
+    let mut timed = true;
     loop {
         if timed {
             let (_, notes) = live::watch_pass(store, root, config, None, true)?;
@@ -191,11 +190,7 @@ fn watch_on(
         } else if asked {
             verdicts = None;
         }
-        // At its start, and once a pull request may have ended.
-        if news || !tidied {
-            hosted.tidy(root, store);
-            tidied = true;
-        }
+        hosted.tidy(root, TIDIES);
         let until = verdicts.into_iter().fold(due, Instant::min);
         let over = || store.watcher_is_replaced() || ending.is_over();
         match hosted.wait(root, config, Some(store), until, &over) {
