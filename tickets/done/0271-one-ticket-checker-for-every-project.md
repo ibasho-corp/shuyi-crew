@@ -5,10 +5,10 @@ type: feature
 milestone: "0.5.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: []
 nick_input: decision
-completed:
+completed: 2026-12-31
 ---
 
 # 0271 — One ticket checker for every project
