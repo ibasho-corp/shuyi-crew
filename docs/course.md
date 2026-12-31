@@ -434,6 +434,16 @@ the pull request has no item) is told at the conductor's next turn, whoever
 opens it. That is the one part of "wake the conductor within seconds" (Nick,
 2026-12-28) that can't be had in the desktop app.
 
+**Seen in the app** (0279, 2026-12-31, Claude Code 2.1.358 on Windows): a
+course of three chats, one at a time, in a scratch project whose own
+commands stood in for the host, so GitHub's listener had no part in it. The
+watcher had each merge in the journal within 3 s and opened no turn of the
+conductor's chat, which was idle then. The app's notice that the worker's
+chat ended its turn came 14 and 17 s after the merge, and on that turn the
+app let the conductor start the next chat, both times, with no word of the
+user's. The watcher ended by itself about 10 s after the last merge, with
+nothing open. The user saw no window.
+
 `watch --until-event` is refused (exit 3) while a chat the conductor
 started works an item of the course. The skill's `references/chats.md`
 is the loop, hands-off too; on every other harness, workers are
