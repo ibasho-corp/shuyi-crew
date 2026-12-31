@@ -2940,6 +2940,7 @@ impl Course {
 /// How long what the watcher beside a course heard may take to be in the
 /// journal here: seconds, with room for a loaded machine, and less than the
 /// time to its next timed pass.
+// timed: a merge heard by the listener, not by the next timed pass.
 const HEARD_IN: Duration = Duration::from_secs(40);
 
 /// Nobody calls anything, and no chat of the item's waits for its merge.
