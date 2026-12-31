@@ -148,4 +148,5 @@ None.
   opened no turn of the session.
 
 Follow-ups: 0279 (a real course of chats: the main chat starts the next
-chats after a merge the watcher journaled)
+chats after a merge the watcher journaled), 0280 (a changed test file runs
+the guards that read it)
