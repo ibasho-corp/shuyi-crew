@@ -6,10 +6,10 @@ change: fix
 milestone: "0.4.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-31
 ---
 
 # 0294 — A course with 50 open pull requests has them read
@@ -85,7 +85,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/github.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/merged.rs`, `crates/shuyi-crew/src/ready.rs`, `crates/shuyi-crew/tests/on_github/mod.rs`, `crates/shuyi-crew/tests/hosted.rs`, `crates/shuyi-crew/tests/ready.rs`, `docs/live-state.md`, `changelog/0294.md`
+**Touches:** `crates/shuyi-crew/src/github.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/merged.rs`, `crates/shuyi-crew/src/ready.rs`, `crates/shuyi-crew/tests/on_github/mod.rs`, `crates/shuyi-crew/tests/hosted.rs`, `crates/shuyi-crew/tests/ready.rs`, `docs/live-state.md`, `changelog/0294.md`, `crates/shuyi-crew/src/listen.rs`, `docs/shuyi-crew-ron.md`
 
 **In:**
 - The pull requests of the branches are found without their checks, and the
@@ -125,21 +125,21 @@ None.
 
 ## Acceptance criteria
 
-- [ ] With 53 open pull requests, no call asks for more than the limits
+- [x] With 53 open pull requests, no call asks for more than the limits
       above, and none reads the checks of an ended one (a test that reads
       what the stand-in was asked).
-- [ ] With one part failing (an HTTP 504, then an answer cut short), every
+- [x] With one part failing (an HTTP 504, then an answer cut short), every
       other pull request is read, listened for and told of, and only the
       failed part is asked for again (a test).
-- [ ] A merge among the others is journaled as landed by `step` while that
+- [x] A merge among the others is journaled as landed by `step` while that
       part still fails (a test).
-- [ ] A watcher whose very first read of a pull request fails has it `live`,
+- [x] A watcher whose very first read of a pull request fails has it `live`,
       by the record of the watcher before, and hears its merge once it can be
       read (a test).
-- [ ] A pull request whose checks weren't read is never `ready` (a test).
-- [ ] The completion notes have the time and the points of a look at about
+- [x] A pull request whose checks weren't read is never `ready` (a test).
+- [x] The completion notes have the time and the points of a look at about
       50 open pull requests.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -154,4 +154,43 @@ second fails once one part's failure reaches another.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+A read of the course's pull requests is now in two steps, in `github.rs` for
+every caller: they are found by branch without their checks, 25 a call, and
+the open ones are read by number with theirs, 15 a call, four calls at once.
+What a reader wouldn't expect:
+
+- **The second answer takes the first's place whole**, not only its checks, so
+  a head and its checks still come from one answer.
+- **A look that isn't a timed one reads by number at once** what was open
+  before, in one step. A timed look finds each by branch again, as another
+  pull request of the branch may be the one now.
+- **What failed at the last look is asked for apart from the rest**, so one
+  that always fails can't take others with it. Within one look, the others in
+  its half of a call are still unread.
+- **`watcher.json` says `live`** of one whose last read failed while its
+  listener is at work; it said `no` before.
+- `pr <number>` is read in two steps too, so an ended one's checks are never
+  asked for.
+- `listen.rs` and `docs/shuyi-crew-ron.md` are touched beside the ticket's
+  list: a listener's word now says whether it was an event, an attachment or
+  only the time, and one phrase said that all are read in one question.
+
+**Measured** on `ibasho-corp/shuyi-engine` with 52 open pull requests,
+2026-12-31, by `watch --now` of a debug build in a scratch repository with a
+run on each one's branch:
+
+| | Time | Points |
+|---|---|---|
+| Found by branch (25, 25, 2) | 2.5 s | 7 |
+| Read by number with checks (15, 15, 15, 7) | 3.1 s | 4 |
+| Both, a timed look | 5.6 s | 11 |
+
+The points are worked out from GitHub's own `cost` of one call of 25 branches
+(3) and one of 15 numbers (1). A look every 15 s reads by number, so with all
+52 unheard 240 of them are 960 points an hour. That hour is worked out, not
+run, and no listener was started on the engine's pull requests.
+
+Guard: `no_call_asks_for_more_than_a_few_of_53_open_pull_requests` and
+`a_part_that_fails_keeps_no_other_from_being_heard` in `tests/hosted.rs`
+
+Follow-ups: none
