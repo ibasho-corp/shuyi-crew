@@ -258,9 +258,7 @@ What differs from Scope:
   Nick's yes covers the ticket files and no other file, and a list in
   `tools/` is one. The engine writes its ids there when it moves over; an id
   no longer needed is only a warning, so they can go in one change.
-- `model` retired, a sibling's `ByForm` and the rest read as Scope says;
-  `blocks` holds in `done/` too, which the game has yet to try on its own
-  tickets.
+- `blocks` is held to in `done/` too. The game's own tickets weren't tried.
 - A done ticket's blocker is read as still open only for this project's own
   ids: a sibling's may have been reopened since.
 - A title still `Parked:` in `done/` is an error of its own.
