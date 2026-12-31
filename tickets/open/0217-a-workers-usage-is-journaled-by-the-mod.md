@@ -6,7 +6,7 @@ milestone: "0.4.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo
-blocked_by: []
+blocked_by: ["0285"]
 nick_input: none
 completed:
 ---
@@ -32,6 +32,10 @@ Crew closed at its merge only once the journal has the session's end
 
 It holds no release: usage typed by hand still works (0.4.1, the patch
 after 0.4.0).
+
+It waits on 0285 (added 2026-12-31): a worker resumed for a second run, or
+again on one run, can't have its later usage recorded today. "Once" below is
+once for each stretch of work, as 0285 settles it.
 
 **Ready on landing:** it needs nothing of 0134's code; it was only cut
 from it.
