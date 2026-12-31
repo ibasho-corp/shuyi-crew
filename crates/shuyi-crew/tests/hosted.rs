@@ -2302,6 +2302,24 @@ fn a_subscription_of_a_pull_request_github_didnt_answer_for_is_kept() {
     kept("kept-unread", "https://github.com/o/r/pull/5", None);
 }
 
+/// GitHub fails the whole call for one number it has no pull request for:
+/// that one is kept, and the ended one's goes all the same.
+#[test]
+fn a_number_without_a_pull_request_keeps_no_other_from_its_deletion() {
+    let (c, mut rows) = live("mixed", 1);
+    subscribed(&c.dir, "sub_a", 5);
+    subscribed(&c.dir, "sub_z", 3);
+    write(&c.dir, "unresolved", "5");
+    rows.push(ended(3, 3600));
+    on_github::has(&c.dir, &rows);
+    let mut watcher = c.watch("600");
+    watcher.until("the ended one's is deleted", || {
+        c.dir.join("deleted").exists()
+    });
+    assert_eq!(deleted(&c), ["sub_z"], "{}", watcher.said());
+    assert!(c.dir.join("subs/sub_a").exists());
+}
+
 /// The same watcher deletes it once the 2 minutes are over, by itself.
 #[test]
 fn a_subscription_goes_once_the_two_minutes_are_over() {

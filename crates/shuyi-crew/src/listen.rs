@@ -431,6 +431,13 @@ enum Tidy {
     Done,
 }
 
+/// Until when a [`Listen::tidy`] of `most` that `began` then, and has `read`
+/// what it needs, begins a deletion: slow reads still leave time for one, or
+/// none would ever go.
+fn last_deletion(began: Instant, read: Instant, most: Duration) -> Instant {
+    (read + DELETES).min(began + most.saturating_sub(DELETE))
+}
+
 fn epoch() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1027,8 +1034,7 @@ impl Listen {
             self.tidy = Tidy::Due(Instant::now() + retry());
             return;
         };
-        // Slow reads still leave time for one, or none would ever go.
-        let last = (Instant::now() + DELETES).min(began + most.saturating_sub(DELETE));
+        let last = last_deletion(began, Instant::now(), most);
         let mut later: Option<Duration> = None;
         let mut again = |span: Duration| later = Some(later.map_or(span, |was| was.min(span)));
         let mut gone = false;
@@ -1149,6 +1155,14 @@ mod tests {
         listen.rest();
         assert!(!listen.heard().look);
         assert_eq!(listen.due(), None);
+    }
+
+    #[test]
+    fn slow_reads_leave_time_for_a_deletion() {
+        let began = Instant::now();
+        let after = |secs: u64| began + Duration::from_secs(secs);
+        assert_eq!(last_deletion(began, after(1), TIDIES), after(5));
+        assert_eq!(last_deletion(began, after(8), TIDIES), after(9));
     }
 
     #[test]

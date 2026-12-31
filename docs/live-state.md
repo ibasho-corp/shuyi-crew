@@ -1304,10 +1304,11 @@ repository, whoever made it and whatever it hears (ticket 0276):
   a new listener, as any open one does.
 - It looks as it starts, once a pull request it watched ended, once those 2
   minutes are over, and before a listener refused for the limit is tried once
-  more. A look takes 10 s at most, and 3 s while
-  something waits to be told; the deletions it has no time for are left
-  for the next one, 15 s later. Where the list, the read or a deletion fails,
-  it is tried again after 10 minutes, or once another pull request ends.
+  more. A look takes 10 s at most, and 3 s while something waits to be told;
+  the deletions it has no time for are left for the next one, 15 s later. A
+  deletion that failed is tried again after 10 minutes at the latest; a list
+  or a read that failed at the first pass after 10 minutes, or as soon as
+  another pull request ends or a listener is refused for the limit.
 - Where the project names `land.pr_state` or `land.pr_wait` too, with `origin`
   on `github.com`. Without a `gh` that can, nothing is done and nothing said.
 - Never one of an open pull request, of another repository, or of a pull

@@ -191,6 +191,8 @@ request that ends is looked at whatever failed before, slow reads still leave
 time for a deletion, and the docs' words on what is tried again. The sixth, a
 watcher that ends at once on what the journal already had, stays: a look there
 would delay the wake, and the next watcher does it.
+`a_number_without_a_pull_request_keeps_no_other_from_its_deletion` holds one
+failed number of a mixed answer on the stand-in.
 
 Guard: `no_subscription_of_an_ended_pull_request_outlives_the_next_watcher`
 in `tests/hosted.rs`, seen to fail on `main`, as

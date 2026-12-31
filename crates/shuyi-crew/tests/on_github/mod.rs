@@ -70,12 +70,20 @@ pub fn origin(clone: &Path, bare: &Path) {
 ///   `limit` says, and `deleted` a line for each one deleted; `unlisted` has
 ///   their list fail, a line in `refused-list` each time, and `slow-list`
 ///   and `slow-delete` have that or a deletion take minutes;
+/// - `unresolved` has a number that GitHub has no pull request for: a call
+///   that asks for it by number fails whole;
 /// - `version` is `gh --version`'s, and `signed-out` has it signed out.
 ///
 /// It ends by itself after about five minutes, should its watcher leave it.
 const EVENT: &str = r#"
 cd 'FOLDER' || exit 1
 case "$1 $2" in
+'api graphql')
+  case "$*" in *"p$(cat unresolved):pullRequest"*)
+    echo "gh: Could not resolve to a PullRequest with the number of $(cat unresolved)." >&2
+    exit 1 ;;
+  esac
+  cat github.json; exit 0 ;;
 --version*) cat version 2>/dev/null || echo 'gh version 2.108.0 (2026-12-16)'; exit 0 ;;
 'auth status')
   [ -e signed-out ] || exit 0
@@ -159,6 +167,7 @@ pub fn gh(dir: &Path) -> PathBuf {
              if \"%~1\"==\"auth\" goto event\r\n\
              if \"%~1\"==\"--version\" goto event\r\n\
              if exist \"{}\" exit /b 4\r\n\
+             if exist \"{}\" if \"%~2\"==\"graphql\" goto event\r\n\
              if \"%~2\"==\"graphql\" (echo x>>\"{}\"& type \"{}\"& exit /b)\r\n\
              if \"%~2\"==\"repos/o/r/activity\" (type \"{}\"& exit /b)\r\n\
              if \"%~1\"==\"api\" (type \"{}\"& exit /b)\r\n\
@@ -169,6 +178,7 @@ pub fn gh(dir: &Path) -> PathBuf {
              :event\r\n\
              git -c \"alias.ev=!sh '{script}'\" ev %*\r\n",
             at("signed-out"),
+            at("unresolved"),
             at("asked"),
             at("github.json"),
             at("activity.json"),
@@ -181,6 +191,7 @@ pub fn gh(dir: &Path) -> PathBuf {
             "#!/bin/sh\n\
              case \"$1\" in event|auth|--version) exec sh '{script}' \"$@\" ;; esac\n\
              [ ! -e '{}' ] || exit 4\n\
+             if [ \"$2\" = graphql ] && [ -e '{}' ]; then exec sh '{script}' \"$@\"; fi\n\
              if [ \"$2\" = graphql ]; then echo x >> '{}'; exec cat '{}'; fi\n\
              if [ \"$2\" = repos/o/r/activity ]; then exec cat '{}'; fi\n\
              if [ \"$1\" = api ]; then exec cat '{}'; fi\n\
@@ -188,6 +199,7 @@ pub fn gh(dir: &Path) -> PathBuf {
              if [ \"$4\" = open ]; then exec cat '{}'; fi\n\
              echo '[]'\n",
             at("signed-out"),
+            at("unresolved"),
             at("asked"),
             at("github.json"),
             at("activity.json"),
