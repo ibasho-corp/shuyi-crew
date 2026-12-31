@@ -3023,6 +3023,8 @@ fn the_watcher_beside_a_course_ends_with_it() {
     // Another course of chats has a watcher of its own.
     c.of_chats("0001");
     until("the next course's", || c.beside(7) != first);
+    // What the first one said as it ended, for the same reason.
+    take(&c.dir, ".git/shuyi-crew/watcher.ended");
     c.acked(&["course", "--end"]);
     c.beside_ended("its course is over");
 }
