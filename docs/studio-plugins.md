@@ -201,6 +201,14 @@ a hold code: a test checks every string the pane draws.
   answer in time, answered with an error, or its answer couldn't be read.
   The next good read takes the line away. The last failure stays in the
   mod's session state (`readFailure`), and `/studio crew` shows it.
+- **A pull request that isn't watched live is said in one row** under the
+  map (0260): "Not watched live: #12", by count past three, where the
+  numbers don't fit, or where one has none yet. It is the snapshot's
+  `unwatched` ([`docs/status.md`](status.md)), and its hover card gives
+  each reason in the CLI's words. The card opens upward, as a hidden Box is
+  painted only over what is drawn before it. It takes no press, and the band
+  leaves it out: the conductor puts it right by itself, so it is none of the
+  person's "Needs you". With none, nothing is drawn and no room is kept.
 - **Crew's version is read again** about every 10 minutes and on
   `/studio` (0197), so the band's lines on an older Crew or an older
   Studio hold when Crew is replaced while the session runs.

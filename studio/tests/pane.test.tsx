@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
 import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, columnsFor, hitButtons, hitMap, knobProps, legendItems, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
-import { BAND_MIN, LEVELS, arrival, bandColumns, bandRow, canMeet, gitFolders, nextAsking, ownFiles, peerNote, previewFolder, rowColumns, textColumns } from '../hooks/model'
-import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
+import { BAND_MIN, LEVELS, arrival, bandColumns, bandRow, canMeet, gitFolders, nextAsking, ownFiles, peerNote, previewFolder, rowColumns, textColumns, unwatchedLine } from '../hooks/model'
+import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, unwatchedOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 import { register } from '../hooks/register'
 import { COLOR } from '../hooks/model'
@@ -3079,5 +3079,90 @@ PRESSES.forEach(({ key, on: where, surface = 'desktop', m: make, state, before }
     m.isStuck = true
     void ui.press({ key }).catch(() => {})
     await until(() => m.answered.length === 1, `the press on ${key} answered`)
+  })
+})
+
+for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
+  for (const [count, line] of [
+    [1, 'Not watched live: #12'],
+    [3, 'Not watched live: #12, #13, #14'],
+    [5, 'Not watched live: 5 pull requests'],
+  ] as const) {
+    test(`${count} not watched live: one row that takes no press, the reason hidden on it, on ${surface} (0260)`, async ($, on) => {
+      const m: Machine = { board: SKETCH, ran: [], said: [] }
+      machine(on, m)
+      await start($)
+      const pressed = async (ui: any) => (await ui.findAll({ type: 'Button' })).length
+      const before = await $.ui.mount({ ...PANE, surface } as any)
+      const buttons = await pressed(before)
+      await before.unmount()
+      m.board = unwatchedOf(count)
+      await beat(m)
+      await untilPane($, /Not watched live/)
+      // The usual width, and one narrower than the narrowest map.
+      for (const bodyColumns of [60, 30]) {
+        const ui = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns } } as any)
+        const drawn = await ui.drawn()
+        const tree = elements(drawn)
+        const texts = tree.filter(el => el.type === 'Text' && el.path.at(-1) === 'unwatched')
+        const words = texts.map(el => el.children.join(''))
+        expect(words[0]).toMatch(/^Not watched live: /)
+        if (bodyColumns === 60) expect(words[0]).toBe(line)
+        // However narrow, one row, never cut inside a number.
+        expect(texts[0]?.props.wrap).toBe('truncate-end')
+        if (/#/.test(words[0]!)) expect(textColumns(words[0]!)).toBeLessThanOrEqual(bodyColumns)
+        expect(words.slice(1)).toEqual(['no watcher runs'])
+        const card = tree.find(el => el.props.display === 'none' && el.path.at(-1) === 'unwatched')
+        expect(card?.props.position).toBe('absolute')
+        // Upward: a Box drawn after it would cover it.
+        expect(card?.props.bottom).toBe(1)
+        expect(card?.props.width).toBeLessThanOrEqual(bodyColumns)
+        expect(await pressed(ui)).toBe(buttons)
+        expect(leaks(strings(drawn))).toEqual([])
+        await ui.unmount()
+      }
+    })
+  }
+
+  test(`all watched live, an older Crew or no course: the pane draws nothing of it, on ${surface} (0260)`, async ($, on) => {
+    const m: Machine = { board: SKETCH, ran: [], said: [] }
+    machine(on, m)
+    await start($)
+    const drawnOf = async () => {
+      const ui = await $.ui.mount({ ...PANE, surface } as any)
+      const drawn = await ui.drawn()
+      await ui.unmount()
+      return drawn
+    }
+    // The field left out is what an older Crew answers, and a newer one with none.
+    const older = await drawnOf()
+    expect(elements(older).some(el => el.key === 'unwatched')).toBe(false)
+    m.board = unwatchedOf(1)
+    await beat(m)
+    await untilPane($, /Not watched live/)
+    m.board = { ...SKETCH, unwatched: [] }
+    await beat(m)
+    await untilPane($, /^(?![\s\S]*Not watched live)/)
+    expect(strings(await drawnOf())).toEqual(strings(older))
+    m.board = NO_COURSE
+    await beat(m)
+    await untilPane($, /^(?![\s\S]*3D rendering)/)
+    expect(elements(await drawnOf()).some(el => el.key === 'unwatched')).toBe(false)
+  })
+}
+
+test('the band says nothing of a pull request not watched live (0260)', () => {
+  expect(bandRow(unwatchedOf(5), 80, true)).toEqual(bandRow(SKETCH, 80, true))
+})
+
+test('unwatchedLine: one with no number yet and numbers past the row are counted; several reasons each say whose they are (0260)', () => {
+  const pr = (number: number | null, why = 'no watcher runs') => ({ number, title: null, why })
+  const of = (unwatched: Snapshot['unwatched'], columns = 60) => unwatchedLine({ ...SKETCH, unwatched }, columns)
+  expect(of([pr(null)])?.line).toBe('Not watched live: 1 pull request')
+  expect(of([pr(12), pr(null)])?.line).toBe('Not watched live: 2 pull requests')
+  expect(of([pr(1234), pr(1235), pr(1236)], 34)?.line).toBe('Not watched live: 3 pull requests')
+  expect(of([pr(12), pr(14, 'its state can\'t be read right now'), pr(16)])).toEqual({
+    line: 'Not watched live: #12, #14, #16',
+    reasons: ['#12, #16: no watcher runs', '#14: its state can\'t be read right now'],
   })
 })

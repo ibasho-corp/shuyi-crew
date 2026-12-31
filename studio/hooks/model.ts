@@ -4,7 +4,7 @@
 // or a fixed label of the pane's own: the mod counts and lays out, and
 // holds no rule (ADR-0187 §6). It never draws a run's `item`, a key.
 
-import type { Cap, CrewState, FailedLook, Failure, FailureKind, Group, OldReading, Reason, Run, RunState, Snapshot, Thread } from '../types'
+import type { Cap, CrewState, FailedLook, Failure, FailureKind, Group, OldReading, Reason, Run, RunState, Snapshot, Thread, Unwatched } from '../types'
 
 export type { Cap, Group, Run, RunState, Snapshot, Thread }
 
@@ -339,6 +339,30 @@ export function bandRow(snapshot: Snapshot, columns: number, hasPill: boolean): 
 /** How many columns a row takes. */
 export function rowColumns(row: readonly BandSegment[]): number {
   return row.reduce((sum, s) => sum + textColumns(s.text) + (s.kind === 'count' ? textColumns(s.words) : 0), 0)
+}
+
+/** Pull requests by number, up to three; more, one with no number yet, or a list past `columns` is said as a count. */
+function prNames(prs: readonly Unwatched[], columns = Infinity): string {
+  const names = prs.map(pr => `#${pr.number}`).join(', ')
+  if (prs.length <= 3 && prs.every(pr => pr.number !== null) && textColumns(names) <= columns) return names
+  return prs.length === 1 ? '1 pull request' : `${prs.length} pull requests`
+}
+
+const NOT_WATCHED = 'Not watched live: '
+
+/**
+ * The pane's line on the pull requests that aren't watched live (0260), for
+ * a row of `columns`, and its hover card: each reason once, in the CLI's
+ * words, with whose it is where there are several. Null when all are.
+ */
+export function unwatchedLine(snapshot: Snapshot, columns: number): { line: string; reasons: string[] } | null {
+  const prs = snapshot.unwatched ?? []
+  if (prs.length === 0) return null
+  const whys = [...new Set(prs.map(pr => pr.why))]
+  return {
+    line: NOT_WATCHED + prNames(prs, columns - NOT_WATCHED.length),
+    reasons: whys.length === 1 ? whys : whys.map(why => `${prNames(prs.filter(pr => pr.why === why))}: ${why}`),
+  }
 }
 
 /** The cap's words beside today's goal. */

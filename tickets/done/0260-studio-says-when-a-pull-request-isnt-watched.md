@@ -6,10 +6,10 @@ change: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: ["0257"]
 nick_input: sign-off
-completed:
+completed: 2026-12-31
 ---
 
 # 0260 — Studio says when a pull request isn't watched
@@ -63,11 +63,12 @@ the right place.
 
 ## Acceptance criteria
 
-- [ ] One, three and five pull requests not watched draw the line as above,
+- [x] One, three and five pull requests not watched draw the line as above,
       and none draws nothing (a test each).
-- [ ] An older Crew's answer, without the field, draws as today.
-- [ ] Nick has seen it and said yes.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] An older Crew's answer, without the field, draws as today.
+- [ ] Nick has seen it and said yes. (`shuyi-crew land` shows it to him
+      once the checks are green, and merges nothing before his yes.)
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -77,4 +78,19 @@ the right place.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+The pane has the line under the map and its legend, dim, on one row, and in
+the terminal's pane under its groups. Its reason shows on hover, in a card
+that opens upward: a hidden Box is painted only over what is drawn before
+it, so one at the pane's top would open under the map.
+
+Choices past the Scope's words: a pull request with no number yet, and
+numbers that don't fit the row, are said as a count ("1 pull request"), so
+no number is ever cut; and where the reasons differ, the card names each
+one's pull requests.
+
+The card's drawing in the app itself is for Nick's look: the tests hold its
+place and its words, not its pixels.
+
+Coordinated: no peers
+
+Follow-ups: none

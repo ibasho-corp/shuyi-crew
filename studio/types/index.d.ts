@@ -60,6 +60,9 @@ export type Cap = {
   why?: string
 }
 
+/** An open pull request of the course that isn't watched live (0257): its number, null where nothing said it yet, and why, in the CLI's words. */
+export type Unwatched = { number: number | null; title: string | null; why: string }
+
 /** The answer of `shuyi-crew status --pane --json` (`shuyi-crew/status-pane/v1`). */
 export type Snapshot = {
   schema: 'shuyi-crew/status-pane/v1'
@@ -79,6 +82,8 @@ export type Snapshot = {
   me?: string | null
   /** The id of the session that conducts, a key never drawn (0262); absent from a CLI before it. */
   conductor?: string | null
+  /** The course's open pull requests that aren't watched live (0257); absent when none, and from a CLI before it. */
+  unwatched?: Unwatched[]
 }
 
 /**
