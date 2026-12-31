@@ -2936,6 +2936,8 @@ impl Course {
             ended.is_ok_and(|said| said.trim() == why)
         });
         assert!(began.elapsed() < Duration::from_secs(60), "{why}");
+        // It counted as none before it was gone.
+        assert_eq!(self.record()["looked"], 0, "{why}");
     }
 }
 
@@ -3023,6 +3025,48 @@ fn the_watcher_beside_a_course_ends_with_it() {
     until("the next course's", || c.beside(7) != first);
     c.acked(&["course", "--end"]);
     c.beside_ended("its course is over");
+}
+
+/// It fails while its listener still attaches: what that one subscribed to
+/// is known, so the next watcher deletes it.
+#[test]
+fn a_watcher_beside_a_course_that_fails_still_notes_its_subscription() {
+    let (c, _) = live("chats-fails", 1);
+    write(&c.dir, "late.7", "");
+    c.of_chats("0001");
+    until("its subscription", || c.dir.join("subs/sub_own7").exists());
+    let journal = c.dir.join(".git/shuyi-crew/journal.jsonl");
+    let kept = text(&journal);
+    write(&c.dir, ".git/shuyi-crew/journal.jsonl", "not a journal\n");
+    fs::remove_file(c.dir.join("late.7")).unwrap_or_else(|e| panic!("{e}"));
+    let ended = c.dir.join(".git/shuyi-crew/watcher.ended");
+    until("it failed", || {
+        fs::read_to_string(&ended).is_ok_and(|said| said.starts_with("it failed: "))
+    });
+    assert_eq!(c.record()["looked"], 0);
+    fs::write(&journal, kept).unwrap_or_else(|e| panic!("{e}"));
+
+    c.ok(&["watch", "--now", "--prose"]);
+    c.beside(7);
+    on_github::has(&c.dir, &[c.merged("0001", 7, true).0]);
+    c.event(7);
+    until("its subscription is deleted", || {
+        deleted(&c) == ["sub_own7"]
+    });
+}
+
+/// The first run of a course whose items weren't ready when it was set.
+#[test]
+fn a_look_that_only_starts_a_run_starts_the_watcher() {
+    let c = Course::project("chats-launch", 1, "");
+    write(&c.dir, "items.txt", "");
+    c.of_chats("0001");
+    assert!(!c.started("0001"));
+    assert_eq!(c.record(), Value::Null, "nothing is to be watched yet");
+    write(&c.dir, "items.txt", "0001\n");
+    c.ok(&["watch", "--now", "--prose"]);
+    assert!(c.started("0001"));
+    until("the watcher runs", || c.record()["course"].is_string());
 }
 
 /// `pr <item> --wait` listens itself once no watcher does.

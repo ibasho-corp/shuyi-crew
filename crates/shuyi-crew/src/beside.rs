@@ -152,6 +152,10 @@ fn watch(root: &Path, course: &str, store: &Store) -> Result<String, String> {
 
     let mut hosted = Hosted::beside(course);
     let ended = watch_on(root, course, &config, store, &mut hosted);
+    if ended.is_err() {
+        // It looks no more: a call that comes now starts another.
+        let _ = store.watcher_stops();
+    }
     // However it ended, so what its listeners subscribed to is known.
     hosted.finish(root, store);
     ended.map(str::to_owned)

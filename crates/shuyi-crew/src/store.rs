@@ -3836,6 +3836,43 @@ mod tests {
         assert_eq!(landed(&events), Vec::<String>::new());
     }
 
+    // Ticket 0258: two calls of the conductor's at once are each noted.
+    #[test]
+    fn calls_of_the_conductor_at_once_are_each_noted() {
+        let store = temp("called-at-once");
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    for at in 1..=25 {
+                        let noted = store.conductor_called(at);
+                        noted.unwrap_or_else(|e| panic!("{e}"));
+                    }
+                });
+            }
+        });
+        assert_eq!(store.last_called(), Some(25));
+    }
+
+    // Ticket 0258: a watcher about to end counts as none, and what it knew of
+    // the pull requests stays.
+    #[test]
+    fn a_watcher_that_stops_counts_as_none_and_keeps_what_it_knew() {
+        use crate::unwatched::{Watcher, watcher};
+        let store = temp("watcher-stops");
+        let _lock = store.watcher().unwrap_or_else(|e| panic!("{e}"));
+        let record = WatcherRecord {
+            looked: now(),
+            process: 7,
+            ..WatcherRecord::default()
+        };
+        let set = store.set_watcher_record(&record);
+        set.unwrap_or_else(|e| panic!("{e}"));
+        assert!(matches!(watcher(&store, &[]), Watcher::Runs(_)));
+        store.watcher_stops().unwrap_or_else(|e| panic!("{e}"));
+        assert!(matches!(watcher(&store, &[]), Watcher::None(_)));
+        assert_eq!(store.watcher_record().map(|r| r.process), Some(7));
+    }
+
     // Ticket 0024: the lock is waited for up to a bound, and its holder
     // names itself while it holds it.
     #[test]
