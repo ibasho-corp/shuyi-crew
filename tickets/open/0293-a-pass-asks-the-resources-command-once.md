@@ -3,7 +3,7 @@ id: "0293"
 title: "A watcher's pass asks the project's `resources` command once for all its runs, not once for each"
 type: feature
 change: fix
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo
@@ -26,6 +26,9 @@ one `echo`: an idle watcher with ten runs starts 23 processes a minute, ten
 of them this command, and takes 1.18% of one core, over the 1% 0255 set.
 With two runs it takes 0.38%. A project whose command builds or starts a
 program pays far more: at 50 runs, 50 times what one call takes, each pass.
+
+**Ready on landing:** it changes only how often a pass asks, and needs
+nothing but 0264.
 
 ## Nick input
 

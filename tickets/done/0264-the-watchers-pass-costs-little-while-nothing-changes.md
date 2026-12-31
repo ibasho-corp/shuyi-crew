@@ -6,10 +6,10 @@ change: fix
 milestone: "0.4.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: ["0255"]
 nick_input: none
-completed:
+completed: 2026-12-31
 ---
 
 # 0264 — The watcher's pass costs little while nothing changes
@@ -58,7 +58,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/claim.rs`, `crates/shuyi-crew/src/git.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/tests/watch.rs`, `docs/live-state.md`, `changelog/0264.md`
+**Touches:** `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/watch/*.rs`, `crates/shuyi-crew/src/claim.rs`, `crates/shuyi-crew/src/git.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/tests/watch.rs`, `docs/live-state.md`, `changelog/0264.md`
 
 **In:**
 - Every branch's commit, the base's and those of other clones' runs are
@@ -90,18 +90,18 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A first pass over 50 runs starts one `merge-tree`, and git processes
+- [x] A first pass over 50 runs starts one `merge-tree`, and git processes
       that grow with the runs, not the pairs: at most a fixed number a run
       and a fixed number more (a test that counts).
-- [ ] A second pass with nothing changed merges no pair, and neither does
+- [x] A second pass with nothing changed merges no pair, and neither does
       the first pass of a new watcher (a test that counts).
-- [ ] A commit that moved has its pairs merged at the next pass, and no
+- [x] A commit that moved has its pairs merged at the next pass, and no
       other (a test).
-- [ ] A pair git can't merge is a note, and the others are answered (a
+- [x] A pair git can't merge is a note, and the others are answered (a
       test).
-- [ ] The completion notes have the CPU of an idle watcher with two and with
+- [x] The completion notes have the CPU of an idle watcher with two and with
       ten runs, against 1% of one core, and the time of a first pass with 50.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -118,4 +118,48 @@ the answers are no longer kept.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+A pass reads every branch with one `git for-each-ref`, merges what is left
+with one `git merge-tree --stdin`, and reads each worktree with one `git
+status`. How two commits merge, what a run's commits change and what they
+delete are kept in `merges.json` in the store, by the commits' ids.
+
+**Measured on 2026-12-31**, Windows, a debug build, two other workers
+building:
+
+- 50 runs, by the test's fixture: a first pass 11 to 15 s, and
+  a new watcher's pass with nothing changed 4 to 5 s. The first starts one
+  `merge-tree` and at most 212 git processes, the second none and at most
+  62; it was about five for each of 1,275 pairs.
+- An idle watcher, a pass every 60 s over five minutes, every process
+  counted by a Windows job, no pull requests: with two runs 0.38% of one
+  core and 7 processes a minute, with ten 1.18% and 23. So ten are still
+  over 1%: half of what grows is the project's `resources` command, run
+  once a run each pass, which this ticket leaves out and 0293 takes.
+- `merge-tree --stdin` against one call a pair, on 231 pairs of this
+  clone's branches, 75 of them in conflict: the same answers, in 2.9 s
+  against 15.9 s.
+
+Not checked on Shuyi Engine's own course. Its 1,431 pairs took one git
+22.9 s (Context), and the rest grows with the runs.
+
+What a reader wouldn't expect:
+
+- Where git ends early, the pair it stopped on is merged on its own and the
+  ones after it go to another `--stdin` git, not each to one of its own.
+- A project's merge driver has git's standard input, so one that reads it
+  takes pairs from git. Fewer answers than pairs has the last one checked
+  on its own, and none is used unless it is the same.
+- A branch the one read doesn't list is asked for on its own before it
+  counts as gone: git leaves out a ref it can't read, and a run is never let
+  go of for that.
+- The kept answers count as none when the root's `.gitattributes` or
+  `info/attributes` changes. A change of `merge.*` in git's configuration
+  isn't seen (`docs/live-state.md`).
+- The sweep before a claim reads its branches in one git too.
+
+Guard: `a_pass_over_fifty_runs_starts_git_by_the_run_and_never_by_the_pair`
+in `tests/watch.rs` counts the git processes of a first pass over 50 runs
+and of a new watcher's.
+
+Follow-ups: 0293 (a pass asks the `resources` command once), 0305 (a test of
+`hosted.rs` that failed on a loaded computer)
