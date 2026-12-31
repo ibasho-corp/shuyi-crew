@@ -62,6 +62,7 @@ const JOURNAL_EVENTS: &str = "studio/skills/conduct/references/journal-events.md
 const CHATS: &str = "studio/skills/conduct/references/chats.md";
 const WORKER_BRIEF: &str = "studio/skills/conduct/references/worker-brief.md";
 const WRITE_TICKET: &str = ".claude/skills/write-ticket/SKILL.md";
+const OFF_THREAD: &str = "studio/skills/conduct/references/off-thread.md";
 /// The step `shuyi-crew announce --step` prints.
 const ANNOUNCE_STEP: &str = "crates/shuyi-crew/src/announce_step.md";
 
@@ -127,6 +128,14 @@ const STRESS: &str = "Nick's stress-run rule, ticket 0231,";
 const STRESS_RUN: &str = "**A stress run needs Nick's yes in chat**: many copies of a test at \
                           once, or a busy loop beside one, runs at most 8 copies, and never \
                           while his own work needs the machine.";
+
+/// Why no agent listens for a course's pull request by itself.
+const ONE_WATCHER: &str = "the course's one watcher, ticket 0259,";
+
+/// The one sentence of the skills that names a listener: it forbids them.
+const NO_LISTENER: &str = "You and your workers never run `gh event listen`, `gh pr checks \
+                           --watch` or a loop of your own for a course's merge, and never count \
+                           listeners.";
 
 /// Each `(file, phrase, why)` the texts must carry. A phrase matches
 /// across line breaks: runs of whitespace compare as one space.
@@ -509,6 +518,74 @@ const PHRASES: &[(&str, &str, &str)] = &[
         "Do what is owed, then `shuyi-crew journal owe --kept E<n>` in the same turn",
         OWED,
     ),
+    (
+        CONDUCT,
+        "**That one watcher hears every open pull request of the course by itself**",
+        ONE_WATCHER,
+    ),
+    (
+        CONDUCT,
+        "on another host only what `land.pr_state` and `land.pr_wait` tell it (with neither \
+         named, none there is watched)",
+        ONE_WATCHER,
+    ),
+    (CONDUCT, NO_LISTENER, ONE_WATCHER),
+    (
+        CONDUCT,
+        "A worker still waits for its own checks before it hands back",
+        ONE_WATCHER,
+    ),
+    (
+        CONDUCT,
+        "joins in the turn it is opened: `shuyi-crew pr --add <number>`",
+        ONE_WATCHER,
+    ),
+    (
+        CONDUCT,
+        "**When the `Stop` hook holds your turn**, run the command it gives, and nothing else",
+        ONE_WATCHER,
+    ),
+    (
+        CONDUCT,
+        "A line that says `merged` ends the ask: never offer it again",
+        ONE_WATCHER,
+    ),
+    (
+        WRITE_TICKET,
+        "in the turn it is opened, `shuyi-crew pr --add <number>` has the course watch it",
+        ONE_WATCHER,
+    ),
+    (
+        OFF_THREAD,
+        "whoever opens it runs `shuyi-crew pr --add <number>` in the same turn",
+        ONE_WATCHER,
+    ),
+    (
+        JOURNAL_EVENTS,
+        "| `pull-request-changed`, \"… conflicts with `main`.\" (ticket 0255) |",
+        ONE_WATCHER,
+    ),
+    (
+        JOURNAL_EVENTS,
+        "| `pull-request-changed`, \"A check failed on …\" (ticket 0255) |",
+        ONE_WATCHER,
+    ),
+    (
+        JOURNAL_EVENTS,
+        "| `pull-request-changed`, all checks finished (ticket 0255) |",
+        ONE_WATCHER,
+    ),
+    (
+        JOURNAL_EVENTS,
+        "Tell the user once for each reason, in the line's own words",
+        ONE_WATCHER,
+    ),
+    (
+        JOURNAL_EVENTS,
+        "| The watcher ended on \"A newer `shuyi-crew watch` of this clone took over from this \
+         one.\" (ticket 0255) |",
+        ONE_WATCHER,
+    ),
 ];
 
 /// Each `(file, phrase, why)` a text must not carry: the rule that an
@@ -610,6 +687,7 @@ fn the_skills_keep_the_rules_tickets_rest_on() {
         WORKER_BRIEF,
         CHATS,
         WRITE_TICKET,
+        OFF_THREAD,
         ANNOUNCE_STEP,
     ] {
         let text = fs::read_to_string(root.join(file))
@@ -962,6 +1040,58 @@ fn no_skill_or_brief_merges_by_hand_and_no_profile_arms_a_merge() {
         !engine.lines().any(|l| l.trim().starts_with("merge:")),
         "Shuyi Engine's profile names `land.merge`: that is its owner's call (0131)"
     );
+}
+
+/// What starts or tracks a listener for a pull request, named in `text`
+/// outside the one sentence that forbids it.
+fn listens(text: &str) -> Vec<&'static str> {
+    let text = squash(text).replace(&squash(NO_LISTENER), "");
+    ["gh event listen", "gh pr checks", "listener"]
+        .into_iter()
+        .filter(|word| text.contains(word))
+        .collect()
+}
+
+/// No skill has an agent start or track a listener for a course's pull
+/// request: the course's one watcher hears it (ticket 0259).
+#[test]
+fn no_skill_has_an_agent_listen_for_a_pull_request() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let skills: Vec<_> = [".claude/skills", "studio/skills"]
+        .iter()
+        .flat_map(|dir| files_under(&root.join(dir), "md"))
+        .collect();
+    assert!(skills.len() > 5, "{skills:?}");
+    for path in skills {
+        let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let found = listens(&text);
+        assert!(
+            found.is_empty(),
+            "{} names {found:?}: {ONE_WATCHER} forbids it (xtask/tests/skills.rs)",
+            path.display()
+        );
+    }
+}
+
+/// Such a line put back in the conduct skill is found, beside the sentence
+/// that forbids it.
+#[test]
+fn a_listener_put_back_in_a_skill_is_found() {
+    let at = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(CONDUCT);
+    let text = fs::read_to_string(at).unwrap_or_else(|e| panic!("{CONDUCT}: {e}"));
+    assert_eq!(listens(&text), Vec::<&str>::new());
+    for (line, word) in [
+        (
+            "Start `gh event\n   listen --resource <url>` for each.",
+            "gh event listen",
+        ),
+        ("Run `gh pr checks <n> --watch`.", "gh pr checks"),
+        ("Count your listeners first.", "listener"),
+    ] {
+        assert_eq!(listens(&format!("{text}\n{line}\n")), vec![word]);
+    }
 }
 
 /// `work-ticket` without the place of the entry is named, with 0206.

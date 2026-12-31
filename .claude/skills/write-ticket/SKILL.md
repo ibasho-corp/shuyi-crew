@@ -116,3 +116,5 @@ sub-agent that does (the `conduct` skill, *Off the thread*; ticket 0122).
    <NNNN>=<branch> [--pr <NNNN>=<n>] --harness <h> --ack R<n>` (the
    `conduct` skill, *Adding to it*): the ticket need not be on `main`,
    and its worker pushes to that branch and opens no second pull request.
+   A pull request that only adds tickets has no item: in the turn it is
+   opened, `shuyi-crew pr --add <number>` has the course watch it.

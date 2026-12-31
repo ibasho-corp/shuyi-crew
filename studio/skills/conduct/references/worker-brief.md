@@ -228,7 +228,7 @@ turns long, and the worker reads it itself.
     green: waits on its pull request's merge"`, and it ends. It never journals the run
     `landed` and sends no `[shuyi-landed]` line. A sub-agent watches
     nothing: the course's watcher hears the merge and journals it (0134; the next `step`
-    or `status` does where the project names no `land.pr_state`), and the conductor
+    or `status` does on another host than GitHub with no `land.pr_state`), and the conductor
     sends those lines (`journal-events.md`).
     **Where the project names `land.merge`** (ticket 0131), `land` merges
     the pull request once it is ready, and the brief says so instead: the
