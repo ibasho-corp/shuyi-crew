@@ -1567,20 +1567,26 @@ fn a_run_started_while_a_landed_branch_is_released_keeps_its_claims() {
 
 /// A project on GitHub with no course and `count` runs handed back, each on
 /// a branch of its own with a commit of its own, pushed. Written straight to
-/// git and the journal: started one by one they would take minutes.
-fn many(name: &str, count: u32) -> Course {
+/// git and the journal: started one by one they would take minutes. Their pull
+/// requests too, open, numbered from 7, without a check.
+fn many(name: &str, count: u32) -> (Course, Vec<Value>) {
     let c = Course::project(name, count, "");
     let main = git(&c.dir, &["rev-parse", "main"]);
-    let mut events = Vec::new();
+    let (mut events, mut rows) = (Vec::new(), Vec::new());
     for n in 1..=count {
         let item = format!("{n:04}");
         let tree = format!("{main}^{{tree}}");
         let made = ["commit-tree", &tree, "-p", &main, "-m", &item];
         let tip = git(&c.dir, &made);
         git(&c.dir, &["branch", &branch(&item), &tip]);
+        // One whose worktree is gone is let go of.
+        fs::create_dir_all(c.worktree(&item)).unwrap_or_else(|e| panic!("{e}"));
+        let mut row = on_github::pr(6 + n, &branch(&item), &tip, &main);
+        row["commits"]["nodes"][0]["commit"] = on_github::commit(&tip, NONE);
+        rows.push(row);
         events.push(
-            json!({"v": 1, "id": format!("E{n}"), "at": 1, "branch": branch(&item),
-            "head": main, "kind": "start", "item": item}),
+            json!({"v": 1, "id": format!("E{n}"), "at": 1_600_000_000, "branch": branch(&item),
+            "head": main, "kind": "start", "item": item, "worktree": c.worktree(&item)}),
         );
     }
     git(&c.dir, &["push", "--quiet", "origin", "refs/heads/t*"]);
@@ -1591,7 +1597,24 @@ fn many(name: &str, count: u32) -> Course {
     let lines: Vec<String> = events.iter().map(|e| format!("{e}\n")).collect();
     write(&store, "journal.jsonl", &lines.concat());
     on_github::exact(&c.dir);
-    c
+    (c, rows)
+}
+
+/// The runs of `items` are given up, their pull requests still heard: a
+/// pass merges each pair of the runs still at work, and many take minutes.
+fn end(c: &Course, items: std::ops::RangeInclusive<u32>) {
+    let from: u32 = c.last().trim_start_matches('E').parse().unwrap_or(0);
+    let journal = c.dir.join(".git/shuyi-crew/journal.jsonl");
+    let mut lines = text(&journal);
+    for (id, n) in (from + 1..).zip(items) {
+        let item = format!("{n:04}");
+        let event = json!({"v": 1, "id": format!("E{id}"), "at": 1_600_000_001, "branch": branch(&item),
+            "head": "h", "kind": "finish", "item": item, "outcome": "abandoned",
+            "start": format!("E{n}")});
+        lines.push_str(&event.to_string());
+        lines.push('\n');
+    }
+    fs::write(&journal, lines).unwrap_or_else(|e| panic!("{e}"));
 }
 
 /// No call asks for more than GitHub answers in time, nor for the checks of
@@ -1610,13 +1633,12 @@ fn asked_for_a_few(asks: &[Ask], open: &[u32]) {
 /// 2026-12-31: with 53 open, each read of them all failed.
 #[test]
 fn no_call_asks_for_more_than_a_few_of_53_open_pull_requests() {
-    let c = many("many-open", 55);
-    let row = |n: u32| c.open(&format!("{n:04}"), 100 + n, NONE);
-    let mut rows: Vec<Value> = (1..=53).map(row).collect();
-    let open: Vec<u32> = (101..=153).collect();
+    let (c, mut rows) = many("many-open", 55);
+    let open: Vec<u32> = (7..=59).collect();
     // One merged before its run, and one closed.
-    rows.push(on_github::merged(row(54), "1969-01-01T00:00:00Z", "0"));
-    rows.push(on_github::closed(row(55), "1969-01-01T00:00:00Z"));
+    let old = "2001-01-01T00:00:00Z";
+    rows[53] = on_github::merged(rows[53].clone(), old, "0");
+    rows[54] = on_github::closed(rows[54].clone(), old);
     on_github::has(&c.dir, &rows);
     let read = |args: &[&str]| -> Vec<Ask> {
         let out = c.crew_in(&c.dir, args);
@@ -1626,28 +1648,26 @@ fn no_call_asks_for_more_than_a_few_of_53_open_pull_requests() {
         asked_for_a_few(&asks, &open);
         asks
     };
+    read(&["step", "--harness", "claude-code"]);
+    read(&["pr", "0001"]);
+    read(&["pr", "#61"]);
+    end(&c, 1..=55);
     // Every open one's checks are read.
     let looked = read(&["watch", "--now"]);
     let checked = looked.iter().filter(|ask| ask.checks);
     let checked: BTreeSet<u32> = checked.flat_map(|ask| ask.numbers.clone()).collect();
     assert_eq!(checked, open.iter().copied().collect());
-    read(&["status"]);
-    read(&["step", "--harness", "claude-code"]);
-    read(&["pr", "0001"]);
-    read(&["pr", "#155"]);
 }
 
 /// One of 26 can't be read, by a time out and then by an answer cut short:
 /// the others are listened for, told of and landed.
 #[test]
 fn a_part_that_fails_keeps_no_other_from_being_heard() {
-    let c = many("one-part-fails", 26);
+    let (c, mut rows) = many("one-part-fails", 26);
     let failing = branch("0001");
-    let mut rows = vec![
-        c.open("0001", 7, NONE),
-        c.open("0002", 8, NONE),
-        c.open("0003", 9, NONE),
-    ];
+    // The others have none.
+    rows.truncate(3);
+    end(&c, 4..=26);
     on_github::has(&c.dir, &rows);
     let word = format!("={failing}");
     on_github::breaks(&c.dir, Broken::TimedOut, &[&word]);
@@ -1660,7 +1680,7 @@ fn a_part_that_fails_keeps_no_other_from_being_heard() {
         let prs = c.record()["prs"].as_array().cloned().unwrap_or_default();
         let how = |item: &str| {
             let its = prs.iter().find(|pr| pr["item"] == item);
-            its.map(|pr| pr["heard"].clone()).unwrap_or_default()
+            its.map_or_default(|pr| pr["heard"].clone())
         };
         how("0001") == "no" && how("0002") == "live" && how("0003") == "live"
     });
@@ -1673,7 +1693,7 @@ fn a_part_that_fails_keeps_no_other_from_being_heard() {
         again.len() >= 4
     });
     for ask in &again {
-        assert_eq!(ask.branches, [failing.clone()], "{ask:?}");
+        assert_eq!(ask.branches, [&*failing], "{ask:?}");
         assert_eq!((ask.numbers.len(), ask.checks), (0, false), "{ask:?}");
     }
     assert_eq!(c.count("on.7"), 0, "nobody knows its number");

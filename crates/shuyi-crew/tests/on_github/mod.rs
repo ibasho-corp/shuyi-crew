@@ -79,7 +79,7 @@ const EVENT: &str = r#"
 cd 'FOLDER' || exit 1
 case "$1 $2" in
 'api graphql')
-  case "$*" in *"p$(cat unresolved):pullRequest"*)
+  case "$*" in *"p$(cat unresolved 2>/dev/null || echo -):pullRequest"*)
     echo "gh: Could not resolve to a PullRequest with the number of $(cat unresolved)." >&2
     exit 1 ;;
   esac
