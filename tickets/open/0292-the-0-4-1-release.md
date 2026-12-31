@@ -1,6 +1,6 @@
 ---
 id: "0292"
-title: "Release 0.4.1 of shuyi-crew and shuyi-crew-plan: the two fixes of the slow watcher, as soon as they are done"
+title: "Release 0.4.1 of shuyi-crew and shuyi-crew-plan: the three fixes of the watcher on a big course, as soon as they are done"
 type: infra
 change: fix
 milestone: "0.4.1"
@@ -8,7 +8,7 @@ release: "0.4.1"
 model: sonnet-5.6 / gpt-6.1-terra
 effort: medium
 status: todo
-blocked_by: ["0264", "0291"]
+blocked_by: ["0264", "0291", "0294"]
 nick_input: setup
 completed:
 ---
@@ -20,10 +20,14 @@ completed:
 On a course of about 50 open runs, 0.4.0's watcher takes 13 minutes before
 it first looks at GitHub, and is called stopped meanwhile. 0264 makes its
 pass short, and 0291 has it hear a merge while the pass runs. Asked on
-2026-12-31 whether to release the two as 0.4.1 as soon as they are done,
+2026-12-31 whether to release those two as 0.4.1 as soon as they are done,
 without waiting for 0.5.0 (0289), Nick said: "Yes, release 0.4.1".
 
-**Those two alone hold it.** Unlike 0225 and 0289, `blocked_by` is not every
+0294 joined them the same day, from the second report of Nick's Shuyi Engine
+chat: with 53 open pull requests the one request that reads them all fails,
+so none is heard. It is read in batches instead.
+
+**Those three alone hold it.** Unlike 0225 and 0289, `blocked_by` is not every
 open ticket of the milestone, and a ticket that joins the milestone later
 doesn't join it. The ticket lint asks only that each blocker is a fix of this
 milestone, not that each fix of the milestone is a blocker. Another 0.4.1
