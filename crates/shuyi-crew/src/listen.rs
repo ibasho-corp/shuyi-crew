@@ -83,10 +83,11 @@ const LISTED: &str = "200";
 /// deleted, in seconds: whoever listens still gets the event first.
 const OVER: u64 = 120;
 
-/// How long all of one [`Listen::tidy`] may take, and after how long it
-/// begins no other deletion.
-const TIDIES: Duration = Duration::from_secs(10);
+/// How long all of one [`Listen::tidy`] may take at most, how long after its reads it
+/// begins no other deletion, and the time one needs.
+pub const TIDIES: Duration = Duration::from_secs(10);
 const DELETES: Duration = Duration::from_secs(4);
+const DELETE: Duration = Duration::from_secs(1);
 
 /// The first `gh` that has `event listen`.
 const LISTENS: Version = (2, 105, 0);
@@ -636,7 +637,7 @@ impl Listen {
         if self.full {
             self.full = false;
             self.tidy = Tidy::Due(Instant::now());
-            self.tidy(root);
+            self.tidy(root, TIDIES);
         }
         self.types(verdicts);
         for number in self.pick(now) {
@@ -1000,19 +1001,17 @@ impl Listen {
     // ---- The subscriptions ----
 
     /// A pull request ended: its subscriptions are looked for at the next
-    /// [`Self::tidy`].
+    /// [`Self::tidy`], whatever failed before.
     pub fn ended(&mut self) {
-        if !matches!(self.tidy, Tidy::Due(_)) {
-            self.tidy = Tidy::Due(Instant::now());
-        }
+        self.tidy = Tidy::Due(Instant::now());
     }
 
     /// Where that is due, deletes the account's subscriptions to this
     /// repository's pull requests that GitHub says now were over [`OVER`]
     /// ago, whoever made them and whatever they hear. What there is no time
     /// for, or was over since, is left for a later look; what GitHub doesn't
-    /// tell of is kept. Nothing is said of what fails.
-    pub fn tidy(&mut self, root: &Path) {
+    /// tell of is kept. Nothing is said of what fails. It takes `most`.
+    pub fn tidy(&mut self, root: &Path, most: Duration) {
         let due = matches!(self.tidy, Tidy::Due(from) if from <= Instant::now());
         if !due || self.off.is_some() {
             return;
@@ -1022,11 +1021,14 @@ impl Listen {
             return;
         };
         let began = Instant::now();
-        let _all = deadline::share(began + TIDIES);
-        let Ok(over) = self.over(root, &repo, began + TIDIES) else {
+        let end = began + most;
+        let _all = deadline::share(end);
+        let Ok(over) = self.over(root, &repo, end) else {
             self.tidy = Tidy::Due(Instant::now() + retry());
             return;
         };
+        // Slow reads still leave time for one, or none would ever go.
+        let last = (Instant::now() + DELETES).min(began + most.saturating_sub(DELETE));
         let mut later: Option<Duration> = None;
         let mut again = |span: Duration| later = Some(later.map_or(span, |was| was.min(span)));
         let mut gone = false;
@@ -1040,7 +1042,7 @@ impl Listen {
             while let Ok(said) = self.from.try_recv() {
                 self.take(said);
             }
-            if self.heard.event || began.elapsed() >= DELETES {
+            if self.heard.event || Instant::now() >= last {
                 again(POLL);
                 break;
             }
@@ -1147,6 +1149,16 @@ mod tests {
         listen.rest();
         assert!(!listen.heard().look);
         assert_eq!(listen.due(), None);
+    }
+
+    #[test]
+    fn an_ended_pull_request_is_looked_at_whatever_failed_before() {
+        let mut listen = Listen {
+            tidy: Tidy::Due(Instant::now() + RETRY),
+            ..Listen::default()
+        };
+        listen.ended();
+        assert!(matches!(listen.tidy, Tidy::Due(at) if at <= Instant::now()));
     }
 
     /// Nothing is started here: each one would hold a process.

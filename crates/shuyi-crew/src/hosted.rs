@@ -663,9 +663,9 @@ impl Hosted {
     }
 
     /// Deletes the subscriptions of ended pull requests, whoever reads those
-    /// here, where that is due ([`Listen::tidy`]).
-    pub fn tidy(&mut self, root: &Path) {
-        self.listen.tidy(root);
+    /// here, where that is due ([`Listen::tidy`]), in `most` at most.
+    pub fn tidy(&mut self, root: &Path, most: Duration) {
+        self.listen.tidy(root, most);
     }
 
     /// What this watcher says of itself: how each open pull request of

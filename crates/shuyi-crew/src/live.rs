@@ -13,6 +13,7 @@ use crate::claim;
 use crate::config::{Commands, Config};
 use crate::git;
 use crate::hosted::{Hosted, Woke};
+use crate::listen::TIDIES;
 use crate::now::Now;
 use crate::others;
 use crate::owed::{self, Owe};
@@ -1199,7 +1200,7 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
             if tell(root, config, store, live, &mut passing)? {
                 break;
             }
-            hosted.tidy(root);
+            hosted.tidy(root, TIDIES);
         }
         // A listener that heard something is looked at once, the branches
         // merged again only on time.
@@ -1261,8 +1262,9 @@ fn gather_by(
 ) -> Result<bool, String> {
     let end = Instant::now() + GATHERED;
     let mut quiet = Instant::now() + QUIET;
-    // In time that is waited anyway.
-    hosted.tidy(root);
+    // In time that is waited anyway, and no more: a second merge is heard in
+    // what is left.
+    hosted.tidy(root, QUIET);
     loop {
         let woke = hosted.wait(root, config, Some(store), quiet.min(end), replaced);
         if woke == Woke::Replaced {

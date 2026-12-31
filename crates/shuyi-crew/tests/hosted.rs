@@ -1728,6 +1728,29 @@ fn a_list_that_hangs_holds_up_no_merge() {
     c.let_go("0001");
 }
 
+/// The account's list hangs as a wake gathers: what comes meanwhile is still
+/// in that wake. A failed check, as a second merge the wake's own step would
+/// find too.
+#[test]
+fn a_list_that_hangs_hides_nothing_that_comes_meanwhile() {
+    let (c, rows) = live("slow-list-two", 2);
+    let watcher = listening(&c, 7);
+    let merged = c.merged("0001", 7, true).0;
+    let failed = c.open("0002", 8, &[("lint", Some("FAILURE")), ("test", None)]);
+    write(&c.dir, "slow-list", "");
+    on_github::has(&c.dir, &[rows[1].clone(), merged.clone()]);
+    c.event(7);
+    until("the merge is journaled", || c.landings("0001").len() == 1);
+    on_github::has(&c.dir, &[failed, merged]);
+    c.event(8);
+    watcher.ended();
+    let changes = c.changes();
+    assert!(
+        changes.iter().any(|(change, _)| change == "check-failed"),
+        "{changes:?}"
+    );
+}
+
 /// Its last run gone and a retry due, a watcher waits, and another can take
 /// over: it doesn't look again and again.
 #[test]

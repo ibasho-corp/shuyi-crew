@@ -155,10 +155,10 @@ wouldn't expect:
 - **The read is a query of its own** (`github::ended`), not `read_with`: that
   one reads up to 100 checks of each pull request, which for a list of dozens
   could take longer than a look may.
-- **A look takes 10 s at most** and begins no deletion after 4 s, or once a
+- **A look takes 10 s at most**, 3 s while a wake gathers, and begins no deletion after 4 s, or once a
   listener of its own heard something. The rest goes 15 s later. A list or a
   read that failed is tried again after 10 minutes, at a pass that comes
-  anyway: nothing is woken for it.
+  anyway, or once another pull request ends: nothing is woken for it.
 - **It looks when a watched pull request ends too**, in the time the wake
   waits anyway: older ones go then, and the new one's 2 minutes are known.
 - **A watcher that ends doesn't wait for the 2 minutes.** What it leaves goes
@@ -183,6 +183,14 @@ deletes none of another repository. As no ended one of this repository was
 there, no real deletion was seen, only that the list and the read work and
 that the others are kept. The new query was also run by hand on #244 (merged)
 and #245 (open).
+
+**CodeRabbit's review of #247** had 6 points. Five are fixed: a look while a
+wake gathers took all of its time and hid a second merge, one number
+GitHub has no pull request for no longer fails the read of the others, a pull
+request that ends is looked at whatever failed before, slow reads still leave
+time for a deletion, and the docs' words on what is tried again. The sixth, a
+watcher that ends at once on what the journal already had, stays: a look there
+would delay the wake, and the next watcher does it.
 
 Guard: `no_subscription_of_an_ended_pull_request_outlives_the_next_watcher`
 in `tests/hosted.rs`, seen to fail on `main`, as

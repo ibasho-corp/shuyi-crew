@@ -24,6 +24,7 @@ use crate::config::{self, Config};
 use crate::course;
 use crate::detach;
 use crate::hosted::{self, Hosted, Woke};
+use crate::listen::TIDIES;
 use crate::live;
 use crate::pull::Reader;
 use crate::ready::Watching;
@@ -189,7 +190,7 @@ fn watch_on(
         } else if asked {
             verdicts = None;
         }
-        hosted.tidy(root);
+        hosted.tidy(root, TIDIES);
         let until = verdicts.into_iter().fold(due, Instant::min);
         let over = || store.watcher_is_replaced() || ending.is_over();
         match hosted.wait(root, config, Some(store), until, &over) {

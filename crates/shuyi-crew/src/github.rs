@@ -276,8 +276,35 @@ pub fn of_number(root: &Path, repo: &str, number: u64, end: Instant) -> Result<O
 
 /// When each of `numbers` in `repo` merged or closed, by `end`, in seconds
 /// since the epoch, in one call that reads nothing else of them: one that is
-/// open, or that GitHub doesn't answer for, isn't among them.
+/// open, or that GitHub doesn't answer for, isn't among them. A number it
+/// has no pull request for fails the whole call, so the others are asked for
+/// again without it.
 pub fn ended(
+    root: &Path,
+    repo: &str,
+    numbers: &BTreeSet<u64>,
+    end: Instant,
+) -> Result<BTreeMap<u64, u64>, String> {
+    let mut left = numbers.clone();
+    loop {
+        match ended_of(root, repo, &left, end) {
+            Err(why) if unresolved(&why).is_some_and(|number| left.remove(&number)) => {}
+            answer => return answer,
+        }
+        if left.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+    }
+}
+
+/// The number GitHub said it has no pull request for, if that is `why`.
+fn unresolved(why: &str) -> Option<u64> {
+    let (_, rest) = why.split_once("Could not resolve to a PullRequest with the number of ")?;
+    let digits = rest.split(|c: char| !c.is_ascii_digit()).next()?;
+    digits.parse().ok()
+}
+
+fn ended_of(
     root: &Path,
     repo: &str,
     numbers: &BTreeSet<u64>,
@@ -907,6 +934,15 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// `gh`'s own words, as 2.108.0 has them.
+    #[test]
+    fn a_number_with_no_pull_request_is_named_by_the_error() {
+        let why = "`gh api graphql` failed: gh: Could not resolve to a PullRequest with the \
+                   number of 99999.";
+        assert_eq!(unresolved(why), Some(99_999));
+        assert_eq!(unresolved("`gh api graphql` failed: HTTP 502"), None);
+    }
 
     #[test]
     fn the_host_is_read_from_the_url_and_never_from_a_part_of_its_text() {
