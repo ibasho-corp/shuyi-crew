@@ -242,7 +242,8 @@ What the program checks when it reads the file:
   that.
 - `session`'s fields, when given, are at least 1; so are `deadlines`'.
 - `tickets.folder` is a folder inside the project; a sibling's `LookUp` is
-  `<owner>/<repository>`; each `since` is a date; no list it names is empty.
+  `<owner>/<repository>`; each `since` is a date;
+  `types`, `nick_input` and `models.now` aren't empty.
 - No `read_id_uses`, at any level: a read id's uses are an eval arm's
   setting, never a project's ([`charter.md`](charter.md)).
 - `items_none`, `doubts`, `new_id`, `resources`, `charter`, `brief`,

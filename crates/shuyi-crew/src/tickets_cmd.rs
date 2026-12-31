@@ -36,15 +36,19 @@ pub fn parse(words: &[&str]) -> Option<Result<bool, String>> {
 }
 
 /// Checks the tickets and prints what is wrong.
-pub fn run(root: &Path, config: &Config, json: bool) -> ExitCode {
+///
+/// # Errors
+///
+/// The section's folder goes through a link.
+pub fn run(root: &Path, config: &Config, json: bool) -> Result<ExitCode, String> {
     let Some(rules) = &config.tickets else {
         eprintln!("shuyi-crew: `{FILE}` names no `tickets` section: no ticket is checked");
-        return ExitCode::SUCCESS;
+        return Ok(ExitCode::SUCCESS);
     };
     let gh = Gh {
         program: gh_program(),
     };
-    let (report, read) = lint(&root.join(&rules.folder), rules, &gh);
+    let (report, read) = lint(&rules.folder_in(root)?, rules, &gh);
     if json {
         let answer = json!({
             "schema": "shuyi-crew/tickets-lint/v1",
@@ -68,9 +72,9 @@ pub fn run(root: &Path, config: &Config, json: bool) -> ExitCode {
             report.warnings.len()
         );
     }
-    if report.passes() {
+    Ok(if report.passes() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
-    }
+    })
 }

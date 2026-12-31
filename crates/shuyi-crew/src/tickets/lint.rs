@@ -10,6 +10,7 @@ use std::process::Stdio;
 use super::{
     Estimate, FIELDS, FOLDERS, Models, Rules, Sibling, Since, Ticket, file_number, is_date,
     is_number, is_slug, list_items, names, notes_line, parse, placeholder, raw_items, section,
+    unfenced,
 };
 use crate::deadline;
 
@@ -149,6 +150,13 @@ pub fn read(tickets: &Path, errors: &mut Vec<String>) -> Vec<Ticket> {
     let mut read = Vec::new();
     for folder in FOLDERS {
         let dir = tickets.join(folder);
+        // A link may lead to a file that is no ticket, which is never read.
+        if dir.is_symlink() {
+            errors.push(format!(
+                "{folder}/: is a link: put the folder itself there, as only ticket files are read"
+            ));
+            continue;
+        }
         let entries = match std::fs::read_dir(&dir) {
             Ok(entries) => entries,
             // A folder git keeps no file in is an empty one.
@@ -158,11 +166,8 @@ pub fn read(tickets: &Path, errors: &mut Vec<String>) -> Vec<Ticket> {
                 continue;
             }
         };
-        let mut paths: Vec<PathBuf> = entries
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
-            .collect();
+        let mut paths = whole(folder, entries.map(|e| e.map(|e| e.path())), errors);
+        paths.retain(|path| path.extension().is_some_and(|ext| ext == "md"));
         paths.sort();
         for path in paths {
             let file = path
@@ -172,6 +177,12 @@ pub fn read(tickets: &Path, errors: &mut Vec<String>) -> Vec<Ticket> {
                 continue;
             }
             let name = format!("{folder}/{file}");
+            if path.is_symlink() {
+                errors.push(format!(
+                    "{name}: is a link: put the ticket itself there, as only ticket files are read"
+                ));
+                continue;
+            }
             let ticket = std::fs::read_to_string(&path)
                 .map_err(|e| format!("{name}: can't be read: {e}"))
                 .and_then(|text| parse(&name, &file, folder == "done", &text));
@@ -182,6 +193,22 @@ pub fn read(tickets: &Path, errors: &mut Vec<String>) -> Vec<Ticket> {
         }
     }
     read
+}
+
+/// The paths of a folder's `entries`; one that can't be read is an error, as
+/// the tickets are then not all there.
+fn whole(
+    folder: &str,
+    entries: impl Iterator<Item = std::io::Result<PathBuf>>,
+    errors: &mut Vec<String>,
+) -> Vec<PathBuf> {
+    entries
+        .filter_map(|entry| {
+            entry
+                .map_err(|e| errors.push(format!("{folder}/: can't be read whole: {e}")))
+                .ok()
+        })
+        .collect()
 }
 
 /// What a blocker's id says.
@@ -557,18 +584,25 @@ fn either_order_ids(body: &str) -> BTreeSet<String> {
         let mut rest = &text[at + EITHER_ORDER.len()..];
         loop {
             let item = rest.trim_start_matches(['`', '*', '_']);
-            let len = item
-                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '#'))
-                .unwrap_or(item.len());
-            let token = &item[..len];
-            if is_number(token) {
-                found.insert(token.to_owned());
-            } else if !token
-                .split_once('#')
-                .is_some_and(|(word, number)| is_slug(word) && is_number(number))
-            {
-                break;
-            }
+            let alnum = |s: &str| {
+                s.find(|c: char| !c.is_ascii_alphanumeric())
+                    .unwrap_or(s.len())
+            };
+            // A sibling's id, whose word may have hyphens: `a-b#0001`.
+            let word = item.split_once('#').filter(|(word, _)| is_slug(word));
+            let len = match word {
+                Some((word, rest)) if is_number(&rest[..alnum(rest)]) => {
+                    word.len() + 1 + alnum(rest)
+                }
+                _ => {
+                    let token = &item[..alnum(item)];
+                    if !is_number(token) {
+                        break;
+                    }
+                    found.insert(token.to_owned());
+                    token.len()
+                }
+            };
             let after = item[len..].trim_start_matches(['`', '*', '_']);
             let Some(next) = [", and ", ", ", " and "]
                 .iter()
@@ -778,14 +812,17 @@ fn boxes(ticket: &Ticket, errors: &mut Vec<String>) {
     for criterion in criteria(&ticket.body) {
         let line = ticket.body_line + criterion.line;
         let text = &criterion.text;
-        let says_not_done = without_code(text).contains(NOT_DONE);
-        if !criterion.ticked && !says_not_done {
+        // `(not done:` in code is quoted, and a why in code is a why.
+        let said = code_as(text, "x");
+        if !criterion.ticked && !says_why(&said) {
             errors.push(format!(
                 "line {line}: a done ticket's unticked box says why: tick it, or write `- [ ] … \
                  {NOT_DONE} why)`"
             ));
         } else if criterion.ticked
-            && (says_not_done || text.starts_with("~~") || text.starts_with("**Split off"))
+            && (said.contains(NOT_DONE)
+                || text.starts_with("~~")
+                || text.starts_with("**Split off"))
         {
             errors.push(format!(
                 "line {line}: what wasn't done keeps its box unticked: write `- [ ] … {NOT_DONE} \
@@ -795,10 +832,32 @@ fn boxes(ticket: &Ticket, errors: &mut Vec<String>) {
     }
 }
 
+/// Whether `text` has `(not done: <why>)`, with a why and its closing
+/// parenthesis.
+fn says_why(text: &str) -> bool {
+    text.split_once(NOT_DONE).is_some_and(|(_, rest)| {
+        let mut depth = 0usize;
+        let end = rest.find(|c: char| {
+            match c {
+                '(' => depth += 1,
+                ')' if depth == 0 => return true,
+                ')' => depth -= 1,
+                _ => {}
+            }
+            false
+        });
+        end.is_some_and(|end| !rest[..end].trim().is_empty())
+    })
+}
+
 /// `text` without its inline code: what is in backticks is quoted, not said.
-/// A run of backticks opens a span that the next run of its length closes;
-/// one that nothing closes, or that a backslash escapes, is text.
 fn without_code(text: &str) -> String {
+    code_as(text, "")
+}
+
+/// `text` with `stand_in` in place of each span of inline code. A run of backticks opens a span that the next run of its length closes;
+/// one that nothing closes, or that a backslash escapes, is text.
+fn code_as(text: &str, stand_in: &str) -> String {
     let run = |at: usize| text[at..].bytes().take_while(|b| *b == b'`').count();
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
@@ -821,6 +880,7 @@ fn without_code(text: &str) -> String {
             let close = search + next;
             search = close + run(close);
             if search - close == len {
+                out.push_str(stand_in);
                 break search;
             }
         };
@@ -837,18 +897,10 @@ const SPLIT: &str = "**Split:**";
 /// The text after `mark` on the first line of `body` that has it, outside
 /// code.
 fn marked(body: &str, mark: &str) -> Option<String> {
-    let mut fenced = false;
-    for line in body.lines() {
-        if line.trim_start().starts_with("```") {
-            fenced = !fenced;
-        } else if !fenced {
-            let line = without_code(line);
-            if let Some((_, rest)) = line.split_once(mark) {
-                return Some(rest.to_owned());
-            }
-        }
-    }
-    None
+    unfenced(body).find_map(|(_, line)| {
+        let line = without_code(line);
+        line.split_once(mark).map(|(_, rest)| rest.to_owned())
+    })
 }
 
 /// The number at the start of `text`, after an `about` or a `~`, with commas
@@ -940,6 +992,15 @@ mod tests {
         ] {
             assert_eq!(without_code(text), plain, "{text}");
         }
+    }
+
+    #[test]
+    fn an_entry_that_cant_be_read_is_an_error_and_the_others_stay() {
+        let mut errors = Vec::new();
+        let entries = [Ok(PathBuf::from("a")), Err(std::io::Error::other("gone"))];
+        let paths = whole("open", entries.into_iter(), &mut errors);
+        assert_eq!(paths, [PathBuf::from("a")]);
+        assert_eq!(errors, ["open/: can't be read whole: gone"]);
     }
 
     #[test]

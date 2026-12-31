@@ -418,6 +418,73 @@ const SETTINGS: &[Rule] = &[
         error: ("done/0001-a.md: line 19: ", "unticked box says why"),
     },
     Rule {
+        name: "boxes, with no why",
+        on: "boxes: Some(())",
+        good: &[(
+            "done/0001-a.md",
+            "",
+            "## Acceptance criteria\n\n- [ ] a (not done: `0002` (b))\n- [ ] c (not done: `0002`)",
+        )],
+        bad: &[(
+            "done/0001-a.md",
+            "",
+            "## Acceptance criteria\n\n- [ ] a (not done: )",
+        )],
+        error: ("done/0001-a.md: ", "unticked box says why"),
+    },
+    Rule {
+        name: "boxes, never closed",
+        on: "boxes: Some(())",
+        good: &[("done/0001-a.md", "", "## Acceptance criteria\n\n- [x] a")],
+        bad: &[(
+            "done/0001-a.md",
+            "",
+            "## Acceptance criteria\n\n- [ ] a (not done: b",
+        )],
+        error: ("done/0001-a.md: ", "unticked box says why"),
+    },
+    Rule {
+        name: "boxes, past a quoted heading",
+        on: "boxes: Some(())",
+        good: &[(
+            "done/0001-a.md",
+            "",
+            "## Acceptance criteria\n\n```\n- [ ] quoted\n```\n- [x] a",
+        )],
+        bad: &[(
+            "done/0001-a.md",
+            "",
+            "## Acceptance criteria\n\n```\n## Example\n```\n- [ ] a",
+        )],
+        error: ("done/0001-a.md: ", "unticked box says why"),
+    },
+    Rule {
+        name: "either_order, after a sibling with a hyphen",
+        on: "either_order: true",
+        good: &[
+            ("open/0001-a.md", "", "Either order with a-b#0009 and 0002."),
+            ("open/0002-b.md", "", "0001 does it."),
+        ],
+        bad: &[
+            ("open/0001-a.md", "", "Either order with a-b#0009 and 0002."),
+            ("open/0002-b.md", "", "a-#0001 does it."),
+        ],
+        error: ("open/0001-a.md: ", "has no other half: open/0002-b.md"),
+    },
+    Rule {
+        name: "either_order, a hyphen after the id",
+        on: "either_order: true",
+        good: &[
+            ("open/0001-a.md", "", "Either order with 0002-0004."),
+            ("open/0002-b.md", "", "0001 does it."),
+        ],
+        bad: &[
+            ("open/0001-a.md", "", "Either order with 0002-0004."),
+            ("open/0002-b.md", "", "Nothing."),
+        ],
+        error: ("open/0001-a.md: ", "has no other half: open/0002-b.md"),
+    },
+    Rule {
         name: "boxes, ticked and not done",
         on: "boxes: Some(())",
         good: &[("open/0001-a.md", "", "## Acceptance criteria\n\n- [ ] a")],
@@ -458,7 +525,7 @@ const SETTINGS: &[Rule] = &[
         bad: &[(
             "open/0001-a.md",
             "type: feature\neffort: high",
-            "```\n**Estimated size:** 9\n```",
+            "~~~md\n**Estimated size:** 9\n~~~\n````\n```\n**Estimated size:** 9\n````",
         )],
         error: ("open/0001-a.md: ", "says its size"),
     },
@@ -967,4 +1034,72 @@ fn a_gh_that_isnt_there_is_a_warning() {
     let (report, read) = lint(&dir.0.join("tickets"), &rules, &gh);
     assert!(report.passes(), "{report:?}");
     assert_eq!((report.warnings.len(), read.len()), (1, 1), "{report:?}");
+}
+
+/// Links the folder `at` to the folder `to`: a junction on Windows, which
+/// needs no right of its own.
+fn link_folder(to: &Path, at: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, at).unwrap_or_else(|e| panic!("{e}"));
+    #[cfg(windows)]
+    {
+        // `mklink` reads a `/` as a switch.
+        let own = |path: &Path| path.components().collect::<PathBuf>();
+        let out = Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([own(at), own(to)])
+            .output()
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(out.status.success(), "{out:?}");
+    }
+}
+
+/// Only ticket files are read (Nick's limit): a linked folder may hold any
+/// other, inside the project or out of it.
+#[test]
+fn a_linked_folder_is_refused_and_never_read() {
+    let outside = tickets("links outside", &[("open/0001-a.md", "", "")]);
+    let dir = Tickets::new("links");
+    let root = &dir.0;
+    let gh = stand_in(root);
+    let lint_in = |folder: &str| {
+        fs::write(
+            root.join("shuyi-crew.ron"),
+            format!("({COMMANDS}, tickets: Some((folder: \"{folder}\")))"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        crew(root, &gh, &["tickets", "lint"])
+    };
+    fs::remove_dir(root.join("tickets/open")).unwrap_or_else(|e| panic!("{e}"));
+    link_folder(&outside.0.join("tickets/open"), &root.join("tickets/open"));
+    let out = lint_in("tickets");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let said = text(&out.stdout);
+    assert!(
+        said.starts_with("error: open/: is a link") && said.contains("\n0 tickets in tickets"),
+        "{said}"
+    );
+
+    link_folder(&outside.0, &root.join("out"));
+    for folder in ["out/tickets", "out"] {
+        let out = lint_in(folder);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(
+            text(&out.stderr).contains("tickets.folder: ")
+                && text(&out.stderr).contains("goes through a link"),
+            "{out:?}"
+        );
+        assert_eq!(text(&out.stdout), "", "{folder}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_file_is_refused_and_never_read() {
+    let dir = Tickets::new("linked file");
+    let other = dir.0.join("other.txt");
+    fs::write(&other, "a secret").unwrap_or_else(|e| panic!("{e}"));
+    std::os::unix::fs::symlink(&other, dir.0.join("tickets/open/0001-a.md"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    one_error("file", &dir.lint(""), ("open/0001-a.md: ", "is a link"));
 }

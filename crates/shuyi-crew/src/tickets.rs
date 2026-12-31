@@ -11,7 +11,7 @@
 pub mod lint;
 
 use std::collections::BTreeMap;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -213,6 +213,28 @@ impl Rules {
             );
         }
         Ok(())
+    }
+
+    /// [`Self::folder`] of the project at `root`.
+    ///
+    /// # Errors
+    ///
+    /// A part of it is a link (a Windows junction too), which may lead to
+    /// files that are no tickets of this project.
+    pub fn folder_in(&self, root: &Path) -> Result<PathBuf, String> {
+        let mut folder = root.to_owned();
+        for part in Path::new(&self.folder).components() {
+            folder.push(part);
+            if folder.is_symlink() {
+                return Err(format!(
+                    "shuyi-crew.ron: tickets.folder: `{}` goes through a link, {}: name the folder \
+                     itself, as only this project's ticket files are read",
+                    self.folder,
+                    folder.display()
+                ));
+            }
+        }
+        Ok(folder)
     }
 
     /// Whether every ticket has the field `name` by these rules.
@@ -435,15 +457,41 @@ pub fn names(text: &str, id: &str) -> bool {
             && !after.starts_with(|c: char| c.is_ascii_digit())
             && !before
                 .strip_suffix('#')
-                .is_some_and(|b| b.ends_with(|c: char| c.is_ascii_alphanumeric()))
+                .is_some_and(|b| b.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '-'))
     })
 }
 
-/// The lines of `body` under the first line `is_heading` holds for, up to
-/// the next `## ` one, each with its place in `body`, from 0.
+/// The lines of `body` outside its fenced code blocks, each with its place
+/// in `body`, from 0. A block opens with three or more backticks or tildes,
+/// and closes with as many or more of the same, alone on their line.
+fn unfenced(body: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut open: Option<(char, usize)> = None;
+    body.lines().enumerate().filter(move |(_, line)| {
+        let line = line.trim();
+        let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'));
+        let run = mark.map_or(0, |m| line.chars().take_while(|c| *c == m).count());
+        let rest = line.get(run..).unwrap_or_default();
+        match (open, mark) {
+            (Some((m, n)), _) => {
+                if mark == Some(m) && run >= n && rest.is_empty() {
+                    open = None;
+                }
+                false
+            }
+            // Backticks after the run are inline code, no block.
+            (None, Some(m)) if run >= 3 && !(m == '`' && rest.contains('`')) => {
+                open = Some((m, run));
+                false
+            }
+            _ => true,
+        }
+    })
+}
+
+/// The [`unfenced`] lines of `body` under the first line `is_heading` holds
+/// for, up to the next `## ` one.
 fn section(body: &str, is_heading: impl Fn(&str) -> bool) -> impl Iterator<Item = (usize, &str)> {
-    body.lines()
-        .enumerate()
+    unfenced(body)
         .skip_while(move |(_, line)| !is_heading(line.trim()))
         .skip(1)
         .take_while(|(_, line)| !line.starts_with("## "))
@@ -551,9 +599,16 @@ mod tests {
     #[test]
     fn a_name_is_the_whole_id_of_this_project() {
         assert!(names("see 0025.", "0025") && names("(#0025)", "0025"));
-        for not in ["10025", "00251", "engine#0025", "crew#0025"] {
+        for not in ["10025", "00251", "engine#0025", "crew#0025", "a-#0025"] {
             assert!(!names(not, "0025"), "{not}");
         }
+    }
+
+    #[test]
+    fn a_fence_closes_only_with_its_own_mark() {
+        let text = "a\n````md\nb\n```\nc\n````\nd\n~~~\n```\ne\n~~~\nf\n```g```\nh";
+        let lines: Vec<&str> = unfenced(text).map(|(_, line)| line).collect();
+        assert_eq!(lines, ["a", "d", "f", "```g```", "h"]);
     }
 
     #[test]

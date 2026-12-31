@@ -12,7 +12,8 @@ It is one of the two exceptions to `AGENTS.md` rule 4, and Nick set its
 limits ([`decisions.md`](decisions.md), 2026-12-30):
 
 - only the ticket files, `*.md` in the `open/` and `done/` of the folder
-  the section names, never code, an asset or another file;
+  the section names, never code, an asset or another file. A link on the
+  way to one, a file or a folder, is an error and isn't followed;
 - only in a project whose `shuyi-crew.ron` has a `tickets` section. With
   none, it says so in one line and exits 0;
 - of another project a ticket waits on, only which ticket numbers it has:

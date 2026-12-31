@@ -432,7 +432,7 @@ fn main() -> ExitCode {
         Subcommand::Problem(args) => problem::run(root, args),
         Subcommand::Scope(args) => scope::run(root, &config, &args),
         Subcommand::Report(args) => report::run(root, &config, &args),
-        Subcommand::Tickets(json) => Ok(tickets_cmd::run(root, &config, json)),
+        Subcommand::Tickets(json) => tickets_cmd::run(root, &config, json),
         Subcommand::Announce(args) => announce_cmd::run(root, &config, &args),
         Subcommand::Fix(args) => fix_cmd::run(root, &config, &args),
         Subcommand::Pr(args) => ready::run(root, &config, &args),
