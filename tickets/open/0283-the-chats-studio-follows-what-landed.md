@@ -67,6 +67,7 @@ None.
 **Out (do not do):**
 - An installed plugin, which every chat shares: only a folder `preview --mod`
   takes.
+- The band's line that such a copy is older than its `shuyi-crew`: 0290.
 - Rebuilding the chat's `shuyi-crew` where the landed Studio needs a newer
   one (0262 says that at the look).
 
