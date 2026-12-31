@@ -523,6 +523,9 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
                 },
                 &writer,
             )?;
+            // Before the step, which says what isn't watched, and after it,
+            // as its launches may be the first to watch for (ticket 0258).
+            crate::beside::start(root, config, &store);
             // The start is one call and the launches (ticket 0102): the step
             // plans, and the course answers with its plan.
             let (step, planned) = match harness {
@@ -537,6 +540,7 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
                 Some(planned) => planned,
                 None => plan::wave(root, config, None, None, over.as_ref())?,
             };
+            crate::beside::start(root, config, &store);
             let said = answer(&event, &unfolded.waves, &planned, &listing);
             print!("{}", bounded(said, prose, step.as_deref()));
             if let Some(line) = step {
@@ -677,6 +681,7 @@ fn add(
         Some(planned) => planned,
         None => plan::wave(root, config, None, None, over)?,
     };
+    crate::beside::start(root, config, store);
     let events = store.events()?;
     let after = now(&events).unwrap_or(course);
     let groups = crate::groups::in_force(&events);

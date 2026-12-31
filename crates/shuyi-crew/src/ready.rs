@@ -442,7 +442,8 @@ fn is_item(root: &Path, config: &Config, events: &[Event], id: &str) -> Result<b
 /// ([`crate::hosted::until_ended`]). A number that is no item's id is a pull
 /// request's.
 fn of_item(root: &Path, config: &Config, item: &str, wait: bool) -> Result<ExitCode, String> {
-    let events = Store::open(root)?.events()?;
+    let store = Store::open(root)?;
+    let events = store.events()?;
     let open = open_starts(&events);
     // The open run, else the item's last one: a run that landed may still
     // have its pull request open.
@@ -466,8 +467,10 @@ fn of_item(root: &Path, config: &Config, item: &str, wait: bool) -> Result<ExitC
     }
     let start = start?;
     if wait {
-        let branch = start.branch.clone().unwrap_or_default();
-        println!("{}", crate::hosted::until_ended(root, config, &branch)?);
+        println!(
+            "{}",
+            crate::hosted::until_ended(root, config, &store, start)?
+        );
         return Ok(ExitCode::SUCCESS);
     }
     let worker = open

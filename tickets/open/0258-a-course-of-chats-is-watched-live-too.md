@@ -47,7 +47,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/now.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/process.rs`, `crates/shuyi-crew/src/ready.rs`, `crates/shuyi-crew/src/stophook.rs`, `crates/shuyi-crew/tests/hosted.rs`, `crates/shuyi-crew/tests/wake.rs`, `crates/shuyi-crew/tests/hook.rs`, `studio/skills/conduct/references/chats.md`, `xtask/tests/skills.rs`, `docs/course.md`, `docs/live-state.md`, `changelog/0258.md`
+**Touches:** `crates/shuyi-crew/src/beside.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/detach.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/unwatched.rs`, `docs/status.md`, `crates/shuyi-crew/src/now.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/process.rs`, `crates/shuyi-crew/src/ready.rs`, `crates/shuyi-crew/src/stophook.rs`, `crates/shuyi-crew/tests/hosted.rs`, `crates/shuyi-crew/tests/wake.rs`, `crates/shuyi-crew/tests/hook.rs`, `studio/skills/conduct/references/chats.md`, `xtask/tests/skills.rs`, `docs/course.md`, `docs/live-state.md`, `changelog/0258.md`
 
 **In:**
 - **Crew starts the watcher itself**: `course … --chats` and each `watch

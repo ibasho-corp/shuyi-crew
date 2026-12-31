@@ -5,7 +5,8 @@
 //! turn, or on its notice that chats it started ended a turn, one after
 //! the other. A background command's exit is neither, so a conductor of
 //! chats runs no watcher: that notice opens its next turn, and this is the
-//! turn's one call. It reads what the watcher reads (the branches, the
+//! turn's one call. It starts the watcher beside the course, a process of
+//! Shuyi Crew's own ([`crate::beside`], ticket 0258), where none is alive. It reads what the watcher reads (the branches, the
 //! host, the course's pull requests), says it the same way, and waits for
 //! no event. Every turn a waiting worker ends opens one, so with nothing
 //! new it is one line, and a step runs only when it may have something to
@@ -82,9 +83,9 @@ pub fn not_beside_chats(events: &[Event]) -> Result<(), String> {
     }
     Err(crate::refusal::text(
         "this course's workers are chats of their own, and a background command's end would keep \
-         the app from starting the next ones: nothing is watched.\nEnd the turn. The app opens \
-         the next one when a chat ends its own, and `shuyi-crew watch --now --prose` is the one \
-         call to make then.",
+         the app from starting the next ones: nothing is started.\nEnd the turn. Shuyi Crew \
+         watches this course by itself. The app opens the next turn when a chat ends its own, and \
+         `shuyi-crew watch --now --prose` is the one call to make then.",
     ))
 }
 
@@ -103,6 +104,9 @@ pub fn run(root: &Path, config: &Config, store: &Store, args: &Now) -> Result<()
     }
     crate::hosted::Hosted::default().look_until_proven(root, config, store)?;
     crate::ready::Watching::once().pass(root, config, store)?;
+    // Before the step, which says what isn't watched, and after it, as its
+    // launches may be the first to watch for (ticket 0258).
+    crate::beside::start(root, config, store);
     crate::stderr::print_summary();
     let events = store.events()?;
     let stuck = crate::next::stuck(store, &events);
@@ -154,6 +158,9 @@ pub fn run(root: &Path, config: &Config, store: &Store, args: &Now) -> Result<()
         prose: args.prose,
     };
     let answer = stepping.step(root, config, &events, &new, n);
+    if answer.as_ref().is_some_and(StepV1::did_any) {
+        crate::beside::start(root, config, store);
+    }
     holds = question::ask(&events, &asking, answer.as_ref());
     if !holds.any() && !new.is_empty() {
         idle(&holds)?;

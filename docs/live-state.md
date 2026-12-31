@@ -1167,7 +1167,7 @@ again at each call, but for the step a watcher runs after such an event.
 ### One look: `watch --now`
 
 `shuyi-crew watch --now [--after E<n>] [--fetch] [--prose]` (ticket 0097)
-is for a conductor with no watcher, whose workers are chats of the
+is for a conductor that runs no watcher, whose workers are chats of the
 desktop app ([`course.md`](course.md), *Where workers are chats of their
 own*). It makes one pass (the branches, the host's `land.pr_state` for
 each run, or GitHub's answer, the open pull requests' verdicts), keeps no listener, and
@@ -1305,6 +1305,29 @@ lives. A second one takes over: the first ends with one line that says so.
 (as it starts, that it did: each pull request it knows of is `starting`),
 and for each open pull request whether it is heard `live`, `polled` and why,
 or `no`, not at all; without the lock held, it is what the last watcher said.
+
+#### Beside a course of chats
+
+There Shuyi Crew starts the watcher itself (ticket 0258, `beside.rs`):
+`course … --chats`, `course --add` and each `watch --now` do, where a run or
+a pull request of the course is open, its host can be read, and no watcher
+of it is alive. It is a process of its own that holds none of the caller's
+streams, started as `land --detach`'s supervisor is, with no window. It has
+the lock, the record, the listeners, the limits and the fallbacks above, a
+timed pass every 60 s with `--fetch`, and these differences:
+
+- It never ends on news. It journals, does a merge's bookkeeping, and goes
+  on. It moves no `handled` and runs no step: the conductor's next `watch
+  --now` tells what came and starts what is next.
+- `watcher.json` names its `course` and no session. It is that course's
+  conductor's, whoever's call started it.
+- It ends within seconds of its course ending, or another being set; once no
+  run and no pull request of the course is open; when its worktree is gone;
+  and after 12 hours with no `course` or `watch --now` call
+  (`watcher.called`). `watcher.ended` keeps why. The next `watch --now`
+  starts another.
+- `pr <item> --wait` waits on the journal while a watcher hears its pull
+  request live, and listens itself, as before, once none does.
 
 No lock of the store is held while a command runs or between looks. The
 listeners are stopped as the watcher ends. A project by pull request that

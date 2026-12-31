@@ -38,7 +38,8 @@
 //!
 //! The other, on every harness with the hook (ticket 0257): the conductor's
 //! own chat, while a pull request of the course is open and no watcher runs
-//! that would wake it ([`unwatched`]). It is held [`HOLDS`] times a turn at
+//! that would wake it ([`unwatched`]), or, where its workers are chats, that
+//! Shuyi Crew started beside them (ticket 0258). It is held [`HOLDS`] times a turn at
 //! most, then let go with a line to the user, which the journal keeps for
 //! the end report.
 //!
@@ -192,11 +193,10 @@ fn watched_in(root: &Path, config: &Config, session: &str, active: bool) -> Resu
 
 /// The open pull requests of the course that nothing would wake the
 /// conductor for, once a watcher just started had its time to begin.
-/// `None` when there is none, when no course is in force or the user paused
-/// each of its open runs, and where its workers are chats, beside which no
-/// watcher runs.
+/// `None` when there is none, and when no course is in force or the user
+/// paused each of its open runs.
 fn unwatched(root: &Path, config: &Config, store: &Store, events: &[Event]) -> Option<Unwatched> {
-    let runs = || matches!(unwatched::watcher(store), Watcher::Runs(_));
+    let runs = || matches!(unwatched::watcher(store, events), Watcher::Runs(_));
     let course = course::now(events)?;
     let open = store::open_starts(events);
     let mut own = open
@@ -204,7 +204,7 @@ fn unwatched(root: &Path, config: &Config, store: &Store, events: &[Event]) -> O
         .filter(|s| store::start_item(s).is_some_and(|item| course.items.contains(item)))
         .peekable();
     let paused = own.peek().is_some() && own.all(|s| store::paused(events, s).is_some());
-    if paused || unwatched::of_chats(&course, events) || runs() {
+    if paused || runs() {
         return None;
     }
     let found = unwatched::now(root, config, store, events);

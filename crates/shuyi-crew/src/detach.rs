@@ -547,6 +547,11 @@ fn take(store: &Store, root: &Path, item: &str, start: &str, holder: &Path) -> R
     Ok(())
 }
 
+/// Whether this process was started to run a detached call.
+pub fn supervises() -> bool {
+    std::env::var(START).is_ok_and(|start| !start.is_empty())
+}
+
 /// The supervisor (`shuyi-crew detached-supervise`): runs the call its
 /// environment names, its output in the log, and journals its finish.
 pub fn supervise() -> ExitCode {

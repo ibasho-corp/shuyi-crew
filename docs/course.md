@@ -402,7 +402,8 @@ own message opened, or on one its notice that such a chat ended a turn
 opened, right after one of those; it refuses on any other (seen in the
 app 2026-12-25: three notices in a row could start chats, the turn a
 finished background command opened could not). So a conductor of chats
-runs no watcher and nothing else in its background, nor a sub-agent:
+runs no watcher and nothing else in its background, nor a sub-agent, and
+Shuyi Crew watches the course itself (0258, below):
 
 - the course is set, and its first wave started, in the foreground of the
   user's own turn;
@@ -417,6 +418,21 @@ runs no watcher and nothing else in its background, nor a sub-agent:
   restores the chain: the next call offers it again;
 - a chat that handed in takes the next item itself where its place would
   stay empty, below.
+
+**Its watcher is a process of Shuyi Crew's own (0258)**, outside the
+conductor's chat, so its end is no turn. `course … --chats`, `course --add`
+and each `watch --now` start one where a pull request of the course may be
+open and none is alive. It is the watcher of
+[`live-state.md`](live-state.md#beside-a-course-of-chats), but it never ends
+on news: a merge, a conflict or a failed check is in the journal within
+seconds, and Studio and `status` are right at once.
+
+**It can't wake the conductor's chat.** Only the app's notice that a chat
+ended its turn does, and nothing stands in for it. An item's merge still
+does so through the worker's own chat. One with no such chat (it is gone, or
+the pull request has no item) is told at the conductor's next turn, whoever
+opens it. That is the one part of "wake the conductor within seconds" (Nick,
+2026-12-28) that can't be had in the desktop app.
 
 `watch --until-event` is refused (exit 3) while a chat the conductor
 started works an item of the course. The skill's `references/chats.md`
@@ -590,7 +606,10 @@ the conductor started that chat.
 
 The other turn it continues, in Claude Code as in Codex: the conductor's,
 while a pull request of the course is open and no watcher runs that would
-wake it. The reason it gives is the watcher's command, ready to run.
+wake it. The reason it gives is the watcher's command, ready to run. In a
+course of chats that is `shuyi-crew watch --now --prose`, in the foreground:
+it starts the watcher beside the course (0258), and no background command is
+ever asked for there.
 
 - A watcher that only polls is a running one: what it can't hear live,
   `status` says ([`status.md`](status.md#pull-requests-that-arent-watched-live-0257)).
@@ -606,8 +625,7 @@ wake it. The reason it gives is the watcher's command, ready to run.
   `step` no session to note: there any chat in the conductor's folder is
   held, and one that ends its turn starts the others' three times anew.
 - It holds nothing with no course in force, while every open run of the
-  course is paused, in a course whose workers are chats or that was set
-  with `--chats`, or when its own check fails.
+  course is paused, or when its own check fails.
 
 For the conductor it acts only while a course is set, and only on the chat of the
 conductor that set it (the course event's `worktree`). It fails open

@@ -198,6 +198,16 @@ struct Course {
     dir: PathBuf,
 }
 
+impl Drop for Course {
+    /// The watcher beside a course of chats is no child of the test's: it
+    /// ends by itself, soon, once its project is gone.
+    fn drop(&mut self) {
+        if self.record()["course"].is_string() {
+            let _ = fs::remove_file(self.dir.join("shuyi-crew.ron"));
+        }
+    }
+}
+
 impl Course {
     /// `ready` items `0001`.., a course of them all with `agents` slots, the
     /// project's `land` fields beside `to` being `land`. The first step has
@@ -743,19 +753,21 @@ fn a_chat_waits_for_its_merge_and_the_conductors_next_look_lands_it() {
     let now = || c.ok(&["watch", "--now", "--prose"]);
     let quiet = now();
     assert!(quiet.starts_with("Nothing new since E"), "{quiet}");
-    assert_eq!(c.listeners("0001"), 0, "one look keeps no listener");
+    // The watcher beside the course is started, and hears it.
+    until("it is heard", || c.record()["prs"][0]["heard"] == "live");
+    until("its listener is at work", || c.listeners("0001") == 1);
     // Green, and only the merge to come: its slot is free at once.
     c.hand_back("0001");
     let handed = now();
     assert!(handed.contains("launch 0002 with model"), "{handed}");
     c.ok(&["journal", "sessions", "--handle", "0002=local_b"]);
     let mut waiting = c.at_work(&c.dir, &["pr", "0001", "--wait"]);
-    c.until_listeners("0001", 1, from_mut(&mut waiting));
-    let events = c.events().len();
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(waiting.at_work(), "{}", waiting.said());
+    assert_eq!(c.listeners("0001"), 1, "a second listener");
     c.merge("0001");
     let (out, err) = waiting.ended();
     assert_eq!(out.trim(), "merged", "{err}");
-    assert_eq!(c.events().len(), events, "the wait journals nothing");
     let told = now();
     c.let_go("0001");
     assert!(told.contains("0001 landed: pull request"), "{told}");
@@ -2842,31 +2854,198 @@ fn a_watcher_of_another_chat_counts_as_none() {
     );
 }
 
-/// No watcher runs beside a course of chats: the lines are all there is.
+/// Ticket 0258. The course is told that nothing watches it, and its turn is
+/// held for the call that starts the watcher, never for a background command.
 #[test]
-fn a_course_of_chats_is_told_and_never_held() {
+fn a_course_of_chats_is_held_for_a_call_in_the_foreground() {
     let (c, _) = live("of-chats", 1);
-    assert_eq!(c.stop(false)["decision"], "block");
     c.ok(&["journal", "start", "0001", "--session", "local_worker"]);
-    assert_eq!(c.stop(false), Value::Null);
     let said = c.ok(&["status"]);
-    let line = "Not watched live: #7 (no watcher runs). To look once: \
+    let line = "Not watched live: #7 (no watcher runs). Run: \
                 `shuyi-crew watch --now --prose`";
     assert!(said.contains(line), "{said}");
+    let held = c.stop(false);
+    assert_eq!(held["decision"], "block", "{held}");
+    let reason = held["reason"].as_str().unwrap_or_default();
+    assert!(reason.contains("#7"), "{reason}");
+    assert!(!reason.contains("background"), "{reason}");
+    let command = command_in(reason);
+    assert_eq!(command, ["watch", "--now", "--prose"], "{reason}");
+    let args: Vec<&str> = command.iter().map(String::as_str).collect();
+    c.ok(&args);
+    assert_eq!(c.stop(true), Value::Null);
+    assert_eq!(c.stop(false), Value::Null);
+    let beside = c.beside(7);
+    // Its session is nobody's: the course it names says whose it is.
+    assert_eq!(c.record()["session"], Value::Null);
+    let process = beside.to_string();
+    kill(&process);
+    until("it is gone", || c.stop(false)["decision"] == "block");
 }
 
-/// The same of one set so while none of its open runs is worked in a chat.
+/// Ends the process `id`, at once.
+fn kill(id: &str) {
+    let mut command = if cfg!(windows) {
+        let mut command = Command::new("taskkill");
+        command.args(["/F", "/PID", id]);
+        command
+    } else {
+        let mut command = Command::new("kill");
+        command.args(["-9", id]);
+        command
+    };
+    let out = command.output().unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.status.success(), "{out:?}");
+}
+
+impl Course {
+    /// Waits until the watcher beside the course hears `number` live: its
+    /// process.
+    fn beside(&self, number: u32) -> u64 {
+        let url = format!("/{number}");
+        until("the watcher beside the course hears it", || {
+            let record = self.record();
+            let prs = record["prs"].as_array().cloned().unwrap_or_default();
+            let its = |pr: &Value| {
+                pr["pr"].as_str().is_some_and(|p| p.ends_with(&url)) && pr["heard"] == "live"
+            };
+            record["course"].is_string() && prs.iter().any(its)
+        });
+        self.record()["process"].as_u64().unwrap_or_default()
+    }
+
+    /// Sets the course to `items`, whose workers are chats.
+    fn of_chats(&self, items: &str) -> String {
+        self.acked(&[
+            "course",
+            items,
+            "--harness",
+            "claude-code",
+            "--chats",
+            "--prose",
+        ])
+    }
+
+    /// Waits until the watcher beside the course ended by itself, for `why`.
+    fn beside_ended(&self, why: &str) {
+        let began = Instant::now();
+        until("it ended", || {
+            let ended = fs::read_to_string(self.dir.join(".git/shuyi-crew/watcher.ended"));
+            ended.is_ok_and(|said| said.trim() == why)
+        });
+        assert!(began.elapsed() < Duration::from_secs(60), "{why}");
+    }
+}
+
+/// How long what the watcher beside a course heard may take to be in the
+/// journal here: seconds, with room for a loaded machine, and less than the
+/// time to its next timed pass.
+const HEARD_IN: Duration = Duration::from_secs(40);
+
+/// Nobody calls anything, and no chat of the item's waits for its merge.
 #[test]
-fn a_course_set_for_chats_is_never_held_whoever_works_it() {
-    let (c, _) = live("set-for-chats", 1);
-    assert_eq!(c.stop(false)["decision"], "block");
-    c.acked(&["course", "0001", "--harness", "claude-code", "--chats"]);
-    assert_eq!(c.stop(false), Value::Null);
+fn a_course_of_chats_hears_a_merge_by_itself() {
+    let (c, _) = live("chats-merge", 1);
+    c.of_chats("0001");
+    let process = c.beside(7);
+    // Past a merge heard at a timed pass.
+    std::thread::sleep(Duration::from_secs(2));
+    on_github::has(&c.dir, &[c.merged("0001", 7, true).0]);
+    c.event(7);
+    let merged = Instant::now();
+    let journal = c.dir.join(".git/shuyi-crew/journal.jsonl");
+    until("the merge is journaled", || {
+        text(&journal).contains("\"landed\"")
+    });
+    let took = merged.elapsed();
+    println!("journaled in {took:?}");
+    assert!(took < HEARD_IN, "{took:?}");
+    until("its claims are let go", || c.held("0001") == 0);
+    let told = c.ok(&["watch", "--now", "--prose"]);
+    assert!(told.contains("0001 landed: pull request"), "{told}");
+    c.let_go("0001");
+    // With no run and no pull request left, it ends.
+    c.beside_ended("nothing is open");
+    assert_eq!(c.record()["process"], process, "another one was started");
+    // Its subscription goes with its pull request.
+    assert_eq!(text(&c.dir.join("deleted")), "sub_own7\n");
+}
+
+#[test]
+fn a_course_of_chats_hears_a_merge_with_no_item_by_itself() {
+    let (c, _) = no_item("chats-no-item");
+    c.of_chats("0001");
+    c.ok(&["pr", "--add", "20"]);
+    c.beside(20);
+    on_github::has(&c.dir, &[c.merged(OTHER, 20, true).0]);
+    c.event(20);
+    let merged = Instant::now();
+    let journal = c.dir.join(".git/shuyi-crew/journal.jsonl");
+    until("the merge is journaled", || {
+        text(&journal).contains("pull-request-dropped")
+    });
+    assert!(merged.elapsed() < HEARD_IN, "{:?}", merged.elapsed());
+    let told = c.ok(&["watch", "--now", "--prose"]);
+    assert!(told.contains("#20 change 20 merged."), "{told}");
+}
+
+#[test]
+fn two_looks_at_once_leave_one_watcher_and_a_killed_one_is_started_again() {
+    let (c, _) = live("chats-one", 1);
+    c.ok(&["journal", "start", "0001", "--session", "local_worker"]);
+    let look = || c.at_work(&c.dir, &["watch", "--now", "--prose"]);
+    let (one, two) = (look(), look());
+    one.ended();
+    two.ended();
+    c.beside(7);
+    // The other left, or was taken over from: one goes on.
+    std::thread::sleep(Duration::from_secs(3));
+    let first = c.beside(7);
+    c.ok(&["watch", "--now", "--prose"]);
+    assert_eq!(c.beside(7), first, "a live one was replaced");
+    assert!(!c.ok(&["status"]).contains("Not watched"));
+    kill(&first.to_string());
     let said = c.ok(&["status"]);
     assert!(
-        said.contains("To look once: `shuyi-crew watch --now"),
+        said.contains("Not watched live: #7 (no watcher runs)"),
         "{said}"
     );
+    c.ok(&["watch", "--now", "--prose"]);
+    until("another hears it", || c.beside(7) != first);
+    assert!(!c.ok(&["status"]).contains("Not watched"));
+}
+
+#[test]
+fn the_watcher_beside_a_course_ends_with_it() {
+    let (c, _) = live("chats-over", 1);
+    c.of_chats("0001");
+    let first = c.beside(7);
+    // Another course of chats has a watcher of its own.
+    c.of_chats("0001");
+    until("the next course's", || c.beside(7) != first);
+    c.acked(&["course", "--end"]);
+    c.beside_ended("its course is over");
+}
+
+/// `pr <item> --wait` listens itself once no watcher does.
+#[test]
+fn a_chat_waits_on_when_the_watcher_is_killed() {
+    let c = Course::new("chats-wait", 1, "1", &hears());
+    c.ok(&["journal", "sessions", "--handle", "0001=local_a"]);
+    c.work("0001");
+    c.hand_back("0001");
+    c.ok(&["watch", "--now", "--prose"]);
+    until("it is heard", || c.record()["prs"][0]["heard"] == "live");
+    let process = c.record()["process"].to_string();
+    until("its listener is at work", || c.listeners("0001") == 1);
+    let mut waiting = c.at_work(&c.dir, &["pr", "0001", "--wait"]);
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(c.listeners("0001"), 1, "{}", waiting.said());
+    kill(&process);
+    c.until_listeners("0001", 2, from_mut(&mut waiting));
+    c.merge("0001");
+    let (out, err) = waiting.ended();
+    assert_eq!(out.trim(), "merged", "{err}");
 }
 
 /// Codex's hook has other reasons to go on: this one comes after them, as

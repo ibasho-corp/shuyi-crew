@@ -20,6 +20,7 @@
 mod address;
 mod adopt;
 mod announce_cmd;
+mod beside;
 mod charter;
 mod claim;
 mod config;
@@ -335,6 +336,9 @@ fn main() -> ExitCode {
         // A preview's command, started the same way (ticket 0166).
         return if preview::serves() {
             preview::serve()
+        } else if beside::runs() && !detach::supervises() {
+            // The watcher beside a course of chats (ticket 0258).
+            beside::run()
         } else {
             detach::supervise()
         };

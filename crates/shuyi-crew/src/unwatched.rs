@@ -40,14 +40,34 @@ pub enum Watcher {
 }
 
 /// The clone's watcher now, read from the store alone.
-pub fn watcher(store: &Store) -> Watcher {
+pub fn watcher(store: &Store, events: &[Event]) -> Watcher {
     if !store.watcher_runs() {
         return Watcher::None("no watcher runs");
     }
     let Some(record) = store.watcher_record() else {
         return Watcher::None("no watcher runs");
     };
+    // One Shuyi Crew started beside this course of chats is its conductor's.
+    if record.course.is_some() {
+        let own = |c: &Now| record.course.as_ref() == Some(&c.id) && of_chats(c, events);
+        if !course::now(events).as_ref().is_some_and(own) {
+            return Watcher::None("the watcher that runs is another course's");
+        }
+        return judged(record, None, question::now());
+    }
     judged(record, scope::conductor(store).as_deref(), question::now())
+}
+
+/// Whether a watcher, whosever it is, hears the pull request of `branch`
+/// live now.
+pub fn hears(store: &Store, branch: &str) -> bool {
+    let live = |r: WatcherRecord| {
+        question::now().saturating_sub(r.looked) < LOOKED
+            && r.prs
+                .iter()
+                .any(|w| w.branch == branch && w.heard == "live")
+    };
+    store.watcher_runs() && store.watcher_record().is_some_and(live)
 }
 
 /// What the watcher of `record`, which holds its lock, is at `now` to the
@@ -99,7 +119,8 @@ pub struct Unwatched {
     pub rows: Vec<Row>,
     /// What to run, where no watcher does.
     pub command: Option<String>,
-    /// The course's workers are chats, beside which no watcher runs.
+    /// The course's workers are chats: the command starts the watcher beside
+    /// them, and runs in the foreground.
     pub chats: bool,
 }
 
@@ -116,7 +137,7 @@ impl Unwatched {
         }
         let run = self.command.as_ref().map_or_else(String::new, |command| {
             let how = if self.chats {
-                "To look once"
+                "Run"
             } else {
                 "Run in the background"
             };
@@ -131,6 +152,15 @@ impl Unwatched {
     /// `wakes`, whether its harness wakes it as a background command exits.
     pub fn action(&self, wakes: bool) -> String {
         let names: Vec<String> = self.rows.iter().map(Row::name).collect();
+        if self.chats {
+            return format!(
+                "pull requests of the course are open and nothing watches them: {} ({}). Run this \
+                 in the foreground, act on what it says, then end the turn: `{}`",
+                listed(&names),
+                self.rows.first().map_or("", |r| r.pr.why.as_str()),
+                self.command.as_deref().unwrap_or_default()
+            );
+        }
         format!(
             "pull requests of the course are open and nothing would wake you for them: {} ({}). \
              Run this{}, then end the turn: `{}`",
@@ -201,7 +231,7 @@ fn read(
     };
     let kept = store.watcher_record();
     let mut open = last_open(&course, events, kept.as_ref());
-    let (why, record) = match watcher(store) {
+    let (why, record) = match watcher(store, events) {
         Watcher::Runs(record) => (None, Some(record)),
         Watcher::None(why) => (Some(why), None),
     };
@@ -244,7 +274,7 @@ fn read(
     }
 }
 
-/// Whether the workers of `course` are chats, beside which no watcher runs:
+/// Whether the workers of `course` are chats, whose conductor runs no watcher:
 /// it was set so, or one of its open runs is worked in one.
 pub fn of_chats(course: &Now, events: &[Event]) -> bool {
     course.chats || crate::now::not_beside_chats(events).is_err()
@@ -297,7 +327,7 @@ fn number_in(text: &str) -> Option<u64> {
 
 /// The pull requests of `course` last known to be open, by the journal's
 /// `events` and the last watcher's `record`: with no command run.
-fn last_open(course: &Now, events: &[Event], record: Option<&WatcherRecord>) -> Vec<OpenPr> {
+pub fn last_open(course: &Now, events: &[Event], record: Option<&WatcherRecord>) -> Vec<OpenPr> {
     let landed = landed_branches(events);
     let open = open_starts(events);
     let mut found = Vec::new();
