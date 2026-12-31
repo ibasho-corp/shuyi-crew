@@ -124,3 +124,14 @@ id, or saying `Follow-ups: none`. A `bug` adds a `Guard:`
 line: what now fails if the problem comes back, or `Guard: none, <why>`.
 A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
 moved to NNNN)` or `(not done: dropped, <why>)`.)*
+
+## Progress
+
+- Step 1 done: versions at `0.4.0`, the changelog's `0.4.0` section
+  collected (0132 had landed without an entry and got one first).
+- Dry run (`cargo publish --dry-run -p shuyi-crew-plan -p shuyi-crew`):
+  `shuyi-crew-plan` 26 files, 391.1 KiB (96.4 KiB compressed);
+  `shuyi-crew` 156 files, 4.7 MiB (1.1 MiB compressed). Both verified
+  and stopped at "aborting upload due to dry run".
+- Next: after the version PR merges, run `engine-profile.yml` on its
+  merge commit and wait for it and `ci.yml` there.
