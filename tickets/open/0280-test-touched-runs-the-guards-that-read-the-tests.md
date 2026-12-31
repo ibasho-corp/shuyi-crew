@@ -23,6 +23,10 @@ passed 1,065 tests here and failed that guard on CI, a round of CI later.
 
 **Ready on landing:** it waits on nothing.
 
+## Nick input
+
+`None.`
+
 ## Scope
 
 **Touches:** `xtask/src/touched.rs`, `xtask/tests/touched.rs`

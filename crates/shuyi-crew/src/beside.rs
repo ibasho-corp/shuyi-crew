@@ -13,7 +13,7 @@
 //! [`start`] is called by `course` and by each `watch --now`; [`ends`] says
 //! when it is over.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -40,6 +40,14 @@ const STARTS: Duration = Duration::from_secs(5);
 
 /// Between two timed passes, as `watch`'s.
 const EVERY: Duration = Duration::from_secs(60);
+
+/// [`EVERY`], or the seconds a test puts in its place.
+fn every() -> Duration {
+    std::env::var("SHUYI_CREW_WATCH_EVERY")
+        .ok()
+        .and_then(|secs| secs.parse().ok())
+        .map_or(EVERY, Duration::from_secs)
+}
 
 /// How often its ends are looked at with nothing new in the journal.
 const LOOKS: Duration = Duration::from_secs(5);
@@ -142,25 +150,39 @@ fn watch(root: &Path, course: &str, store: &Store) -> Result<String, String> {
     // process is in.
     std::env::set_current_dir(store.dir()).map_err(|e| e.to_string())?;
 
-    let ending = Ending::new(root, course, store);
     let mut hosted = Hosted::beside(course);
+    let ended = watch_on(root, course, &config, store, &mut hosted);
+    // However it ended, so what its listeners subscribed to is known.
+    hosted.finish(root, store);
+    ended.map(str::to_owned)
+}
+
+/// [`watch`]'s loop: why it is over.
+fn watch_on(
+    root: &Path,
+    course: &str,
+    config: &Config,
+    store: &Store,
+    hosted: &mut Hosted,
+) -> Result<&'static str, String> {
+    let ending = Ending::new(root, course, store);
     let mut watching = Watching::live();
     let mut verdicts: Option<Instant> = None;
     let mut due = Instant::now();
     let (mut timed, mut tidied) = (true, false);
-    let ended = loop {
+    loop {
         if timed {
-            let (_, notes) = live::watch_pass(store, root, &config, None, true)?;
-            due = Instant::now() + EVERY;
+            let (_, notes) = live::watch_pass(store, root, config, None, true)?;
+            due = Instant::now() + every();
             for note in notes {
                 eprintln!("shuyi-crew: {note}");
             }
         }
         crate::stderr::print_summary();
-        let news = hosted.pass(root, &config, store, timed)?;
+        let news = hosted.pass(root, config, store, timed)?;
         let asked = timed || news || verdicts.is_some_and(|at| at <= Instant::now());
         if hosted.verdicts_due(store, asked, news)? {
-            watching.pass(root, &config, store)?;
+            watching.pass(root, config, store)?;
             verdicts = watching.again().map(|span| Instant::now() + span);
         } else if asked {
             verdicts = None;
@@ -172,13 +194,20 @@ fn watch(root: &Path, course: &str, store: &Store) -> Result<String, String> {
         }
         let until = verdicts.into_iter().fold(due, Instant::min);
         let over = || store.watcher_is_replaced() || ending.is_over();
-        match hosted.wait(root, &config, Some(store), until, &over) {
-            Woke::Due | Woke::Look => timed = due <= Instant::now(),
-            Woke::Replaced => break ending.why.get().unwrap_or(REPLACED),
+        match hosted.wait(root, config, Some(store), until, &over) {
+            Woke::Due | Woke::Look => {}
+            Woke::Replaced if store.watcher_is_replaced() => return Ok(REPLACED),
+            Woke::Replaced => {
+                // From here on it counts as none, so a call that comes now
+                // starts another; one that came before is seen here.
+                store.watcher_stops()?;
+                if let Some(why) = ending.look()? {
+                    return Ok(why);
+                }
+            }
         }
-    };
-    hosted.finish(root, store);
-    Ok(ended.to_owned())
+        timed = due <= Instant::now();
+    }
 }
 
 const REPLACED: &str = "another watcher took over";
@@ -194,7 +223,6 @@ struct Ending<'a> {
     /// The journal's length as it was last read, its events, and when it was
     /// last looked at.
     journal: RefCell<Option<(u64, Vec<Event>, Instant)>>,
-    why: Cell<Option<&'static str>>,
 }
 
 impl<'a> Ending<'a> {
@@ -205,7 +233,6 @@ impl<'a> Ending<'a> {
             store,
             began: now(),
             journal: RefCell::new(None),
-            why: Cell::new(None),
         }
     }
 
@@ -221,9 +248,17 @@ impl<'a> Ending<'a> {
                 Err(_) => return false,
             },
         }
-        let Some((_, events, _)) = &*journal else {
-            return false;
-        };
+        journal
+            .as_ref()
+            .is_some_and(|(_, events, _)| self.why(events).is_some())
+    }
+
+    /// Whether it is over, by the journal as it is now.
+    fn look(&self) -> Result<Option<&'static str>, String> {
+        Ok(self.why(&self.store.events()?))
+    }
+
+    fn why(&self, events: &[Event]) -> Option<&'static str> {
         let now_in_force = course::now(events);
         let state = State {
             there: self.root.join(config::FILE).exists(),
@@ -235,8 +270,7 @@ impl<'a> Ending<'a> {
                 .is_some_and(|c| anything(self.store, c, events)),
             called: self.store.last_called().unwrap_or(0).max(self.began),
         };
-        self.why.set(ends(&state, now()));
-        self.why.get().is_some()
+        ends(&state, now())
     }
 }
 

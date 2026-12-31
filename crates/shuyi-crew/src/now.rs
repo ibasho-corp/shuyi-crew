@@ -158,7 +158,7 @@ pub fn run(root: &Path, config: &Config, store: &Store, args: &Now) -> Result<()
         prose: args.prose,
     };
     let answer = stepping.step(root, config, &events, &new, n);
-    if answer.as_ref().is_some_and(StepV1::did_any) {
+    if answer.is_some() {
         crate::beside::start(root, config, store);
     }
     holds = question::ask(&events, &asking, answer.as_ref());

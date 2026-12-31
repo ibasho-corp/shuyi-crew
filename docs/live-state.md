@@ -1323,8 +1323,8 @@ timed pass every 60 s with `--fetch`, and these differences:
   conductor's, whoever's call started it.
 - It ends within seconds of its course ending, or another being set; once no
   run and no pull request of the course is open; when its worktree is gone;
-  and after 12 hours with no `course` or `watch --now` call
-  (`watcher.called`). `watcher.ended` keeps why. The next `watch --now`
+  and after 12 hours with no `course … --chats`, `course --add` or `watch
+  --now` (`watcher.called`). `watcher.ended` keeps why. The next `watch --now`
   starts another.
 - `pr <item> --wait` waits on the journal while a watcher hears its pull
   request live, and listens itself, as before, once none does.

@@ -306,6 +306,8 @@ impl Course {
             .args(args)
             .current_dir(dir)
             .env("SHUYI_CREW_GH", self.dir.join(GH))
+            // The watcher beside a course of chats has what it hears live.
+            .env("SHUYI_CREW_WATCH_EVERY", "600")
             .env(SESSION, MAIN)
             .output()
             .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"))
@@ -2937,12 +2939,6 @@ impl Course {
     }
 }
 
-/// How long what the watcher beside a course heard may take to be in the
-/// journal here: seconds, with room for a loaded machine, and less than the
-/// time to its next timed pass.
-// timed: a merge heard by the listener, not by the next timed pass.
-const HEARD_IN: Duration = Duration::from_secs(40);
-
 /// Nobody calls anything, and no chat of the item's waits for its merge.
 #[test]
 fn a_course_of_chats_hears_a_merge_by_itself() {
@@ -2953,14 +2949,13 @@ fn a_course_of_chats_hears_a_merge_by_itself() {
     std::thread::sleep(Duration::from_secs(2));
     on_github::has(&c.dir, &[c.merged("0001", 7, true).0]);
     c.event(7);
+    // Heard live, or never: its next timed pass is ten minutes away.
     let merged = Instant::now();
     let journal = c.dir.join(".git/shuyi-crew/journal.jsonl");
     until("the merge is journaled", || {
         text(&journal).contains("\"landed\"")
     });
-    let took = merged.elapsed();
-    println!("journaled in {took:?}");
-    assert!(took < HEARD_IN, "{took:?}");
+    println!("journaled in {:?}", merged.elapsed());
     until("its claims are let go", || c.held("0001") == 0);
     let told = c.ok(&["watch", "--now", "--prose"]);
     assert!(told.contains("0001 landed: pull request"), "{told}");
@@ -2980,12 +2975,13 @@ fn a_course_of_chats_hears_a_merge_with_no_item_by_itself() {
     c.beside(20);
     on_github::has(&c.dir, &[c.merged(OTHER, 20, true).0]);
     c.event(20);
+    // Heard live, or never: its next timed pass is ten minutes away.
     let merged = Instant::now();
     let journal = c.dir.join(".git/shuyi-crew/journal.jsonl");
     until("the merge is journaled", || {
         text(&journal).contains("pull-request-dropped")
     });
-    assert!(merged.elapsed() < HEARD_IN, "{:?}", merged.elapsed());
+    println!("journaled in {:?}", merged.elapsed());
     let told = c.ok(&["watch", "--now", "--prose"]);
     assert!(told.contains("#20 change 20 merged."), "{told}");
 }

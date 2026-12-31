@@ -113,6 +113,31 @@ None.
 
 **Estimated size:** medium, about 400 lines of code.
 
+## Progress
+
+*(Remove this section before landing.)*
+
+Pull request #243 is open, Auto-fix on, green at `6bb3b183`. CodeRabbit's one
+review is in; ask for no other.
+
+**Done, committed, not pushed:** a fix for each of its 8 points. fmt and
+clippy pass. **No test has run on these fixes.**
+
+**Next:**
+1. Run `cargo xtask crew`, `tests/hosted.rs`, the unit tests of `hosted.rs`
+   and `beside.rs`, then the rest of rule 9. Check that `SHUYI_CREW_WATCH_EVERY`
+   (new, for tests) reaches the detached watcher.
+2. Four fixes have no test yet: a watcher about to end counts as none
+   (`Store::watcher_stops`); listeners are finished after an error too; a
+   launch-only step starts the watcher (`now.rs`); `conductor_called` takes
+   the store's lock. Check that no caller already holds that lock.
+3. Land once to push. Then reply in the 6 inline threads and resolve each, by
+   its comment id: 5105261468, 5105261473, 5105261475, 5105261482,
+   5105261485, 5105261490. One line on what changed, then
+   `_🤖 Addressed by [Claude Code](https://claude.com/claude-code)_`, then the
+   agent marker line of `AGENTS.md` rule 1.
+4. When green, write the report file again and land until merged.
+
 ## Completion notes
 
 **Done:** as in Scope. The watcher is `beside.rs`, started through `land
@@ -130,7 +155,11 @@ None.
   `watcher.ended` why the last one ended.
 - **The 12 hours are held by a unit test** on a given time, as the ends are
   one pure function. The other ends are seen with a real process.
-- The tests let a merge take 40 s, for a loaded machine. Here it took 1.4 s.
+- **The 10 s**: no test times a merge, as a loaded machine would fail it. The
+  two tests prove that it is heard live: the next timed pass is ten minutes
+  away. A unit test holds that the watcher's own waits after a merge add up
+  to under 10 s. What the host and the machine take isn't bounded: here it
+  was 1.4 s in all.
 - The line "its live connection is still starting" is left out for this
   watcher: the very call that prints it started it.
 - `process.rs`, `tests/wake.rs` and `tests/hook.rs` needed no change. The
@@ -146,6 +175,12 @@ None.
   heard the pull request live after it, and neither it nor what it started
   had a window. It ended by itself within seconds of `course --end`, and
   opened no turn of the session.
+
+**CodeRabbit's review of #243** had 8 points, each fixed: a watcher that is
+about to end counts as none, so no call relies on it; one that fails still
+notes its subscriptions; a landing written by hand isn't taken for a merge by
+`pr --wait`; a step that only launches starts the watcher too; two calls at
+once write `watcher.called` in turn; and three points of the words and tests.
 
 Follow-ups: 0279 (a real course of chats: the main chat starts the next
 chats after a merge the watcher journaled), 0280 (a changed test file runs

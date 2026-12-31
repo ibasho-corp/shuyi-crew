@@ -2292,6 +2292,8 @@ impl Store {
 
     /// Notes that the conductor of a course of chats called at `at`.
     pub fn conductor_called(&self, at: u64) -> Result<(), String> {
+        // Two calls at once would write one file beside it.
+        let _one = self.lock()?;
         self.write_small(CALLED, &format!("{at}\n"))
     }
 
@@ -2299,6 +2301,16 @@ impl Store {
     pub fn last_called(&self) -> Option<u64> {
         let text = fs::read_to_string(self.dir.join(CALLED)).ok()?;
         text.trim().parse().ok()
+    }
+
+    /// Notes that this watcher is about to end: its record is that of one
+    /// that no longer looks.
+    pub fn watcher_stops(&self) -> Result<(), String> {
+        let record = self.watcher_record().unwrap_or_default();
+        self.set_watcher_record(&WatcherRecord {
+            looked: 0,
+            ..record
+        })
     }
 
     /// Notes why the watcher beside a course of chats ended.

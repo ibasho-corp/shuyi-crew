@@ -45,8 +45,8 @@ use crate::pull::{self, Reader};
 use crate::ready::asked;
 use crate::run::ProjectCommand;
 use crate::store::{
-    Event, GivenBranch, Kind, Store, Waits, Watched, WatcherRecord, Writer, landed_branches,
-    open_starts, start_item, waits,
+    Event, GivenBranch, Kind, Outcome, Store, Waits, Watched, WatcherRecord, Writer,
+    landed_branches, open_starts, start_item, waits,
 };
 use crate::unwatched::OpenPr;
 use crate::{claim, git, land, merged, refs, scope, unwatched, watch};
@@ -1130,11 +1130,17 @@ fn journaled_end(store: &Store, start: &Event, n: u64) -> Result<Option<&'static
     }
 }
 
-/// How the pull request of the run of `start` ended, by `events`.
+/// How the pull request of the run of `start` ended, by `events`: a landing
+/// Shuyi Crew proved. One written by hand says nothing of the host.
 fn ended_in(events: &[Event], start: &Event, n: u64) -> Option<&'static str> {
     let at = events.iter().position(|e| e.id == start.id)?;
-    let its = |branch: &String| start.branch.as_ref() == Some(branch);
-    if landed_branches(&events[at..]).iter().any(its) {
+    let proven = |e: &Event| {
+        matches!(&e.kind, Kind::Finish { outcome, start: Some(s), why, .. }
+            if *s == start.id
+                && Outcome::read(outcome) == Outcome::Landed
+                && merged::closed_here(why.as_deref()))
+    };
+    if events[at..].iter().any(proven) {
         return Some("merged");
     }
     watch::after(events, n)
@@ -1436,6 +1442,37 @@ pub fn settle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ticket 0258: a merge is journaled within 10 s. What this watcher
+    /// itself waits for is less, a listener's word seen late and one old
+    /// answer of the host's read again: the rest is the host and the machine.
+    #[test]
+    fn a_merge_heard_waits_under_ten_seconds_of_the_watchers_own() {
+        assert!(CHECK + AGAIN < Duration::from_secs(10));
+    }
+
+    /// Ticket 0258: `pr --wait` takes only a landing Shuyi Crew proved.
+    #[test]
+    fn a_landing_written_by_hand_is_no_merge() {
+        let event = |id: &str, rest: &str| -> Event {
+            serde_json::from_str(&format!(
+                "{{\"v\":1,\"id\":\"{id}\",\"at\":1,\"branch\":\"b\",\"head\":\"h\",\
+                 \"item\":\"i\",{rest}}}"
+            ))
+            .unwrap_or_else(|e| panic!("{e}"))
+        };
+        let start = event("E1", "\"kind\":\"start\",\"worktree\":\"w\"");
+        let landed = |why: &str| {
+            let rest = "\"kind\":\"finish\",\"outcome\":\"landed\",\"start\":\"E1\"";
+            event("E2", &format!("{rest},\"why\":\"{why}\""))
+        };
+        let said = |why: &str| ended_in(&[start.clone(), landed(why)], &start, 1);
+        assert_eq!(said("done"), None);
+        assert_eq!(
+            said("pull request #7: closed by `shuyi-crew`"),
+            Some("merged")
+        );
+    }
 
     const CONFIG: &str = "(version: 1, commands: (items: \"list\", footprint: \"footprint {id}\", \
         conflicts: \"conflicts {ids}\", checks: [\"check\"]), land: (to: PullRequest, pr_state: Some(\"state {branch}\")))";
