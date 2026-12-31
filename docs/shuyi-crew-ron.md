@@ -358,8 +358,8 @@ says so.
 
 Where `origin` is on `github.com` (by its URL's host, never by a folder or
 a longer name that has it), Shuyi Crew reads the course's pull requests
-itself, through `gh` with the sign-in it has, in one question for all of
-them (ticket 0254). A project names nothing for it. Each of `land.pr_state`
+itself, through `gh` with the sign-in it has, a few at a time (tickets 0254
+and 0294). A project names nothing for it. Each of `land.pr_state`
 and `land.pr_ready` that is named is asked in place of that reading; a
 project on another host names both, else nobody reads its pull requests,
 and Crew says so once.

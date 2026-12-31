@@ -1250,6 +1250,26 @@ once for a head commit and a change:
 Right before it is written, the branch's commit is read again: nothing is said
 of one that isn't the head any more.
 
+**It asks GitHub for a few at a time** (ticket 0294), as GitHub gives up on a
+query after about ten seconds and the checks take most of that:
+
+- The pull requests are found by branch without their checks, at most 25 a
+  call. Then the open ones are read by number with theirs, at most 15 a call.
+  Four calls go at once. What only asks where one stands (a merge, the `Stop`
+  hook) reads no checks.
+- A call that fails is asked again at once in two halves, and what still fails
+  15 s later, apart from the others. It says nothing of any other pull request.
+- One whose checks weren't read is still open, merged or closed. It is never
+  `ready` and never failed: its verdict couldn't be read.
+- One that wasn't read is listened for by the URL that `watcher.json` has,
+  also the last watcher's, until a read says it ended.
+- A look every 15 s asks only for those not heard live, not read, or with a
+  check at work, by number.
+
+On 2026-12-31, 52 open pull requests took 5.6 s and 11 of GitHub's 5,000
+points an hour to find and read, and 3.1 s and 4 points by number: 960 points
+for an hour of looks every 15 s.
+
 **A pull request with no item** (ticket 0256), such as one that only adds
 tickets, joins the course by its number:
 
@@ -1318,8 +1338,8 @@ repository, whoever made it and whatever it hears (ticket 0276):
 lives. A second one takes over: the first ends with one line that says so.
 `watcher.json` beside it says which session started it, when it last looked
 (as it starts, that it did: each pull request it knows of is `starting`),
-and for each open pull request whether it is heard `live`, `polled` and why,
-or `no`, not at all; without the lock held, it is what the last watcher said.
+and for each open pull request whether it is heard `live` (also where its last
+read failed), `polled` and why, or `no`, not at all; without the lock held, it is what the last watcher said.
 It says when the watcher `began` too, and for each pull request not heard
 live, `since` when: a watcher that starts takes that over from the one
 before, and one that ends notes it for those it heard (0260).

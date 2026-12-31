@@ -232,7 +232,7 @@ pub struct Sought<'a> {
     /// The number of its pull request, where that was open when last read
     /// (ticket 0294): then it is read by it, in one call and not two.
     pub open: Option<u64>,
-    /// It couldn't be read last time: no call asks for it together with one
+    /// It, or its checks, couldn't be read last time: no call asks for it together with one
     /// that could.
     pub unread: bool,
 }
@@ -289,7 +289,7 @@ pub fn of_number(root: &Path, repo: &str, number: u64, end: Instant) -> Result<O
     };
     match one(root, repo, sought, end) {
         Ok(mut prs) => Ok(prs.pop()),
-        Err(why) if unresolved(&why) == Some(number) => Ok(None),
+        Err(why) if unresolved(&why) == Some(number) || why == LEFT_OUT => Ok(None),
         Err(why) => Err(why),
     }
 }

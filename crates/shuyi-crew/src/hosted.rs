@@ -884,7 +884,7 @@ impl Hosted {
                 open: self
                     .number(&run.branch)
                     .filter(|_| self.extent != Extent::Anew),
-                unread: self.unread.contains(&run.branch),
+                unread: self.failed(&run.branch),
                 ..run.sought()
             })
             .collect();
@@ -954,17 +954,22 @@ impl Hosted {
         read.or_else(|| self.recorded.get(branch).map(|open| open.number))
     }
 
+    /// Whether the last read of `branch` failed, or that of its checks.
+    fn failed(&self, branch: &str) -> bool {
+        let missed = |(_, pr): &(Heard, Pr)| pr.head.missed();
+        self.unread.contains(branch) || self.open.get(branch).is_some_and(missed)
+    }
+
     /// Whether `run`'s pull request is read by a look that nothing was told
     /// of (ticket 0294): it wasn't read, or not whole, no listener hears it,
     /// a check of it runs, or its checks are being seen to have finished.
     fn is_due(&self, run: &Heard, events: &[Event]) -> bool {
-        if self.unread.contains(&run.branch) {
+        if self.failed(&run.branch) {
             return true;
         }
         match self.open.get(&run.branch) {
             Some((_, pr)) => {
-                pr.head.missed()
-                    || pr.head.running()
+                pr.head.running()
                     || !self.listen.hears(pr.number)
                     || self.confirms(pr, events).is_some()
             }
