@@ -147,14 +147,14 @@ What a reader wouldn't expect:
 - Where git ends early, the pair it stopped on is merged on its own and the
   ones after it go to another `--stdin` git, not each to one of its own.
 - A project's merge driver has git's standard input, so one that reads it
-  takes pairs from git. Fewer answers than pairs has the last one checked
-  on its own, and none is used unless it is the same.
+  takes pairs from git. Where one is configured and an answer is missing,
+  each pair is merged on its own.
 - A branch the one read doesn't list is asked for on its own before it
   counts as gone: git leaves out a ref it can't read, and a run is never let
   go of for that.
-- The kept answers count as none when the root's `.gitattributes` or
-  `info/attributes` changes. A change of `merge.*` in git's configuration
-  isn't seen (`docs/live-state.md`).
+- The kept answers count as none when git's merge settings, the clone's
+  `info/attributes` or any `.gitattributes` of the worktree changes, which
+  takes two more git processes a pass.
 - The sweep before a claim reads its branches in one git too.
 
 Guard: `a_pass_over_fifty_runs_starts_git_by_the_run_and_never_by_the_pair`

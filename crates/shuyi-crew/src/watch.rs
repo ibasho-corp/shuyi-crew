@@ -841,7 +841,9 @@ fn merge(
         .filter(|(a, b)| kept.merged(a, b).is_err())
         .collect();
     let mut failed = BTreeMap::new();
-    for (pair, merged) in merge_commits(root, &unknown.into_iter().collect::<Vec<_>>()) {
+    for (pair, merged) in
+        merge_commits(root, &unknown.into_iter().collect::<Vec<_>>(), kept.drivers)
+    {
         match merged {
             Ok(merged) => kept.keep(&pair.0, &pair.1, merged),
             Err(e) => {
@@ -896,15 +898,15 @@ type Answer = ((String, String), Result<Option<Merged>, String>);
 /// merge-tree --stdin` (ticket 0264). Git ends there on a pair it can't
 /// merge, so that pair is asked on its own, for its reason, and the ones
 /// after it go to another. Where git answers none that way though it
-/// merges the first pair on its own (a git without `--stdin`), each is
-/// asked on its own.
-fn merge_commits(root: &Path, pairs: &[&(String, String)]) -> Vec<Answer> {
+/// merges the first pair on its own (a git without `--stdin`, or
+/// [`batch`]'s `drivers`), each is asked on its own.
+fn merge_commits(root: &Path, pairs: &[&(String, String)], drivers: bool) -> Vec<Answer> {
     let mut answers: Vec<Answer> = Vec::new();
     let mut left = pairs;
     let mut together = true;
     while let Some((first, rest)) = left.split_first() {
         if together {
-            let found = batch(root, left);
+            let found = batch(root, left, drivers);
             if !found.is_empty() {
                 let (done, more) = left.split_at(found.len());
                 let done = done.iter().map(|pair| (*pair).clone());
@@ -913,7 +915,7 @@ fn merge_commits(root: &Path, pairs: &[&(String, String)]) -> Vec<Answer> {
                 continue;
             }
         }
-        let one = conflicts(root, &first.0, &first.1).map(|(_, merged)| merged);
+        let one = conflicts(root, &first.0, &first.1);
         together &= one.is_err();
         answers.push(((*first).clone(), one));
         left = rest;
@@ -926,9 +928,10 @@ fn merge_commits(root: &Path, pairs: &[&(String, String)]) -> Vec<Answer> {
 ///
 /// A project's merge driver has git's own standard input, so one that reads
 /// it takes pairs from git, and the answers after are of other pairs. There
-/// are fewer answers than pairs then, so the last answer is asked again on
-/// its own whenever there are: unless it is the same, none is taken.
-fn batch(root: &Path, pairs: &[&(String, String)]) -> Vec<Option<Merged>> {
+/// are fewer answers than pairs then, and nothing says which are missing: so
+/// with `drivers`, where the project may have one, fewer count as none.
+/// Without, only git reads its input, and the answers are the first pairs'.
+fn batch(root: &Path, pairs: &[&(String, String)], drivers: bool) -> Vec<Option<Merged>> {
     let lines: Vec<String> = pairs.iter().map(|(a, b)| format!("{a} {b}")).collect();
     let input = lines.join("\n") + "\n";
     let args = ["merge-tree", "--write-tree", "--stdin", "--no-messages"];
@@ -936,28 +939,21 @@ fn batch(root: &Path, pairs: &[&(String, String)]) -> Vec<Option<Merged>> {
         return Vec::new();
     };
     let found = batched(&String::from_utf8_lossy(&out.stdout));
-    let Some(last) = found.last() else {
-        return Vec::new();
-    };
     let whole = found.len() == pairs.len() && out.status.success();
-    let sure = whole
-        || pairs
-            .get(found.len() - 1)
-            .is_some_and(|(a, b)| conflicts(root, a, b).is_ok_and(|one| one == *last));
-    if !sure {
+    if found.len() > pairs.len() || (drivers && !whole) {
         return Vec::new();
     }
-    found.into_iter().map(|(_, merged)| merged).collect()
+    found
 }
 
-/// `merge-tree --stdin`'s output read, each pair's tree and how it merges:
+/// `merge-tree --stdin`'s output read, how each pair merges:
 /// `1` (cleanly) or `0`, the tree, the stages ([`stages`]), then an empty
 /// entry. One cut short is left out, and so is all after it.
-fn batched(out: &str) -> Vec<(String, Option<Merged>)> {
+fn batched(out: &str) -> Vec<Option<Merged>> {
     let mut found = Vec::new();
     let mut left = out;
     while let Some((status, rest)) = left.split_once('\0') {
-        let Some((tree, entries)) = rest.split_once('\0') else {
+        let Some((_tree, entries)) = rest.split_once('\0') else {
             break;
         };
         // Where the empty entry is.
@@ -968,12 +964,11 @@ fn batched(out: &str) -> Vec<(String, Option<Merged>)> {
         } else {
             break;
         };
-        let merged = match status {
+        found.push(match status {
             "1" => None,
             "0" => Some(stages(&entries[..end])),
             _ => break,
-        };
-        found.push((tree.to_owned(), merged));
+        });
         left = &entries[end + 1..];
     }
     found
@@ -1129,22 +1124,22 @@ struct Merged {
     both: BTreeSet<String>,
 }
 
-/// How the commits `a` and `b` merge: the tree, and `None` when cleanly,
-/// else its conflicting paths and their stages.
+/// How the commits `a` and `b` merge: `None` when cleanly, else its
+/// conflicting paths and their stages.
 ///
 /// They are commits, not names: `git merge-tree` exits 1, its "they
 /// conflict", for a side it can't read too, so a deleted branch would read
 /// as a conflict on no path (ticket 0017). An exit of 1 whose output
 /// doesn't start with a tree is an error for the same reason.
-fn conflicts(root: &Path, a: &str, b: &str) -> Result<(String, Option<Merged>), String> {
+fn conflicts(root: &Path, a: &str, b: &str) -> Result<Option<Merged>, String> {
     let args = ["merge-tree", "--write-tree", "-z", "--no-messages", a, b];
     let out = git::run(root, &args)?;
     let text = String::from_utf8_lossy(&out.stdout);
     let (tree, entries) = text.split_once('\0').unwrap_or_default();
     let is_tree = !tree.is_empty() && tree.bytes().all(|c| c.is_ascii_hexdigit());
     match out.status.code() {
-        Some(0) => Ok((tree.to_owned(), None)),
-        Some(1) if is_tree => Ok((tree.to_owned(), Some(stages(entries)))),
+        Some(0) => Ok(None),
+        Some(1) if is_tree => Ok(Some(stages(entries))),
         _ => Err(format!(
             "`git {}` failed: {}",
             args.join(" "),
@@ -1877,42 +1872,44 @@ mod tests {
             .collect();
         let alone: Vec<Answer> = pairs
             .iter()
-            .map(|p| (p.clone(), conflicts(&dir, &p.0, &p.1).map(|(_, m)| m)))
+            .map(|p| (p.clone(), conflicts(&dir, &p.0, &p.1)))
             .collect();
         let count = |f: fn(&Answer) -> bool| alone.iter().filter(|a| f(a)).count();
         assert_eq!(count(|(_, m)| matches!(m, Ok(Some(_)))), 2, "{alone:?}");
         assert!(count(|(_, m)| m.is_err()) >= 9 + 6, "{alone:?}");
-        let together = merge_commits(&dir, &pairs.iter().collect::<Vec<_>>());
+        let together = merge_commits(&dir, &pairs.iter().collect::<Vec<_>>(), false);
         assert_eq!(together, alone);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // Ticket 0264: a merge driver that reads its input takes the pairs git
-    // has yet to read, and no answer goes to another pair for it.
+    // Ticket 0264: a merge driver that reads its input takes pairs git has
+    // yet to read, so the answers after are of other pairs. Read to its end
+    // or one line at a time, no answer goes to another pair for it.
     #[test]
     fn a_merge_driver_that_reads_its_input_changes_no_answer() {
         let (dir, _store) = repo("driver");
         let git = |args: &[&str]| git::text(&dir, args).unwrap_or_else(|e| panic!("{e}"));
-        git(&["config", "merge.reads.driver", "cat > /dev/null; exit 1"]);
         std::fs::write(dir.join(".git/info/attributes"), "f.txt merge=reads\n")
             .unwrap_or_else(|e| panic!("{e}"));
         let [a, b, main] = ["a", "b", "main"].map(|r| git(&["rev-parse", r]));
-        let of = [(&a, &b), (&a, &main), (&b, &a), (&b, &main)];
-        // More than git reads ahead, so there is something to take.
-        let pairs: Vec<(String, String)> = std::iter::repeat_n(of, 400)
-            .flatten()
-            .map(|(x, y)| (x.clone(), y.clone()))
+        // More than git reads ahead (4,096 bytes, 82 a pair), so there is
+        // something to take. The last ones merge cleanly whichever they are.
+        let pairs: Vec<(String, String)> = (0..70)
+            .map(|n| {
+                let other = if n % 3 == 0 && n < 60 { &b } else { &main };
+                (a.clone(), other.clone())
+            })
             .collect();
-        let found = batch(&dir, &pairs.iter().collect::<Vec<_>>());
-        for (at, merged) in found.iter().enumerate() {
-            assert_eq!(merged.is_some(), at % 2 == 0, "pair {at}");
+        let asked: Vec<&(String, String)> = pairs.iter().collect();
+        for reads in ["cat", "head -c 82"] {
+            let driver = format!("{reads} > /dev/null; exit 1");
+            git(&["config", "merge.reads.driver", &driver]);
+            assert_eq!(batch(&dir, &asked, true), [], "{reads}");
         }
-        let few: Vec<&(String, String)> = pairs.iter().take(4).collect();
-        let all: Vec<bool> = merge_commits(&dir, &few)
-            .into_iter()
-            .map(|(_, m)| m.unwrap_or_else(|e| panic!("{e}")).is_some())
-            .collect();
-        assert_eq!(all, [true, false, true, false]);
+        for (at, (_, merged)) in merge_commits(&dir, &asked, true).iter().enumerate() {
+            let conflicts = merged.as_ref().is_ok_and(Option::is_some);
+            assert_eq!(conflicts, at % 3 == 0 && at < 60, "pair {at}: {merged:?}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1921,8 +1918,8 @@ mod tests {
         let whole = "0\0aa\x00100644 11 2\tf\x00100644 22 3\tf\0\x001\0bb\0\0";
         let both = batched(whole);
         assert_eq!(both.len(), 2, "{both:?}");
-        assert_eq!(both[0].1.as_ref().map(|m| m.paths.len()), Some(1));
-        assert_eq!(both[1], ("bb".to_owned(), None));
+        assert_eq!(both[0].as_ref().map(|m| m.paths.len()), Some(1));
+        assert_eq!(both[1], None);
         for cut in 1..=5 {
             assert_eq!(batched(&whole[..whole.len() - cut]), both[..1], "{cut}");
         }

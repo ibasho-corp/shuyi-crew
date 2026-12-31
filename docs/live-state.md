@@ -995,7 +995,9 @@ are 1,275 pairs, and five processes a pair took minutes.
   counts as gone, as git leaves a ref it can't read out of the list.
 - One `git merge-tree --stdin` merges every pair. Git ends there on a pair
   it can't merge: that one is asked on its own, for its warning, and
-  another git takes the pairs after it.
+  another git takes the pairs after it. A project's merge driver could
+  take pairs from git's input: where one is configured and an answer is
+  missing, each pair is asked on its own instead.
 - One `git status` a run reads its worktree, and three more read its
   commits, only when its branch or the base moved.
 
@@ -1003,9 +1005,9 @@ How two commits merge, and what a run's commits change, is kept in
 `merges.json` in the store, by the commits' ids, so the next pass and the
 next watcher ask only about a commit that moved. A pass drops what it
 didn't use. A file that can't be read, of another version, or written
-under another `.gitattributes` at the root or `info/attributes`, counts as
-none. After a change of git's own merge settings (`merge.*` in its
-configuration), delete it to have every pair merged again. A path's
+under other rules counts as none: git's `merge.*` and `diff.*` settings,
+the clone's `info/attributes` and every `.gitattributes` of the worktree
+but an ignored one. A path's
 mechanical mark isn't kept: it hangs on the project's `resources` command
 too, asked at each pass.
 

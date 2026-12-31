@@ -6,7 +6,7 @@
 //! one pass's answers.
 //!
 //! It is a cache: a file that can't be read, of another version, or
-//! written under other merge attributes counts as none, and one that
+//! written under other merge settings or attributes counts as none, and one that
 //! can't be written only costs the next pass its time.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,8 +35,8 @@ pub struct Range {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Answers {
     v: u32,
-    /// What git's merge attributes were ([`attributes`]).
-    attributes: String,
+    /// The hash of what said how git merges ([`Rules`]).
+    rules: Option<String>,
     /// How a pair merges: `None` when cleanly.
     merges: BTreeMap<String, Option<Merged>>,
     /// The base and a run's head: what the run changed.
@@ -51,6 +51,8 @@ struct Answers {
 pub struct Kept {
     was: Answers,
     now: Answers,
+    /// Whether a project's own merge driver may run in a merge.
+    pub drivers: bool,
 }
 
 fn key(a: &str, b: &str) -> String {
@@ -79,18 +81,18 @@ fn or_make<T: Clone>(
 impl Kept {
     /// The answers `store` holds for a pass in `root`.
     pub fn read(store: &Store, root: &Path) -> Self {
-        let attributes = attributes(root);
+        let Rules { hash, drivers } = rules(root);
         let was = store
             .merges()
             .and_then(|text| serde_json::from_str::<Answers>(&text).ok())
-            .filter(|a| a.v == VERSION && a.attributes == attributes)
+            .filter(|a| a.v == VERSION && a.rules.is_some() && a.rules == hash)
             .unwrap_or_default();
         let now = Answers {
             v: VERSION,
-            attributes,
+            rules: hash,
             ..Answers::default()
         };
-        Self { was, now }
+        Self { was, now, drivers }
     }
 
     /// How `a` and `b` merge: `None` when cleanly, an error when that isn't
@@ -138,16 +140,130 @@ impl Kept {
     }
 }
 
-/// The files outside the commits that say how git merges a path in `root`:
-/// its `.gitattributes` and the clone's `info/attributes`, as one hash.
-fn attributes(root: &Path) -> String {
+/// What outside the commits says how git merges them.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Rules {
+    /// Git's settings and attribute files, as one hash; `None` when git
+    /// can't say, so no answer is used again.
+    hash: Option<String>,
+    /// Whether a merge driver is configured, or may be.
+    drivers: bool,
+}
+
+/// The [`Rules`] of a merge run in `root`: git's `merge.*` and `diff.*`
+/// settings, the clone's `info/attributes`, and each `.gitattributes` in
+/// the worktree, tracked or not, but an ignored one.
+fn rules(root: &Path) -> Rules {
     use sha2::{Digest as _, Sha256};
+    let settings = [
+        "config",
+        "-z",
+        "--get-regexp",
+        r"^((merge|diff)\.|core\.attributesfile$)",
+    ];
+    let settings = match git::run(root, &settings) {
+        // Exit 1: none is set.
+        Ok(out) if matches!(out.status.code(), Some(0 | 1)) => out.stdout,
+        _ => {
+            return Rules {
+                hash: None,
+                drivers: true,
+            };
+        }
+    };
+    let text = String::from_utf8_lossy(&settings);
+    // `<name>\n<value>`, the name's last part in lower case.
+    let mut names = text.split('\0').filter_map(|entry| entry.lines().next());
+    let drivers = names.any(|name| name.starts_with("merge.") && name.ends_with(".driver"));
+
+    let files = [
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "--",
+        ":(glob)**/.gitattributes",
+    ];
+    let files = match git::run(root, &files) {
+        Ok(out) if out.status.success() => out.stdout,
+        _ => {
+            return Rules {
+                hash: None,
+                drivers,
+            };
+        }
+    };
+    let files = String::from_utf8_lossy(&files);
+    let mut files: BTreeSet<_> = files
+        .split('\0')
+        .filter(|f| !f.is_empty())
+        .map(|f| root.join(f))
+        .collect();
+    files.extend(git::common_dir(root).map(|dir| dir.join("info/attributes")));
     let mut hash = Sha256::new();
-    let info = git::common_dir(root).map(|dir| dir.join("info/attributes"));
-    for file in [Some(root.join(".gitattributes")), info.ok()] {
-        let text = file.and_then(|f| std::fs::read(f).ok()).unwrap_or_default();
-        hash.update((text.len() as u64).to_le_bytes());
-        hash.update(&text);
+    let mut add = |bytes: &[u8]| {
+        hash.update((bytes.len() as u64).to_le_bytes());
+        hash.update(bytes);
+    };
+    add(&settings);
+    for file in files {
+        add(file.to_string_lossy().as_bytes());
+        add(&std::fs::read(&file).unwrap_or_default());
     }
-    crate::charter::digest_hex(&hash.finalize())
+    Rules {
+        hash: Some(crate::charter::digest_hex(&hash.finalize())),
+        drivers,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Ticket 0264: a pair is merged again once what says how git merges it
+    // changed, in any folder of the worktree or in git's settings.
+    #[test]
+    fn a_change_of_how_git_merges_is_seen_wherever_it_is_said() {
+        let dir = std::env::temp_dir().join(format!("shuyi-crew-rules-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub/deep")).unwrap_or_else(|e| panic!("{e}"));
+        let git = |args: &[&str]| {
+            let out = git::run(&dir, args).unwrap_or_else(|e| panic!("{e}"));
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+        };
+        let write = |path: &str, text: &str| {
+            std::fs::write(dir.join(path), text).unwrap_or_else(|e| panic!("{e}"));
+        };
+        git(&["init", "--quiet"]);
+        let mut seen = vec![rules(&dir)];
+        assert_eq!(rules(&dir), seen[0]);
+        let mut changed = |what: &str| {
+            let now = rules(&dir);
+            assert!(now.hash.is_some() && !seen.contains(&now), "{what}");
+            seen.push(now);
+        };
+        write("sub/deep/.gitattributes", "f merge=union\n");
+        changed("a nested file, untracked");
+        git(&["add", "sub"]);
+        write("sub/deep/.gitattributes", "f merge=ours\n");
+        changed("a nested file, tracked and edited");
+        write(".gitattributes", "f merge=union\n");
+        changed("the root's");
+        write(".git/info/attributes", "f merge=union\n");
+        changed("the clone's");
+        git(&["config", "merge.renames", "false"]);
+        changed("a setting");
+        assert!(!rules(&dir).drivers);
+        git(&["config", "merge.Mine.driver", "exit 1"]);
+        changed("a driver");
+        assert!(rules(&dir).drivers);
+        write(".git/config", "[broken\n");
+        let unread = Rules {
+            hash: None,
+            drivers: true,
+        };
+        assert_eq!(rules(&dir), unread);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
