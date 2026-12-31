@@ -39,12 +39,18 @@ the right place.
 
 ## Scope
 
-**Touches:** `studio/hooks/model.ts`, `studio/hooks/register.tsx`, `studio/types/index.d.ts`, `studio/tests/fixtures.ts`, `studio/tests/pane.test.tsx`, `studio/README.md`, `docs/studio-plugins.md`, `changelog/0260.md`
+**Touches:** `studio/hooks/model.ts`, `studio/hooks/register.tsx`, `studio/types/index.d.ts`, `studio/tests/fixtures.ts`, `studio/tests/pane.test.tsx`, `studio/README.md`, `docs/studio-plugins.md`, `docs/status.md`, `docs/live-state.md`, `changelog/0260.md`, `crates/shuyi-crew/src/unwatched.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/scope.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew-plan/src/pane.rs`, `crates/shuyi-crew/schemas/status-pane.v1.json`, `crates/shuyi-crew/tests/hosted.rs`
 
 **In:**
 - **One line in the pane, only when something isn't watched**: "Not watched
   live: #12", with more than three "Not watched live: 5 pull requests". The
   reason, in Crew's words, is its tooltip. It offers nothing to press.
+- **Only past five minutes** (after Nick's look of 2026-12-30: "an ok
+  feature if it presents info of a real problem"): one that has gone
+  unwatched for more than five minutes, never the short gap between two
+  watchers. `status --pane --json` says since when, from what the store
+  keeps, and Studio only compares. What `step`, `status` and the `Stop` hook
+  say stays as it is, at once.
 - Nothing is drawn when all are watched, with no course, or from a Crew
   that doesn't send the field.
 - It takes no room from the map when it isn't there, and stays on one row
@@ -65,7 +71,10 @@ the right place.
 
 - [x] One, three and five pull requests not watched draw the line as above,
       and none draws nothing (a test each).
-- [x] An older Crew's answer, without the field, draws as today.
+- [x] An older Crew's answer, without the field, draws as today, and so does
+      one that doesn't say since when.
+- [x] Five minutes or less unwatched draws nothing, more draws the line, for
+      each reason Crew gives.
 - [ ] Nick has seen it and said yes. (`shuyi-crew land` shows it to him
       once the checks are green, and merges nothing before his yes.)
 - [x] The checks in `AGENTS.md` rule 9 pass.
@@ -90,6 +99,17 @@ one's pull requests.
 
 The card's drawing in the app itself is for Nick's look: the tests hold its
 place and its words, not its pixels.
+
+Since when is kept in the watcher's record, handed from one watcher to the
+next, as the gap between two is just what mustn't be said; its docs are in
+`docs/status.md` and `docs/live-state.md`. Studio counts to when it asked
+Crew, not to now: Crew is asked again only once a minute while the journal
+rests, and a watcher may have started since, so the line comes up to a minute
+late. The chat that conducts is noted only when it changes, as the note's own
+time says since when it does.
+
+Nick looked at the line before the five minutes were added; its words, place
+and hover card are as he saw them. The main chat records his sign-off.
 
 Coordinated: no peers
 

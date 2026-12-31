@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, columnsFor, hitButtons, hitMap, knobProps, legendItems, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
-import { BAND_MIN, LEVELS, arrival, bandColumns, bandRow, canMeet, gitFolders, nextAsking, ownFiles, peerNote, previewFolder, rowColumns, textColumns, unwatchedLine } from '../hooks/model'
+import { BAND_MIN, LEVELS, arrival, bandColumns, bandRow, canMeet, gitFolders, longUnwatched, nextAsking, ownFiles, peerNote, previewFolder, rowColumns, textColumns, unwatchedLine } from '../hooks/model'
 import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, unwatchedOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 import { register } from '../hooks/register'
@@ -2439,6 +2439,7 @@ for (const call of [
   'status',
   'clock.now',
   'state.set snapshot',
+  'state.get unwatched',
   'state.get oldReading',
   'state.get unopened',
   'state.get refusal',
@@ -3082,6 +3083,9 @@ PRESSES.forEach(({ key, on: where, surface = 'desktop', m: make, state, before }
   })
 })
 
+/** Since when a pull request the tests call long unwatched is (0260), in seconds: ten minutes before `NOW`. */
+const LONG_AGO = NOW / 1000 - 600
+
 for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
   for (const [count, line] of [
     [1, 'Not watched live: #12'],
@@ -3096,7 +3100,7 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
       const before = await $.ui.mount({ ...PANE, surface } as any)
       const buttons = await pressed(before)
       await before.unmount()
-      m.board = unwatchedOf(count)
+      m.board = unwatchedOf(count, LONG_AGO)
       await beat(m)
       await untilPane($, /Not watched live/)
       // The usual width, and one narrower than the narrowest map.
@@ -3134,10 +3138,15 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
       await ui.unmount()
       return drawn
     }
-    // The field left out is what an older Crew answers, and a newer one with none.
+    // The field left out is what a Crew before it answers, and a newer one with none.
     const older = await drawnOf()
     expect(elements(older).some(el => el.key === 'unwatched')).toBe(false)
-    m.board = unwatchedOf(1)
+    // One before 0260 says which, and not since when.
+    m.board = { ...unwatchedOf(1), digest: 'sha256:older', goal: 'An older Crew' }
+    await beat(m)
+    await untilPane($, /An older Crew/)
+    expect(elements(await drawnOf()).some(el => el.key === 'unwatched')).toBe(false)
+    m.board = unwatchedOf(1, LONG_AGO)
     await beat(m)
     await untilPane($, /Not watched live/)
     m.board = { ...SKETCH, unwatched: [] }
@@ -3152,12 +3161,12 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
 }
 
 test('the band says nothing of a pull request not watched live (0260)', () => {
-  expect(bandRow(unwatchedOf(5), 80, true)).toEqual(bandRow(SKETCH, 80, true))
+  expect(bandRow(unwatchedOf(5, LONG_AGO), 80, true)).toEqual(bandRow(SKETCH, 80, true))
 })
 
 test('unwatchedLine: one with no number yet and numbers past the row are counted; several reasons each say whose they are (0260)', () => {
   const pr = (number: number | null, why = 'no watcher runs') => ({ number, title: null, why })
-  const of = (unwatched: Snapshot['unwatched'], columns = 60) => unwatchedLine({ ...SKETCH, unwatched }, columns)
+  const of = (unwatched: Snapshot['unwatched'], columns = 60) => unwatchedLine(unwatched ?? [], columns)
   expect(of([pr(null)])?.line).toBe('Not watched live: 1 pull request')
   expect(of([pr(12), pr(null)])?.line).toBe('Not watched live: 2 pull requests')
   expect(of([pr(1234), pr(1235), pr(1236)], 34)?.line).toBe('Not watched live: 3 pull requests')
@@ -3165,4 +3174,48 @@ test('unwatchedLine: one with no number yet and numbers past the row are counted
     line: 'Not watched live: #12, #14, #16',
     reasons: ['#12, #16: no watcher runs', '#14: its state can\'t be read right now'],
   })
+})
+
+// Every reason the CLI gives (crates/shuyi-crew/src/unwatched.rs).
+for (const why of [
+  'no watcher runs',
+  "the watcher that runs is another chat's",
+  "the watcher that runs is another course's",
+  'the watcher that runs has stopped looking',
+  "not checked: `gh` can't be started",
+  "checked every 15 seconds: `gh` isn't signed in",
+  'checked every 15 seconds: this `gh` is too old to listen',
+  "checked every 15 seconds: GitHub hasn't enabled live events for this account",
+  'checked every 15 seconds: GitHub allows no more live connections',
+  'checked every 15 seconds: one watcher listens to 32 pull requests at most',
+  "checked every 15 seconds: GitHub's live connection keeps failing",
+  'checked now and then: `land.pr_wait` keeps failing',
+  'checked now and then: the project names no `land.pr_wait`',
+  'its live connection is still starting',
+  "not checked: its state can't be read right now",
+  "checked now and then: it isn't heard live",
+]) {
+  test(`up to five minutes unwatched the pane says nothing, past it the line: ${why} (0260)`, async ($, on) => {
+    const m: Machine = { board: SKETCH, ran: [], said: [] }
+    machine(on, m)
+    await start($)
+    const read = async (goal: string, since: number) => {
+      m.board = { ...unwatchedOf(1, since, why), digest: `sha256:${goal}`, goal }
+      await beat(m)
+      return untilPane($, new RegExp(goal))
+    }
+    expect(await read('Five minutes', NOW / 1000 - 300)).not.toContain('Not watched live')
+    expect(await read('Past it', NOW / 1000 - 301)).toContain('Not watched live: #12')
+    // Watched again and gone again: it starts anew.
+    expect(await read('A new gap', NOW / 1000 - 20)).not.toContain('Not watched live')
+  })
+}
+
+test('longUnwatched: only those past five minutes, by when the CLI was asked (0260)', () => {
+  const pr = (number: number, since?: number) => ({ number, title: null, why: 'no watcher runs', ...(since === undefined ? {} : { since }) })
+  const board = { ...SKETCH, unwatched: [pr(12, 1000), pr(13, 1200), pr(14)] }
+  expect(longUnwatched(board, 1_300_000)).toEqual([])
+  expect(longUnwatched(board, 1_301_000).map(p => p.number)).toEqual([12])
+  expect(longUnwatched(board, 9_000_000).map(p => p.number)).toEqual([12, 13])
+  expect(longUnwatched(SKETCH, 9_000_000)).toEqual([])
 })

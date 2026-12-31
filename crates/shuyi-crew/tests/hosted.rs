@@ -2625,6 +2625,34 @@ fn a_killed_watcher_shows_up_in_status() {
     }
 }
 
+/// Ticket 0260: the pane alone is told since when, which holds still while
+/// nothing watches, and goes on through a watcher that never hears it.
+#[test]
+fn the_pane_is_told_since_when_across_watchers() {
+    let (c, _) = live("since-when", 1);
+    let since = || {
+        let [status, pane, step] = c.unwatched();
+        assert!(status[0].get("since").is_none(), "{status}");
+        assert!(step[0].get("since").is_none(), "{step}");
+        pane[0]["since"].as_u64()
+    };
+    let mut watcher = c.watch("600");
+    c.until_heard(&mut watcher, "live", &Value::Null);
+    drop(watcher);
+    // A time no clock here can give, so it is the record's.
+    let mut record = c.record();
+    record["looked"] = json!(4_000_000_000_u64);
+    write(&c.dir, ".git/shuyi-crew/watcher.json", &record.to_string());
+    assert_eq!(since(), Some(4_000_000_000));
+    assert_eq!(since(), Some(4_000_000_000));
+    write(&c.dir, "signed-out", "");
+    let mut watcher = c.watch("600");
+    c.until_heard(&mut watcher, "polled", &json!("signed-out"));
+    assert_eq!(since(), Some(4_000_000_000));
+    drop(watcher);
+    assert_eq!(since(), Some(4_000_000_000));
+}
+
 /// The pane reads the store alone: what is said there with no watcher comes
 /// from its record and the journal.
 #[test]

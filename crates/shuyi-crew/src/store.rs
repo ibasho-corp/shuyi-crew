@@ -1813,6 +1813,10 @@ pub struct Watched {
     /// Why it isn't `live`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// Since when nothing hears it live, in seconds since the epoch, kept
+    /// from one watcher to the next (ticket 0260); none while it is `live`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
 }
 
 /// What the watcher says of itself in `watcher.json`. It lives while
@@ -1831,8 +1835,35 @@ pub struct WatcherRecord {
     /// (ticket 0258): it is that conductor's, though its session isn't.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub course: Option<String>,
+    /// When it began, in seconds since the epoch (ticket 0260).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub began: Option<u64>,
     /// The course's open pull requests as it watches them.
     pub prs: Vec<Watched>,
+}
+
+impl WatcherRecord {
+    /// This record, written after `before`: each pull request not heard live
+    /// goes on from when it last was (ticket 0260).
+    pub fn after(mut self, before: Option<&Self>) -> Self {
+        for pr in &mut self.prs {
+            let was = before.and_then(|r| {
+                let its = r.prs.iter().find(|w| w.item == pr.item)?;
+                // `looked` is 0 once it stopped, which noted the time itself.
+                its.since.or((r.looked > 0).then_some(r.looked))
+            });
+            pr.since = (pr.heard != "live").then(|| was.unwrap_or(self.looked));
+        }
+        self
+    }
+
+    /// This record as its watcher ends at `at`: nothing hears any from then.
+    fn ended(mut self, at: u64) -> Self {
+        for pr in &mut self.prs {
+            pr.since.get_or_insert(at);
+        }
+        self
+    }
 }
 
 /// The store, its lock held until this is dropped.
@@ -2306,11 +2337,20 @@ impl Store {
     /// Notes that this watcher is about to end: its record is that of one
     /// that no longer looks.
     pub fn watcher_stops(&self) -> Result<(), String> {
-        let record = self.watcher_record().unwrap_or_default();
+        let record = self.watcher_record().unwrap_or_default().ended(now());
         self.set_watcher_record(&WatcherRecord {
             looked: 0,
             ..record
         })
+    }
+
+    /// Notes when this watcher, about to end, last heard each pull request
+    /// (ticket 0260).
+    pub fn watcher_ends(&self) -> Result<(), String> {
+        match self.watcher_record() {
+            Some(record) => self.set_watcher_record(&record.ended(now())),
+            None => Ok(()),
+        }
     }
 
     /// Notes why the watcher beside a course of chats ended.

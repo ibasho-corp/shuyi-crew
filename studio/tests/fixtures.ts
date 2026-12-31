@@ -354,7 +354,7 @@ export function courseOf(count: number): Snapshot {
   }
 }
 
-/** The sketch with `count` pull requests not watched live (0260), for the one reason `why`. */
-export function unwatchedOf(count: number, why = 'no watcher runs'): Snapshot {
-  return { ...SKETCH, unwatched: Array.from({ length: count }, (_, i) => ({ number: 12 + i, title: `Course piece ${i + 1}`, why })) }
+/** The sketch with `count` pull requests not watched live since `since`, in seconds (0260), for the one reason `why`. */
+export function unwatchedOf(count: number, since?: number, why = 'no watcher runs'): Snapshot {
+  return { ...SKETCH, unwatched: Array.from({ length: count }, (_, i) => ({ number: 12 + i, title: `Course piece ${i + 1}`, why, ...(since === undefined ? {} : { since }) })) }
 }

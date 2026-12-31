@@ -431,7 +431,10 @@ impl Hosted {
             return Ok(!watch::after(&store.events()?, before).is_empty());
         }
         // The watcher goes on without its record.
-        if let Err(e) = store.set_watcher_record(&self.record(&runs)) {
+        let last = store.watcher_record();
+        let mut record = self.record(&runs).after(last.as_ref());
+        record.began = last.and_then(|r| r.began);
+        if let Err(e) = store.set_watcher_record(&record) {
             self.say(e);
         }
         Ok(!watch::after(&store.events()?, before).is_empty())
@@ -671,8 +674,12 @@ impl Hosted {
         }
     }
 
-    /// Notes what this watcher's listeners subscribed to, before it ends.
+    /// Notes what this watcher's listeners subscribed to, before it ends, and
+    /// that nothing hears the pull requests from now on.
     pub fn finish(&mut self, root: &Path, store: &Store) {
+        if let Err(e) = store.watcher_ends() {
+            self.say(e);
+        }
         self.listen.finish(root, store);
     }
 
@@ -707,6 +714,7 @@ impl Hosted {
                 pr: pr.map(|pr| pr.url.clone()),
                 heard: heard.to_owned(),
                 why: why.map(str::to_owned),
+                since: None,
             })
         };
         WatcherRecord {
@@ -716,6 +724,7 @@ impl Hosted {
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
             course: self.beside.clone(),
+            began: None,
             prs: runs.iter().filter_map(watched).collect(),
         }
     }
@@ -1219,6 +1228,7 @@ fn session(beside: Option<&str>) -> Option<String> {
 /// `beside`, the course of chats it was started beside, if it was.
 pub fn begin(store: &Store, beside: Option<&str>) {
     let before = store.watcher_record().unwrap_or_default();
+    let now = watch::question::now();
     let starting = |pr: Watched| Watched {
         heard: "polled".to_owned(),
         why: Some("starting".to_owned()),
@@ -1227,10 +1237,12 @@ pub fn begin(store: &Store, beside: Option<&str>) {
     let record = WatcherRecord {
         session: session(beside),
         process: std::process::id(),
-        looked: watch::question::now(),
+        looked: now,
         course: beside.map(str::to_owned),
-        prs: before.prs.into_iter().map(starting).collect(),
+        began: Some(now),
+        prs: before.prs.iter().cloned().map(starting).collect(),
     };
+    let record = record.after(Some(&before));
     // The watcher goes on without its record.
     if let Err(e) = store.set_watcher_record(&record) {
         eprintln!("shuyi-crew: {e}");
@@ -1263,6 +1275,7 @@ pub fn open_now(
                     item: run.item.clone(),
                     number: Some(pr.number),
                     title: Some(pr.title.clone()),
+                    from: known(run).map_or(0, |pr| pr.from),
                 }),
             _ => known(run),
         };
@@ -1275,6 +1288,7 @@ pub fn open_now(
             item: run.item.clone(),
             number: None,
             title: None,
+            from: 0,
         })),
         PrState::Unknown(_) => known(run),
         PrState::Merged | PrState::Closed | PrState::Missing => None,

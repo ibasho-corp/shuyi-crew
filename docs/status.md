@@ -177,6 +177,12 @@ In `--json` they are `clock.unwatched` here, and `unwatched` in the pane's
 and in `step`'s, whose lines are `watching`: each its `number`, `title` and
 `why`, and its `item` but in the pane's. Left out when empty.
 
+The pane's alone has `since` too (0260): since when it isn't watched live.
+That is the last time a watcher heard it live, however many ran since; for
+one that another chat's or course's watcher hears, when that watcher began,
+or this chat took over the course; and never before the pull request opened
+or joined the course. Shuyi Studio says nothing of one for five minutes.
+
 The subscription's usage window, where the harness reports it
 ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#the-usage-window)), shows the
 same way, outside the digest since its times move: in text, a `usage`
@@ -256,7 +262,7 @@ The answer, its schema
 | `groups` | one per group the conductor named, in its order, `{name, ready, running, waiting, landed, line}`: the course's items in it queued in the last plan, with a worker at work, held in the last plan or their open run paused or with no worker at work, and landed since the course's event; the items in no group count under `name: null`. `[]` without a course |
 | `plan_age` | the journal events since the last plan was written; `null` when none was |
 | `me` | the `item` of the open run on the branch of the worktree the command runs in; `null` on `main`, on a detached `HEAD` or on a branch with no open run (ticket 0080). A key, never drawn |
-| `unwatched` | each open pull request of the course that isn't watched live, `{number, title, why}` ([above](#pull-requests-that-arent-watched-live-0257)); `number` is `null` where nothing said it yet. From the store alone; left out when there is none |
+| `unwatched` | each open pull request of the course that isn't watched live, `{number, title, why, since}` ([above](#pull-requests-that-arent-watched-live-0257)); `number` is `null` where nothing said it yet, and `since`, in seconds since the epoch, is left out where it isn't known (ticket 0260). From the store alone; left out when there is none |
 | `conductor` | the harness's id of the session that conducts, the one that last ran `shuyi-crew step` ([`scope.md`](scope.md#what-is-kept)); `null` when none is noted (ticket 0262). A key, never drawn, and in the digest. The mod marks its own chat as the conductor's by it, so the mark outlives a resume, a compaction, a restart of the app and an update of the mod |
 
 **A run's `session`** (ticket 0086) is the journal's handle for the

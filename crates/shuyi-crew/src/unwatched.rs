@@ -30,6 +30,11 @@ const LOOKED: u64 = 180;
 /// How long the host has to say what is open.
 const ASK: Duration = Duration::from_secs(5);
 
+/// What a watcher that wakes another chat, or is another course's, is to this
+/// conductor.
+const OTHER_CHAT: &str = "the watcher that runs is another chat's";
+const OTHER_COURSE: &str = "the watcher that runs is another course's";
+
 /// The clone's watcher, as the conductor's chat has it.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Watcher {
@@ -51,7 +56,7 @@ pub fn watcher(store: &Store, events: &[Event]) -> Watcher {
     if record.course.is_some() {
         let own = |c: &Now| record.course.as_ref() == Some(&c.id) && of_chats(c, events);
         if !course::now(events).as_ref().is_some_and(own) {
-            return Watcher::None("the watcher that runs is another course's");
+            return Watcher::None(OTHER_COURSE);
         }
         return judged(record, None, question::now());
     }
@@ -74,7 +79,7 @@ pub fn hears(store: &Store, branch: &str) -> bool {
 /// session `conductor`.
 fn judged(record: WatcherRecord, conductor: Option<&str>, now: u64) -> Watcher {
     if conductor.is_some_and(|c| record.session.as_deref() != Some(c)) {
-        return Watcher::None("the watcher that runs is another chat's");
+        return Watcher::None(OTHER_CHAT);
     }
     if now.saturating_sub(record.looked) >= LOOKED {
         return Watcher::None("the watcher that runs has stopped looking");
@@ -91,6 +96,9 @@ pub struct OpenPr {
     pub number: Option<u64>,
     /// Its title, when known.
     pub title: Option<String>,
+    /// When it opened or joined the course, whichever was later, in seconds
+    /// since the epoch: it can't have gone unwatched before; 0 when unknown.
+    pub from: u64,
 }
 
 /// One that isn't watched live.
@@ -101,6 +109,10 @@ pub struct Row {
     /// Its number, title and why.
     #[serde(flatten)]
     pub pr: UnwatchedPr,
+    /// Since when it isn't, in seconds since the epoch, where that is known:
+    /// the pane's alone (ticket 0260).
+    #[serde(skip)]
+    pub since: Option<u64>,
 }
 
 impl Row {
@@ -249,7 +261,7 @@ fn read(
             let its = watched.iter().find(|w| w.item == pr.item);
             // One the watcher doesn't know yet, its next look finds.
             if let Some(w) = its.filter(|w| w.heard != "live") {
-                rows.push(row(pr, words(w)));
+                rows.push(row(pr, words(w), w.since));
             }
         }
         return Unwatched {
@@ -269,7 +281,12 @@ fn read(
         return Unwatched::default();
     }
     let chats = of_chats(&course, events);
-    rows.extend(open.into_iter().map(|pr| row(pr, why.to_owned())));
+    let gone =
+        |pr: &OpenPr| gone_since(kept.as_ref(), &pr.item, why, scope::conductor_since(store));
+    rows.extend(open.into_iter().map(|pr| {
+        let since = gone(&pr);
+        row(pr, why.to_owned(), since)
+    }));
     Unwatched {
         rows: titled(store, rows),
         command: Some(if chats {
@@ -287,13 +304,40 @@ pub fn of_chats(course: &Now, events: &[Event]) -> bool {
     course.chats || crate::now::not_beside_chats(events).is_err()
 }
 
-fn row(open: OpenPr, why: String) -> Row {
+/// Since when no watcher of the conductor's hears `item`'s pull request, for
+/// `why`, by the last watcher's `record`; `conducts`, since when the conductor
+/// does. 0 for one no watcher knew: it opened since, as the journal says.
+fn gone_since(
+    record: Option<&WatcherRecord>,
+    item: &str,
+    why: &str,
+    conducts: Option<u64>,
+) -> Option<u64> {
+    let its = record.and_then(|r| r.prs.iter().find(|w| w.item == item));
+    let since = its.and_then(|w| w.since);
+    if why == OTHER_CHAT || why == OTHER_COURSE {
+        // It may hear it live, but for others, since it began.
+        let began = record?.began?;
+        let gone = since.map_or(began, |at| at.min(began));
+        // Until another chat took over, that watcher was the conductor's.
+        let from = conducts.filter(|_| why == OTHER_CHAT).unwrap_or(0);
+        return Some(gone.max(from));
+    }
+    match (its, record) {
+        (Some(_), Some(r)) => since.or((r.looked > 0).then_some(r.looked)),
+        _ => Some(0),
+    }
+}
+
+fn row(open: OpenPr, why: String, since: Option<u64>) -> Row {
     Row {
+        since: since.map(|at| at.max(open.from)),
         item: open.item,
         pr: UnwatchedPr {
             number: open.number,
             title: open.title,
             why,
+            since: None,
         },
     }
 }
@@ -337,6 +381,11 @@ fn number_in(text: &str) -> Option<u64> {
 pub fn last_open(course: &Now, events: &[Event], record: Option<&WatcherRecord>) -> Vec<OpenPr> {
     let landed = landed_branches(events);
     let open = open_starts(events);
+    let set = events
+        .iter()
+        .rposition(|e| matches!(e.kind, Kind::Course { .. }));
+    let course_on = &events[set.unwrap_or(events.len())..];
+    let set = course_on.first().map_or(0, |e| e.at);
     let mut found = Vec::new();
     for item in &course.items {
         let at = events.iter().rposition(|e| {
@@ -352,7 +401,9 @@ pub fn last_open(course: &Now, events: &[Event], record: Option<&WatcherRecord>)
         }
         // Whether it is open, and its number once known.
         let (mut is_open, mut pr, mut closed) = (false, None, None);
+        let mut from = joined(course_on, item).unwrap_or(set);
         for e in since {
+            let was_open = is_open;
             match &e.kind {
                 Kind::PullRequestChanged {
                     start: s, pr: url, ..
@@ -378,6 +429,9 @@ pub fn last_open(course: &Now, events: &[Event], record: Option<&WatcherRecord>)
                 }
                 _ => {}
             }
+            if is_open && !was_open {
+                from = from.max(e.at);
+            }
         }
         // What closed after the watcher's last look isn't open by its record,
         // nor what closed at all by a line a watcher that starts took over
@@ -395,15 +449,29 @@ pub fn last_open(course: &Now, events: &[Event], record: Option<&WatcherRecord>)
                 item: item.clone(),
                 number: pr,
                 title: None,
+                from,
             });
         }
     }
+    let at = |id: &str| events.iter().find(|e| e.id == id).map_or(0, |e| e.at);
     found.extend(course::added(events).into_iter().map(|a| OpenPr {
+        from: at(&a.event).max(set),
         item: a.id(),
         number: Some(a.number),
         title: Some(a.title),
     }));
     found
+}
+
+/// When `item` last joined the course whose events are `on`, if after it was
+/// set.
+fn joined(on: &[Event], item: &str) -> Option<u64> {
+    let joins = |e: &&Event| match &e.kind {
+        Kind::CourseAdded { items, .. } => items.iter().any(|i| i == item),
+        Kind::CourseGrown { added, .. } => added.iter().any(|a| a.item == item),
+        _ => false,
+    };
+    on.iter().rfind(joins).map(|e| e.at)
 }
 
 /// Why the watcher doesn't hear `watched` live, in its own words.
@@ -445,8 +513,9 @@ pub fn a_let_go() -> String {
             item: "0012".to_owned(),
             number,
             title: None,
+            from: 0,
         };
-        row(open, String::new())
+        row(open, String::new(), None)
     };
     let said = |rows: Vec<Row>| {
         let open = Unwatched {
@@ -498,7 +567,55 @@ mod tests {
             pr: on_github.then(|| "https://github.com/o/r/pull/7".to_owned()),
             heard: heard.to_owned(),
             why: Some(why.to_owned()),
+            since: None,
         }
+    }
+
+    // Ticket 0260: the pane says it only of one unwatched for a while.
+    #[test]
+    fn a_gap_is_counted_from_the_last_time_it_was_heard_across_watchers() {
+        let of = |heard: &str, looked| WatcherRecord {
+            looked,
+            began: Some(looked),
+            prs: vec![watched(heard, "limit", true)],
+            ..WatcherRecord::default()
+        };
+        let since = |r: &WatcherRecord| r.prs[0].since;
+        let live = of("live", 1000).after(None);
+        assert_eq!(since(&live), None);
+        // Killed, it last heard at its last look.
+        assert_eq!(gone_since(Some(&live), "0001", "", None), Some(1000));
+        // The next ones go on from there, until one hears it.
+        let starting = of("polled", 1200).after(Some(&live));
+        let polled = of("no", 1500).after(Some(&starting));
+        assert_eq!((since(&starting), since(&polled)), (Some(1000), Some(1000)));
+        assert_eq!(gone_since(Some(&polled), "0001", "", None), Some(1000));
+        assert_eq!(since(&of("live", 1600).after(Some(&polled))), None);
+        // One no watcher knew: since it opened.
+        assert_eq!(since(&of("polled", 1700).after(None)), Some(1700));
+        assert_eq!(gone_since(Some(&live), "0002", "", None), Some(0));
+        assert_eq!(gone_since(None, "0001", "", None), Some(0));
+    }
+
+    #[test]
+    fn anothers_watcher_hears_nothing_for_the_conductor_since_it_began() {
+        let mut live = WatcherRecord {
+            looked: 9000,
+            began: Some(2000),
+            prs: vec![watched("live", "", true)],
+            ..WatcherRecord::default()
+        };
+        let gone = |r: &WatcherRecord, why, at| gone_since(Some(r), "0001", why, at);
+        assert_eq!(gone(&live, OTHER_CHAT, Some(100)), Some(2000));
+        assert_eq!(gone(&live, OTHER_COURSE, None), Some(2000));
+        // The chat that conducts took over only then.
+        assert_eq!(gone(&live, OTHER_CHAT, Some(8900)), Some(8900));
+        // Nothing heard it before that watcher either.
+        live.prs[0].since = Some(1500);
+        assert_eq!(gone(&live, OTHER_COURSE, None), Some(1500));
+        // A watcher of an older Shuyi Crew says no such time.
+        live.began = None;
+        assert_eq!(gone(&live, OTHER_CHAT, None), None);
     }
 
     #[test]
@@ -549,8 +666,9 @@ mod tests {
                 item: item.to_owned(),
                 number,
                 title: None,
+                from: 0,
             };
-            row(open, why.to_owned())
+            row(open, why.to_owned(), None)
         };
         let mut open = Unwatched {
             rows: vec![

@@ -127,8 +127,8 @@ has run them yet, as installing it needs a sign-in (ticket 0162).
 - **The mod**, `hooks/register.tsx` and the drawings beside it: the pane
   (`/studio`, or on its own in a wide window), the band, a toast when a
   question arrives, and a refused edit's row in the CLI's plain words. Under
-  the map, one line names the pull requests that aren't watched live, the
-  reason on hover, while there are any (ticket 0260). A
+  the map, one line names the pull requests that haven't been watched live
+  for more than five minutes, the reason on hover (ticket 0260). A
   press that would change the studio's state (the level) puts your words
   in the chat and does nothing else. In the desktop app, a press on a
   worker opens its own chat; one that needs you asks there, with a button

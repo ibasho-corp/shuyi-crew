@@ -216,7 +216,8 @@
             "properties": {
               "number": { "type": ["integer", "null"], "minimum": 1, "description": "Null where nothing said it yet." },
               "title": { "type": ["string", "null"] },
-              "why": { "type": "string", "description": "In plain words: `no watcher runs`, or how it is checked instead and why." }
+              "why": { "type": "string", "description": "In plain words: `no watcher runs`, or how it is checked instead and why." },
+              "since": { "type": "integer", "minimum": 0, "description": "Since when it isn't, in seconds since the epoch, across the gap between two watchers (ticket 0260); absent where that isn't known." }
             }
           }
         }

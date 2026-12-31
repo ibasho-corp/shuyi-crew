@@ -422,6 +422,13 @@ pub fn conductor(store: &Store) -> Option<String> {
     (!id.is_empty()).then(|| id.to_owned())
 }
 
+/// Since when that session is the conductor's, in seconds since the epoch.
+pub fn conductor_since(store: &Store) -> Option<u64> {
+    let noted = std::fs::metadata(store.dir().join(CONDUCTOR)).ok()?;
+    let since = noted.modified().ok()?.duration_since(std::time::UNIX_EPOCH);
+    since.ok().map(|d| d.as_secs())
+}
+
 /// Whether `session` is the one noted as the conductor's.
 pub fn is_conductor(store: &Store, session: &str) -> bool {
     conductor(store).is_some_and(|id| id == session)
@@ -432,9 +439,11 @@ pub fn own_session() -> Option<String> {
 }
 
 /// Notes the calling session as the one that conducts: `step`'s caller.
-/// A note that can't be written only makes `scope amend` refuse.
+/// A note that can't be written only makes `scope amend` refuse. One that
+/// stands isn't written again: its file's time is [`conductor_since`].
 pub fn note_conductor(store: &Store) {
     if let Some(session) = own_session()
+        && !is_conductor(store, session.trim())
         && let Err(e) = std::fs::write(store.dir().join(CONDUCTOR), format!("{session}\n"))
     {
         eprintln!("shuyi-crew: warning: the conductor's session can't be noted: {e}");

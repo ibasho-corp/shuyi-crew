@@ -350,13 +350,24 @@ function prNames(prs: readonly Unwatched[], columns = Infinity): string {
 
 const NOT_WATCHED = 'Not watched live: '
 
+/** How long a pull request goes unwatched before the pane says so, in seconds (0260): past the gap between two watchers. */
+export const UNWATCHED_S = 300
+
 /**
- * The pane's line on the pull requests that aren't watched live (0260), for
- * a row of `columns`, and its hover card: each reason once, in the CLI's
- * words, with whose it is where there are several. Null when all are.
+ * The pull requests that had gone unwatched for more than `UNWATCHED_S` when
+ * the CLI was asked, at `asked` in milliseconds (0260). One whose time isn't
+ * known, as from a CLI before it, isn't among them.
  */
-export function unwatchedLine(snapshot: Snapshot, columns: number): { line: string; reasons: string[] } | null {
-  const prs = snapshot.unwatched ?? []
+export function longUnwatched(snapshot: Snapshot | null, asked: number): Unwatched[] {
+  return (snapshot?.unwatched ?? []).filter(pr => typeof pr.since === 'number' && asked / 1000 - pr.since > UNWATCHED_S)
+}
+
+/**
+ * The pane's line on `prs`, the pull requests long unwatched (0260), for a
+ * row of `columns`, and its hover card: each reason once, in the CLI's
+ * words, with whose it is where there are several. Null when there is none.
+ */
+export function unwatchedLine(prs: readonly Unwatched[], columns: number): { line: string; reasons: string[] } | null {
   if (prs.length === 0) return null
   const whys = [...new Set(prs.map(pr => pr.why))]
   return {
