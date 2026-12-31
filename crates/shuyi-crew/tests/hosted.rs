@@ -3010,7 +3010,8 @@ fn two_looks_at_once_leave_one_watcher_and_a_killed_one_is_started_again() {
         said.contains("Not watched live: #7 (no watcher runs)"),
         "{said}"
     );
-    c.ok(&["watch", "--now", "--prose"]);
+    let said = c.ok(&["watch", "--now", "--prose"]);
+    assert!(!said.contains("Not watched"), "{said}");
     until("another hears it", || c.beside(7) != first);
     assert!(!c.ok(&["status"]).contains("Not watched"));
 }

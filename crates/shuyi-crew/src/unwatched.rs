@@ -237,7 +237,14 @@ fn read(
     };
     let mut rows = Vec::new();
     let Some(why) = why else {
-        let watched = record.map_or_else(Vec::new, |r| r.prs);
+        let watched = record.map_or_else(Vec::new, |mut r| {
+            // One beside a course of chats was just started by this very call:
+            // there is nothing to do about it.
+            if r.course.is_some() {
+                r.prs.retain(|w| w.why.as_deref() != Some("starting"));
+            }
+            r.prs
+        });
         for pr in open {
             let its = watched.iter().find(|w| w.item == pr.item);
             // One the watcher doesn't know yet, its next look finds.
