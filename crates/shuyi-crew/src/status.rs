@@ -176,6 +176,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         planned.cap.as_ref().and_then(|c| UsageNote::of(c, true)),
     );
     let follow_ups = crate::grown::of_plan(root, &planned);
+    let marks = planned.marks;
     let (live, events) = (planned.live, planned.events);
 
     let mut by_item: BTreeMap<String, u64> = BTreeMap::new();
@@ -214,6 +215,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         course: course_line(&events),
         mode: crate::course::attention_word(crate::course::attention(&events)).to_owned(),
         groups: Vec::new(),
+        next: marks,
         lines: Vec::new(),
         regroup: Vec::new(),
         prs: pr_rows(root, config, &events),

@@ -24,7 +24,7 @@ use shuyi_crew::answers::GraphV1;
 use shuyi_crew::conduct::{self, Place, worker_brief, worker_prompt};
 use shuyi_crew::harness::{self, Harnesses};
 use shuyi_crew::roles::Role;
-use shuyi_crew_plan::Target;
+use shuyi_crew_plan::{ItemId, Target};
 
 use crate::config::Config;
 use crate::course;
@@ -503,6 +503,10 @@ pub struct LaunchRow {
     /// worker may be running already (ticket 0142).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub before: Option<String>,
+    /// Why it started though a mark or an earlier group of the course still
+    /// has an item that hasn't, in a line for the user (ticket 0281).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passed_over: Option<String>,
     /// Its launch's note, an unknown word of the pair passed over (ticket
     /// 0180): said once in the answer's `notes`, not in the row.
     #[serde(skip)]
@@ -669,6 +673,7 @@ fn rows_prose(answer: &StepV1, rows: &str) -> Vec<String> {
             r.effort,
             r.prompt
         ));
+        lines.extend(r.passed_over.clone());
     }
     for r in &answer.resume {
         lines.push(format!(
@@ -946,6 +951,7 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
         match starter.start(&item, turn.map(|t| t.start.as_str()), speculative, scored) {
             Ok(Started::New(mut row)) => {
                 made.insert(row.start.clone());
+                row.passed_over = passed_over(&planned, &item, &[]);
                 answer.notes.extend(row.note.take());
                 answer.launches.push(*row);
             }
@@ -1024,13 +1030,24 @@ fn watched(root: &Path, config: &Config, store: &Store, events: &[Event], answer
     answer.unwatched = unwatched.rows;
 }
 
-/// The items `planned` admits, in its order, and whether each is
-/// speculative.
+/// Why `item` starts before what is ahead of it, `left` the ready items of
+/// another model or effort than the chat that asks.
+fn passed_over(planned: &plan::Planned, item: &str, left: &[String]) -> Option<String> {
+    let left: Vec<ItemId> = left.iter().map(|i| ItemId::new(i.as_str())).collect();
+    let passed = planned.plan.passed(&ItemId::new(item), &left)?;
+    Some(passed.line)
+}
+
+/// The items `planned` admits, in the course's order of priority and then its
+/// own, and whether each is speculative.
 fn admitted(planned: &plan::Planned) -> Vec<(String, bool)> {
     let run = planned.plan.run.iter().map(|i| (i.0.clone(), false));
     let speculative = planned.plan.speculative.iter();
-    run.chain(speculative.map(|i| (i.0.clone(), true)))
-        .collect()
+    let mut all: Vec<(String, bool)> = run
+        .chain(speculative.map(|i| (i.0.clone(), true)))
+        .collect();
+    all.sort_by_cached_key(|(i, _)| planned.plan.turn(&ItemId::new(i.as_str())));
+    all
 }
 
 /// The chat that asks for its next item (ticket 0238).
@@ -1122,7 +1139,10 @@ pub fn one(
             }
             let scored = planned.scored.get(&item).map_or(&[][..], Vec::as_slice);
             match starter.start(&item, None, speculative, scored) {
-                Ok(Started::New(row)) => return Ok(One::Row(row)),
+                Ok(Started::New(mut row)) => {
+                    row.passed_over = passed_over(&planned, &item, &left);
+                    return Ok(One::Row(row));
+                }
                 Ok(Started::Resume(_)) => {}
                 Err(why) => eprintln!("shuyi-crew: {item} isn't started: {why}"),
             }
@@ -2317,6 +2337,7 @@ fn row(
         chat: awaits.then(|| Chat::of(item, &how.branch, &start.id)),
         ended,
         before: None,
+        passed_over: None,
         note: launch.note.clone(),
     })
 }
@@ -2404,6 +2425,7 @@ mod tests {
                     "E4065",
                 )),
                 ended: None,
+                passed_over: None,
                 before: Some(before_line(item, &worktree)),
                 note: None,
                 worktree,

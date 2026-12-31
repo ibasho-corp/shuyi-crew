@@ -11,6 +11,7 @@ use crate::model::{
     Attention, Code, Discovered, Edge, EdgeKind, Graph, Held, Human, Item, ItemId, Mode, Params,
     Plan, Running, Why,
 };
+use crate::order::{Place, Priority, tiers};
 use crate::score::{Hold, Verdict, holds_of, pair};
 
 /// The most bytes of a why's line (ADR-0187 §2).
@@ -46,14 +47,15 @@ struct Look {
 /// past its retry bound, a decision or a setup the user hasn't answered,
 /// or a sign-off item worked and not signed off; and, on a course that
 /// doesn't fill, it is on the course, and as no follow-up past the
-/// generations the course takes (ticket 0055). Ready items are taken course first
-/// (ticket 3732), then by (rank, critical-path length descending, id)
+/// generations the course takes (ticket 0055). Ready items are taken place by
+/// place of the course's order of priority, when it has one (ticket 0281,
+/// [`Course::order`](crate::Course)), course first (ticket 3732), then by (rank, critical-path length descending, id)
 /// while a slot is left ([`Params::cap`] agents, [`Params::sessions`]
 /// sessions), no `Exclusive` resource is shared with a running or taken
 /// item, and the pair's verdict ([`Params::verdicts`]' when given, else
 /// [`pair`]'s) lets them run together. An item whose worst score is in
 /// `[speculate_from, hold_at)` runs as speculative, after the clean items
-/// had their slots, scored against those items (a `Soft` edge each). It
+/// of its place had their slots, scored against those items (a `Soft` edge each). It
 /// lands when it passes, before or after them: a `Soft` edge orders
 /// nothing at landing (ticket 0125). Every other open item is held, with
 /// one why.
@@ -85,6 +87,15 @@ pub fn plan(graph: &Graph, running: &[Running], params: &Params) -> Plan {
             &item.id,
         )
     });
+    let order = params.course.as_ref().map_or(&[][..], |c| &c.order);
+    let tiers = if order.is_empty() {
+        alloc::vec![(None, open.clone())]
+    } else {
+        tiers(order, &open, &live.ids, &live.waits, off_course)
+    };
+    if !order.is_empty() {
+        open = tiers.iter().flat_map(|(_, t)| t.iter().copied()).collect();
+    }
 
     let planner = Planner {
         graph: &graph,
@@ -111,17 +122,52 @@ pub fn plan(graph: &Graph, running: &[Running], params: &Params) -> Plan {
             wave.outcome.insert(i, Outcome::Held(why));
         }
     }
-    // First the items that are clean, then the speculative ones.
-    let mut deferred = Vec::new();
-    for &i in &open {
-        if !wave.outcome.contains_key(&i) && !wave.consider(i, live.items[i], &planner, false) {
-            deferred.push(i);
+    // Place by place, first the items that are clean, then the speculative
+    // ones.
+    for (_, tier) in &tiers {
+        let mut deferred = Vec::new();
+        for &i in tier {
+            if !wave.outcome.contains_key(&i) && !wave.consider(i, live.items[i], &planner, false) {
+                deferred.push(i);
+            }
+        }
+        for i in deferred {
+            wave.consider(i, live.items[i], &planner, true);
         }
     }
-    for i in deferred {
-        wave.consider(i, live.items[i], &planner, true);
+    let mut plan = wave.into_plan(&live, &open);
+    if !order.is_empty() {
+        plan.places = placed(order, tiers, &live, off_course);
+        plan.say_passed_over();
     }
-    wave.into_plan(&live, &open)
+    plan
+}
+
+/// The places of `tiers`, made of `order`: each with its open items, then
+/// those of the course it names that the graph doesn't hold.
+fn placed(
+    order: &[Place],
+    tiers: Vec<(Option<Priority>, Vec<usize>)>,
+    live: &Live<'_>,
+    off_course: impl Fn(&ItemId) -> bool,
+) -> Vec<Place> {
+    let mut seen: BTreeSet<&ItemId> = BTreeSet::new();
+    let mut places = Vec::new();
+    for (at, (by, tier)) in tiers.into_iter().enumerate() {
+        let mut items: Vec<ItemId> = tier.into_iter().map(|i| live.ids[i].clone()).collect();
+        let mut unlisted: Vec<&ItemId> = order.get(at).map_or_else(Vec::new, |place| {
+            let ids = place.items.iter();
+            ids.filter(|id| live.state(id) == "unknown" && !off_course(id))
+                .collect()
+        });
+        unlisted.sort();
+        unlisted.retain(|id| seen.insert(id));
+        items.extend(unlisted.into_iter().cloned());
+        if by.is_some() || !items.is_empty() {
+            places.push(Place { by, items });
+        }
+    }
+    places
 }
 
 /// The items not done, their waits, their cycles and critical paths.
@@ -657,7 +703,7 @@ pub fn no_footprint(item: impl Into<ItemId>, error: &str) -> Held {
 }
 
 /// `line`, cut to [`WHY_BYTES`] bytes with a `…` when it is longer.
-fn fit(mut line: String) -> String {
+pub(crate) fn fit(mut line: String) -> String {
     if line.len() <= WHY_BYTES {
         return line;
     }

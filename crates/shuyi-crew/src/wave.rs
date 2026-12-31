@@ -442,6 +442,73 @@ pub struct PlanV1 {
     pub held: Vec<HeldV1>,
     /// The edges the planner saw, sorted.
     pub edges: Vec<EdgeV1>,
+    /// The items to start though a mark or an earlier group of the course
+    /// still has one that hasn't started; left out when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passed_over: Vec<PassedOverV1>,
+}
+
+/// An item to start, and what it passes over.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PassedOverV1 {
+    /// The item to start.
+    pub item: String,
+    /// The marks and groups ahead of it, in order.
+    pub over: Vec<OverV1>,
+    /// One line for the user, `<item> started: <why>`, at most 160 bytes.
+    #[schemars(length(max = 160))]
+    pub line: String,
+}
+
+/// A mark or a group passed over: one of `item` and `group`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct OverV1 {
+    /// The item marked next.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+    /// The group, by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Whether it is marked next.
+    pub next: bool,
+    /// Its items that haven't started, counted by why, the most first.
+    pub held: Vec<PassedV1>,
+}
+
+/// How many items haven't started for one reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PassedV1 {
+    /// The reason.
+    pub why: PassedWhyV1,
+    /// How many.
+    pub items: u32,
+}
+
+/// Why an item ahead of the one to start hasn't started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PassedWhyV1 {
+    /// It waits for other tickets.
+    Tickets,
+    /// It overlaps with running work.
+    Overlap,
+    /// It needs more workers than are free.
+    Workers,
+    /// It waits for the user.
+    User,
+    /// It is parked.
+    Parked,
+    /// It failed past its retry bound.
+    Failed,
+    /// A problem holds it.
+    Problem,
+    /// Its footprint can't be read.
+    Footprint,
+    /// It needs another model or effort than the chat that asks.
+    Chat,
 }
 
 /// An item held, and why.
@@ -559,8 +626,41 @@ impl PlanV1 {
                 })
                 .collect::<Result<_, String>>()?,
             edges: plan.edges.iter().map(edge).collect::<Result<_, _>>()?,
+            passed_over: plan
+                .passed_over
+                .iter()
+                .map(|p| {
+                    Ok(PassedOverV1 {
+                        item: p.item.to_string(),
+                        over: p.over.iter().map(over).collect::<Result<_, String>>()?,
+                        line: p.line.clone(),
+                    })
+                })
+                .collect::<Result<_, String>>()?,
         })
     }
+}
+
+fn over(over: &shuyi_crew_plan::Over) -> Result<OverV1, String> {
+    use shuyi_crew_plan::Priority;
+    let (item, group, next) = match &over.by {
+        Priority::NextItem(id) => (Some(id.to_string()), None, true),
+        Priority::NextGroup(name) => (None, Some(name.clone()), true),
+        Priority::Group(name) => (None, Some(name.clone()), false),
+        _ => return Err("the plan passes over what plan/v1 has no word for".to_owned()),
+    };
+    let held = over.held.iter().map(|(why, items)| {
+        Ok(PassedV1 {
+            why: same(why)?,
+            items: *items,
+        })
+    });
+    Ok(OverV1 {
+        item,
+        group,
+        next,
+        held: held.collect::<Result<_, String>>()?,
+    })
 }
 
 fn why(why: &shuyi_crew_plan::Why) -> Result<WhyV1, String> {

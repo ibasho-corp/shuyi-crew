@@ -97,6 +97,7 @@ mod course;
 mod glob;
 mod land;
 mod model;
+mod order;
 mod pack;
 mod pane;
 pub mod plain;
@@ -117,14 +118,15 @@ pub use model::{
     Human, Item, ItemId, Lift, LiftWord, Mode, OutOfRange, PATH, Params, PathWeight, Permille,
     Plan, ProblemId, QuestionId, Resource, ResourceId, ResourceWeight, Running, Weights, Why, Word,
 };
+pub use order::{Over, Passed, PassedOver, Place, Priority};
 pub use pack::{
     Cut, JOURNAL_EVENTS, PACK_BUDGET, Pack, PackInput, Part, ReadId, SHORT, Section, Shown,
     item_text, pack, pack_digest, read_since, short,
 };
 pub use pane::{
-    Change, Group, GroupCount, Grouping, LastPlan, LineFor, Pane, PaneInput, PaneItem, PaneRun,
-    Preview, PreviewState, Reviews, Row, RunState, Signals, Tally, Thread, UnwatchedPr, counts,
-    merge, pane, run_state, tally, window,
+    Change, Group, GroupCount, Grouping, LastPlan, LineFor, Mark, NextMark, Pane, PaneInput,
+    PaneItem, PaneRun, Preview, PreviewState, Reorder, Reviews, Row, RunState, Signals, Tally,
+    Thread, UnwatchedPr, counts, merge, pane, run_state, tally, window,
 };
 pub use plain::check as check_plain;
 pub use plan::{WHY_BYTES, no_footprint, plan};
@@ -134,7 +136,7 @@ pub use score::{
 };
 pub use status::{
     BUDGET, CapLine, Charter, CheckIn, CheckRow, CourseLine, FollowUpKind, FollowUpRow, GroupLine,
-    HeldRow, InboxLine, ItemLine, Limits, MemoryLine, OwedRow, PrRow, ProblemIn, ProblemRow,
-    RegroupKind, RegroupRow, RunningIn, RunningRow, Status, StatusInput, ThreadRow, WakeRow, Wave,
-    WaveRow, code_word, fit, regroup, status, text as status_text,
+    HeldRow, InboxLine, ItemLine, Limits, MemoryLine, NextLine, OwedRow, PrRow, ProblemIn,
+    ProblemRow, RegroupKind, RegroupRow, RunningIn, RunningRow, Status, StatusInput, ThreadRow,
+    WakeRow, Wave, WaveRow, code_word, fit, regroup, status, text as status_text,
 };

@@ -433,6 +433,7 @@ pub fn every_user_text() -> Vec<String> {
         })
         .collect();
     let pane = Pane {
+        next: vec![],
         cap: None,
         goal: Some("E12 on t0001-x".to_owned()),
         chats: false,
@@ -503,6 +504,7 @@ mod tests {
 
     fn pane(runs: Vec<PaneRun>, questions: u32) -> Pane {
         Pane {
+            next: vec![],
             cap: None,
             goal: Some("3D rendering".to_owned()),
             chats: false,

@@ -216,7 +216,7 @@
           "enum": ["attended", "hands-off"]
         },
         "groups": {
-          "description": "The conductor's groups in force (tickets 3732, 0045): the course's, as `shuyi-crew groups` revised them, each with its line; so a compacted chat reads them back.",
+          "description": "The conductor's groups in force (tickets 3732, 0045): the course's, as `shuyi-crew groups` revised them, each with its line, in the course's order of priority (ticket 0281), one with nothing started included; so a compacted chat reads them back.",
           "type": "array",
           "items": {
             "type": "object",
@@ -226,6 +226,24 @@
               "name": { "type": "string" },
               "items": { "type": "array", "items": { "type": "string" } },
               "line": { "type": ["string", "null"], "description": "The conductor's line for the group, in the user's words." }
+            }
+          }
+        },
+        "next": {
+          "description": "What is marked next, the first first (`course --next`, ticket 0281), each an item or a group, with the open blockers of its items through every level; left out when nothing is.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["up", "off_course", "elsewhere"],
+            "oneOf": [{ "required": ["item"] }, { "required": ["group"] }],
+            "properties": {
+              "item": { "type": "string" },
+              "group": { "type": "string" },
+              "up": { "type": "array", "items": { "type": "string" }, "description": "The blockers on the course not started yet: they go just ahead of it." },
+              "off_course": { "type": "array", "items": { "type": "string" }, "description": "The blockers the course doesn't hold: `course --add` puts one on." },
+              "elsewhere": { "type": "array", "items": { "type": "string" }, "description": "The blockers the project doesn't list: another project's." }
             }
           }
         },

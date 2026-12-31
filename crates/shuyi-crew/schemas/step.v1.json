@@ -224,6 +224,7 @@
           }
         },
         "ended": { "type": "string", "description": "For a run to resume: how its last session ended, `E<n> <outcome>[: <why>]`." },
+        "passed_over": { "type": "string", "maxLength": 160, "description": "Why it started though a mark or an earlier group of the course still has an item that hasn't, in one line for the user (ticket 0281)." },
         "before": { "type": "string", "description": "On an `unlaunched` row: what to do before sending `prompt` (list the harness's sessions; a live one in this worktree is this start's worker)." }
       }
     }

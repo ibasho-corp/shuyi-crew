@@ -18,6 +18,13 @@
         "$ref": "#/$defs/HeldV1"
       }
     },
+    "passed_over": {
+      "description": "The items to start though a mark or an earlier group of the course\nstill has one that hasn't started; left out when there is none.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PassedOverV1"
+      }
+    },
     "run": {
       "description": "The items to start, in the order they were picked.",
       "type": "array",
@@ -207,6 +214,141 @@
       "required": [
         "item",
         "why"
+      ]
+    },
+    "OverV1": {
+      "description": "A mark or a group passed over: one of `item` and `group`.",
+      "type": "object",
+      "properties": {
+        "group": {
+          "description": "The group, by name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "held": {
+          "description": "Its items that haven't started, counted by why, the most first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PassedV1"
+          }
+        },
+        "item": {
+          "description": "The item marked next.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "next": {
+          "description": "Whether it is marked next.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "next",
+        "held"
+      ]
+    },
+    "PassedOverV1": {
+      "description": "An item to start, and what it passes over.",
+      "type": "object",
+      "properties": {
+        "item": {
+          "description": "The item to start.",
+          "type": "string"
+        },
+        "line": {
+          "description": "One line for the user, `<item> started: <why>`, at most 160 bytes.",
+          "type": "string",
+          "maxLength": 160
+        },
+        "over": {
+          "description": "The marks and groups ahead of it, in order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OverV1"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "item",
+        "over",
+        "line"
+      ]
+    },
+    "PassedV1": {
+      "description": "How many items haven't started for one reason.",
+      "type": "object",
+      "properties": {
+        "items": {
+          "description": "How many.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "why": {
+          "description": "The reason.",
+          "$ref": "#/$defs/PassedWhyV1"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "why",
+        "items"
+      ]
+    },
+    "PassedWhyV1": {
+      "description": "Why an item ahead of the one to start hasn't started.",
+      "oneOf": [
+        {
+          "description": "It waits for other tickets.",
+          "type": "string",
+          "const": "tickets"
+        },
+        {
+          "description": "It overlaps with running work.",
+          "type": "string",
+          "const": "overlap"
+        },
+        {
+          "description": "It needs more workers than are free.",
+          "type": "string",
+          "const": "workers"
+        },
+        {
+          "description": "It waits for the user.",
+          "type": "string",
+          "const": "user"
+        },
+        {
+          "description": "It is parked.",
+          "type": "string",
+          "const": "parked"
+        },
+        {
+          "description": "It failed past its retry bound.",
+          "type": "string",
+          "const": "failed"
+        },
+        {
+          "description": "A problem holds it.",
+          "type": "string",
+          "const": "problem"
+        },
+        {
+          "description": "Its footprint can't be read.",
+          "type": "string",
+          "const": "footprint"
+        },
+        {
+          "description": "It needs another model or effort than the chat that asks.",
+          "type": "string",
+          "const": "chat"
+        }
       ]
     },
     "PlanTag": {

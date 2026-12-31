@@ -11,6 +11,7 @@ use core::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::order::{PassedOver, Place};
 use crate::score::Verdict;
 
 /// An id type: a newtype over its text.
@@ -862,6 +863,10 @@ pub struct Course {
     /// [`Code::FollowUpDepth`].
     #[serde(default)]
     pub follow_up_generations: u32,
+    /// Its order of priority (ticket 0281): what is marked next, then each
+    /// group. The items in none come after them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<Place>,
 }
 
 impl Course {
@@ -872,7 +877,15 @@ impl Course {
             fill: false,
             generations: Vec::new(),
             follow_up_generations: 0,
+            order: Vec::new(),
         }
+    }
+
+    /// In this order of priority (ticket 0281).
+    #[must_use]
+    pub fn with_order(mut self, order: Vec<Place>) -> Self {
+        self.order = order;
+        self
     }
 
     /// With these items on it as follow-ups, each of its generation, and
@@ -1249,6 +1262,14 @@ pub struct Plan {
     pub held: Vec<Held>,
     /// The edges, sorted.
     pub edges: Vec<Edge>,
+    /// The course's order of priority with the open items of each place, in
+    /// the order they were looked at (ticket 0281); empty with no order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<Place>,
+    /// The items that start though something ahead of them hasn't, each with
+    /// why (ticket 0281).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passed_over: Vec<PassedOver>,
 }
 
 impl Plan {

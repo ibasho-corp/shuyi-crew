@@ -113,6 +113,8 @@ pub struct Planned {
     pub turns: Vec<Turn>,
     /// What the look at the land lock had to say.
     pub notes: Vec<String>,
+    /// What is marked next, each with its open blockers (ticket 0281).
+    pub marks: Vec<shuyi_crew_plan::NextLine>,
 }
 
 impl Planned {
@@ -301,9 +303,8 @@ pub fn wave_again(
         sources.turns(queue, live.clone(), 1)
     };
     let made = sources.plan(&beside)?;
-    for warning in &made.warnings {
-        eprintln!("shuyi-crew: {warning}");
-    }
+    let say = |warning| eprintln!("shuyi-crew: {warning}");
+    made.warnings.iter().for_each(say);
     let mut plan = made.plan;
     for turn in turns.iter().rev() {
         plan.run
@@ -313,13 +314,14 @@ pub fn wave_again(
         live.retain(|r| r.started || r.branch != turn.branch);
     }
     // An item a run works is never held: the planner leaves it out too.
-    plan.held.extend(
+    plan.hold(
         no_footprint
             .iter()
             .filter(|(id, _)| !live.iter().any(|r| r.item == *id))
             .map(|(id, e)| shuyi_crew_plan::no_footprint(id.as_str(), e)),
     );
     Ok(Planned {
+        marks: course::order::marks(&events, planning.listing.as_ref()),
         scored: scored(&plan, &made.graph, &made.running),
         plan,
         cap: Some(cap),
@@ -371,6 +373,7 @@ fn nothing_ready(
         awaiting,
         turns: Vec::new(),
         notes,
+        marks: Vec::new(),
     })
 }
 

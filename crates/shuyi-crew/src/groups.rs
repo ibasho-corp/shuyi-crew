@@ -20,10 +20,10 @@ use std::process::ExitCode;
 
 use shuyi_crew::secret;
 use shuyi_crew_plan::plain::{Known, check};
-use shuyi_crew_plan::{Change, Grouping, LineFor, RegroupRow, merge};
+use shuyi_crew_plan::{Change, Grouping, LineFor, RegroupRow, Reorder};
 
 use crate::run::check_id;
-use crate::store::{Event, Group, Kind, Store, Wording, Writer};
+use crate::store::{Event, Group, Kind, Marked, Outcome, Store, Wording, Writer};
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
@@ -167,30 +167,66 @@ fn line(text: &str) -> Result<(String, Option<String>), String> {
 
 /// The groups and lines in force in `events`: the course's groups (the
 /// last `course` event, unless a `course-ended` came after it), then each
-/// `groups` or `course-added` event after it. A new course starts its
-/// groups anew.
+/// `groups` or `course-added` event after it, in the order of priority its
+/// `course-ordered` events give, with their marks, each until what it marks
+/// landed (ticket 0281). A new course starts its groups anew.
 pub fn in_force(events: &[Event]) -> Grouping {
     let from = events
         .iter()
         .rposition(|e| matches!(e.kind, Kind::Course { .. } | Kind::CourseEnded {}));
-    let start: Vec<(String, Vec<String>)> = match from.map(|i| &events[i].kind) {
-        Some(Kind::Course { groups, .. }) => groups
-            .iter()
-            .map(|g| (g.name.clone(), g.items.clone()))
-            .collect(),
-        _ => Vec::new(),
-    };
-    let changes: Vec<Change> = events[from.map_or(0, |i| i + 1)..]
-        .iter()
-        .filter_map(|e| match &e.kind {
-            Kind::Groups { groups, lines } => Some(change(groups, lines)),
+    let first = from.unwrap_or(0);
+    let mut grouping = Grouping::default();
+    let mut landed: BTreeSet<&str> = BTreeSet::new();
+    for (at, e) in events.iter().enumerate() {
+        // Read from the first event on, as an item may have landed before
+        // the course was set anew.
+        match &e.kind {
+            Kind::Landed { item, .. } => {
+                landed.insert(item);
+            }
+            Kind::Finish { item, outcome, .. } if Outcome::read(outcome) == Outcome::Landed => {
+                landed.insert(item);
+            }
+            Kind::Start { item, .. } => {
+                landed.remove(item.as_str());
+            }
+            _ => {}
+        }
+        if at < first {
+            continue;
+        }
+        match &e.kind {
             // Items added to the course name their groups as a `groups`
             // event does (ticket 0120).
-            Kind::CourseAdded { groups, .. } => Some(change(groups, &[])),
-            _ => None,
-        })
-        .collect();
-    merge(&start, &changes)
+            Kind::Course { groups, .. } | Kind::CourseAdded { groups, .. } => {
+                grouping.apply(&change(groups, &[]));
+            }
+            Kind::Groups { groups, lines } => grouping.apply(&change(groups, lines)),
+            Kind::CourseOrdered {
+                order,
+                next,
+                not_next,
+            } => grouping.reorder(&Reorder {
+                order: order.clone(),
+                next: next.iter().filter_map(marked).collect(),
+                not_next: not_next.iter().filter_map(marked).collect(),
+            }),
+            _ => {}
+        }
+        if !grouping.next.is_empty() {
+            grouping.end_marks(|i| landed.contains(i));
+        }
+    }
+    grouping
+}
+
+/// What `mark` names, as the planner has it.
+fn marked(mark: &Marked) -> Option<LineFor> {
+    match (&mark.group, &mark.item) {
+        (Some(g), _) => Some(LineFor::Group(g.clone())),
+        (None, Some(i)) => Some(LineFor::Item(i.clone())),
+        (None, None) => None,
+    }
 }
 
 /// What is out of balance in the groups in force in `events` (ticket
@@ -451,6 +487,57 @@ mod tests {
             chats: false,
             milestones: None,
         }
+    }
+
+    fn mark(group: Option<&str>, item: Option<&str>) -> Marked {
+        Marked {
+            group: group.map(str::to_owned),
+            item: item.map(str::to_owned),
+        }
+    }
+
+    /// Ticket 0281: the order and the marks are the journal's alone, and an
+    /// older journal keeps the order the groups were named in.
+    #[test]
+    fn the_order_in_force_is_folded_from_the_journal() {
+        let ordered = |order: &[&str], next: Vec<Marked>| Kind::CourseOrdered {
+            order: order.iter().map(|g| (*g).to_owned()).collect(),
+            next,
+            not_next: vec![],
+        };
+        let landed = |item: &str| Kind::Landed {
+            item: item.to_owned(),
+            pr: None,
+            commit: None,
+            base: None,
+            title: None,
+            to: vec![],
+        };
+        let names = |events: &[Event]| -> Vec<String> {
+            let groups = in_force(events).groups;
+            groups.into_iter().map(|g| g.name).collect()
+        };
+        let marks = |events: &[Event]| in_force(events).next.len();
+        let mut events = vec![
+            event(1, landed("4")),
+            event(2, course(&[("a", &["1", "2"]), ("b", &["3", "4"])])),
+        ];
+        assert_eq!(names(&events), ["a", "b"]);
+        let next = vec![mark(None, Some("1")), mark(Some("b"), None)];
+        events.push(event(3, ordered(&["b"], next)));
+        assert_eq!(names(&events), ["b", "a"]);
+        assert_eq!(marks(&events), 2);
+        // One of `b` landed before the course: the other's landing ends it.
+        events.push(event(4, landed("3")));
+        assert_eq!(marks(&events), 1);
+        events.push(event(5, landed("1")));
+        assert_eq!(marks(&events), 0);
+        // A new course has neither.
+        events.push(event(6, ordered(&[], vec![mark(None, Some("2"))])));
+        assert_eq!(marks(&events), 1);
+        events.push(event(7, course(&[("a", &["1"]), ("b", &["2"])])));
+        assert_eq!((names(&events).len(), marks(&events)), (2, 0));
+        assert_eq!(names(&events), ["a", "b"]);
     }
 
     #[test]

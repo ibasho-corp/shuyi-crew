@@ -52,7 +52,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew-plan/src/plan.rs`, `crates/shuyi-crew-plan/src/model.rs`, `crates/shuyi-crew-plan/src/pane.rs`, `crates/shuyi-crew-plan/src/status.rs`, `crates/shuyi-crew-plan/tests/golden/plans.ron`, `crates/shuyi-crew-plan/tests/golden.rs`, `crates/shuyi-crew-plan/tests/properties.rs`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/groups.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/plan.rs`, `crates/shuyi-crew/src/wave.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/next.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/schemas/status.v1.json`, `crates/shuyi-crew/schemas/status-pane.v1.json`, `crates/shuyi-crew/schemas/step.v1.json`, `docs/schemas/plan.v1.json`, `crates/shuyi-crew/tests/course.rs`, `crates/shuyi-crew/tests/next.rs`, `docs/course.md`, `docs/status.md`, `docs/live-state.md`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/course.md`, `studio/skills/conduct/references/off-thread.md`, `studio/skills/conduct/references/pause.md`, `studio/skills/conduct/references/journal-events.md`, `changelog/0281.md`
+**Touches:** `crates/shuyi-crew-plan/src/order.rs`, `crates/shuyi-crew-plan/src/lib.rs`, `crates/shuyi-crew-plan/src/plan.rs`, `crates/shuyi-crew-plan/src/model.rs`, `crates/shuyi-crew-plan/src/pane.rs`, `crates/shuyi-crew-plan/src/status.rs`, `crates/shuyi-crew-plan/tests/golden/plans.ron`, `crates/shuyi-crew-plan/tests/golden.rs`, `crates/shuyi-crew-plan/tests/properties.rs`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/course/order.rs`, `crates/shuyi-crew/src/mcp.rs`, `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/watch/question/tests.rs`, `crates/shuyi-crew/src/groups.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/plan.rs`, `crates/shuyi-crew/src/wave.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/next.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/schemas/status.v1.json`, `crates/shuyi-crew/schemas/status-pane.v1.json`, `crates/shuyi-crew/schemas/step.v1.json`, `docs/schemas/plan.v1.json`, `crates/shuyi-crew/tests/course.rs`, `crates/shuyi-crew/tests/next.rs`, `crates/shuyi-crew/tests/conduct.rs`, `docs/course.md`, `docs/status.md`, `docs/live-state.md`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/course.md`, `studio/skills/conduct/references/off-thread.md`, `studio/skills/conduct/references/pause.md`, `studio/skills/conduct/references/journal-events.md`, `changelog/0281.md`
 
 **In:**
 
@@ -236,6 +236,48 @@ A suggested plan.
 - Integration, in `tests/next.rs`: a chat takes its next item by the order.
 - In `tests/conduct.rs`, if a guard fits there: the skill names `--order`
   and `--next`.
+
+## Progress
+
+Written at a hand-off (the worker's chat was compacted, E6085).
+
+**Done, in code:** the planner (`order.rs`: places, tiers, the passed-over
+line; five golden cases, a property test) and the program:
+`course --order/--next/--not-next` alone or with `--add`
+(`course/order.rs`), the `course-ordered` event and its fold
+(`groups::in_force`), the marks in `status` and `status --pane`, the
+passed-over line in `plan --json`, `step` and `next`, and the hand-written
+schemas. The unit tests of both crates (686) and clippy on
+`shuyi-crew --all-targets` pass.
+
+**Not run yet:** any other integration test of `shuyi-crew`, the program itself
+with the new flags, `test-touched` on this stage, the rest of rule 9.
+
+**Next:**
+1. `cargo xtask crew`, then the integration tests of the schemas, `course`,
+   `status`, `step` and `next`. `docs/schemas/plan.v1.json` is blessed,
+   and the tests named for the schemas pass.
+2. Write the tests *Tests required* asks for: in `tests/course.rs`, in
+   `tests/next.rs`, and the guard in `tests/conduct.rs`. The fold's unit
+   test covers the order, the marks and their end; a rename and
+   `not_next` are tested only in the planner's `pane.rs`.
+3. Docs (`course.md` with its event table and what a call refuses,
+   `status.md`, `live-state.md`), the conduct skill's text, and
+   `changelog/0281.md`.
+4. Tick the criteria, completion notes, `ticket done`, rule 9, the report,
+   the pull request, Auto-fix, `land`.
+
+**What the branch doesn't show:**
+- The intent to 0271 (`aa9a8c04d1c022348`) was never sent, whatever
+  `announce`'s `coordinated` line says: send it, and word the pull
+  request's `Coordinated:` line so. 0271 edits `main.rs` and `lib.rs` of
+  `shuyi-crew`, so `order` is a module of `course.rs` and touches neither.
+- A group's mark holds the items the group had when marked, less those it
+  gave up since. A run that ended early and is offered again can be marked;
+  one at work, or done and waiting, needs no mark.
+- `next` is left out of `status` and its pane when nothing is marked.
+- The pull request is likely past 300 lines of shipping code: CodeRabbit
+  once, when `land` says so.
 
 ## Completion notes
 

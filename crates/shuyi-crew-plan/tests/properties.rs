@@ -16,8 +16,8 @@ use std::collections::BTreeSet;
 use std::thread;
 
 use shuyi_crew_plan::{
-    Given, Graph, Item, ItemId, Mode, Params, Permille, Plan, Problem, Resource, ResourceId,
-    Running, Verdict, WHY_BYTES, Word, check, plan,
+    Course, Given, Graph, Item, ItemId, Mode, Params, Permille, Place, Plan, Priority, Problem,
+    Resource, ResourceId, Running, Verdict, WHY_BYTES, Word, check, plan,
 };
 
 const EXCLUSIVE: &str = "registry:x";
@@ -432,6 +432,85 @@ fn random_graphs_never_break_the_cap_or_an_exclusive_resource() {
             assert!(new <= usize::from(!claimed), "{x}: {new} new\n{got:?}");
         }
     }
+}
+
+/// [`random_case`] on a course with an order of priority: marks, groups, and
+/// items in none or off it.
+fn ordered_case(rng: &mut Rng) -> (Graph, Vec<Running>, Params) {
+    let (graph, running, params) = random_case(rng);
+    let ids: Vec<ItemId> = graph.items.iter().map(|i| i.id.clone()).collect();
+    let mut order: Vec<Place> = ids
+        .iter()
+        .filter(|_| rng.chance(2))
+        .map(|i| Place::new(Priority::NextItem(i.clone()), vec![i.clone()]))
+        .collect();
+    rng.shuffle(&mut order);
+    let mut groups: Vec<Vec<ItemId>> = vec![Vec::new(); 3];
+    for i in &ids {
+        if let Some(group) = groups.get_mut(rng.below(4)) {
+            group.push(i.clone());
+        }
+    }
+    for (n, items) in groups.into_iter().enumerate() {
+        let name = format!("group {n}");
+        let by = if rng.chance(2) {
+            Priority::NextGroup(name)
+        } else {
+            Priority::Group(name)
+        };
+        order.push(Place::new(by, items));
+    }
+    let on = ids.into_iter().filter(|_| rng.chance(9)).collect();
+    let course = Course::new(on).with_fill(rng.chance(5)).with_order(order);
+    (graph, running, params.with_course(Some(course)))
+}
+
+/// Ticket 0281: whatever the order, no slot stays empty while an item can
+/// start, no running item is touched, and what starts is never ahead of a
+/// place it doesn't say it passed over.
+#[test]
+fn an_order_leaves_no_slot_empty_and_touches_nothing_that_runs() {
+    let mut rng = Rng(0x0281_0281_0281_0281);
+    let mut passed = 0;
+    for _ in 0..3000 {
+        let case = ordered_case(&mut rng);
+        let (graph, running, params) = &case;
+        let got = plan(graph, running, params);
+        let started: Vec<&ItemId> = got.run.iter().chain(&got.speculative).collect();
+        for run in running {
+            let named = started.contains(&&run.item) || got.held.iter().any(|h| h.item == run.item);
+            assert!(!named, "{} runs already\n{got:?}", run.item);
+        }
+        let mut then = running.clone();
+        then.extend(started.iter().map(|i| Running::new((*i).clone())));
+        let more = plan(graph, &then, params);
+        assert!(
+            more.run.is_empty() && more.speculative.is_empty(),
+            "{more:?} could start beside\n{got:?}\n{case:?}"
+        );
+        for item in started {
+            let ahead = &got.places[..got.turn(item) - 1];
+            let waiting = ahead.iter().filter(|p| {
+                let held = |i: &ItemId| got.held.iter().any(|h| h.item == *i);
+                p.by.is_some() && p.items.iter().any(held)
+            });
+            let said = got.passed_over.iter().find(|p| p.item == *item);
+            let said = said.map_or(0, |p| p.over.len());
+            assert_eq!(said, waiting.count(), "{item}\n{got:?}");
+            passed += said;
+        }
+        let bytes = serde_json::to_string(&got).unwrap_or_else(|e| panic!("{e}"));
+        let (g, r, mut p) = shuffled(&mut rng, &case);
+        if let Some(course) = &mut p.course {
+            rng.shuffle(&mut course.items);
+            for place in &mut course.order {
+                rng.shuffle(&mut place.items);
+            }
+        }
+        let again = serde_json::to_string(&plan(&g, &r, &p)).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(bytes, again, "{case:?}");
+    }
+    assert!(passed > 100, "{passed}");
 }
 
 #[test]
