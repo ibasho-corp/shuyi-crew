@@ -953,9 +953,9 @@ fn outside_a_repository_start_and_claim_say_why_not_detached() {
 }
 
 /// A folder holding a `git` that fails with exit 128 when its first
-/// argument is `fails`, and runs the real git otherwise.
+/// argument is one of `fails`, and runs the real git otherwise.
 #[cfg(unix)]
-fn fake_git(name: &str, fails: &str) -> PathBuf {
+fn fake_git(name: &str, fails: &[&str]) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let real = Command::new("sh")
         .args(["-c", "command -v git"])
@@ -964,10 +964,11 @@ fn fake_git(name: &str, fails: &str) -> PathBuf {
     let real = String::from_utf8_lossy(&real.stdout).trim().to_owned();
     let dir = folder(&format!("{name}/bin"));
     let script = dir.join("git");
+    let fails = fails.join("|");
     fs::write(
         &script,
         format!(
-            "#!/bin/sh\nif [ \"$1\" = {fails} ]; then echo 'fatal: fake git refuses' >&2; exit 128; fi\nexec {real} \"$@\"\n"
+            "#!/bin/sh\ncase \"$1\" in {fails}) echo 'fatal: fake git refuses' >&2; exit 128;; esac\nexec {real} \"$@\"\n"
         ),
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -992,13 +993,14 @@ fn crew_with(bin: &Path, dir: &Path, args: &[&str]) -> Output {
         .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"))
 }
 
-// Guard of ticket 0013: with a git that exits 128 on `show-ref`, the sweep
-// releases nothing and closes nothing, and names the run it kept.
+// Guard of ticket 0013: with a git that exits 128 on both ways to read a
+// branch, `for-each-ref` for all and `show-ref` for one, the sweep releases
+// nothing and closes nothing, and names the run it kept.
 #[cfg(unix)]
 #[test]
 fn a_git_that_cant_answer_makes_the_sweep_keep_every_run() {
     let (main, _a, b) = a_run_holding_rules("fake-show-ref");
-    let bin = fake_git("fake-show-ref", "show-ref");
+    let bin = fake_git("fake-show-ref", &["for-each-ref", "show-ref"]);
     stage_rules(&b, "two, by b");
     let out = crew_with(&bin, &b, &["claim", "--staged"]);
     let err = a_is_kept(&main, &out);
@@ -1011,6 +1013,13 @@ fn a_git_that_cant_answer_makes_the_sweep_keep_every_run() {
     let journal = events(&main);
     assert_eq!(of_kind(&journal, "release").len(), 0, "{journal:?}");
     assert_eq!(of_kind(&journal, "outcome-unknown").len(), 0, "{journal:?}");
+    // Where only the read of them all fails, each branch is asked for on its
+    // own (ticket 0264): nothing is unread, and nothing is let go of.
+    let bin = fake_git("fake-show-ref/one", &["for-each-ref"]);
+    let out = crew_with(&bin, &b, &["watch", "--once", "--base", "main"]);
+    let err = stderr(&out);
+    assert!(out.status.success() && !err.contains("kept"), "{out:?}");
+    assert!(!err.contains("let go of"), "{out:?}");
 }
 
 // Ticket 0013: a git that can't say whether `origin` exists makes `claim`
@@ -1022,7 +1031,7 @@ fn a_git_that_cant_read_the_remote_makes_claim_fail_with_its_reason() {
     repo(&main);
     let a = worktree(&main, "a");
     stage_rules(&a, "two, by a");
-    let bin = fake_git("fake-remote", "remote");
+    let bin = fake_git("fake-remote", &["remote"]);
     let out = crew_with(&bin, &a, &["claim", "--staged"]);
     // A broken git is an error, exit 1, never a refusal (ticket 0029).
     assert_eq!(out.status.code(), Some(1), "{out:?}");
@@ -1160,7 +1169,7 @@ fn a_git_that_cant_read_the_remote_doesnt_stop_the_watcher() {
         &main,
         &["worktree", "remove", "--force", &dirs[1].to_string_lossy()],
     );
-    let bin = fake_git("watch-fake-remote", "remote");
+    let bin = fake_git("watch-fake-remote", &["remote"]);
     let out = crew_with(&bin, &main, &["watch", "--once", "--base", "main"]);
     assert!(out.status.success(), "{out:?}");
     assert!(stderr(&out).contains("fake git refuses"), "{out:?}");
