@@ -37,9 +37,9 @@ use shuyi_crew_plan::Target;
 use crate::config::Config;
 use crate::course::AddedPr;
 use crate::fix_cmd::plain_branch;
-use crate::github::{self, Pr, Sought};
+use crate::github::{self, Depth, Pr, Sought};
 use crate::landing::number;
-use crate::listen::{Listen, Open};
+use crate::listen::{self, Listen, Open};
 use crate::note::{Note, Said};
 use crate::pull::{self, Reader};
 use crate::ready::asked;
@@ -132,6 +132,8 @@ impl Heard {
         Sought {
             branch: &self.branch,
             number: self.added.as_ref().map(|a| a.number),
+            open: None,
+            unread: false,
             tip: made.then_some(self.tip.as_str()),
         }
     }
@@ -349,6 +351,20 @@ impl Change {
 /// When something is read again, and until when.
 type Again = (Instant, Instant);
 
+/// How much of the course's pull requests a look at GitHub reads (ticket
+/// 0294).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Extent {
+    /// Each one, found by its branch: another one of that may be the one now.
+    #[default]
+    Anew,
+    /// Each one, by its number where that is known.
+    All,
+    /// Those due by themselves ([`Hosted::is_due`]): nothing was told of the
+    /// others.
+    Due,
+}
+
 /// What a watcher keeps of the host from pass to pass.
 #[derive(Debug, Default)]
 pub struct Hosted {
@@ -358,6 +374,15 @@ pub struct Hosted {
     open: BTreeMap<String, (Heard, Pr)>,
     /// The branches that couldn't be read at the last look.
     unread: BTreeSet<String>,
+    /// Of those, the pull request of each this watcher never read, as the
+    /// watcher's record has it: it is listened for all the same.
+    recorded: BTreeMap<String, Open>,
+    /// The branches the last look read.
+    seen: BTreeSet<String>,
+    /// How much the next look reads.
+    extent: Extent,
+    /// When to look again at every one, as what was read is known to be old.
+    afresh: Option<Instant>,
     /// The heads whose checks all ended: how that is said, and since when.
     done: BTreeMap<String, (String, Instant)>,
     /// When to look again of itself, at the soonest.
@@ -416,6 +441,9 @@ impl Hosted {
         timed: bool,
     ) -> Result<bool, String> {
         self.journal.get_or_insert_with(|| store.journal_end());
+        if timed {
+            self.extent = Extent::Anew;
+        }
         let before = store.events()?.last().map_or(0, number);
         let runs = if let Reader::GitHub(_) = Reader::of(root, config) {
             self.hear(root, config, store)?
@@ -451,6 +479,7 @@ impl Hosted {
         }
         if known.is_empty() {
             self.open.clear();
+            self.recorded.clear();
             self.owed = !self
                 .listen
                 .tend(root, Vec::new(), false, deadline::is_shared());
@@ -464,7 +493,8 @@ impl Hosted {
         let mut runs = known;
         if !self.listen.by_git() {
             runs = self.look(root, config, store)?;
-            if !self.unread.is_empty() {
+            let missed = self.open.values().any(|(_, pr)| pr.head.missed());
+            if missed || !self.unread.is_empty() {
                 self.sooner(UNREAD);
             }
         }
@@ -479,6 +509,7 @@ impl Hosted {
                     number: pr.number,
                     url: pr.url.clone(),
                 })
+                .chain(self.recorded.values().cloned())
                 .collect();
             let verdicts = config.land.pr_ready.is_some();
             // Something to tell waits, now or since: what can be put off is.
@@ -535,7 +566,7 @@ impl Hosted {
             .retain(|_, (_, since)| since.elapsed() < DONE * 30);
         for (branch, (run, pr)) in &self.open {
             // What an earlier look had says nothing of now.
-            if self.unread.contains(branch) {
+            if !self.seen.contains(branch) {
                 continue;
             }
             let mut add = |kind: &'static str, what: String| {
@@ -595,7 +626,7 @@ impl Hosted {
                 self.say(Note::because(&e, |e| {
                     format!("{e}: what changed is looked at again")
                 }));
-                self.sooner(AGAIN);
+                self.afresh = Some(Instant::now() + AGAIN);
                 return Ok(());
             }
         };
@@ -605,7 +636,7 @@ impl Hosted {
             let commit = change.pr.head.commit();
             if heads.get(&change.pr.branch).map(String::as_str) != Some(commit) {
                 // It was pushed again meanwhile: nothing is said of the old.
-                self.sooner(AGAIN);
+                self.afresh = Some(Instant::now() + AGAIN);
                 continue;
             }
             // Another watcher may have written it while this one looked, or
@@ -626,16 +657,19 @@ impl Hosted {
     fn confirming(&self, events: &[Event]) -> Option<Duration> {
         self.open
             .values()
-            .filter_map(|(_, pr)| {
-                let head = format!("{} {}", pr.url, pr.head.commit());
-                let (what, since) = self.done.get(&head)?;
-                // Its time may pass between two readings of the clock: it is
-                // over once it was told, or was never to be.
-                let waits = since.elapsed() < DONE * 3
-                    && last_told(events, pr, FINISHED) != Some(what.as_str());
-                waits.then(|| DONE.saturating_sub(since.elapsed()).max(TICK))
-            })
+            .filter_map(|(_, pr)| self.confirms(pr, events))
             .min()
+    }
+
+    /// [`Self::confirming`], of `pr` alone.
+    fn confirms(&self, pr: &Pr, events: &[Event]) -> Option<Duration> {
+        let head = format!("{} {}", pr.url, pr.head.commit());
+        let (what, since) = self.done.get(&head)?;
+        // Its time may pass between two readings of the clock: it is
+        // over once it was told, or was never to be.
+        let waits =
+            since.elapsed() < DONE * 3 && last_told(events, pr, FINISHED) != Some(what.as_str());
+        waits.then(|| DONE.saturating_sub(since.elapsed()).max(TICK))
     }
 
     /// Whether the verdicts are to be read now: something they hang on may
@@ -686,7 +720,10 @@ impl Hosted {
                 let heard = if run.added.is_some() { "no" } else { "polled" };
                 (heard, Some(off))
             } else if self.unread.contains(&run.branch) {
-                ("no", Some("unread"))
+                match self.number(&run.branch) {
+                    Some(number) if self.listen.hears(number) => ("live", None),
+                    _ => ("no", Some("unread")),
+                }
             } else if let Some(pr) = pr {
                 self.listen.how(pr.number)
             } else if run.added.is_none() && self.last.get(&run.branch) == Some(&PrState::Open) {
@@ -699,7 +736,10 @@ impl Hosted {
                 branch: (run.added.as_ref())
                     .map_or(&run.branch, |a| &a.branch)
                     .clone(),
-                pr: pr.map(|pr| pr.url.clone()),
+                pr: pr.map(|pr| pr.url.clone()).or_else(|| {
+                    let recorded = self.recorded.get(&run.branch);
+                    recorded.map(|open| open.url.clone())
+                }),
                 heard: heard.to_owned(),
                 why: why.map(str::to_owned),
                 since: None,
@@ -759,10 +799,14 @@ impl Hosted {
         }
         let events = store.events()?;
         let runs = runs(root, &events, matches!(reader, Reader::Command(_)));
-        let states = self.states_of(root, config, &reader, &events, &runs);
+        let states = self.states_of(root, config, store, &reader, &events, &runs);
         let mut merges: Vec<&Heard> = Vec::new();
         let now = Instant::now();
         for (run, state) in runs.iter().zip(states) {
+            // Not read now: what was last read stands.
+            let Some(state) = state else {
+                continue;
+            };
             let was = self.last.get(&run.branch).cloned();
             let ended = matches!(state, PrState::Merged | PrState::Closed);
             if ended && was == Some(PrState::Open) {
@@ -813,30 +857,60 @@ impl Hosted {
 
     /// Where the pull request of each of `runs` stands now, by `reader`:
     /// GitHub's own answer is kept whole, for what it says of an open one.
+    /// `None` for one that isn't read now ([`Self::is_due`]).
     fn states_of(
         &mut self,
         root: &Path,
         config: &Config,
+        store: &Store,
         reader: &Reader,
         events: &[Event],
         runs: &[Heard],
-    ) -> Vec<PrState> {
+    ) -> Vec<Option<PrState>> {
         let Reader::GitHub(repo) = reader else {
             let branches: Vec<&str> = runs.iter().map(|r| r.branch.as_str()).collect();
-            return states(root, config, reader, &branches);
+            let states = states(root, config, reader, &branches);
+            return states.into_iter().map(Some).collect();
         };
-        let sought: Vec<Sought<'_>> = runs.iter().map(Heard::sought).collect();
+        let due: BTreeSet<&str> = runs
+            .iter()
+            .filter(|run| self.extent != Extent::Due || self.is_due(run, events))
+            .map(|run| run.branch.as_str())
+            .collect();
+        let sought: Vec<Sought<'_>> = runs
+            .iter()
+            .filter(|run| due.contains(run.branch.as_str()))
+            .map(|run| Sought {
+                open: self
+                    .number(&run.branch)
+                    .filter(|_| self.extent != Extent::Anew),
+                unread: self.unread.contains(&run.branch),
+                ..run.sought()
+            })
+            .collect();
         let taken = merged::branches_of_runs(events);
-        let mut read = github::read_runs(root, repo, &sought, &taken, limit());
+        let mut read = github::read_runs(root, repo, &sought, &taken, Depth::Checks, limit());
         let was = std::mem::take(&mut self.open);
+        let mut recorded = std::mem::take(&mut self.recorded);
+        let mut record = None;
         self.unread.clear();
+        self.seen.clear();
         let mut states = Vec::new();
         for run in runs {
+            if !due.contains(run.branch.as_str()) {
+                if let Some((_, pr)) = was.get(&run.branch) {
+                    let known = (run.clone(), pr.clone());
+                    self.open.insert(run.branch.clone(), known);
+                }
+                states.push(None);
+                continue;
+            }
             let prs = read
                 .remove(&run.branch)
                 .unwrap_or_else(|| Err("GitHub's answer leaves it out".to_owned()));
             let said = match prs {
                 Ok(prs) => {
+                    self.seen.insert(run.branch.clone());
                     let pr = github::current(&prs);
                     if let Some(pr) = pr.filter(|pr| pr.state == github::State::Open) {
                         let now = (run.clone(), pr.clone());
@@ -848,12 +922,17 @@ impl Hosted {
                     // It is still listened for.
                     if let Some(known) = was.get(&run.branch) {
                         self.open.insert(run.branch.clone(), known.clone());
+                    } else if let Some(open) = recorded.remove(&run.branch).or_else(|| {
+                        let record = record.get_or_insert_with(|| store.watcher_record());
+                        open_in(record.as_ref()?, run, repo)
+                    }) {
+                        self.recorded.insert(run.branch.clone(), open);
                     }
                     self.unread.insert(run.branch.clone());
                     Err(e)
                 }
             };
-            states.push(state(reader, said));
+            states.push(Some(state(reader, said)));
         }
         // One an item has now is that item's: told of once.
         let items: BTreeSet<u64> = (self.open.values())
@@ -867,6 +946,31 @@ impl Hosted {
             self.listen.unread(root);
         }
         states
+    }
+
+    /// The number of the pull request of `branch`, open as far as is known.
+    fn number(&self, branch: &str) -> Option<u64> {
+        let read = self.open.get(branch).map(|(_, pr)| pr.number);
+        read.or_else(|| self.recorded.get(branch).map(|open| open.number))
+    }
+
+    /// Whether `run`'s pull request is read by a look that nothing was told
+    /// of (ticket 0294): it wasn't read, or not whole, no listener hears it,
+    /// a check of it runs, or its checks are being seen to have finished.
+    fn is_due(&self, run: &Heard, events: &[Event]) -> bool {
+        if self.unread.contains(&run.branch) {
+            return true;
+        }
+        match self.open.get(&run.branch) {
+            Some((_, pr)) => {
+                pr.head.missed()
+                    || pr.head.running()
+                    || !self.listen.hears(pr.number)
+                    || self.confirms(pr, events).is_some()
+            }
+            // One an item has is that item's.
+            None => !self.last.contains_key(&run.branch),
+        }
     }
 
     /// Journals that `run`'s pull request closed, where it is its own: the
@@ -1000,6 +1104,7 @@ impl Hosted {
         until: Instant,
         replaced: &dyn Fn() -> bool,
     ) -> Woke {
+        self.extent = Extent::All;
         loop {
             let mut heard = false;
             let mut gave_up = Vec::new();
@@ -1036,6 +1141,7 @@ impl Hosted {
             }
             let own = [
                 self.next,
+                self.afresh,
                 self.word.map(|(next, _)| next),
                 self.listen.due(),
             ];
@@ -1071,7 +1177,17 @@ impl Hosted {
         if next {
             self.next = None;
         }
-        heard.look || again || next
+        let afresh = self.afresh.is_some_and(|at| at <= now);
+        if afresh {
+            self.afresh = None;
+        }
+        let look = heard.look || again || next || afresh;
+        if look {
+            // Told of nothing, only what isn't heard is read.
+            let told = heard.event || heard.attached || again || afresh;
+            self.extent = if told { Extent::All } else { Extent::Due };
+        }
+        look
     }
 
     /// Whether a branch read again now is no longer open: the host caught
@@ -1259,7 +1375,7 @@ pub fn open_now(
     if let Reader::GitHub(repo) = reader {
         let sought: Vec<Sought<'_>> = runs.iter().map(Heard::sought).collect();
         let taken = merged::branches_of_runs(events);
-        let read = github::read_runs(root, repo, &sought, &taken, end);
+        let read = github::read_runs(root, repo, &sought, &taken, Depth::State, end);
         let is_open = |run: &Heard| match read.get(&run.branch) {
             Some(Ok(prs)) => github::current(prs)
                 .filter(|pr| pr.state == github::State::Open)
@@ -1286,6 +1402,17 @@ pub fn open_now(
         PrState::Merged | PrState::Closed | PrState::Missing => None,
     };
     runs.iter().zip(states).filter_map(is_open).collect()
+}
+
+/// The pull request of `run`, one of `repo`, that the watcher's `record` has
+/// as open.
+fn open_in(record: &WatcherRecord, run: &Heard, repo: &str) -> Option<Open> {
+    // `Watched::branch` is the pull request's own, of one with no item.
+    let own = |w: &&Watched| w.item == run.item && (run.added.is_some() || w.branch == run.branch);
+    let its = record.prs.iter().find(own)?;
+    let url = its.pr.clone()?;
+    let number = listen::number_in(&url, repo)?;
+    Some(Open { number, url })
 }
 
 /// When a look at the host that starts now is given up.

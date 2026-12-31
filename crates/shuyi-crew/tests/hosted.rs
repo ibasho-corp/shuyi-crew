@@ -10,6 +10,7 @@
 //! A pull request is squash-merged on `origin` without touching the
 //! conductor's checkout, as a host does it.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -22,7 +23,7 @@ use serde_json::{Value, json};
 mod on_github;
 mod trace;
 
-use on_github::GH;
+use on_github::{Ask, Broken, GH};
 
 /// The project's `land.pr_state`.
 const STATE: &str = "git config --file prs.cfg --default none pr.{branch}";
@@ -1560,6 +1561,166 @@ fn a_run_started_while_a_landed_branch_is_released_keeps_its_claims() {
     let out = release.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(c.held("0001"), held, "{out:?}");
     assert_eq!(c.of_kind("release").len(), 0, "{out:?}");
+}
+
+// ---- A course with many open pull requests (ticket 0294) -------------------
+
+/// A project on GitHub with no course and `count` runs handed back, each on
+/// a branch of its own with a commit of its own, pushed. Written straight to
+/// git and the journal: started one by one they would take minutes.
+fn many(name: &str, count: u32) -> Course {
+    let c = Course::project(name, count, "");
+    let main = git(&c.dir, &["rev-parse", "main"]);
+    let mut events = Vec::new();
+    for n in 1..=count {
+        let item = format!("{n:04}");
+        let tree = format!("{main}^{{tree}}");
+        let made = ["commit-tree", &tree, "-p", &main, "-m", &item];
+        let tip = git(&c.dir, &made);
+        git(&c.dir, &["branch", &branch(&item), &tip]);
+        events.push(
+            json!({"v": 1, "id": format!("E{n}"), "at": 1, "branch": branch(&item),
+            "head": main, "kind": "start", "item": item}),
+        );
+    }
+    git(&c.dir, &["push", "--quiet", "origin", "refs/heads/t*"]);
+    // The store is made by its first writer.
+    c.ok(&["journal"]);
+    let store = c.dir.join(".git/shuyi-crew");
+    fs::create_dir_all(&store).unwrap_or_else(|e| panic!("{e}"));
+    let lines: Vec<String> = events.iter().map(|e| format!("{e}\n")).collect();
+    write(&store, "journal.jsonl", &lines.concat());
+    on_github::exact(&c.dir);
+    c
+}
+
+/// No call asks for more than GitHub answers in time, nor for the checks of
+/// one that isn't among `open`.
+fn asked_for_a_few(asks: &[Ask], open: &[u32]) {
+    for ask in asks {
+        let light = ask.branches.len() + ask.tips.len();
+        assert!(light + ask.numbers.len() <= 25, "{ask:?}");
+        if ask.checks {
+            assert!(light == 0 && ask.numbers.len() <= 15, "{ask:?}");
+            assert!(ask.numbers.iter().all(|n| open.contains(n)), "{ask:?}");
+        }
+    }
+}
+
+/// 2026-12-31: with 53 open, each read of them all failed.
+#[test]
+fn no_call_asks_for_more_than_a_few_of_53_open_pull_requests() {
+    let c = many("many-open", 55);
+    let row = |n: u32| c.open(&format!("{n:04}"), 100 + n, NONE);
+    let mut rows: Vec<Value> = (1..=53).map(row).collect();
+    let open: Vec<u32> = (101..=153).collect();
+    // One merged before its run, and one closed.
+    rows.push(on_github::merged(row(54), "1969-01-01T00:00:00Z", "0"));
+    rows.push(on_github::closed(row(55), "1969-01-01T00:00:00Z"));
+    on_github::has(&c.dir, &rows);
+    let read = |args: &[&str]| -> Vec<Ask> {
+        let out = c.crew_in(&c.dir, args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let asks = on_github::asks(&c.dir);
+        assert!(!asks.is_empty(), "{args:?} asked nothing");
+        asked_for_a_few(&asks, &open);
+        asks
+    };
+    // Every open one's checks are read.
+    let looked = read(&["watch", "--now"]);
+    let checked = looked.iter().filter(|ask| ask.checks);
+    let checked: BTreeSet<u32> = checked.flat_map(|ask| ask.numbers.clone()).collect();
+    assert_eq!(checked, open.iter().copied().collect());
+    read(&["status"]);
+    read(&["step", "--harness", "claude-code"]);
+    read(&["pr", "0001"]);
+    read(&["pr", "#155"]);
+}
+
+/// One of 26 can't be read, by a time out and then by an answer cut short:
+/// the others are listened for, told of and landed.
+#[test]
+fn a_part_that_fails_keeps_no_other_from_being_heard() {
+    let c = many("one-part-fails", 26);
+    let failing = branch("0001");
+    let mut rows = vec![
+        c.open("0001", 7, NONE),
+        c.open("0002", 8, NONE),
+        c.open("0003", 9, NONE),
+    ];
+    on_github::has(&c.dir, &rows);
+    let word = format!("={failing}");
+    on_github::breaks(&c.dir, Broken::TimedOut, &[&word]);
+    let mut watcher = c.watch_with("600", &c.last(), &["--prose"]);
+    watcher.until("the listeners of the others", || {
+        c.count("up.8") == 1 && c.count("up.9") == 1
+    });
+    // It is asked for by itself again, and nothing else is with it.
+    watcher.until("its record", || {
+        let prs = c.record()["prs"].as_array().cloned().unwrap_or_default();
+        let how = |item: &str| {
+            let its = prs.iter().find(|pr| pr["item"] == item);
+            its.map(|pr| pr["heard"].clone()).unwrap_or_default()
+        };
+        how("0001") == "no" && how("0002") == "live" && how("0003") == "live"
+    });
+    std::thread::sleep(Duration::from_secs(3));
+    on_github::asks(&c.dir);
+    on_github::breaks(&c.dir, Broken::CutShort, &[&word]);
+    let mut again = Vec::new();
+    watcher.until("two more reads of it", || {
+        again.extend(on_github::asks(&c.dir));
+        again.len() >= 4
+    });
+    for ask in &again {
+        assert_eq!(ask.branches, [failing.clone()], "{ask:?}");
+        assert_eq!((ask.numbers.len(), ask.checks), (0, false), "{ask:?}");
+    }
+    assert_eq!(c.count("on.7"), 0, "nobody knows its number");
+    // Another's failed check is told.
+    rows[1] = c.open("0002", 8, &[("lint", Some("FAILURE"))]);
+    on_github::has(&c.dir, &rows);
+    c.event(8);
+    let (out, err) = watcher.ended();
+    assert!(out.contains("lint"), "{out}{err}");
+    // And another's merge is a landing at the next step.
+    rows[2] = c.merged("0003", 9, true).0;
+    on_github::has(&c.dir, &rows);
+    c.step(&["--harness", "claude-code"]);
+    assert_eq!(c.landings("0003").len(), 1);
+    assert_eq!(c.landings("0001").len(), 0);
+}
+
+/// A watcher whose very first read of a pull request fails hears it all the
+/// same: the one before it wrote down which it is.
+#[test]
+fn one_never_read_is_live_by_the_record_of_the_watcher_before() {
+    let (c, rows) = live("by-record", 1);
+    on_github::exact(&c.dir);
+    on_github::has(&c.dir, &rows);
+    let mut before = listening(&c, 7);
+    let is_live = || c.record()["prs"][0]["heard"] == "live";
+    before.until("it is live", is_live);
+    drop(before);
+    let word = format!("={}", branch("0001"));
+    on_github::breaks(&c.dir, Broken::TimedOut, &[&word, "number:7)"]);
+    let mut watcher = listening(&c, 7);
+    let process = watcher.child.id();
+    watcher.until("it is live again", || {
+        c.record()["process"] == process && is_live()
+    });
+    assert_eq!(
+        c.record()["prs"][0]["pr"],
+        "https://github.com/o/r/pull/7",
+        "{}",
+        c.record()
+    );
+    let (merged, _) = c.merged("0001", 7, true);
+    on_github::has(&c.dir, &[merged]);
+    on_github::breaks(&c.dir, Broken::TimedOut, &[]);
+    c.event(7);
+    watcher.ended();
+    c.let_go("0001");
 }
 
 // ---- Shuyi Crew's own listeners (ticket 0255) ------------------------------

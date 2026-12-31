@@ -1,6 +1,13 @@
-//! Pull requests as GitHub has them, read through `gh` (ticket 0254): one
-//! call for every branch asked for. `gh` signs in by itself; Shuyi Crew
-//! never sees a token and changes no setting of it.
+//! Pull requests as GitHub has them, read through `gh` (ticket 0254). `gh`
+//! signs in by itself; Shuyi Crew never sees a token and changes no setting
+//! of it.
+//!
+//! GitHub gives up on a query after about ten seconds, and the checks are
+//! what takes it long (ticket 0294). So the pull requests are found without
+//! them, and then the open ones alone are read again by number, with them,
+//! for a caller that judges. Each call asks for a few, some calls go side by
+//! side, and one that fails is asked again in two halves and says so of its
+//! own pull requests only.
 //!
 //! A pull request's head commit and that commit's checks come from the same
 //! answer and stay together in [`Head`], so no caller can put one commit's
@@ -18,6 +25,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
@@ -39,8 +47,14 @@ const NEWEST: usize = 5;
 /// The rows read of a commit's checks; past them, not every one is known.
 const ROWS: usize = 100;
 
-/// The branches of one call.
-const BRANCHES: usize = 100;
+/// The branches of one call, or whatever else is asked for without checks.
+const BRANCHES: usize = 25;
+
+/// The pull requests of one call that reads their checks.
+const WITH_CHECKS: usize = 15;
+
+/// The calls at once.
+const AT_ONCE: usize = 4;
 
 /// How long after a push a commit without checks may still get some.
 const NO_CHECK_YET: Duration = Duration::from_secs(120);
@@ -49,13 +63,16 @@ const NO_CHECK_YET: Duration = Duration::from_secs(120);
 const NAMES: usize = 3;
 
 /// The fragment of a list of them.
-const MANY: &str = "fragment f on PullRequestConnection{totalCount nodes{...p}}";
+const MANY: &str = "fragment f on PullRequestConnection{totalCount nodes{...l}}";
 
-/// What is read of each pull request.
-const ONE: &str = "fragment p on PullRequest{number title url state isDraft \
+/// What is read of each pull request, light enough for many at once.
+const LIGHT: &str = "fragment l on PullRequest{number title url state isDraft \
 mergeable mergeStateStatus reviewDecision createdAt mergedAt closedAt \
 baseRefName headRefName headRefOid headRepository{name} headRepositoryOwner{login} \
-mergeCommit{oid} potentialMergeCommit{parents(first:2){nodes{oid}}} \
+mergeCommit{oid} potentialMergeCommit{parents(first:2){nodes{oid}}}}";
+
+/// The same, and the checks of its last commit.
+const ONE: &str = "fragment p on PullRequest{...l \
 commits(last:1){nodes{commit{oid \
 checkSuites(first:100){totalCount nodes{status workflowRun{event workflow{name}}}} \
 statusCheckRollup{contexts(first:100){totalCount nodes{__typename \
@@ -117,6 +134,8 @@ struct Checks {
     count: usize,
     /// Why not all of them are known, if so.
     unread: Option<String>,
+    /// They are to be asked for again: their read failed.
+    missed: bool,
 }
 
 /// A pull request's head: its commit, and the checks of that commit alone.
@@ -140,6 +159,11 @@ impl Head {
     /// Whether a check of it still runs.
     pub fn running(&self) -> bool {
         !self.checks.running.is_empty()
+    }
+
+    /// Whether its checks weren't read, though they were asked for.
+    pub fn missed(&self) -> bool {
+        self.checks.missed
     }
 
     /// How many checks it has, once there is one and every one has ended:
@@ -205,6 +229,21 @@ pub struct Sought<'a> {
     /// The branch's tip here, where the run made it: one pushed under
     /// another name is found by it.
     pub tip: Option<&'a str>,
+    /// The number of its pull request, where that was open when last read
+    /// (ticket 0294): then it is read by it, in one call and not two.
+    pub open: Option<u64>,
+    /// It couldn't be read last time: no call asks for it together with one
+    /// that could.
+    pub unread: bool,
+}
+
+/// How much is read of each pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Depth {
+    /// Where it stands: open, merged or closed.
+    State,
+    /// The checks of the open one too.
+    Checks,
 }
 
 /// The one of `prs`, newest first, that stands for their branch: the open
@@ -219,59 +258,47 @@ pub fn current(prs: &[Pr]) -> Option<&Pr> {
 /// and never a fork's, or why they aren't known.
 pub type Read = BTreeMap<String, Result<Vec<Pr>, String>>;
 
-/// The pull requests of `branches` in `repo`, by `end`, in one `gh` call
-/// (one more for each hundred branches).
-pub fn read(root: &Path, repo: &str, branches: &[&str], end: Instant) -> Read {
-    read_with(root, repo, branches, &[], end)
-}
+/// Why what an answer doesn't have isn't known.
+pub const LEFT_OUT: &str = "GitHub's answer leaves it out";
 
-/// [`read`], with the pull requests `numbered` in the same call, each its
-/// number and the name its answer is given under.
-fn read_with(
-    root: &Path,
-    repo: &str,
-    branches: &[&str],
-    numbered: &[(u64, &str)],
-    end: Instant,
-) -> Read {
-    let mut found = Read::new();
-    let mut parts: Vec<&[&str]> = branches.chunks(BRANCHES).collect();
-    if parts.is_empty() && !numbered.is_empty() {
-        parts.push(&[]);
-    }
-    for (n, some) in parts.into_iter().enumerate() {
-        let numbered = if n == 0 { numbered } else { &[] };
-        let numbers: Vec<u64> = numbered.iter().map(|(number, _)| *number).collect();
-        let query = query(some.len(), &numbers);
-        let answer = ask(root, repo, ("h", some), &query, end);
-        let part = answer.and_then(|text| {
-            let mut part = parse(&text, repo, some)?;
-            for (number, name) in numbered {
-                let own = parse_number(&text, repo, *number)
-                    .and_then(|pr| pr.ok_or_else(|| "GitHub's answer leaves it out".to_owned()));
-                part.insert((*name).to_owned(), own.map(|pr| vec![pr]));
-            }
-            Ok(part)
-        });
-        match part {
-            Ok(part) => found.extend(part),
-            Err(why) => {
-                let names = some.iter().chain(numbered.iter().map(|(_, name)| name));
-                found.extend(names.map(|b| ((*b).to_owned(), Err(why.clone()))));
-            }
-        }
-    }
-    found
+/// Where the pull requests of `branches` in `repo` stand, by `end`.
+pub fn read(root: &Path, repo: &str, branches: &[&str], end: Instant) -> Read {
+    let wants: Vec<Want<'_>> = branches
+        .iter()
+        .map(|branch| Want {
+            key: branch,
+            by: By::Branch,
+            unread: false,
+        })
+        .collect();
+    let answers = answers(root, repo, &wants, end).into_iter();
+    answers
+        .map(|(want, read)| (want.key.to_owned(), read))
+        .collect()
 }
 
 /// The pull request `number` of `repo`, by `end`; `None` where GitHub has
 /// none, as for an issue's number.
 pub fn of_number(root: &Path, repo: &str, number: u64, end: Instant) -> Result<Option<Pr>, String> {
-    match ask(root, repo, ("h", &[]), &query(0, &[number]), end) {
-        Ok(text) => parse_number(&text, repo, number),
-        Err(why) if why.contains("Could not resolve to a PullRequest") => Ok(None),
+    let sought = Sought {
+        branch: "",
+        number: Some(number),
+        tip: None,
+        open: None,
+        unread: false,
+    };
+    match one(root, repo, sought, end) {
+        Ok(mut prs) => Ok(prs.pop()),
+        Err(why) if unresolved(&why) == Some(number) => Ok(None),
         Err(why) => Err(why),
     }
+}
+
+/// The pull requests `sought`, with the checks of the open one.
+pub fn one(root: &Path, repo: &str, sought: Sought<'_>, end: Instant) -> Result<Vec<Pr>, String> {
+    read_runs(root, repo, &[sought], &BTreeSet::new(), Depth::Checks, end)
+        .remove(sought.branch)
+        .unwrap_or_else(|| Err(LEFT_OUT.to_owned()))
 }
 
 /// When each of `numbers` in `repo` merged or closed, by `end`, in seconds
@@ -320,7 +347,7 @@ fn ended_of(
          repository(owner:$owner,name:$name){{{body}}}}} \
          fragment e on PullRequest{{number state mergedAt closedAt}}"
     );
-    let text = ask(root, repo, ("h", &[]), &query, end)?;
+    let text = ask(root, repo, &[], &query, end)?;
     let value: Value =
         serde_json::from_str(text.trim()).map_err(|e| format!("GitHub answered no JSON: {e}"))?;
     let all = &value["data"]["repository"];
@@ -338,50 +365,313 @@ fn ended_at(node: &Value) -> Option<u64> {
     seconds(&node["mergedAt"]).or_else(|| seconds(&node["closedAt"]))
 }
 
-/// The pull requests of `branch` alone.
+/// Where the pull requests of `branch` alone stand.
 pub fn of_branch(root: &Path, repo: &str, branch: &str, end: Instant) -> Result<Vec<Pr>, String> {
     read(root, repo, &[branch], end)
         .remove(branch)
-        .unwrap_or_else(|| Err("GitHub's answer leaves it out".to_owned()))
+        .unwrap_or_else(|| Err(LEFT_OUT.to_owned()))
 }
 
-/// [`read`], and for each of `sought` whose branch's name no pull request
-/// has, the ones whose head is its tip (ticket 0255): it was pushed under
-/// another name. Never one of a branch in `taken`, another run's: a run may
-/// start at the tip of that one's.
+/// The pull requests of each of `sought`, and for one whose branch's name no
+/// pull request has, the ones whose head is its tip (ticket 0255): it was
+/// pushed under another name. Never one of a branch in `taken`, another
+/// run's: a run may start at the tip of that one's.
+///
+/// With [`Depth::Checks`], the one that stands for each and is open has its
+/// checks. One whose checks couldn't be read is still known to be open: they
+/// count as unknown ([`Head::missed`]).
 pub fn read_runs(
     root: &Path,
     repo: &str,
     sought: &[Sought<'_>],
     taken: &BTreeSet<&str>,
+    depth: Depth,
     end: Instant,
 ) -> Read {
-    let by_branch = sought.iter().filter(|s| s.number.is_none());
-    let branches: Vec<&str> = by_branch.map(|s| s.branch).collect();
-    let numbered: Vec<(u64, &str)> = sought
+    let mut found = Read::new();
+    // Why the checks of one weren't read: they aren't asked for once more.
+    let mut missed: BTreeMap<&str, String> = BTreeMap::new();
+    let mut whole: BTreeSet<&str> = BTreeSet::new();
+    let light = |s: &Sought<'_>| s.number.map_or(By::Branch, By::Number);
+    let checked = |s: &Sought<'_>| s.open.filter(|_| depth == Depth::Checks).map(By::Checked);
+    let wants: Vec<Want<'_>> = sought
         .iter()
-        .filter_map(|s| Some((s.number?, s.branch)))
+        .map(|s| Want {
+            key: s.branch,
+            by: checked(s).unwrap_or_else(|| light(s)),
+            unread: s.unread,
+        })
         .collect();
-    let mut found = read_with(root, repo, &branches, &numbered, end);
-    let missing: Vec<(&str, &str)> = sought
+    for (want, read) in answers(root, repo, &wants, end) {
+        if matches!(want.by, By::Checked(_)) {
+            match &read {
+                Err(why) => drop(missed.insert(want.key, why.clone())),
+                Ok(prs) if is_open(prs) => drop(whole.insert(want.key)),
+                Ok(_) => {}
+            }
+        }
+        found.insert(want.key.to_owned(), read);
+    }
+    // One read by its number that isn't open any more may have a newer one,
+    // and one that wasn't read may be without its checks.
+    let again: Vec<Want<'_>> = sought
+        .iter()
+        .filter(|s| checked(s).is_some() && !whole.contains(s.branch))
+        .filter(|s| s.number.is_none() || missed.contains_key(s.branch))
+        .map(|s| Want {
+            key: s.branch,
+            by: light(s),
+            unread: s.unread,
+        })
+        .collect();
+    for (want, read) in answers(root, repo, &again, end) {
+        let known = matches!(found.get(want.key), Some(Ok(_)));
+        // What its number said stands where its branch says nothing.
+        if !known || matches!(&read, Ok(prs) if !prs.is_empty()) {
+            found.insert(want.key.to_owned(), read);
+        }
+    }
+    let by_tip: Vec<Want<'_>> = sought
         .iter()
         .filter(|s| matches!(found.get(s.branch), Some(Ok(prs)) if prs.is_empty()))
-        .filter_map(|s| Some((s.branch, s.tip?)))
+        .filter_map(|s| {
+            Some(Want {
+                key: s.branch,
+                by: By::Tip(s.tip?),
+                unread: s.unread,
+            })
+        })
         .collect();
-    for some in missing.chunks(BRANCHES) {
-        // Unread, whether they have one isn't known, whatever their names
-        // say.
-        match asked_by_tip(root, repo, some, end) {
-            Ok(text) => found.extend(parse_tips(&text, repo, some, taken)),
-            Err(why) => {
-                found.extend(
-                    some.iter()
-                        .map(|(b, _)| ((*b).to_owned(), Err(why.clone()))),
-                );
+    // Unread, whether they have one isn't known, whatever their names say.
+    for (want, mut read) in answers(root, repo, &by_tip, end) {
+        if let Ok(prs) = &mut read {
+            prs.retain(|pr| !taken.contains(pr.branch.as_str()));
+        }
+        found.insert(want.key.to_owned(), read);
+    }
+    if depth == Depth::Checks {
+        with_checks(root, repo, sought, &whole, missed, &mut found, end);
+    }
+    found
+}
+
+/// Whether the one of `prs` that stands for their branch is open.
+fn is_open(prs: &[Pr]) -> bool {
+    current(prs).is_some_and(|pr| pr.state == State::Open)
+}
+
+/// Reads each open one of `found` again, with its checks, but those of
+/// `whole`, which have them, and of `missed`, whose read failed: why.
+fn with_checks<'a>(
+    root: &Path,
+    repo: &str,
+    sought: &[Sought<'a>],
+    whole: &BTreeSet<&str>,
+    mut missed: BTreeMap<&'a str, String>,
+    found: &mut Read,
+    end: Instant,
+) {
+    let number = |s: &Sought<'_>| {
+        let prs = found.get(s.branch)?.as_ref().ok()?;
+        current(prs)
+            .filter(|pr| pr.state == State::Open)
+            .map(|pr| pr.number)
+    };
+    let wants: Vec<Want<'a>> = sought
+        .iter()
+        .filter(|s| !whole.contains(s.branch) && !missed.contains_key(s.branch))
+        .filter_map(|s| {
+            Some(Want {
+                key: s.branch,
+                by: By::Checked(number(s)?),
+                unread: s.unread,
+            })
+        })
+        .collect();
+    for (want, read) in answers(root, repo, &wants, end) {
+        let By::Checked(number) = want.by else {
+            continue;
+        };
+        match read {
+            // All of it from the one answer: the head, and its checks.
+            Ok(now) => {
+                let prs = found.get_mut(want.key).and_then(|prs| prs.as_mut().ok());
+                let its = prs.and_then(|prs| prs.iter_mut().find(|pr| pr.number == number));
+                if let Some((its, now)) = its.zip(now.into_iter().next()) {
+                    *its = now;
+                }
+            }
+            Err(why) => drop(missed.insert(want.key, why)),
+        }
+    }
+    for (key, why) in missed {
+        let prs = found.get_mut(key).and_then(|prs| prs.as_mut().ok());
+        for pr in prs.into_iter().flatten() {
+            pr.head.checks = Checks {
+                unread: Some(format!("its checks weren't read: {why}")),
+                missed: true,
+                ..Checks::default()
+            };
+        }
+    }
+}
+
+// ---- The calls ------------------------------------------------------------
+
+/// What one pull request, or one branch's, is asked for by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum By<'a> {
+    /// The name of their branch.
+    Branch,
+    /// The commit that is their head.
+    Tip(&'a str),
+    /// Its number.
+    Number(u64),
+    /// Its number, with its checks.
+    Checked(u64),
+}
+
+impl By<'_> {
+    /// Its kind, and how many of that one call asks for.
+    const fn kind(&self) -> (u8, usize) {
+        match self {
+            Self::Branch => (0, BRANCHES),
+            Self::Tip(_) => (1, BRANCHES),
+            Self::Number(_) => (2, BRANCHES),
+            Self::Checked(_) => (3, WITH_CHECKS),
+        }
+    }
+}
+
+/// One thing asked for, and the name its answer is given under: its
+/// branch's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Want<'a> {
+    key: &'a str,
+    by: By<'a>,
+    /// Whether it failed last time ([`Sought::unread`]).
+    unread: bool,
+}
+
+impl Want<'_> {
+    /// What one call has in common.
+    const fn call(&self) -> ((u8, usize), bool) {
+        (self.by.kind(), self.unread)
+    }
+}
+
+/// What GitHub said of one.
+type Answer<'a> = (Want<'a>, Result<Vec<Pr>, String>);
+
+/// What GitHub says of each of `wants`, by `end`: no call asks for more than
+/// the limits above. One that fails is asked again at once, in two halves,
+/// and then says so of its own alone.
+fn answers<'a>(root: &Path, repo: &str, wants: &[Want<'a>], end: Instant) -> Vec<Answer<'a>> {
+    let ask = |part: &Vec<Want<'a>>| answer(root, repo, part, end);
+    let parts = parts(wants);
+    let mut found = Vec::new();
+    let mut halves = Vec::new();
+    let failed = |part: Vec<Want<'a>>, why: &str| {
+        let each = move |want| (want, Err(why.to_owned()));
+        part.into_iter().map(each).collect::<Vec<_>>()
+    };
+    let read = side_by_side(&parts, &ask);
+    for (mut part, read) in parts.into_iter().zip(read) {
+        match read {
+            Ok(read) => found.extend(read),
+            // Without a `gh`, or time, there is nothing to ask again.
+            Err(why) if why.contains("didn't start") || left(end).is_err() => {
+                found.extend(failed(part, &why));
+            }
+            Err(_) => {
+                let rest = part.split_off(part.len().div_ceil(2));
+                halves.extend([part, rest].into_iter().filter(|half| !half.is_empty()));
             }
         }
     }
+    let read = side_by_side(&halves, &ask);
+    for (half, read) in halves.into_iter().zip(read) {
+        found.extend(read.unwrap_or_else(|why| failed(half, &why)));
+    }
     found
+}
+
+/// `wants` as the calls ask for them, one kind a call, and what failed last
+/// time apart from the rest.
+fn parts<'a>(wants: &[Want<'a>]) -> Vec<Vec<Want<'a>>> {
+    let mut wants = wants.to_vec();
+    // In the order given within a kind.
+    wants.sort_by_key(Want::call);
+    wants
+        .chunk_by(|a, b| a.call() == b.call())
+        .flat_map(|own| own.chunks(own[0].by.kind().1))
+        .map(<[Want<'_>]>::to_vec)
+        .collect()
+}
+
+/// `one` of each of `all`, [`AT_ONCE`] at once, in their order.
+fn side_by_side<T: Sync, R: Send>(all: &[T], one: &(dyn Fn(&T) -> R + Sync)) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut own = Vec::new();
+        loop {
+            let n = next.fetch_add(1, Ordering::Relaxed);
+            let Some(part) = all.get(n) else {
+                return own;
+            };
+            own.push((n, one(part)));
+        }
+    };
+    let mut done = std::thread::scope(|scope| {
+        let others: Vec<_> = (1..all.len().min(AT_ONCE))
+            .map(|_| scope.spawn(work))
+            .collect();
+        let mut done = work();
+        for other in others {
+            match other.join() {
+                Ok(more) => done.extend(more),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        done
+    });
+    done.sort_by_key(|(n, _)| *n);
+    done.into_iter().map(|(_, read)| read).collect()
+}
+
+/// One call's answer for each of `part`, all of one kind. A number GitHub
+/// has no pull request for fails the whole call, so the others are asked for
+/// again without it.
+fn answer<'a>(
+    root: &Path,
+    repo: &str,
+    part: &[Want<'a>],
+    end: Instant,
+) -> Result<Vec<Answer<'a>>, String> {
+    let mut part = part.to_vec();
+    let mut found = Vec::new();
+    while !part.is_empty() {
+        let (query, values) = query(&part);
+        let why = match ask(root, repo, &values, &query, end) {
+            Ok(text) => {
+                found.extend(parse(&text, repo, &part)?);
+                break;
+            }
+            Err(why) => why,
+        };
+        let none = unresolved(&why);
+        let is_it = |want: &Want<'_>| match want.by {
+            By::Number(n) | By::Checked(n) => Some(n) == none,
+            By::Branch | By::Tip(_) => false,
+        };
+        let (gone, rest): (Vec<_>, Vec<_>) = part.iter().copied().partition(is_it);
+        if gone.is_empty() {
+            return Err(why);
+        }
+        found.extend(gone.into_iter().map(|want| (want, Err(why.clone()))));
+        part = rest;
+    }
+    Ok(found)
 }
 
 /// The whole seconds left until `end`; an error with none.
@@ -393,37 +683,12 @@ fn left(end: Instant) -> Result<u64, String> {
     Ok(left.as_secs().max(1))
 }
 
-/// GitHub's answer for the commits of `missing`, a branch and its tip each.
-fn asked_by_tip(
-    root: &Path,
-    repo: &str,
-    missing: &[(&str, &str)],
-    end: Instant,
-) -> Result<String, String> {
-    use std::fmt::Write as _;
-    let tips: Vec<&str> = missing.iter().map(|(_, tip)| *tip).collect();
-    let (mut head, mut body) = (String::new(), String::new());
-    for n in 0..tips.len() {
-        let _ = write!(head, ",$t{n}:GitObjectID!");
-        let _ = write!(
-            body,
-            "c{n}:object(oid:$t{n}){{... on Commit{{\
-             associatedPullRequests(first:{NEWEST}){{...f}}}}}} "
-        );
-    }
-    let query = format!(
-        "query($owner:String!,$name:String!{head}){{\
-         repository(owner:$owner,name:$name){{{body}}}}} {MANY} {ONE}"
-    );
-    ask(root, repo, ("t", &tips), &query, end)
-}
-
-/// What GitHub answers `query`, whose variables are `values`, each named by
-/// the letter and its place.
+/// What GitHub answers `query`, whose variables are `values`, each its name
+/// and its value.
 fn ask(
     root: &Path,
     repo: &str,
-    (letter, values): (&str, &[&str]),
+    values: &[(String, &str)],
     query: &str,
     end: Instant,
 ) -> Result<String, String> {
@@ -436,112 +701,126 @@ fn ask(
         |key: &str, value: &str| args.extend(["-f".to_owned(), format!("{key}={value}")]);
     field("owner", owner);
     field("name", name);
-    for (n, value) in values.iter().enumerate() {
-        field(&format!("{letter}{n}"), value);
+    for (key, value) in values {
+        field(key, value);
     }
     field("query", query);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     others::gh(root, &args, left(end)?, "`gh api graphql`")
 }
 
-/// The query for `count` branches, each a variable `h<n>` and its answer
-/// under `b<n>`, the newest, and `o<n>`, the open ones: one may be older
-/// than all of those; and for each of `numbers`, its pull request under
+/// The query for `part`, and its variables. The answer has the `n`th's under
+/// `b<n>`, its branch's newest, and `o<n>`, the open ones, as one may be
+/// older than all of those; under `c<n>`, its commit's; or under
 /// `p<number>`.
-fn query(count: usize, numbers: &[u64]) -> String {
+fn query<'a>(part: &[Want<'a>]) -> (String, Vec<(String, &'a str)>) {
     use std::fmt::Write as _;
     let (mut head, mut body) = (String::new(), String::new());
-    for n in 0..count {
-        let _ = write!(head, ",$h{n}:String!");
-        let _ = write!(
-            body,
-            "b{n}:pullRequests(headRefName:$h{n},first:{NEWEST},\
-             orderBy:{{field:CREATED_AT,direction:DESC}}){{...f}} \
-             o{n}:pullRequests(headRefName:$h{n},states:OPEN,first:{NEWEST}){{...f}} "
-        );
-    }
+    let mut values = Vec::new();
     // GitHub refuses a fragment nothing uses.
-    let many = if count == 0 { "" } else { MANY };
-    for number in numbers {
-        let _ = write!(body, "p{number}:pullRequest(number:{number}){{...p}} ");
+    let (mut many, mut one) = ("", "");
+    for (n, want) in part.iter().enumerate() {
+        let _ = match want.by {
+            By::Branch => {
+                many = MANY;
+                let _ = write!(head, ",$h{n}:String!");
+                values.push((format!("h{n}"), want.key));
+                write!(
+                    body,
+                    "b{n}:pullRequests(headRefName:$h{n},first:{NEWEST},\
+                     orderBy:{{field:CREATED_AT,direction:DESC}}){{...f}} \
+                     o{n}:pullRequests(headRefName:$h{n},states:OPEN,first:{NEWEST}){{...f}} "
+                )
+            }
+            By::Tip(tip) => {
+                many = MANY;
+                let _ = write!(head, ",$t{n}:GitObjectID!");
+                values.push((format!("t{n}"), tip));
+                write!(
+                    body,
+                    "c{n}:object(oid:$t{n}){{... on Commit{{\
+                     associatedPullRequests(first:{NEWEST}){{...f}}}}}} "
+                )
+            }
+            By::Number(number) => write!(body, "p{number}:pullRequest(number:{number}){{...l}} "),
+            By::Checked(number) => {
+                one = ONE;
+                write!(body, "p{number}:pullRequest(number:{number}){{...p}} ")
+            }
+        };
     }
-    format!(
+    let query = format!(
         "query($owner:String!,$name:String!{head}){{\
-         repository(owner:$owner,name:$name){{{body}}}}} {many} {ONE}"
-    )
+         repository(owner:$owner,name:$name){{{body}}}}} {many} {one} {LIGHT}"
+    );
+    (query, values)
 }
 
-/// The pull request `number` in GitHub's answer; `None` where it has none.
-fn parse_number(text: &str, repo: &str, number: u64) -> Result<Option<Pr>, String> {
-    let unread = || "GitHub's answer can't be read".to_owned();
-    let value: Value =
-        serde_json::from_str(text.trim()).map_err(|e| format!("GitHub answered no JSON: {e}"))?;
-    let all = value["data"]["repository"].as_object();
-    let all = all.ok_or_else(|| format!("GitHub shows no repository `{repo}`"))?;
-    match all.get(&format!("p{number}")) {
-        None | Some(Value::Null) => Ok(None),
-        Some(node) => {
-            let mut pr = pr(node).ok_or_else(unread)?;
-            pr.fork = !own_repo(node, repo);
-            Ok(Some(pr))
-        }
-    }
-}
-
-/// GitHub's answer for `branches`, asked in this order.
-fn parse(text: &str, repo: &str, branches: &[&str]) -> Result<Read, String> {
+/// GitHub's answer for `part`.
+fn parse<'a>(text: &str, repo: &str, part: &[Want<'a>]) -> Result<Vec<Answer<'a>>, String> {
     let value: Value =
         serde_json::from_str(text.trim()).map_err(|e| format!("GitHub answered no JSON: {e}"))?;
     let all = &value["data"]["repository"];
     if !all.is_object() {
         return Err(format!("GitHub shows no repository `{repo}`"));
     }
-    Ok(branches
-        .iter()
-        .enumerate()
-        .map(|(n, branch)| {
-            let of = |part: &str| of_answer(&all[format!("{part}{n}")], repo, branch);
-            let own = of("o").and_then(|mut own| {
-                let open: Vec<u64> = own.iter().map(|pr| pr.number).collect();
-                let newest = match of("b") {
-                    // An open one stands for its branch, whatever ended.
-                    Err(_) if !own.is_empty() => Vec::new(),
-                    newest => newest?,
-                };
-                own.extend(newest.into_iter().filter(|pr| !open.contains(&pr.number)));
-                own.sort_by_key(|pr| std::cmp::Reverse(pr.number));
-                Ok(own)
-            });
-            ((*branch).to_owned(), own)
-        })
-        .collect())
+    let of = |(n, want): (usize, &Want<'a>)| {
+        let read = match want.by {
+            By::Branch => named_so(all, n, repo, want.key),
+            By::Tip(tip) => at_tip(all, n, repo, tip),
+            By::Number(number) | By::Checked(number) => numbered(all, repo, number),
+        };
+        (*want, read)
+    };
+    Ok(part.iter().enumerate().map(of).collect())
 }
 
-/// The pull requests of `missing` in GitHub's answer for their tips, newest
-/// first: none for a commit GitHub hasn't, and an error for what can't be
-/// read.
-fn parse_tips(text: &str, repo: &str, missing: &[(&str, &str)], taken: &BTreeSet<&str>) -> Read {
-    let value: Value = serde_json::from_str(text.trim()).unwrap_or_default();
-    let of = |n: usize, tip: &str| {
-        let unread = || "GitHub's answer for its commit can't be read".to_owned();
-        let all = value["data"]["repository"].as_object().ok_or_else(unread)?;
-        let commit = all.get(&format!("c{n}")).ok_or_else(unread)?;
-        if commit.is_null() {
-            return Ok(Vec::new());
-        }
-        let nodes = commit["associatedPullRequests"]["nodes"].as_array();
-        let mut own = nodes
-            .ok_or_else(unread)?
-            .iter()
-            .filter(|node| own_repo(node, repo))
-            .map(|node| pr(node).ok_or_else(unread))
-            .collect::<Result<Vec<Pr>, String>>()?;
-        own.retain(|pr| pr.head.commit == tip && !taken.contains(pr.branch.as_str()));
-        own.sort_by_key(|pr| std::cmp::Reverse(pr.number));
-        Ok(own)
+/// The pull request `number` in GitHub's answer `all`.
+fn numbered(all: &Value, repo: &str, number: u64) -> Result<Vec<Pr>, String> {
+    let node = &all[format!("p{number}")];
+    if node.is_null() {
+        return Err(LEFT_OUT.to_owned());
+    }
+    let mut pr = pr(node).ok_or("GitHub's answer can't be read")?;
+    pr.fork = !own_repo(node, repo);
+    Ok(vec![pr])
+}
+
+/// The pull requests of `branch`, the `n`th asked for, in GitHub's answer
+/// `all`, newest first.
+fn named_so(all: &Value, n: usize, repo: &str, branch: &str) -> Result<Vec<Pr>, String> {
+    let of = |part: &str| of_answer(&all[format!("{part}{n}")], repo, branch);
+    let mut own = of("o")?;
+    let open: Vec<u64> = own.iter().map(|pr| pr.number).collect();
+    let newest = match of("b") {
+        // An open one stands for its branch, whatever ended.
+        Err(_) if !own.is_empty() => Vec::new(),
+        newest => newest?,
     };
-    let each = |(n, (branch, tip)): (usize, &(&str, &str))| ((*branch).to_owned(), of(n, tip));
-    missing.iter().enumerate().map(each).collect()
+    own.extend(newest.into_iter().filter(|pr| !open.contains(&pr.number)));
+    own.sort_by_key(|pr| std::cmp::Reverse(pr.number));
+    Ok(own)
+}
+
+/// The pull requests whose head is `tip`, the `n`th asked for, in GitHub's
+/// answer `all`, newest first: none for a commit GitHub hasn't, and an error
+/// for what can't be read.
+fn at_tip(all: &Value, n: usize, repo: &str, tip: &str) -> Result<Vec<Pr>, String> {
+    let unread = || "GitHub's answer for its commit can't be read".to_owned();
+    let commit = all.get(format!("c{n}")).ok_or_else(unread)?;
+    if commit.is_null() {
+        return Ok(Vec::new());
+    }
+    let nodes = commit["associatedPullRequests"]["nodes"].as_array();
+    let mut own = nodes
+        .ok_or_else(unread)?
+        .iter()
+        .filter(|node| own_repo(node, repo))
+        .map(|node| pr(node).ok_or_else(unread))
+        .collect::<Result<Vec<Pr>, String>>()?;
+    own.retain(|pr| pr.head.commit == tip);
+    own.sort_by_key(|pr| std::cmp::Reverse(pr.number));
+    Ok(own)
 }
 
 /// Whether the head of `node`, a pull request, is a branch of `repo`: a
@@ -717,6 +996,8 @@ pub enum Verdict {
     Waiting(String),
     /// It waits on nothing but GitHub, which hasn't caught up.
     Unsettled,
+    /// Its checks weren't read, so there is none: why.
+    Unread(String),
     /// It needs a fix: which.
     Fix(String),
     /// It needs the base taken in.
@@ -785,7 +1066,11 @@ fn judge(
         return Verdict::Fix("a review asks for changes".to_owned());
     }
     if let Some(why) = &checks.unread {
-        return waits(why);
+        return if checks.missed {
+            Verdict::Unread(why.clone())
+        } else {
+            waits(why)
+        };
     }
     if !checks.running.is_empty() {
         return Verdict::Waiting(format!("{} still running", named(&checks.running)));
@@ -988,20 +1273,26 @@ mod tests {
     #[test]
     fn an_unread_answer_for_a_tip_is_never_none() {
         let of = |answer: &Value| {
-            let missing = [("t1", "c7")];
-            parse_tips(&answer.to_string(), "o/r", &missing, &BTreeSet::new()).remove("t1")
+            let want = Want {
+                key: "t1",
+                by: By::Tip("c7"),
+                unread: false,
+            };
+            let mut read = parse(&answer.to_string(), "o/r", &[want])?;
+            read.pop()
+                .map_or_else(|| Err("none".to_owned()), |(_, read)| read)
         };
         let none = json!({"data": {"repository": {"c0": null}}});
-        assert_eq!(of(&none), Some(Ok(Vec::new())));
+        assert_eq!(of(&none), Ok(Vec::new()));
         let nodes = json!({"associatedPullRequests": {"nodes": []}});
         let none = json!({"data": {"repository": {"c0": nodes}}});
-        assert_eq!(of(&none), Some(Ok(Vec::new())));
+        assert_eq!(of(&none), Ok(Vec::new()));
         for unread in [
             json!({"data": {"repository": null}}),
             json!({"data": {"repository": {}}}),
             json!({"data": {"repository": {"c0": {"associatedPullRequests": null}}}}),
         ] {
-            assert!(matches!(of(&unread), Some(Err(_))), "{unread}");
+            assert!(of(&unread).is_err(), "{unread}");
         }
     }
 
@@ -1032,9 +1323,14 @@ mod tests {
 
     /// What is read of the branch `t1` in `answer`.
     fn own(answer: &str) -> Result<Vec<Pr>, String> {
-        parse(answer, "o/r", &["t1"])?
-            .remove("t1")
-            .unwrap_or_else(|| Err("left out".to_owned()))
+        let want = Want {
+            key: "t1",
+            by: By::Branch,
+            unread: false,
+        };
+        let mut read = parse(answer, "o/r", &[want])?;
+        read.pop()
+            .map_or_else(|| Err("none".to_owned()), |(_, read)| read)
     }
 
     fn only(row: Value) -> Pr {
@@ -1146,6 +1442,66 @@ mod tests {
         many["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["totalCount"] =
             json!(101);
         assert!(only(many).head.checks.unread.is_some());
+    }
+
+    /// Whatever its size, no call asks for more than GitHub answers in time.
+    #[test]
+    fn a_call_asks_for_a_few_of_one_kind() {
+        let kinds = [By::Branch, By::Tip("c7"), By::Number(7), By::Checked(7)];
+        let want = |by, unread| Want {
+            key: "t1",
+            by,
+            unread,
+        };
+        let all: Vec<Want<'_>> = (0..53)
+            .flat_map(|_| kinds.map(|by| want(by, false)))
+            .collect();
+        let parts = parts(&all);
+        assert_eq!(parts.iter().map(Vec::len).sum::<usize>(), all.len());
+        let sizes = |by: By<'_>| -> Vec<usize> {
+            let own = parts.iter().filter(|part| part[0].by == by);
+            own.map(|part| {
+                assert!(part.iter().all(|want| want.by == by), "{part:?}");
+                part.len()
+            })
+            .collect()
+        };
+        for light in [By::Branch, By::Tip("c7"), By::Number(7)] {
+            assert_eq!(sizes(light), [25, 25, 3]);
+        }
+        assert_eq!(sizes(By::Checked(7)), [15, 15, 15, 8]);
+        // What failed last time drags no other along.
+        let (well, failed) = (want(By::Branch, false), want(By::Branch, true));
+        let apart = super::parts(&[well, failed, well]);
+        assert_eq!(apart, [vec![well, well], vec![failed]]);
+    }
+
+    #[test]
+    fn a_few_are_done_at_once_and_kept_in_their_order() {
+        let (now, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let all: Vec<usize> = (0..20).collect();
+        let done = side_by_side(&all, &|n| {
+            most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(5));
+            now.fetch_sub(1, Ordering::SeqCst);
+            *n
+        });
+        assert_eq!(done, all);
+        assert!(most.into_inner() <= AT_ONCE);
+        assert_eq!(side_by_side(&[] as &[usize], &|n| *n), [0_usize; 0]);
+    }
+
+    #[test]
+    fn unread_checks_are_never_ready_and_never_failed() {
+        let mut pr = example("t1", State::Open, None);
+        pr.head.checks = Checks {
+            unread: Some("HTTP 504".to_owned()),
+            missed: true,
+            ..Checks::default()
+        };
+        let said = judged(&pr, &Merges::Yes, 3600);
+        assert_eq!(said, Verdict::Unread("HTTP 504".to_owned()));
+        assert_eq!((pr.head.failed(), pr.head.finished()), (None, None));
     }
 
     fn judged(pr: &Pr, merges: &Merges, quiet: u64) -> Verdict {

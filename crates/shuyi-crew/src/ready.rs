@@ -32,7 +32,7 @@ use shuyi_crew::fix::{PrState, pr_word};
 
 use crate::config::{Config, Land};
 use crate::fix_cmd::plain_branch;
-use crate::github::{self, Pr, Sought, State};
+use crate::github::{self, Depth, Pr, Sought, State};
 use crate::merged::branches_of_runs;
 use crate::others::{self, Ended, Host};
 use crate::prose::short;
@@ -151,6 +151,7 @@ impl From<github::Verdict> for Verdict {
         match verdict {
             github::Verdict::Ready(note) => Self::new(READY, note),
             github::Verdict::Waiting(why) => Self::waiting(why),
+            github::Verdict::Unread(why) => Self::unread(&why),
             github::Verdict::Unsettled => Self {
                 settling: true,
                 ..Self::waiting(UNSETTLED)
@@ -493,10 +494,12 @@ fn of_item(root: &Path, config: &Config, item: &str, wait: bool) -> Result<ExitC
             let sought = Sought {
                 branch: &run.branch,
                 number: None,
+                open: None,
+                unread: false,
                 tip: tip.as_deref(),
             };
             let taken = branches_of_runs(&events);
-            let read = github::read_runs(root, &repo, &[sought], &taken, end)
+            let read = github::read_runs(root, &repo, &[sought], &taken, Depth::Checks, end)
                 .remove(&run.branch)
                 .unwrap_or_else(|| Err("GitHub's answer leaves it out".to_owned()));
             of_github(root, config, &repo, &mut run, read, start.at, end)
@@ -710,7 +713,14 @@ fn left(end: Instant) -> u64 {
 /// [`verdict`] by Shuyi Crew itself, of `run`'s branch in `repo`, where the
 /// project's `land.pr_state` says where it stands.
 fn judged(root: &Path, config: &Config, repo: &str, run: &Run, end: Instant) -> Verdict {
-    match github::of_branch(root, repo, &run.branch, end) {
+    let sought = Sought {
+        branch: &run.branch,
+        number: None,
+        open: None,
+        unread: false,
+        tip: None,
+    };
+    match github::one(root, repo, sought, end) {
         Ok(prs) => match github::current(&prs).filter(|pr| pr.state == State::Open) {
             Some(pr) => verdict(root, config, run, Some((repo, pr)), end),
             None => Verdict::waiting("its branch has no pull request"),
@@ -978,10 +988,13 @@ fn read(
         .map(|(run, tip)| Sought {
             branch: run.key(),
             number: run.added.as_ref().map(|(number, _)| *number),
+            open: None,
+            unread: false,
             tip: tip.as_deref(),
         })
         .collect();
-    let read = github::read_runs(root, repo, &sought, &branches_of_runs(events), end);
+    let taken = branches_of_runs(events);
+    let read = github::read_runs(root, repo, &sought, &taken, Depth::Checks, end);
     // One an item has now has that item's line alone.
     let items: BTreeSet<u64> = (runs.iter())
         .filter(|run| run.added.is_none())

@@ -11,10 +11,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::slice::from_ref;
 
 use serde_json::{Value, json};
 
 mod on_github;
+
+use on_github::Broken;
 
 const RUNS: [(&str, u32); 2] = [("0001", 159), ("0002", 161)];
 
@@ -755,6 +758,32 @@ fn an_unread_answer_of_githubs_waits_and_says_why() {
     p.gh = p.dir.join(on_github::GH);
     let fork = p.pr_with(&|r| r["headRepositoryOwner"]["login"] = json!("fork"));
     assert_eq!(fork, "0001: waiting: its branch has no pull request");
+}
+
+/// One whose checks can't be read is open all the same, and neither ready
+/// nor failed (ticket 0294).
+#[test]
+fn a_pull_request_whose_checks_werent_read_is_never_ready() {
+    let p = on_github("own-no-checks", "main: \"main\"");
+    on_github::exact(&p.dir);
+    let mut row = p.pull("0001");
+    p.github(from_ref(&row));
+    assert_eq!(p.pr("0001"), "0001 #159: ready");
+    let checks = ["pullRequest(number:159){...p}"];
+    for how in [Broken::TimedOut, Broken::CutShort] {
+        on_github::breaks(&p.dir, how, &checks);
+        let said = p.pr("0001");
+        let want = "0001 #159: waiting: couldn't read it (its checks weren't read: ";
+        assert!(said.starts_with(want), "{said}");
+        assert!(!p.ok(&["status"]).contains(": ready"));
+    }
+    // Nor is a check that failed made up, or kept from before.
+    let head = p.head("0001");
+    row["commits"]["nodes"][0]["commit"] = on_github::commit(&head, &[("lint", Some("FAILURE"))]);
+    p.github(&[row]);
+    assert!(p.pr("0001").contains("couldn't read it"));
+    on_github::breaks(&p.dir, Broken::CutShort, &[]);
+    assert_eq!(p.pr("0001"), "0001 #159: needs a fix: lint failed");
 }
 
 /// The 2026-12-28 report: merged pull requests were offered as ready.

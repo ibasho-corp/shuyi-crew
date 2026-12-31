@@ -43,7 +43,7 @@ use shuyi_crew_plan::Target;
 use crate::config::Config;
 use crate::course::target_main;
 use crate::fix_cmd::plain_branch;
-use crate::github::Sought;
+use crate::github::{Depth, Sought};
 use crate::pull::Reader;
 use crate::run::ProjectCommand;
 use crate::store::{
@@ -102,6 +102,8 @@ impl Run {
         Sought {
             branch: &self.branch,
             number: None,
+            open: None,
+            unread: false,
             tip: self.made().then_some(self.tip.as_str()),
         }
     }
@@ -610,7 +612,7 @@ fn sought(runs: &[Run]) -> Vec<Sought<'_>> {
 fn by_github(root: &Path, repo: &str, sought: &[Sought<'_>], taken: &BTreeSet<&str>) -> Listed {
     let end = Instant::now() + Duration::from_secs(deadline::get().network_git);
     let mut listed = Listed::default();
-    for (branch, prs) in github::read_runs(root, repo, sought, taken, end) {
+    for (branch, prs) in github::read_runs(root, repo, sought, taken, Depth::State, end) {
         let prs = match prs {
             Ok(prs) => prs,
             Err(why) => {

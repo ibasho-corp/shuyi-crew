@@ -83,6 +83,17 @@ case "$1 $2" in
     echo "gh: Could not resolve to a PullRequest with the number of $(cat unresolved)." >&2
     exit 1 ;;
   esac
+  if [ -e exact ]; then
+    ask="asks/$$-$RANDOM"
+    printf '%s\n' "$@" end > "$ask"
+    if [ -e broken.504 ] && grep -qF -f broken.504 "$ask"; then
+      echo 'gh: HTTP 504' >&2
+      exit 1
+    fi
+    cut=0
+    if [ -e broken.cut ] && grep -qF -f broken.cut "$ask"; then cut=1; fi
+    exec awk -v cut=$cut -f exact.awk exact.txt "$ask"
+  fi
   cat github.json; exit 0 ;;
 --version*) cat version 2>/dev/null || echo 'gh version 2.108.0 (2026-12-16)'; exit 0 ;;
 'auth status')
@@ -146,11 +157,123 @@ done
 exit 8
 "#;
 
+/// The stand-in's answer to `api graphql` once [`exact`] was called: of what
+/// `exact.txt` has, a key and its JSON a line, only what is asked for.
+const EXACT: &str = r#"
+NR == FNR { at = index($0, "\t"); row[substr($0, 1, at - 1)] = substr($0, at + 1); next }
+/^h[0-9]+=/ { branch[branches++] = substr($0, index($0, "=") + 1) }
+/^t[0-9]+=/ { tip[tips++] = substr($0, index($0, "=") + 1) }
+/^query=/ { query = $0 }
+function add(name, key, none) {
+  out = out (out == "" ? "" : ",") "\"" name "\":" (key in row ? row[key] : none)
+}
+END {
+  for (n = 0; n < branches; n++) {
+    add("b" n, "b:" branch[n], "{\"totalCount\":0,\"nodes\":[]}")
+    add("o" n, "o:" branch[n], "{\"totalCount\":0,\"nodes\":[]}")
+  }
+  for (n = 0; n < tips; n++) add("c" n, "c:" tip[n], "null")
+  while (match(query, /p[0-9]+:pullRequest[(]number:[0-9]+[)][{][.][.][.][lp][}]/)) {
+    one = substr(query, RSTART, RLENGTH)
+    query = substr(query, RSTART + RLENGTH)
+    name = substr(one, 1, index(one, ":") - 1)
+    add(name, substr(one, length(one) - 1, 1) ":" substr(name, 2), "null")
+  }
+  out = "{\"data\":{\"repository\":{" out "}}}"
+  print cut ? substr(out, 1, int(length(out) / 2)) : out
+}
+"#;
+
+/// From now on GitHub, in `dir`, answers only what each query asks for, and
+/// keeps it for [`asks`]; [`breaks`] has some fail.
+pub fn exact(dir: &Path) {
+    write(&dir.join("exact.awk"), EXACT);
+    write(&dir.join("exact.txt"), "");
+    fs::create_dir_all(dir.join("asks")).unwrap_or_else(|e| panic!("{e}"));
+    write(&dir.join("exact"), "");
+}
+
+/// How a query fails.
+#[derive(Debug, Clone, Copy)]
+pub enum Broken {
+    /// GitHub gives up on it.
+    TimedOut,
+    /// Its answer ends in the middle.
+    CutShort,
+}
+
+/// From now on each query with one of `words` in it fails `how`; with none,
+/// no query does.
+pub fn breaks(dir: &Path, how: Broken, words: &[&str]) {
+    let (this, other) = match how {
+        Broken::TimedOut => ("broken.504", "broken.cut"),
+        Broken::CutShort => ("broken.cut", "broken.504"),
+    };
+    if words.is_empty() {
+        let _ = fs::remove_file(dir.join(this));
+    } else {
+        let next = dir.join("broken.next");
+        write(&next, &(words.join("\n") + "\n"));
+        fs::rename(&next, dir.join(this)).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let _ = fs::remove_file(dir.join(other));
+}
+
+/// One query, as the stand-in had it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ask {
+    /// The branches, by their names, and the commits it asks for.
+    pub branches: Vec<String>,
+    pub tips: Vec<String>,
+    /// The pull requests it asks for by number.
+    pub numbers: Vec<u32>,
+    /// Whether it asks for checks, of whatever.
+    pub checks: bool,
+}
+
+/// Every query since the last call, or since [`exact`].
+pub fn asks(dir: &Path) -> Vec<Ask> {
+    let mut asks = Vec::new();
+    let all = fs::read_dir(dir.join("asks")).unwrap_or_else(|e| panic!("{e}"));
+    for file in all {
+        let path = file.unwrap_or_else(|e| panic!("{e}")).path();
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        // One still being written is for the next call.
+        if !text.trim_end().ends_with("\nend") || fs::remove_file(&path).is_err() {
+            continue;
+        }
+        let values = |letter: char| -> Vec<String> {
+            let of = |line: &str| {
+                let (name, value) = line.split_once('=')?;
+                let n = name.strip_prefix(letter)?;
+                n.parse::<u32>().ok().map(|_| value.trim().to_owned())
+            };
+            text.lines().filter_map(of).collect()
+        };
+        let number = |part: &str| {
+            let digits = part.split(|c: char| !c.is_ascii_digit()).next();
+            digits.and_then(|n| n.parse().ok())
+        };
+        asks.push(Ask {
+            branches: values('h'),
+            tips: values('t'),
+            numbers: text
+                .split("pullRequest(number:")
+                .skip(1)
+                .filter_map(number)
+                .collect(),
+            checks: text.contains("checkSuites") || text.contains("statusCheckRollup"),
+        });
+    }
+    asks
+}
+
 /// Writes the stand-in `gh` in `dir`: it prints `github.json` there for the
 /// reading of the branches' pull requests, `activity.json` for a push's
 /// time, `pulls.json` for what ended lately, `view.json` for one by its
 /// number, `open.json` for the open ones' list and an empty list for any
-/// other; one that isn't there fails it.
+/// other; one that isn't there fails it. After [`exact`] it answers only what
+/// is asked for.
 /// Each call for the branches is a line in `asked`. `gh event` and what
 /// else a listener asks is [`EVENT`]'s; with `signed-out` there, nothing on
 /// GitHub answers.
@@ -168,6 +291,7 @@ pub fn gh(dir: &Path) -> PathBuf {
              if \"%~1\"==\"--version\" goto event\r\n\
              if exist \"{}\" exit /b 4\r\n\
              if exist \"{}\" if \"%~2\"==\"graphql\" goto event\r\n\
+             if exist \"{}\" if \"%~2\"==\"graphql\" goto event\r\n\
              if \"%~2\"==\"graphql\" (echo x>>\"{}\"& type \"{}\"& exit /b)\r\n\
              if \"%~2\"==\"repos/o/r/activity\" (type \"{}\"& exit /b)\r\n\
              if \"%~1\"==\"api\" (type \"{}\"& exit /b)\r\n\
@@ -179,6 +303,7 @@ pub fn gh(dir: &Path) -> PathBuf {
              git -c \"alias.ev=!sh '{script}'\" ev %*\r\n",
             at("signed-out"),
             at("unresolved"),
+            at("exact"),
             at("asked"),
             at("github.json"),
             at("activity.json"),
@@ -192,6 +317,7 @@ pub fn gh(dir: &Path) -> PathBuf {
              case \"$1\" in event|auth|--version) exec sh '{script}' \"$@\" ;; esac\n\
              [ ! -e '{}' ] || exit 4\n\
              if [ \"$2\" = graphql ] && [ -e '{}' ]; then exec sh '{script}' \"$@\"; fi\n\
+             if [ \"$2\" = graphql ] && [ -e '{}' ]; then exec sh '{script}' \"$@\"; fi\n\
              if [ \"$2\" = graphql ]; then echo x >> '{}'; exec cat '{}'; fi\n\
              if [ \"$2\" = repos/o/r/activity ]; then exec cat '{}'; fi\n\
              if [ \"$1\" = api ]; then exec cat '{}'; fi\n\
@@ -200,6 +326,7 @@ pub fn gh(dir: &Path) -> PathBuf {
              echo '[]'\n",
             at("signed-out"),
             at("unresolved"),
+            at("exact"),
             at("asked"),
             at("github.json"),
             at("activity.json"),
@@ -223,11 +350,12 @@ pub fn gh(dir: &Path) -> PathBuf {
 }
 
 /// GitHub has the pull requests `rows` ([`pr`]), the newest first, from now
-/// on.
+/// on. Checks are in the answer for a number alone.
 pub fn has(dir: &Path, rows: &[Value]) {
-    let part = json!({"totalCount": rows.len(), "nodes": rows});
-    let open: Vec<&Value> = rows.iter().filter(|r| r["state"] == "OPEN").collect();
-    let open = json!({"totalCount": open.len(), "nodes": open});
+    let numbered = rows;
+    let rows: Vec<Value> = rows.iter().map(light).collect();
+    let part = list(&rows, |_| true);
+    let open = list(&rows, |r| r["state"] == "OPEN");
     let all: serde_json::Map<String, Value> = (0..BRANCHES)
         .flat_map(|n| {
             [
@@ -244,20 +372,65 @@ pub fn has(dir: &Path, rows: &[Value]) {
     // Each by its number too (ticket 0256).
     let mut all = all;
     all.extend(
-        rows.iter()
+        numbered
+            .iter()
             .map(|r| (format!("p{}", r["number"]), r.clone())),
     );
     let answer = json!({"data": {"repository": all}});
-    // Never a half-written one: a watcher may be reading.
-    let next = dir.join("github.next");
-    write(&next, &answer.to_string());
+    replace(dir, "github.json", &answer.to_string());
+    if !dir.join("exact").exists() {
+        return;
+    }
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = |key: &str, name: &Value, value: &Value| {
+        let name = name
+            .as_str()
+            .map_or_else(|| name.to_string(), str::to_owned);
+        lines.push(format!("{key}:{name}\t{value}\n"));
+    };
+    for (row, whole) in rows.iter().zip(numbered) {
+        let (branch, tip) = (&row["headRefName"], &row["headRefOid"]);
+        let own = |r: &Value| r["headRefName"] == *branch;
+        line("b", branch, &list(&rows, own));
+        line(
+            "o",
+            branch,
+            &list(&rows, |r| own(r) && r["state"] == "OPEN"),
+        );
+        let nodes = list(&rows, |r| r["headRefOid"] == *tip);
+        line("c", tip, &json!({ "associatedPullRequests": nodes }));
+        line("l", &row["number"], row);
+        line("p", &row["number"], whole);
+    }
+    replace(dir, "exact.txt", &lines.concat());
+}
+
+/// `row` as it is answered where no checks are asked for.
+fn light(row: &Value) -> Value {
+    let mut row = row.clone();
+    if let Some(fields) = row.as_object_mut() {
+        fields.remove("commits");
+    }
+    row
+}
+
+/// The list of those of `rows` that are `among` it.
+fn list(rows: &[Value], among: impl Fn(&Value) -> bool) -> Value {
+    let rows: Vec<&Value> = rows.iter().filter(|r| among(r)).collect();
+    json!({"totalCount": rows.len(), "nodes": rows})
+}
+
+/// Writes `file` of `dir` anew, never half: a watcher may be reading.
+fn replace(dir: &Path, file: &str, text: &str) {
+    let next = dir.join(format!("{file}.next"));
+    write(&next, text);
     for _ in 0..200 {
-        if fs::rename(&next, dir.join("github.json")).is_ok() {
+        if fs::rename(&next, dir.join(file)).is_ok() {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    panic!("github.json can't be replaced");
+    panic!("{file} can't be replaced");
 }
 
 /// A pull request `number` of `branch` at `head` into `main`, open, with
