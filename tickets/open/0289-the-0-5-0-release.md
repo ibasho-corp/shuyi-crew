@@ -7,7 +7,7 @@ release: "0.5.0"
 model: sonnet-5.6 / gpt-6.1-terra
 effort: medium
 status: todo
-blocked_by: ["0271", "0272", "0273", "0274", "0275", "0281", "0282"]
+blocked_by: ["0271", "0272", "0273", "0274", "0275", "0281", "0282", "0304"]
 nick_input: setup
 completed:
 ---
@@ -23,7 +23,9 @@ milestone is `"0.5.0"` on 2026-12-31:
   pull request's size and a project's checks before a push (0271, 0272, 0273
   and 0275, which wait on each other in that order);
 - finished work frees its build folders (0274);
-- a course's order of priority, and "Up next" showing it (0281, 0282).
+- a course's order of priority, and "Up next" showing it (0281, 0282);
+- the pull requests that are the user's to merge, shown in Studio (0304,
+  added 2026-12-31).
 
 A ticket that joins the milestone later joins `blocked_by`; one that leaves
 it leaves both. A minor waits on no fix (`tickets/README.md`, *Releases*), so
