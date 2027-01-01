@@ -6,10 +6,10 @@ change: fix
 milestone: "0.4.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2027-01-01
 ---
 
 # 0307 — A merge of more than the local branch lands its run
@@ -128,19 +128,19 @@ other's.
 
 ## Acceptance criteria
 
-- [ ] A run that waits, its local branch one merge of `main` behind the merged
+- [x] A run that waits, its local branch one merge of `main` behind the merged
       head, is closed as landed at the next `step`, and isn't in `resume`:
       by `land.pr_state` and by GitHub's answer, squashed and with a merge
       commit.
-- [ ] The same run with one commit of its own that the merged head lacks stays
+- [x] The same run with one commit of its own that the merged head lacks stays
       open, and is offered again with today's warning.
-- [ ] With the merged head only on `origin`, it is fetched and the run closed;
+- [x] With the merged head only on `origin`, it is fetched and the run closed;
       where it can't be fetched, the run still waits, isn't offered, and the
       note names why and the call that closes it.
-- [ ] A run that made no commit, behind a merge of its branch, isn't closed.
-- [ ] An updated pull request closed unmerged ends its run's wait.
-- [ ] A worktree with uncommitted changes is kept when its run is closed so.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] A run that made no commit, behind a merge of its branch, isn't closed.
+- [x] An updated pull request closed unmerged ends its run's wait.
+- [x] A worktree with uncommitted changes is kept when its run is closed so.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -154,11 +154,24 @@ other's.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each already written and each item starting with its
-id, or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+- `land.rs`'s `brought` is the one answer, now public. `merged.rs` asks it
+  (`Hads::read`) before it sorts the runs, and only for a run that made a
+  commit or waits and whose own tip isn't what merged. Heads this clone has
+  are compared first, then the missing ones are fetched, all within the time
+  of the read of GitHub, so a fetch that hangs costs no other its answer.
+- A merge commit by `land.pr_state` closed a run that had made nothing and
+  whose tip was only in the merge's history. It no longer does, unless the tip
+  is a parent of that merge.
+- Where `land.pr_state` says merged and nothing names the merged commit (no
+  GitHub answer), a run that waits is no longer offered again on that guess:
+  it waits on, with the note.
+- A pull request closed unmerged at a head that can't be read leaves its run
+  waiting too. Its note names no `journal finish … landed`, as nothing landed.
+- The watcher's line on a closed pull request names it where it closed at a
+  head past the local tip (`ended_at`).
+- `step` in the first of the `Guard:` tests keeps a worktree with a change
+  that isn't committed, and removes a clean one.
+
+Guard: `a_run_behind_what_merged_is_landed` and `a_run_with_a_commit_the_merge_lacks_is_offered_again` in `tests/course.rs`, by both reads, for a squash and a merge commit; `each_answer_sorts_a_merge_past_the_tip` in `merged.rs`.
+
+Follow-ups: none

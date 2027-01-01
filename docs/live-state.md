@@ -188,17 +188,24 @@ Each line is a JSON object, its schema
 - **Who writes a `finish landed`.** The run's own worker, after its
   landing; its conductor; and, for a project that lands by pull request,
   `course`, `step`, `status` and `plan` themselves (ticket 0183), for
-  every open start of this clone whose pull request merged at its
+  every open start of this clone whose pull request merged with its
   branch's local tip, whoever started it, on the course or off it.
   Before they count what runs, they read the merged pull requests once,
   outside the store's lock: the project's `land.pr_state` for each open
   start's branch where it names one, the looks sharing one
   `network_git_secs`, else one question to GitHub for all the branches,
-  through `gh`, where `origin` is on `github.com` (ticket 0254). A run is closed only on proof that its tip is what
-  merged: GitHub's merged head is that commit, or `land.pr_state` answers
-  `merged` and the tip is on the main it lands on (a squash is proven by
-  GitHub's answer; without GitHub it stays a run). A branch with commits past
-  its merged tip, pushed or not, is still work, and stays a run.
+  through `gh`, where `origin` is on `github.com` (ticket 0254). A run is
+  closed only on proof that what merged has its tip: GitHub's merged head is
+  that commit or descends from it, or `land.pr_state` answers `merged` and
+  the tip is on the main it lands on (a squash is proven by GitHub's answer;
+  without GitHub it stays a run). So a local branch that is only behind, as
+  after GitHub's *Update branch*, lands its run (ticket 0307); one that made
+  no commit and waits for no merge lands only at the very tip that merged. A
+  branch with a commit the merged head lacks, pushed or not, is still work,
+  and stays a run. A merged head this clone lacks is fetched by its id, no
+  ref written. Where it can't be, or nothing names it, the run is neither
+  closed nor offered again, and a note says what couldn't be read and the
+  `journal finish … landed --start E<n>` that closes it by hand.
   And only by a merge made since the run started (ticket 0215): a ticket
   worked on the branch that first carried it starts at a tip that merged
   already. GitHub gives the merge's time (`mergedAt`); for
@@ -262,8 +269,9 @@ Each line is a JSON object, its schema
   held as a run's (ticket 0195). A finish without `waits` reads as one
   when its `why` has the worker's brief's words, or its landing is still
   queued. The read of ticket 0183 ends a wait for a merge that won't
-  come: a pull request closed unmerged, or merged without the branch's
-  tip. A reader takes
+  come: a pull request closed unmerged, its head the branch's local tip or a
+  descendant of it, or merged without that tip. One whose head can't be read
+  ends no wait (ticket 0307). A reader takes
   an outcome word it doesn't know, an older journal's, as `other`,
   never as a failure, and it closes the run as it did when written.
   `--why` says why in at most 2,048 bytes; longer is refused, never cut.
