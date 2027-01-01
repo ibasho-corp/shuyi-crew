@@ -1892,20 +1892,28 @@ mod tests {
         std::fs::write(dir.join(".git/info/attributes"), "f.txt merge=reads\n")
             .unwrap_or_else(|e| panic!("{e}"));
         let [a, b, main] = ["a", "b", "main"].map(|r| git(&["rev-parse", r]));
-        // More than git reads ahead (4,096 bytes, 82 a pair), so there is
-        // something to take. The last ones merge cleanly whichever they are.
-        let pairs: Vec<(String, String)> = (0..70)
-            .map(|n| {
-                let other = if n % 3 == 0 && n < 60 { &b } else { &main };
-                (a.clone(), other.clone())
-            })
-            .collect();
-        let asked: Vec<&(String, String)> = pairs.iter().collect();
+        let (conflict, clean) = ((a.clone(), b), (a, main));
+        // 82 bytes a pair, so 164 kB: how far git reads ahead is the
+        // system's to say, 4 kB on one and 64 on another, and never all of
+        // this. Only the first pair starts the driver.
+        let mut long = vec![&clean; 2000];
+        long[0] = &conflict;
         for reads in ["cat", "head -c 82"] {
             let driver = format!("{reads} > /dev/null; exit 1");
             git(&["config", "merge.reads.driver", &driver]);
-            assert_eq!(batch(&dir, &asked, true), [], "{reads}");
+            assert_eq!(batch(&dir, &long, true), [], "{reads}");
         }
+        // And whether the driver finds something to take or not, each answer
+        // is its own pair's. The last ones merge cleanly whichever they are.
+        let asked: Vec<&(String, String)> = (0..70)
+            .map(|n| {
+                if n % 3 == 0 && n < 60 {
+                    &conflict
+                } else {
+                    &clean
+                }
+            })
+            .collect();
         for (at, (_, merged)) in merge_commits(&dir, &asked, true).iter().enumerate() {
             let conflicts = merged.as_ref().is_ok_and(Option::is_some);
             assert_eq!(conflicts, at % 3 == 0 && at < 60, "pair {at}: {merged:?}");
