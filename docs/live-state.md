@@ -1330,8 +1330,23 @@ On 2026-12-31, 52 open pull requests took 5.6 s and 11 of GitHub's 5,000
 points an hour to find and read, and 3.1 s and 4 points by number: 960 points
 for an hour of looks every 15 s.
 
-**A pull request with no item** (ticket 0256), such as one that only adds
-tickets, joins the course by its number:
+**The main chat's own pull requests join by themselves** (ticket 0295), its
+sub-agents' too. The hook before `git commit` and `git push` notes each branch
+its session works on ([`studio-hooks.md`](studio-hooks.md#the-rails)). The
+watcher, as it starts and at each timed pass, `watch --now` and the main
+chat's `Stop` hook ask GitHub for the open pull request of each noted branch,
+and put it on the course as `pr --add` does. So it is found however it was
+opened, and whether or not a watcher ran.
+
+- Never by itself: an item's branch, one that was taken off with `pr --drop`,
+  a fork's, and a branch that only another chat worked on.
+- A note goes once its pull request ended or the course did.
+- Once it is ready, its line says that every check is green and to tell the
+  user that it is theirs to merge: once for each head commit, and again only
+  after it needed a fix. Beside other news it says that the user was told.
+
+**A pull request with no item** (ticket 0256) that this can't know, such as
+one opened in another chat, joins the course by its number:
 
 ```text
 shuyi-crew pr --add <number>     its URL works too

@@ -60,6 +60,7 @@ use crate::config::{self, Config};
 use crate::course;
 use crate::git;
 use crate::hook::Answer;
+use crate::joined;
 use crate::plan;
 use crate::scope;
 use crate::store::{self, Event, Kind, Store, Writer};
@@ -173,6 +174,11 @@ fn watched_in(root: &Path, config: &Config, session: &str, active: bool) -> Resu
     // First, and with little read: most turns are another chat's.
     if !scope::is_conductor(&store, session) {
         return Ok(Answer::Nothing);
+    }
+    // What the main chat opened itself is on the course from here on, watched
+    // or not (ticket 0295).
+    if let Err(e) = joined::look(root, config, &store) {
+        eprintln!("shuyi-crew: {}: {e}", joined::UNREAD);
     }
     let events = store.events()?;
     let mut record = Record::of(&store, session, active);
