@@ -266,4 +266,5 @@ What a reader wouldn't expect:
 For Nick: the pane still draws groups as before; 0282 draws the order and
 the marks, with his sign-off.
 
-Follow-ups: none
+Follow-ups: 0305 (amended here: a second test of `hosted.rs` that failed
+under load)
