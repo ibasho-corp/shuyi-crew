@@ -215,4 +215,7 @@ tickets is kind 3: a person's to settle, never a bot's.
 ## Pull requests
 
 The PR's title is `[NNNN] <the ticket's title>`. A PR that only writes or
-edits tickets is `Ticket NNNN: …`.
+edits tickets is `Ticket NNNN: …`, or `Tickets NNNN, NNNN and NNNN: …`. A
+release's first PR, which leaves its ticket open, is `Release <version>: …`.
+CI holds each to what its title says (ticket 0272,
+[`docs/tickets.md`](../docs/tickets.md)).
