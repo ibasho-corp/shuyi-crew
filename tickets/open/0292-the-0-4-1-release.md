@@ -1,6 +1,6 @@
 ---
 id: "0292"
-title: "Release 0.4.1 of shuyi-crew and shuyi-crew-plan: the four fixes of what the watcher hears, as soon as they are done"
+title: "Release 0.4.1 of shuyi-crew and shuyi-crew-plan: the five fixes of what the watcher hears, as soon as they are done"
 type: infra
 change: fix
 milestone: "0.4.1"
@@ -8,7 +8,7 @@ release: "0.4.1"
 model: sonnet-5.6 / gpt-6.1-terra
 effort: medium
 status: todo
-blocked_by: ["0264", "0291", "0294", "0295"]
+blocked_by: ["0264", "0291", "0294", "0295", "0307"]
 nick_input: setup
 completed:
 ---
@@ -29,7 +29,11 @@ so none is heard. It is read in batches instead. And 0295, by Nick's word
 ("add to 0.4.1 it is high fking prio"): a pull request the main chat's agents
 open joins the course by itself.
 
-**Those four alone hold it.** Unlike 0225 and 0289, `blocked_by` is not every
+0307 joined them too, from a later report of that chat the same day: a run
+whose branch is only behind what its pull request merged is offered again,
+though its work is in, so a second worker could start on it.
+
+**Those five alone hold it.** Unlike 0225 and 0289, `blocked_by` is not every
 open ticket of the milestone, and a ticket that joins the milestone later
 doesn't join it. The ticket lint asks only that each blocker is a fix of this
 milestone, not that each fix of the milestone is a blocker. Another 0.4.1
