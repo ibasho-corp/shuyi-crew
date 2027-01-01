@@ -2,7 +2,7 @@
 id: "0285"
 title: "The usage of a worker resumed for a second run, or again on the same run, is journaled, so its finished worktree is removed"
 type: bug
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

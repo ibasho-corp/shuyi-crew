@@ -3,7 +3,7 @@ id: "0237"
 title: "On macOS too, what a call starts just as it is being stopped is stopped with it"
 type: bug
 change: fix
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

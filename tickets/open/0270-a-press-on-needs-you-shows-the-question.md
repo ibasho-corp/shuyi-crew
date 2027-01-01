@@ -2,7 +2,7 @@
 id: "0270"
 title: "A press on \"needs you\" always leads to the question: where its worker has no chat to open, Studio shows the question itself, with a button for each answer"
 type: bug
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo

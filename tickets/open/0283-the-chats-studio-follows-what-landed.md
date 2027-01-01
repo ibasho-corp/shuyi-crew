@@ -2,7 +2,7 @@
 id: "0283"
 title: "After a change of Shuyi Studio merges, the main chat's own copy of Studio is the merged one, never the older one a preview found there"
 type: bug
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

@@ -3,7 +3,7 @@ id: "0269"
 title: "`test-touched` runs only the tests that read a changed schema or shared test file, not every test of the crate"
 type: infra
 change: fix
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo
