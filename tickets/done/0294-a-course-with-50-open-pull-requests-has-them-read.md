@@ -174,6 +174,10 @@ What a reader wouldn't expect:
 - `listen.rs` and `docs/shuyi-crew-ron.md` are touched beside the ticket's
   list: a listener's word now says whether it was an event, an attachment or
   only the time, and one phrase said that all are read in one question.
+- **From CodeRabbit's review:** checks that GitHub gives for an older commit
+  than the head are read again every 15 s. One with more checks than GitHub
+  gives at once isn't read again for that. `needs a fix` for a conflict or a
+  review still comes before "its checks weren't read", and the docs say so.
 - **A test race from before this change is fixed here**, as it failed this
   pull request's Linux job:
   `a_merge_the_host_still_calls_open_is_heard_soon_after` moved the base

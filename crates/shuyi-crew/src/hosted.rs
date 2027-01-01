@@ -493,8 +493,8 @@ impl Hosted {
         let mut runs = known;
         if !self.listen.by_git() {
             runs = self.look(root, config, store)?;
-            let missed = self.open.values().any(|(_, pr)| pr.head.missed());
-            if missed || !self.unread.is_empty() {
+            let unsettled = |(_, pr): &(Heard, Pr)| pr.head.is_unsettled();
+            if self.open.values().any(unsettled) || !self.unread.is_empty() {
                 self.sooner(UNREAD);
             }
         }
@@ -961,15 +961,17 @@ impl Hosted {
     }
 
     /// Whether `run`'s pull request is read by a look that nothing was told
-    /// of (ticket 0294): it wasn't read, or not whole, no listener hears it,
-    /// a check of it runs, or its checks are being seen to have finished.
+    /// of (ticket 0294): it wasn't read, or its checks are still to be had, no
+    /// listener hears it, a check of it runs, or its checks are being seen to
+    /// have finished.
     fn is_due(&self, run: &Heard, events: &[Event]) -> bool {
         if self.failed(&run.branch) {
             return true;
         }
         match self.open.get(&run.branch) {
             Some((_, pr)) => {
-                pr.head.running()
+                pr.head.is_unsettled()
+                    || pr.head.running()
                     || !self.listen.hears(pr.number)
                     || self.confirms(pr, events).is_some()
             }

@@ -1286,11 +1286,13 @@ query after about ten seconds and the checks take most of that:
 - A call that fails is asked again at once in two halves, and what still fails
   15 s later, apart from the others. It says nothing of any other pull request.
 - One whose checks weren't read is still open, merged or closed. It is never
-  `ready` and never failed: its verdict couldn't be read.
+  `ready` and never failed: its verdict couldn't be read, unless it needs a fix
+  whatever they say (a conflict, or a review that asks for changes).
 - One that wasn't read is listened for by the URL that `watcher.json` has,
   also the last watcher's, until a read says it ended.
-- A look every 15 s asks only for those not heard live, not read, or with a
-  check at work, by number.
+- A look every 15 s asks only for those not heard live, not read, with a check
+  at work, or whose checks GitHub gave for an older commit, by number. One with
+  more checks than GitHub gives at once isn't asked for again for that.
 
 On 2026-12-31, 52 open pull requests took 5.6 s and 11 of GitHub's 5,000
 points an hour to find and read, and 3.1 s and 4 points by number: 960 points

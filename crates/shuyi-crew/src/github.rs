@@ -136,6 +136,8 @@ struct Checks {
     unread: Option<String>,
     /// They are to be asked for again: their read failed.
     missed: bool,
+    /// The commit GitHub gave them for isn't the head: it has yet to catch up.
+    behind: bool,
 }
 
 /// A pull request's head: its commit, and the checks of that commit alone.
@@ -164,6 +166,12 @@ impl Head {
     /// Whether its checks weren't read, though they were asked for.
     pub fn missed(&self) -> bool {
         self.checks.missed
+    }
+
+    /// Whether another read soon may have the checks this one hasn't. Where
+    /// there are more than GitHub gives at once, none does.
+    pub fn is_unsettled(&self) -> bool {
+        self.checks.missed || self.checks.behind
     }
 
     /// How many checks it has, once there is one and every one has ended:
@@ -865,6 +873,7 @@ fn pr(node: &Value) -> Option<Pr> {
     } else {
         Checks {
             unread: Some("GitHub gave no checks of its last commit".to_owned()),
+            behind: true,
             ..Checks::default()
         }
     };
@@ -1056,6 +1065,8 @@ fn judge(
         merges => merges,
     };
     let checks = &pr.head.checks;
+    // Each of these holds whatever the checks say, so one is said though they
+    // weren't read.
     if !checks.failed.is_empty() {
         return Verdict::Fix(format!("{} failed", named(&checks.failed)));
     }
@@ -1502,6 +1513,13 @@ mod tests {
         let said = judged(&pr, &Merges::Yes, 3600);
         assert_eq!(said, Verdict::Unread("HTTP 504".to_owned()));
         assert_eq!((pr.head.failed(), pr.head.finished()), (None, None));
+        // What needs a fix whatever they say is said all the same.
+        let fix = |why: &str| Verdict::Fix(why.to_owned());
+        let said = judged(&pr, &Merges::Conflict, 3600);
+        assert_eq!(said, fix("it conflicts with `main`"));
+        pr.review = "CHANGES_REQUESTED".to_owned();
+        let said = judged(&pr, &Merges::Yes, 3600);
+        assert_eq!(said, fix("a review asks for changes"));
     }
 
     fn judged(pr: &Pr, merges: &Merges, quiet: u64) -> Verdict {

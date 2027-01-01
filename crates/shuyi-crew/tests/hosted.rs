@@ -1739,6 +1739,40 @@ fn a_part_that_fails_keeps_no_other_from_being_heard() {
     assert_eq!(c.landings("0001").len(), 0);
 }
 
+/// GitHub gives the checks of an older commit than the head of one, and only
+/// some of another's many: both are heard live, and nothing more is told. The
+/// first is read again until GitHub caught up, the other never for that.
+#[test]
+fn checks_of_an_older_commit_are_read_again_and_too_many_arent() {
+    let (c, mut rows) = live("older-commit", 2);
+    on_github::exact(&c.dir);
+    rows[0]["commits"]["nodes"][0]["commit"]["oid"] = json!("0");
+    rows[1] = c.open("0002", 8, &[("lint", Some("SUCCESS"))]);
+    let last = &mut rows[1]["commits"]["nodes"][0]["commit"];
+    last["statusCheckRollup"]["contexts"]["totalCount"] = json!(1000);
+    on_github::has(&c.dir, &rows);
+    let mut watcher = c.watch_with("600", &c.last(), &["--prose"]);
+    watcher.until("both listeners", || {
+        c.count("up.7") == 1 && c.count("up.8") == 1
+    });
+    // Past the looks for the two listeners' own word.
+    std::thread::sleep(Duration::from_secs(8));
+    on_github::asks(&c.dir);
+    let mut again = Vec::new();
+    watcher.until("two more reads of the first", || {
+        again.extend(on_github::asks(&c.dir));
+        again.len() >= 2
+    });
+    for ask in &again {
+        assert_eq!((&ask.numbers[..], ask.checks), (&[7][..], true), "{ask:?}");
+    }
+    // No event tells of it.
+    rows[0] = c.open("0001", 7, &[("lint", Some("FAILURE"))]);
+    on_github::has(&c.dir, &rows);
+    let (out, err) = watcher.ended();
+    assert!(out.contains("lint"), "{out}{err}");
+}
+
 /// A watcher whose very first read of a pull request fails hears it all the
 /// same: the one before it wrote down which it is.
 #[test]
