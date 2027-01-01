@@ -152,6 +152,30 @@ second fails once one part's failure reaches another.
 
 **Estimated size:** medium.
 
+## Progress
+
+Handed over at a compaction, 2026-12-31. Pull request #259 is open, with
+Auto-fix on, and isn't landed.
+
+- **Done:** the code, tests, docs, changelog and notes. Here on Windows the
+  whole suite passed but for one test in `tests/ready.rs` that counted calls;
+  it is corrected and passed in a run of that file. Fmt, clippy, doctests,
+  `cargo deny` and the ticket lint pass. The report is filed (E6221).
+- **Open:** on #259's CI at 520688fe, `test (ubuntu-latest)` failed on one
+  test, `hosted a_merge_the_host_still_calls_open_is_heard_soon_after`, after
+  0.67 s: the watcher ended with no landing journaled (0, not 1). The macOS
+  and Windows jobs hadn't started.
+- **Likely this ticket's change, cause not found:** the test passed here, and
+  0264's worker says it passed on every finished Linux and macOS job of #258,
+  whose own failures were other tests. So don't rerun it as a flaky one. Look
+  first at what the watcher does between the second listener and the host's
+  `merged` (`Hosted::confirms`, `extent` and `afresh` in `hosted.rs`), as the
+  merge may now be read in the two steps with the state changing between them.
+- **Next:** fix it with a guard, run rule 9's checks, `shuyi-crew land 0294`
+  (it pushes), wait for green checks, ask CodeRabbit once if `cargo xtask
+  tickets pr-ready` says a review is due, then land again. Merge
+  `origin/main` first if 0264 (#258) landed: both change `docs/live-state.md`.
+
 ## Completion notes
 
 A read of the course's pull requests is now in two steps, in `github.rs` for
