@@ -202,4 +202,5 @@ run, and no listener was started on the engine's pull requests.
 Guard: `no_call_asks_for_more_than_a_few_of_53_open_pull_requests` and
 `a_part_that_fails_keeps_no_other_from_being_heard` in `tests/hosted.rs`
 
-Follow-ups: none
+Follow-ups: 0306 (a failed list of subscriptions is tried again only at the next
+pass; seen once as a failed test on a loaded computer)
