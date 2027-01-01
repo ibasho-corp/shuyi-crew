@@ -473,9 +473,20 @@ impl Course {
         }
     }
 
-    /// The host squash-merges `item`'s pull request and deletes its branch;
-    /// `land.pr_state` doesn't say so yet. Returns the merge's commit.
+    /// The host squash-merges `item`'s pull request and deletes its branch.
+    /// Returns the merge's commit.
+    ///
+    /// `land.pr_state` says so first: a watcher at work that finds the base
+    /// moved and the pull request still open steps for that alone, and ends
+    /// with what it started before the merge is journaled
+    /// ([`Course::squash_unsaid`]).
     fn squash(&self, item: &str) -> String {
+        self.pr(item, "merged");
+        self.squash_unsaid(item)
+    }
+
+    /// [`Course::squash`], `land.pr_state` still saying what it said.
+    fn squash_unsaid(&self, item: &str) -> String {
         let (pr, merge) = self.merged(item, 7, true);
         on_github::has(&self.dir, &[pr]);
         merge
@@ -575,7 +586,6 @@ impl Course {
     /// The host merges `item`'s pull request, and tells of it.
     fn merge(&self, item: &str) -> String {
         let merge = self.squash(item);
-        self.pr(item, "merged");
         self.wake(item);
         merge
     }
@@ -816,13 +826,36 @@ fn a_merge_the_host_still_calls_open_is_heard_soon_after() {
     c.hand_back("0001");
     let mut watcher = c.watch("600");
     c.until_listeners("0001", 1, from_mut(&mut watcher));
-    c.squash("0001");
     c.wake("0001");
     c.until_listeners("0001", 2, from_mut(&mut watcher));
     assert_eq!(c.landings("0001").len(), 0);
-    c.pr("0001", "merged");
+    c.squash("0001");
     // `--every 600`: no timed pass can have read it.
     watcher.ended();
+    c.let_go("0001");
+}
+
+/// The same, the base moved already: where the host's list of merges can't
+/// be read, the watcher steps for the base alone, and ends with the item that
+/// started. The merge isn't lost: the next watcher's first look lands it.
+#[test]
+fn a_merge_first_told_as_a_moved_base_is_landed_by_the_next_watcher() {
+    let c = Course::new("moved-base", 2, "1", &hears());
+    c.work("0001");
+    c.hand_back("0001");
+    let mut watcher = c.watch("600");
+    c.until_listeners("0001", 1, from_mut(&mut watcher));
+    // The base as it was is known: the next look can tell that it moved.
+    watcher.until("its first verdicts", || {
+        !c.of_kind("pull-requests").is_empty()
+    });
+    c.squash_unsaid("0001");
+    c.wake("0001");
+    let (out, err) = watcher.ended();
+    assert!(c.started("0002"), "{out}\n{err}");
+    assert_eq!(c.landings("0001").len(), 0);
+    c.pr("0001", "merged");
+    c.watch("600").ended();
     c.let_go("0001");
 }
 
@@ -918,7 +951,6 @@ fn a_merge_side_by_side_frees_the_lock_an_old_push_held() {
     git(&c.dir, &["push", "--quiet", "origin", &to]);
     c.hand_back("0001");
     c.squash("0001");
-    c.pr("0001", "merged");
     c.watch("600").ended();
     let lock = git(&c.dir, &["ls-remote", "origin", "refs/shuyi-crew/land"]);
     assert_eq!(lock, "");
@@ -932,7 +964,6 @@ fn a_merge_before_the_watcher_started_is_handled_at_its_start() {
     c.work("0001");
     c.hand_back("0001");
     c.squash("0001");
-    c.pr("0001", "merged");
     c.watch("600").ended();
     c.let_go("0001");
     assert_eq!(c.listeners("0001"), 0);
@@ -947,7 +978,6 @@ fn two_watchers_write_one_landing_and_release_once() {
     let mut watcher = c.watch("600");
     c.until_listeners("0001", 1, from_mut(&mut watcher));
     c.squash("0001");
-    c.pr("0001", "merged");
     c.wake("0001");
     let look = c.at_work(&c.dir, &["watch", "--now"]);
     watcher.ended();
@@ -1119,7 +1149,6 @@ fn without_a_listener_the_merge_is_heard_at_the_next_timed_pass() {
         c.until_listeners("0001", 3 * notes, from_mut(&mut watcher));
         std::thread::sleep(Duration::from_secs(3));
         c.squash("0001");
-        c.pr("0001", "merged");
         let (_, err) = watcher.ended();
         c.let_go("0001");
         let said = err.matches("`land.pr_wait` failed 3 times").count();
@@ -1458,7 +1487,6 @@ fn a_sessions_own_worktree_goes_once_it_can() {
     c.ok_in(&at, &["journal", "start", "0002", "--own", "session-2"]);
     c.work("0002");
     c.squash("0002");
-    c.pr("0002", "merged");
     let step = c.step(&[]);
     assert_eq!(items(&step["kept"]), ["0002"], "{step}");
     assert_eq!(c.landings("0002").len(), 1);
