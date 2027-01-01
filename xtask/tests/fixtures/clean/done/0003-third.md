@@ -6,7 +6,7 @@ milestone: First release
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
 status: done
-blocked_by: ["0002"]
+blocked_by: ["0004"]
 nick_input: none
 completed: 2026-12-01
 ---

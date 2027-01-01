@@ -239,7 +239,7 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    gives in chat is work too: write its ticket with `write-ticket`, or
    tell your conductor, and never keep it only in an agent's memory
    (`AGENTS.md` rule 2). Keep `AGENTS.md`'s
-   rules: no engine crate, no parsing of a project's files, state only
+   rules: no engine crate, no reading of a project's files but its tickets (rule 4), state only
    under `refs/shuyi-crew/*` and `<git common dir>/shuyi-crew/`, the mod
    fails open, the planner pure. When the environment or the ticket, not
    the code, is what's wrong, report it (`shuyi-crew problem <item>

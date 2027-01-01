@@ -3,27 +3,31 @@
 //! or a failure injected in place of `gh`, never the network.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use shuyi_crew::tickets::lint::{Gh, Numbers, Report, Siblings};
 use xtask::ticket_lint::{
-    EngineTickets, GhEngineTickets, ONE_POINT_ZERO_DECLARED, READY_ON_LANDING, Report, landing,
-    lint,
+    ENGINE as REPOSITORY, ONE_POINT_ZERO_DECLARED, READY_ON_LANDING, landing, lint,
 };
 
 /// Shuyi Engine with these ticket numbers.
 struct Engine(&'static [&'static str]);
 
-impl EngineTickets for Engine {
-    fn numbers(&self) -> Result<BTreeSet<String>, String> {
-        Ok(self.0.iter().map(|n| (*n).to_owned()).collect())
+impl Siblings for Engine {
+    fn numbers(&self, repository: &str) -> Result<Numbers, String> {
+        assert_eq!(repository, REPOSITORY);
+        Ok(Numbers {
+            open: self.0.iter().map(|n| (*n).to_owned()).collect(),
+            done: BTreeSet::new(),
+        })
     }
 }
 
 /// Shuyi Engine's tickets can't be read.
 struct Unreachable;
 
-impl EngineTickets for Unreachable {
-    fn numbers(&self) -> Result<BTreeSet<String>, String> {
+impl Siblings for Unreachable {
+    fn numbers(&self, _: &str) -> Result<Numbers, String> {
         Err("injected failure".to_owned())
     }
 }
@@ -75,7 +79,7 @@ fn an_id_that_isnt_the_file_names_number_fails() {
 fn two_files_with_one_id_fail() {
     fails_with(
         "duplicate-id",
-        "id \"0001\" is held by open/0001-first.md, done/0002-second.md",
+        "open/0001-first.md, done/0002-second.md: id \"0001\" is held by each of them",
     );
 }
 
@@ -126,7 +130,7 @@ fn an_engine_id_that_doesnt_exist_fails() {
         report
             .errors
             .iter()
-            .any(|e| e.contains("\"engine#3758\" is no ticket of Shuyi Engine")),
+            .any(|e| e.contains("\"engine#3758\" is no ticket of ibasho-corp/shuyi-engine")),
         "{report:?}"
     );
 }
@@ -145,8 +149,8 @@ fn unreadable_engine_tickets_warn_and_pass() {
 
 #[test]
 fn a_gh_that_cant_run_warns_and_passes() {
-    let gh = GhEngineTickets {
-        program: "shuyi-crew-no-such-gh-program".to_owned(),
+    let gh = Gh {
+        program: "shuyi-crew-no-such-gh-program".into(),
     };
     let report = lint(&fixture("clean"), &gh);
     assert!(report.passes(), "{report:?}");
@@ -164,7 +168,7 @@ fn fails_with_only(name: &str, expected: &[&str]) {
 fn no_other_half(a: &str, b: &str) -> String {
     format!(
         "open/{a}-t.md: its \"Either order with {b}\" has no other half: \
-         open/{b}-t.md doesn't name {a} below its frontmatter"
+         open/{b}-t.md doesn't name {a} below its frontmatter: say there what it does if {a} lands first"
     )
 }
 
@@ -466,4 +470,42 @@ fn a_ticket_done_on_the_base_isnt_read_again() {
         ]),
     );
     assert_eq!(errors, Vec::<String>::new());
+}
+
+/// Links the folder `at` to the folder `to`: a junction on Windows, which
+/// needs no right of its own.
+fn link_folder(to: &Path, at: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, at).unwrap_or_else(|e| panic!("{e}"));
+    #[cfg(windows)]
+    {
+        // `mklink` reads a `/` as a switch.
+        let own = |path: &Path| path.components().collect::<PathBuf>();
+        let out = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([own(at), own(to)])
+            .output()
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(out.status.success(), "{out:?}");
+    }
+}
+
+/// Ticket 0271: only this repository's ticket files are read, so a
+/// `tickets/` that is itself a link is refused, though what it leads to
+/// would pass.
+#[test]
+fn a_linked_tickets_folder_is_refused_and_never_read() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("linked-tickets");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap_or_else(|e| panic!("{e}"));
+    let at = root.join("tickets");
+    link_folder(&fixture("bad-value"), &at);
+    let report = lint(&at, &ENGINE);
+    let [error] = report.errors.as_slice() else {
+        panic!("{report:?}");
+    };
+    assert!(error.contains("tickets: is a link"), "{error}");
+    assert_eq!(landing(&at, &base(&[])), Vec::<String>::new());
+    let read = xtask::tickets::footprint(&at, &root, "0001");
+    assert!(read.is_err_and(|e| e.contains("is a link")));
 }

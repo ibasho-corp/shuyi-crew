@@ -22,8 +22,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use shuyi_crew::git;
-
-use crate::ticket_lint::{file_number, names};
+use shuyi_crew::tickets::{file_number, names};
 
 /// The changelog's file, at the repository's root.
 pub const FILE: &str = "CHANGELOG.md";
