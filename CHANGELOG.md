@@ -9,6 +9,39 @@ an empty `## Unreleased` (`docs/releasing.md`).
 
 ## Unreleased
 
+## 0.4.1 — a big course is watched again
+
+On a course of many open runs, the watcher takes seconds where it took
+minutes, and hears a merge soon after it starts. GitHub's open pull requests
+are read a few at a time. A pull request the main chat opens joins the course
+by itself, and a run whose pull request merged is no longer offered again
+because its local branch is behind.
+
+### `shuyi-crew`
+
+- The watcher's pass over a big course takes seconds, where 50 open runs
+  took it 13 minutes and nothing was heard meanwhile: one git reads every
+  branch, one merges every pair, and how two commits merge is kept in the
+  store, so neither the next pass nor the next watcher merges a pair again
+  whose branches didn't move (0264).
+- The watcher hears a merge within seconds of its start, however long it takes
+  to look for conflicts between branches: it looks at GitHub first and does
+  the rest beside the listening. One at work on a long step no longer counts
+  as stopped, so the conductor's turn isn't held for it (0291).
+- A course with 50 open pull requests has them read (0294). GitHub is asked for
+  a few at a time, and gave up on all of them at once before. A call that fails
+  keeps no other pull request from being read, and one that wasn't read is
+  still heard live.
+- A pull request that the main chat or one of its sub-agents opens during a
+  course joins it by itself, however it was opened: nobody has to remember
+  `pr --add`. Once every check is green, the main chat is told once for each
+  commit that the merge is the user's (0295).
+- A run whose pull request GitHub updated from `main` before it merged is
+  closed as landed, though its local branch never got that update (0307). It
+  was called merged "without the branch's tip" and offered again. Now only a
+  commit the merge lacks does that, and where it can't be told, the run waits
+  on and a note says why and how to close it.
+
 ## 0.4.0 — pull requests that merge themselves, and each worker in its own chat
 
 A project can now have Crew merge each pull request itself, once it is
