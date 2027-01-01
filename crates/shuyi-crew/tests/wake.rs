@@ -601,6 +601,9 @@ fn what_holds_nothing_is_passed_over_and_said_at_the_next_end() {
     // The next launch ends a watcher started anew from the same event.
     ready_now(&dir, &["0003"]);
     both_change("two.txt");
+    // Its own pass runs beside the step, and is stopped as it ends (ticket
+    // 0291), so what it passes over is journaled before.
+    ok(&dir, &["watch", "--once"]);
     let mut second = watch(&dir, &after);
     let out = second
         .take()

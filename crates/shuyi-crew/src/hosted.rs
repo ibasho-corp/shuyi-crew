@@ -1393,13 +1393,15 @@ pub fn say_calls(store: &Store) -> deadline::Shared {
         let until = watch::question::now()
             .saturating_add(secs)
             .saturating_add(1);
-        // Many calls are short: one that says nothing new writes nothing.
-        let old = |r: &WatcherRecord| {
-            r.process == std::process::id() && r.at.as_ref().is_none_or(|at| at.until != until)
+        let at = At {
+            what: crate::prose::short(what, 200),
+            until,
         };
+        // Many calls are short: one that says nothing new writes nothing. Two
+        // begun in one second differ in what they are.
+        let old = |r: &WatcherRecord| r.process == std::process::id() && r.at.as_ref() != Some(&at);
         if let Some(mut record) = store.watcher_record().filter(old) {
-            let what = crate::prose::short(what, 200);
-            record.at = Some(At { what, until });
+            record.at = Some(at);
             // The watcher goes on without its record.
             let _ = store.set_watcher_record(&record);
         }

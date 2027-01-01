@@ -3528,7 +3528,8 @@ const SLOW: &str = "if [ -e hold ]; then n=0; while [ ! -e go ] && [ $n -lt 6000
                     [ -e go ] || : > gave-up; fi; exit 1";
 
 /// What a held [`Course::slow_footprints`] is waited for with.
-const FP_SH: &str = "echo x >> footprints\nn=0\nwhile [ -e hold ] && [ $n -lt 6000 ]; do\n\
+const FP_SH: &str = "[ -e hold ] && echo x >> held\nn=0\n\
+                     while [ -e hold ] && [ $n -lt 6000 ]; do\n\
                      n=$((n+1))\nsleep 0.1\ndone\ncat \"fp/$1.json\"\n";
 
 impl Course {
@@ -3664,7 +3665,7 @@ fn a_long_step_holds_no_turn_until_its_call_is_past_its_time() {
     c.event(7);
     watcher.until("its step asks for a footprint", || {
         let what = c.record()["at"]["what"].to_string();
-        what.contains("commands.footprint") && c.count("footprints") > 0
+        what.contains("commands.footprint") && c.count("held") > 0
     });
 
     // It looked long ago, and writes nothing while it waits.

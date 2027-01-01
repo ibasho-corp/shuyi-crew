@@ -6,10 +6,10 @@ change: fix
 milestone: "0.4.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: ["0264"]
 nick_input: none
-completed:
+completed: 2027-01-01
 ---
 
 # 0291 — A merge is heard while the watcher works
@@ -64,7 +64,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/beside.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/unwatched.rs`, `crates/shuyi-crew/src/stophook.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/deadline.rs`, `crates/shuyi-crew/tests/hosted.rs`, `docs/live-state.md`, `changelog/0291.md`, `crates/shuyi-crew/src/watch/aside.rs`, `crates/shuyi-crew/src/watch/kept.rs`, `crates/shuyi-crew/src/claim.rs`, `crates/shuyi-crew/src/git.rs`, `crates/shuyi-crew/src/github.rs`, `crates/shuyi-crew/src/listen.rs`, `crates/shuyi-crew/src/preview.rs`, `crates/shuyi-crew/src/pull.rs`, `crates/shuyi-crew/src/ready.rs`, `docs/status.md`, `docs/shuyi-crew-ron.md`
+**Touches:** `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/beside.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/unwatched.rs`, `crates/shuyi-crew/src/stophook.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/deadline.rs`, `crates/shuyi-crew/tests/hosted.rs`, `docs/live-state.md`, `changelog/0291.md`, `crates/shuyi-crew/src/watch/aside.rs`, `crates/shuyi-crew/src/watch/kept.rs`, `crates/shuyi-crew/src/claim.rs`, `crates/shuyi-crew/src/git.rs`, `crates/shuyi-crew/src/github.rs`, `crates/shuyi-crew/src/listen.rs`, `crates/shuyi-crew/src/preview.rs`, `crates/shuyi-crew/src/pull.rs`, `crates/shuyi-crew/src/ready.rs`, `docs/status.md`, `docs/shuyi-crew-ron.md`, `crates/shuyi-crew/tests/watch.rs`, `crates/shuyi-crew/tests/wake.rs`
 
 **In:**
 - Both watchers look at the host first. The branches' pass then runs beside
@@ -112,13 +112,13 @@ None.
 - [x] With the pass held and the last look old by the clock given to
       `judged`, a watcher within its call's time is running and one past it
       isn't (a test with no waiting).
-- [ ] While the watcher is in a long step, the `Stop` hook holds no turn; a
+- [x] While the watcher is in a long step, the `Stop` hook holds no turn; a
       watcher whose call is past its time does have it held (tests).
 - [x] A second watcher takes over from one whose pass is held, and the first
       leaves no process behind (a test).
 - [x] A git call of the pass that never ends is stopped, said once, and the
       next pass runs (a test with a short deadline).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -131,43 +131,6 @@ first look or keeps the listening waiting; the `judged` test fails once a
 watcher at work reads as stopped, or a hung one as running.
 
 **Estimated size:** medium to large; step 1 can land alone if it grows.
-
-## Progress
-
-Handed over at a compaction, 2026-12-31. No pull request is open, and
-nothing but the claim is pushed.
-
-**Done:** the code, its tests, the docs, `changelog/0291.md` and a draft of
-the completion notes below. Ticked criteria have a test seen passing here.
-
-**Next:**
-
-1. `a_long_step_holds_no_turn_until_its_call_is_past_its_time` fails.
-   Last seen: `at` stays on `commands.graph` while the footprint is held.
-   `say_calls` (`hosted.rs`) writes nothing when `until` is unchanged, and
-   two calls begun in one second have the same `until`, so `what` goes
-   stale. Likely fix: compare `what` too. An earlier run got past that and
-   failed at a later assertion (then line 3670), cause not read; the test
-   was changed since (`status --pane` in place of `unwatched`).
-2. `all_checks_finished_wakes_once_and_never_while_one_runs` failed once on
-   a loaded computer: "Every check has finished" was in the wake beside
-   `0001 #7: ready`. Not looked into: it may be this change (the look now
-   comes before the pass) or the load. Find out which, don't just rerun.
-3. Run the rest of `hosted`, `watch`, `wake`, `live` and `ready`: the last
-   run was stopped about half way. Before the last edits, 653 of 654 passed
-   of the unit tests and the other binaries picked there.
-   The test beside a course of chats passed before `held_pass` got its third
-   item, and has not run since.
-4. Rule 9's checks: none has run on the final code, clippy included.
-5. `shuyi-crew announce` again: Touches grew (`watch/aside.rs`, `watch/kept.rs`,
-   `claim.rs`, `git.rs`, `github.rs`, `listen.rs`, `preview.rs`, `pull.rs`,
-   `ready.rs`, `docs/status.md`, `docs/shuyi-crew-ron.md`).
-6. Then `ticket done`, the report, `land`, the pull request.
-
-**Learned:** in a test, a merged pull request whose branch conflicts with
-another makes the verdict read run the held merge driver too, on the
-listening thread. So `held_pass` has three items, and the one that merges
-touches no shared file.
 
 ## Completion notes
 
@@ -186,7 +149,12 @@ What a reader may not expect:
   none leaves a ref locked. What a run's sweep deletes and journals, the
   pass's journal and a preview's take-down are finished first.
 - One git merges 64 pairs, no longer all of them, so that a stopped pass
-  keeps what it had.
+  keeps what it had and a big course's merges fit in one call's deadline.
+  0264's guard (`tests/watch.rs`) asked for one git for 1,275 pairs, and now
+  for 20, counted apart from its limit of git processes a run, which stands.
+- A watcher with news at its first look ends before its pass is over, so
+  that pass's finds are the next one's to tell (a test in `tests/wake.rs`
+  counted on them).
 - A pass's git call that reaches no remote has `deadlines.command_secs`. The
   listening thread's own still has no deadline: its `at` says a command's, so
   one that hangs counts as stopped after that.
@@ -203,4 +171,11 @@ Guard: `a_merge_ends_the_wait_while_the_pass_is_held`,
 (`watch.rs`); `every_thread_that_helps_has_its_starters_bounds`
 (`deadline.rs`).
 
-Follow-ups: none
+`all_checks_finished_wakes_once_and_never_while_one_runs` failed once on a
+loaded computer. That is no regression of this ticket: where the verdicts
+aren't read within their 15 s, the step reads them, and both are said. It
+fails the same way each time with those 15 s set to 0, in code this ticket
+didn't change.
+
+Follow-ups: 0308 (finished checks are said once when the step has the
+verdict)

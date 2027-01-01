@@ -1779,20 +1779,23 @@ mod tests {
         };
         let hold = dir.join(".git/hold");
         write(&hold, "");
-        let held = hold.to_string_lossy().replace('\\', "/");
-        let driver = format!("if [ -e '{held}' ]; then sleep 600; fi; exit 1");
+        let holds = hold.to_string_lossy().replace('\\', "/");
+        let driver = format!("if [ -e '{holds}' ]; then sleep 600; fi; exit 1");
         git(&["config", "merge.slow.driver", &driver]);
         write(&dir.join(".git/info/attributes"), "f.txt merge=slow\n");
-        let mut journal = String::new();
+        let mut journal = Vec::new();
         for (n, side) in (1..).zip(["a", "b"]) {
             let at = dir.join(format!("at-{side}"));
             let at = at.to_string_lossy();
             git(&["worktree", "add", "--quiet", &at, side]);
             let start = serde_json::json!({"v": 1, "id": format!("E{n}"), "at": 1, "branch": side,
                 "head": "h", "kind": "start", "item": side, "worktree": at});
-            journal.push_str(&format!("{start}\n"));
+            journal.push(start.to_string());
         }
-        write(&store.dir().join("journal.jsonl"), &journal);
+        write(
+            &store.dir().join("journal.jsonl"),
+            &(journal.join("\n") + "\n"),
+        );
 
         let config = crate::config::parse(CONFIG).unwrap_or_else(|e| panic!("{e}"));
         let hosted = crate::hosted::Hosted::default();
@@ -1809,13 +1812,17 @@ mod tests {
             aside.take().unwrap_or_else(|e| panic!("{e}"))
         };
         let mut said = crate::note::Said::default();
-        for _ in 0..2 {
-            let notes = pass();
-            let of_it = |n: &&String| {
-                n.contains("`a` / `b`") && n.contains("timed out after 3s: `git merge-tree")
-            };
-            let note = notes.iter().find(of_it);
-            said.say(note.unwrap_or_else(|| panic!("{notes:?}")).clone());
+        let of_it = |n: &String| {
+            n.contains("`a` / `b`") && n.contains("timed out after 3s: `git merge-tree")
+        };
+        // On a loaded computer a call before it may take that long too.
+        let twice: Vec<String> = (0..20)
+            .filter_map(|_| pass().into_iter().find(of_it))
+            .take(2)
+            .collect();
+        assert_eq!(twice.len(), 2);
+        for note in twice {
+            said.say(note);
         }
         assert_eq!(said.count(), 1);
         std::fs::remove_file(&hold).unwrap_or_else(|e| panic!("{e}"));
