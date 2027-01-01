@@ -176,19 +176,35 @@
           }
         },
         "groups": {
-          "description": "One per group the conductor named, in its order, then `name: null` for the items in no group (when one is): the course's items in it, ready (queued in the last plan), running (a worker at work on it), waiting (held in the last plan, or its open run has no worker at work) and landed (since the course's event). Empty with no course in force (ticket 0110).",
+          "description": "One per group the conductor named, in the course's order of priority (ticket 0281), then `name: null` for the items in no group (when one is): the course's items in it, ready (queued in the last plan), running (a worker at work on it), waiting (held in the last plan, or its open run has no worker at work) and landed (since the course's event). Empty with no course in force (ticket 0110).",
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["name", "ready", "running", "waiting", "landed", "line"],
+            "required": ["name", "ready", "running", "waiting", "landed", "line", "named"],
             "properties": {
               "name": { "$ref": "#/$defs/words" },
               "ready": { "type": "integer", "minimum": 0 },
               "running": { "type": "integer", "minimum": 0 },
               "waiting": { "type": "integer", "minimum": 0 },
               "landed": { "type": "integer", "minimum": 0 },
-              "line": { "$ref": "#/$defs/words" }
+              "line": { "$ref": "#/$defs/words" },
+              "named": { "type": ["integer", "null"], "minimum": 0, "description": "Its place by when it was first named, from 0: a new order never changes it, and a renamed group keeps it (ticket 0281). Null for the items in no group." }
+            }
+          }
+        },
+        "next": {
+          "description": "What is marked next and hasn't started, the first first (ticket 0281): an item, a key never drawn, or a group by name. Left out when there is none.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "maxProperties": 1,
+            "properties": {
+              "item": { "type": "string" },
+              "group": { "type": "string" }
             }
           }
         },

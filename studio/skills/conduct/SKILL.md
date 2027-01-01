@@ -256,7 +256,7 @@ degrades to the CLI's own check, never to no check.
    `shuyi-crew course <ids> --title "<words>" --group "<name>=<id>,<id>"
    --harness <h> --prose --ack R<n>` **in the background**, every item of the
    course in one group; a milestone or ids the user named go as they
-   are. End the turn: it plans and makes the first worktrees, which
+   are. The groups' order is the order they get workers in (below). End the turn: it plans and makes the first worktrees, which
    takes a while, and the user can talk to you meanwhile. Its exit wakes
    you: give the user its head line, then that turn is a wake turn on its
    end, the step's prose (the first launches, the handles' call,
@@ -281,6 +281,24 @@ degrades to the CLI's own check, never to no check.
    tells the worker so, with its pull request: you write no line of
    your own into the launch
    ([`references/course.md`](references/course.md), *Adding to it*).
+   **The user's words become the course's order, in the turn they are
+   said** (ticket 0281), by `shuyi-crew course ... --harness <h> --prose
+   --ack R<n>` in the background, a wake turn's as above:
+   - "first", "then", "in this order": the order of the groups. It is the
+     order of the `--group` flags when you set the course, and `--order
+     "<group>"`, repeated, once it runs.
+   - "near the end", "last": the group named after all the others. A
+     single ticket goes into the last group. One marked next before has
+     its mark taken off in that call (`--not-next`), or it still goes first.
+   - "as soon as possible", "next", "now": `--next <id or group>`, with
+     `--add` in the same call for a new ticket. What it waits for on the
+     course moves up with it; add what the answer names as off the course
+     if the user wants it. `--not-next` takes it back.
+
+   Every group the user names goes on the course when you set it, the
+   later ones included: never keep a group or an order in your notes to add
+   by hand. With no order from the user, the group that frees the most
+   goes first. An order stops no run, so never pause runs for one.
    **The groups and their lines are yours, for the user's pane** (ticket
    0045): the CLI counts per group and draws your words, never its own.
    When a hold appears or changes (`status`'s `unworded` lists each held
@@ -331,7 +349,9 @@ degrades to the CLI's own check, never to no check.
      the worker (in
      Claude Code, the Agent tool's `agentId`, the `id` `$.agent.list()`
      gives), never a name of your own; the studio pane opens the worker
-     you click by it.
+     you click by it. A row's `passed_over` says why it started before
+     something the user wanted first: tell them, in their words (ticket
+     0281).
    - **`unlaunched`**: a start with no handle yet, on a harness whose
      sessions can be listed. One you launched this turn just needs its
      `--handle`. For any other (a restart, a compaction), do what its

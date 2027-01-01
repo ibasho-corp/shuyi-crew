@@ -17,7 +17,7 @@ use core::fmt::Write as _;
 
 use serde::Serialize;
 
-use crate::model::{Code, EdgeKind, Plan};
+use crate::model::{Code, EdgeKind, ItemId, Plan};
 use crate::pane::Group;
 
 /// The default budget, in bytes (ADR-0187 §4). Set by the ADR; no round
@@ -64,8 +64,11 @@ pub struct StatusInput {
     pub course: Option<CourseLine>,
     /// The user's attention (ticket 3732): `attended` or `hands-off`.
     pub mode: String,
-    /// The conductor's groups in force, each with its line (ticket 0045).
+    /// The conductor's groups in force, each with its line (ticket 0045),
+    /// in the course's order of priority.
     pub groups: Vec<GroupLine>,
+    /// What is marked next, the first first (ticket 0281).
+    pub next: Vec<NextLine>,
     /// The conductor's line for each item that has one (ticket 0045).
     pub lines: Vec<ItemLine>,
     /// What is out of balance in the groups ([`regroup`], ticket 0152).
@@ -213,6 +216,56 @@ pub struct GroupLine {
     pub items: Vec<String>,
     /// The conductor's line for it, if it wrote one.
     pub line: Option<String>,
+}
+
+/// An item or a group marked next (ticket 0281), and the open blockers of
+/// its items.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct NextLine {
+    /// The item, when it is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+    /// The group, when it is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The blockers on the course not started yet: they go just ahead.
+    pub up: Vec<String>,
+    /// Those the course doesn't hold: nothing starts them.
+    pub off_course: Vec<String>,
+    /// Those the project doesn't list: another project's.
+    pub elsewhere: Vec<String>,
+}
+
+impl NextLine {
+    /// What it is, for a line.
+    pub fn name(&self) -> String {
+        match (&self.item, &self.group) {
+            (Some(item), _) => item.clone(),
+            (None, group) => format!("the {} group", group.as_deref().unwrap_or_default()),
+        }
+    }
+
+    /// What is said of its blockers, a phrase for each kind there is.
+    pub fn blockers(&self) -> Vec<String> {
+        let mut said = Vec::new();
+        if !self.up.is_empty() {
+            said.push(format!("moved up with it: {}", self.up.join(", ")));
+        }
+        if !self.off_course.is_empty() {
+            said.push(format!(
+                "waits for {}, off the course: `shuyi-crew course --add {}` puts it on",
+                self.off_course.join(", "),
+                self.off_course.join(" ")
+            ));
+        }
+        if !self.elsewhere.is_empty() {
+            said.push(format!(
+                "waits for {}, another project's",
+                self.elsewhere.join(", ")
+            ));
+        }
+        said
+    }
 }
 
 /// The conductor's line for an item (ticket 0045).
@@ -367,8 +420,13 @@ pub struct Status {
     pub course: Option<CourseLine>,
     /// The user's attention (ticket 3732): `attended` or `hands-off`.
     pub mode: String,
-    /// The conductor's groups in force, each with its line (ticket 0045).
+    /// The conductor's groups in force, each with its line (ticket 0045),
+    /// in the course's order of priority.
     pub groups: Vec<GroupLine>,
+    /// What is marked next, the first first (ticket 0281); left out when
+    /// nothing is.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub next: Vec<NextLine>,
     /// The conductor's line for each item that has one (ticket 0045).
     pub lines: Vec<ItemLine>,
     /// The held items with no line, their own or their group's: what the
@@ -599,13 +657,14 @@ pub fn status(input: &StatusInput, budget: usize) -> Status {
         held,
     };
     let problems = problem_rows(&input.problems);
-    let next_action = next_action(&running, &next_wave, &blocked, &checks, &problems);
+    let next_action = next_action(input, &running, &next_wave, &blocked, &checks, &problems);
     let unworded = unworded(input, &next_wave.held, &blocked);
     Status {
         brief: input.brief.clone(),
         course: input.course.clone(),
         mode: mode_word(&input.mode),
         groups: input.groups.clone(),
+        next: input.next.clone(),
         lines: input.lines.clone(),
         unworded,
         regroup: input.regroup.clone(),
@@ -799,8 +858,10 @@ fn problem_rows(problems: &[ProblemIn]) -> Vec<ProblemRow> {
         .collect()
 }
 
-/// The one next action.
+/// The one next action: to start the item whose turn is first, a clean one
+/// before a speculative one of the same turn (ticket 0281).
 fn next_action(
+    input: &StatusInput,
     running: &[RunningRow],
     wave: &Wave,
     blocked: &[HeldRow],
@@ -814,7 +875,10 @@ fn next_action(
             c.item, c.check, c.reference, c.item
         );
     }
-    if let Some(first) = wave.run.first() {
+    let turn = |row: &WaveRow| input.plan.turn(&ItemId::new(row.item.as_str()));
+    let speculative = wave.speculative.first();
+    let clean = wave.run.first();
+    if let Some(first) = clean.filter(|c| speculative.is_none_or(|s| turn(c) <= turn(s))) {
         let more = wave.run.len() - 1;
         let also = if more == 0 {
             String::new()
@@ -826,7 +890,7 @@ fn next_action(
             first.item, first.item
         );
     }
-    if let Some(first) = wave.speculative.first() {
+    if let Some(first) = speculative {
         return format!(
             "Start {} as speculative: it lands after {}.",
             first.item,
@@ -1087,6 +1151,10 @@ fn course_text(status: &Status, out: &mut String) {
             .collect();
         let _ = writeln!(out, "groups       {}", groups.join("; "));
     }
+    for n in &status.next {
+        let said = [alloc::vec![n.name()], n.blockers()].concat();
+        let _ = writeln!(out, "marked next  {}", said.join("; "));
+    }
     for l in &status.lines {
         let _ = writeln!(out, "line         {}: {}", l.item, l.line);
     }
@@ -1283,7 +1351,8 @@ pub fn text(status: &Status, digest: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Edge, Held, ItemId, Why};
+    use crate::model::{Edge, Held, Why};
+    use crate::order::{Place, Priority};
     use alloc::vec;
 
     fn plan(run: &[&str], held: &[(&str, Code)]) -> Plan {
@@ -1338,6 +1407,7 @@ mod tests {
             course: None,
             mode: String::new(),
             groups: vec![],
+            next: vec![],
             lines: vec![],
             regroup: vec![],
             prs: vec![],
@@ -1547,6 +1617,7 @@ mod tests {
             let from = items.len();
             items.extend((from..from + size).map(|i| format!("{i:04}")));
             groups.push(Group {
+                named: 0,
                 name: format!("g{g}"),
                 items: items[from..].to_vec(),
                 line: None,
@@ -1756,5 +1827,15 @@ mod tests {
             status(&i, BUDGET).next_action,
             "Start 0004 as speculative: it lands after 0002."
         );
+        // A clean item goes first, but not before an earlier group's.
+        i.plan.run = vec![ItemId::from("0003")];
+        let said = status(&i, BUDGET).next_action;
+        assert!(said.starts_with("Start a worker on 0003"), "{said}");
+        let group = |name: &str, item: &str| {
+            Place::new(Priority::Group(name.to_owned()), vec![ItemId::from(item)])
+        };
+        i.plan.places = vec![group("a", "0004"), group("b", "0003")];
+        let said = status(&i, BUDGET).next_action;
+        assert!(said.starts_with("Start 0004 as speculative"), "{said}");
     }
 }

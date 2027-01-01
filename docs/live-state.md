@@ -128,7 +128,9 @@ Each line is a JSON object, its schema
   `retry`, `failed-cleared` and `done-refused`, a course's and the
   user's ([`course.md`](course.md), ticket 3732), and `course-added`,
   the items the user adds to a course and the branches given for them
-  ([`course.md`](course.md#adding-to-a-course), ticket 0120), and `groups`, the
+  ([`course.md`](course.md#adding-to-a-course), ticket 0120), and
+  `course-ordered`, the order the user gives it
+  ([`course.md`](course.md#the-order-of-priority-0281), ticket 0281), and `groups`, the
   conductor's groups and lines (below, ticket 0045), and `ask` and
   `answered`, a worker's question to the user in its own session (ticket
   0089: its run reads needs-you on the pane from an `ask` until an
@@ -418,8 +420,9 @@ state-changing call ([`charter.md`](charter.md)):
   revised by each `groups` event after it, and by each `course-added`
   event's groups the same way (`course --add --group`, ticket 0120: the
   event holds each group it names whole, the items it held and the ones
-  that joined it, and the others and every line stand); a new course
-  starts anew,
+  that joined it, and the others and every line stand), in the order
+  `course-ordered` events give them, else the one they were first named
+  in (ticket 0281); a new course starts anew,
   and with no course in force the `groups` events after the last
   `course-ended` stand alone. With a course in force, a group naming an
   item off it is refused.

@@ -617,6 +617,7 @@ fn row() -> LaunchRow {
         brief: text(),
         chat: None,
         ended: None,
+        passed_over: None,
         before: None,
         note: None,
     }

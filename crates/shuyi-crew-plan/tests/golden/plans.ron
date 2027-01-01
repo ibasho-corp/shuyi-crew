@@ -1020,4 +1020,447 @@
             edges: [],
         )),
     ),
+    (
+        name: "a slot goes to the first group, whatever the critical path",
+        graph: (
+            items: [
+                (id: "1"),
+                (id: "2"),
+                (id: "3", blocked_by: ["2"]),
+                (id: "4"),
+            ],
+        ),
+        params: (cap: 1, course: Some((items: ["1", "2", "3", "4"], order: [
+            (by: Some(Group("b")), items: ["4"]),
+            (by: Some(Group("a")), items: ["2", "3"]),
+        ]))),
+        plan: Some((
+            run: [
+                "4",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "2",
+                    why: (
+                        code: cap,
+                        line: "2 waits: cap: 1 of 1 running",
+                    ),
+                ),
+                (
+                    item: "3",
+                    why: (
+                        code: blocked,
+                        line: "3 waits: blocked by 2 (open)",
+                    ),
+                ),
+                (
+                    item: "1",
+                    why: (
+                        code: cap,
+                        line: "1 waits: cap: 1 of 1 running",
+                    ),
+                ),
+            ],
+            edges: [
+                (
+                    from: "2",
+                    to: "3",
+                    kind: Hard,
+                    why: (
+                        code: blocked,
+                        line: "3 waits: blocked by 2 (open)",
+                    ),
+                    doubted: false,
+                ),
+            ],
+            places: [
+                (
+                    by: Some(Group("b")),
+                    items: [
+                        "4",
+                    ],
+                ),
+                (
+                    by: Some(Group("a")),
+                    items: [
+                        "2",
+                        "3",
+                    ],
+                ),
+                (
+                    by: None,
+                    items: [
+                        "1",
+                    ],
+                ),
+            ],
+        )),
+    ),
+    (
+        name: "a group whose items are all blocked is passed over",
+        graph: (items: [(id: "1", blocked_by: ["9"]), (id: "2"), (id: "9")]),
+        running: [(item: "9")],
+        params: (cap: 2, course: Some((items: ["1", "2", "9"], order: [
+            (by: Some(Group("a")), items: ["1", "9"]),
+            (by: Some(Group("b")), items: ["2"]),
+        ]))),
+        plan: Some((
+            run: [
+                "2",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "1",
+                    why: (
+                        code: blocked,
+                        line: "1 waits: blocked by 9 (running)",
+                    ),
+                ),
+            ],
+            edges: [
+                (
+                    from: "9",
+                    to: "1",
+                    kind: Hard,
+                    why: (
+                        code: blocked,
+                        line: "1 waits: blocked by 9 (running)",
+                    ),
+                    doubted: false,
+                ),
+            ],
+            places: [
+                (
+                    by: Some(Group("a")),
+                    items: [
+                        "1",
+                    ],
+                ),
+                (
+                    by: Some(Group("b")),
+                    items: [
+                        "2",
+                    ],
+                ),
+            ],
+            passed_over: [
+                (
+                    item: "2",
+                    over: [
+                        (
+                            by: Group("a"),
+                            held: [
+                                (tickets, 1),
+                            ],
+                        ),
+                    ],
+                    line: "2 started: everything in the a group waits for other tickets",
+                ),
+            ],
+        )),
+    ),
+    (
+        name: "a group that overlaps is passed over, and each reason counted",
+        graph: (
+            items: [
+                (id: "1", resources: ["registry:keymap"]),
+                (id: "2", blocked_by: ["9"]),
+                (id: "3", blocked_by: ["9"]),
+                (id: "4"),
+                (id: "9", resources: ["registry:keymap"]),
+            ],
+            resources: [(id: "registry:keymap", mode: Exclusive)],
+        ),
+        running: [(item: "9")],
+        params: (cap: 2, course: Some((items: ["1", "2", "3", "4", "9"], order: [
+            (by: Some(Group("docs")), items: ["1", "2", "3"]),
+            (by: Some(Group("b")), items: ["4"]),
+        ]))),
+        plan: Some((
+            run: [
+                "4",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "1",
+                    why: (
+                        code: exclusive,
+                        line: "1 waits: apart from 9: both write registry:keymap",
+                    ),
+                ),
+                (
+                    item: "2",
+                    why: (
+                        code: blocked,
+                        line: "2 waits: blocked by 9 (running)",
+                    ),
+                ),
+                (
+                    item: "3",
+                    why: (
+                        code: blocked,
+                        line: "3 waits: blocked by 9 (running)",
+                    ),
+                ),
+            ],
+            edges: [
+                (
+                    from: "9",
+                    to: "1",
+                    kind: InferredExclusive,
+                    why: (
+                        code: exclusive,
+                        line: "1 waits: apart from 9: both write registry:keymap",
+                    ),
+                    doubted: false,
+                ),
+                (
+                    from: "9",
+                    to: "2",
+                    kind: Hard,
+                    why: (
+                        code: blocked,
+                        line: "2 waits: blocked by 9 (running)",
+                    ),
+                    doubted: false,
+                ),
+                (
+                    from: "9",
+                    to: "3",
+                    kind: Hard,
+                    why: (
+                        code: blocked,
+                        line: "3 waits: blocked by 9 (running)",
+                    ),
+                    doubted: false,
+                ),
+            ],
+            places: [
+                (
+                    by: Some(Group("docs")),
+                    items: [
+                        "1",
+                        "2",
+                        "3",
+                    ],
+                ),
+                (
+                    by: Some(Group("b")),
+                    items: [
+                        "4",
+                    ],
+                ),
+            ],
+            passed_over: [
+                (
+                    item: "4",
+                    over: [
+                        (
+                            by: Group("docs"),
+                            held: [
+                                (tickets, 2),
+                                (overlap, 1),
+                            ],
+                        ),
+                    ],
+                    line: "4 started: nothing in the docs group can start (2 wait for other tickets, 1 overlaps with running work)",
+                ),
+            ],
+        )),
+    ),
+    (
+        name: "a speculative item of the first group before a clean one of the second",
+        graph: (
+            items: [
+                (id: "1", resources: ["area:o"]),
+                (id: "2"),
+                (id: "9", resources: ["area:o"]),
+            ],
+            resources: [(id: "area:o", mode: Ordinary(400))],
+        ),
+        running: [(item: "9")],
+        params: (cap: 2, course: Some((items: ["1", "2", "9"], order: [
+            (by: Some(Group("a")), items: ["1"]),
+            (by: Some(Group("b")), items: ["2"]),
+        ]))),
+        plan: Some((
+            run: [],
+            speculative: [
+                "1",
+            ],
+            held: [
+                (
+                    item: "2",
+                    why: (
+                        code: cap,
+                        line: "2 waits: cap: 2 of 2 running",
+                    ),
+                ),
+            ],
+            edges: [
+                (
+                    from: "9",
+                    to: "1",
+                    kind: Soft,
+                    why: (
+                        code: score,
+                        line: "1 scored against 9: 400‰ (both write area:o (400))",
+                    ),
+                    doubted: false,
+                ),
+            ],
+            places: [
+                (
+                    by: Some(Group("a")),
+                    items: [
+                        "1",
+                    ],
+                ),
+                (
+                    by: Some(Group("b")),
+                    items: [
+                        "2",
+                    ],
+                ),
+            ],
+        )),
+    ),
+    (
+        name: "a mark lifts its blockers, through two levels, and a group's turn lifts none",
+        graph: (
+            items: [
+                (id: "1"),
+                (id: "2", blocked_by: ["3"]),
+                (id: "3", blocked_by: ["4"]),
+                (id: "4"),
+                (id: "5", blocked_by: ["6"]),
+                (id: "6"),
+            ],
+        ),
+        params: (cap: 2, course: Some((items: ["1", "2", "3", "4", "5", "6"], order: [
+            (by: Some(NextItem("2")), items: ["2"]),
+            (by: Some(Group("a")), items: ["5"]),
+            (by: Some(Group("b")), items: ["1", "4"]),
+        ]))),
+        plan: Some((
+            run: [
+                "4",
+                "1",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "3",
+                    why: (
+                        code: blocked,
+                        line: "3 waits: blocked by 4 (open)",
+                    ),
+                ),
+                (
+                    item: "2",
+                    why: (
+                        code: blocked,
+                        line: "2 waits: blocked by 3 (open)",
+                    ),
+                ),
+                (
+                    item: "5",
+                    why: (
+                        code: blocked,
+                        line: "5 waits: blocked by 6 (open)",
+                    ),
+                ),
+                (
+                    item: "6",
+                    why: (
+                        code: cap,
+                        line: "6 waits: cap: 2 of 2 running",
+                    ),
+                ),
+            ],
+            edges: [
+                (
+                    from: "3",
+                    to: "2",
+                    kind: Hard,
+                    why: (
+                        code: blocked,
+                        line: "2 waits: blocked by 3 (open)",
+                    ),
+                    doubted: false,
+                ),
+                (
+                    from: "4",
+                    to: "3",
+                    kind: Hard,
+                    why: (
+                        code: blocked,
+                        line: "3 waits: blocked by 4 (open)",
+                    ),
+                    doubted: false,
+                ),
+                (
+                    from: "6",
+                    to: "5",
+                    kind: Hard,
+                    why: (
+                        code: blocked,
+                        line: "5 waits: blocked by 6 (open)",
+                    ),
+                    doubted: false,
+                ),
+            ],
+            places: [
+                (
+                    by: Some(NextItem("2")),
+                    items: [
+                        "4",
+                        "3",
+                        "2",
+                    ],
+                ),
+                (
+                    by: Some(Group("a")),
+                    items: [
+                        "5",
+                    ],
+                ),
+                (
+                    by: Some(Group("b")),
+                    items: [
+                        "1",
+                    ],
+                ),
+                (
+                    by: None,
+                    items: [
+                        "6",
+                    ],
+                ),
+            ],
+            passed_over: [
+                (
+                    item: "1",
+                    over: [
+                        (
+                            by: NextItem("2"),
+                            held: [
+                                (tickets, 2),
+                            ],
+                        ),
+                        (
+                            by: Group("a"),
+                            held: [
+                                (tickets, 1),
+                            ],
+                        ),
+                    ],
+                    line: "1 started: 2, marked next, waits for other tickets; 1 more passed over",
+                ),
+            ],
+        )),
+    ),
 ]

@@ -36,9 +36,11 @@ new. Stop your own watcher (its step fills a slot that frees up) and run
 no `step` and no `watch --now` until the user says to go on. Say in one
 line that the course is paused.
 
-**To let one item go first**, pause the others only. Each keeps its slot,
-so where the item finds none free, tell the user, who may give a higher
-count (`shuyi-crew step --agents <n>`).
+**To let one item go first**, pause nothing: `shuyi-crew course --next
+<id or group> --harness <h> --prose --ack R<n>` gives it the next free
+worker ([`course.md`](course.md), *Its order of priority*). Where none is
+free, tell the user, who may give a higher count (`shuyi-crew step
+--agents <n>`).
 
 ## Resuming
 

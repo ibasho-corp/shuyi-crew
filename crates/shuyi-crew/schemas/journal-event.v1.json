@@ -72,6 +72,7 @@
     { "$ref": "#/$defs/course-ended" },
     { "$ref": "#/$defs/course-added" },
     { "$ref": "#/$defs/course-grown" },
+    { "$ref": "#/$defs/course-ordered" },
     { "$ref": "#/$defs/mode" },
     { "$ref": "#/$defs/sign-off" },
     { "$ref": "#/$defs/retry" },
@@ -861,6 +862,16 @@
             }
           }
         }
+      }
+    },
+    "course-ordered": {
+      "description": "The order of priority of the course in force changed (ticket 0281): which item gets the next free slot. The order in force is folded from these since the `course` event; with none, the groups go in the order they were first named.",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "const": "course-ordered" },
+        "order": { "type": "array", "items": { "type": "string" }, "description": "The groups that go first, in order, as named; the others follow in the order they had." },
+        "next": { "type": "array", "items": { "type": "object", "oneOf": [{ "required": ["group"] }, { "required": ["item"] }], "properties": { "group": { "type": "string" }, "item": { "type": "string" } } }, "description": "What is marked next, in order, ahead of the marks in force: an item until it landed, or a group until all the items it held landed." },
+        "not_next": { "type": "array", "items": { "type": "object", "oneOf": [{ "required": ["group"] }, { "required": ["item"] }], "properties": { "group": { "type": "string" }, "item": { "type": "string" } } }, "description": "What is marked no more." }
       }
     },
     "course-ended": {

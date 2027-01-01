@@ -731,6 +731,20 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         left_out: Vec<LeftOut>,
     },
+    /// The course's order of priority changed (ticket 0281). The order in
+    /// force is folded from these, as the groups are.
+    CourseOrdered {
+        /// The groups that go first, in order, as named; the others follow
+        /// in the order they had.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        order: Vec<String>,
+        /// What is marked next, in order, ahead of the marks in force.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        next: Vec<Marked>,
+        /// What is marked no more.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        not_next: Vec<Marked>,
+    },
     /// The course was ended (ticket 3732): the plan goes back to every
     /// ready item.
     CourseEnded {},
@@ -1317,6 +1331,18 @@ pub struct Wording {
     pub item: Option<String>,
     /// The words, in the user's terms; `None` clears the line.
     pub line: Option<String>,
+}
+
+/// What a `course-ordered` event marks (ticket 0281): one of `group` and
+/// `item`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Marked {
+    /// The group, by name: the items it held as the event was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The item, by id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
 }
 
 /// A ref on `origin` and the commit it pointed at.
@@ -4949,6 +4975,11 @@ mod tests {
                 branches: Vec::new(),
                 agents: None,
                 harness: None,
+            },
+            Kind::CourseOrdered {
+                order: Vec::new(),
+                next: Vec::new(),
+                not_next: Vec::new(),
             },
             Kind::Mode { mode: w() },
             Kind::SignOff {

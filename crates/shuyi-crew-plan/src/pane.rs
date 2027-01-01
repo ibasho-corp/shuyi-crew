@@ -209,9 +209,12 @@ pub struct Group {
     pub items: Vec<String>,
     /// The conductor's line for it, if any.
     pub line: Option<String>,
+    /// Its place by when it was first named (ticket 0281), which no new
+    /// order changes: the pane colours it by that.
+    pub named: u32,
 }
 
-/// What a line is for.
+/// What a line or a mark is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LineFor {
     /// A group, by name.
@@ -229,13 +232,41 @@ pub struct Change {
     pub lines: Vec<(LineFor, Option<String>)>,
 }
 
+/// One `course-ordered` event (ticket 0281).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Reorder {
+    /// The groups that go first, in order; the others follow as they were.
+    pub order: Vec<String>,
+    /// What is marked next, in order, ahead of the marks in force.
+    pub next: Vec<LineFor>,
+    /// What is marked no more.
+    pub not_next: Vec<LineFor>,
+}
+
+/// An item or a group marked next (ticket 0281).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mark {
+    /// What the user named.
+    pub of: LineFor,
+    /// The items it marks: a group's are those it held when it was marked,
+    /// less each that left it since, which no return marks again.
+    pub items: Vec<String>,
+}
+
 /// The groups and lines in force.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Grouping {
-    /// The groups, in the order they were first named.
+    /// The groups, in the course's order of priority: the one they were
+    /// first named in, until a [`Reorder`].
     pub groups: Vec<Group>,
     /// Each item's line.
     pub lines: BTreeMap<String, String>,
+    /// What is marked next, the first first (ticket 0281).
+    pub next: Vec<Mark>,
+    /// Each group's [`Group::named`], one removed since included.
+    named: BTreeMap<String, u32>,
+    /// The next one's.
+    count: u32,
 }
 
 impl Grouping {
@@ -258,8 +289,11 @@ impl Grouping {
     /// item is in one group, so naming it in another moves it), a group
     /// given with no items is removed with its line, and a line replaces
     /// that group's or item's line, `None` clearing it. A line for a group
-    /// not in force is passed over.
+    /// not in force is passed over. A new group goes last, but one with all
+    /// the items of a group the same change removes, a rename, takes its
+    /// place and its mark (ticket 0281).
     pub fn apply(&mut self, change: &Change) {
+        self.rename(change);
         for (name, items) in &change.groups {
             let mut seen = BTreeSet::new();
             let items: Vec<String> = items
@@ -274,14 +308,30 @@ impl Grouping {
             match (at, items.is_empty()) {
                 (Some(at), true) => {
                     self.groups.remove(at);
+                    self.next.retain(|m| m.of != LineFor::Group(name.clone()));
                 }
                 (Some(at), false) => self.groups[at].items = items,
                 (None, true) => {}
-                (None, false) => self.groups.push(Group {
-                    name: name.clone(),
-                    items,
-                    line: None,
-                }),
+                (None, false) => {
+                    let named = *self.named.entry(name.clone()).or_insert_with(|| {
+                        self.count += 1;
+                        self.count - 1
+                    });
+                    self.groups.push(Group {
+                        name: name.clone(),
+                        items,
+                        line: None,
+                        named,
+                    });
+                }
+            }
+        }
+        for mark in &mut self.next {
+            let LineFor::Group(name) = &mark.of else {
+                continue;
+            };
+            if let Some(g) = self.groups.iter().find(|g| g.name == *name) {
+                mark.items.retain(|i| g.items.contains(i));
             }
         }
         for (target, line) in &change.lines {
@@ -301,6 +351,73 @@ impl Grouping {
                 },
             }
         }
+    }
+}
+
+impl Grouping {
+    /// Gives each group `change` renames its new name, before its items.
+    fn rename(&mut self, change: &Change) {
+        for (new, items) in &change.groups {
+            if items.is_empty() || self.groups.iter().any(|g| g.name == *new) {
+                continue;
+            }
+            let gone = |g: &&mut Group| {
+                !g.items.is_empty()
+                    && g.items.iter().all(|i| items.contains(i))
+                    && change
+                        .groups
+                        .iter()
+                        .any(|(name, items)| *name == g.name && items.is_empty())
+            };
+            let Some(g) = self.groups.iter_mut().find(gone) else {
+                continue;
+            };
+            let old = core::mem::replace(&mut g.name, new.clone());
+            g.line = None;
+            self.named.remove(&old);
+            self.named.insert(new.clone(), g.named);
+            for mark in &mut self.next {
+                if mark.of == LineFor::Group(old.clone()) {
+                    mark.of = LineFor::Group(new.clone());
+                }
+            }
+        }
+    }
+
+    /// Applies `reorder` (ticket 0281): the last call's marks go first. A
+    /// group not in force is passed over.
+    pub fn reorder(&mut self, reorder: &Reorder) {
+        let turn = |name: &str| {
+            let at = reorder.order.iter().position(|n| n == name);
+            at.unwrap_or(reorder.order.len())
+        };
+        self.groups.sort_by_key(|g| turn(&g.name));
+        let mut next: Vec<Mark> = Vec::new();
+        for of in &reorder.next {
+            let items = match of {
+                LineFor::Item(item) => alloc::vec![item.clone()],
+                LineFor::Group(name) => match self.groups.iter().find(|g| g.name == *name) {
+                    Some(g) => g.items.clone(),
+                    None => continue,
+                },
+            };
+            if !next.iter().any(|m| m.of == *of) {
+                next.push(Mark {
+                    of: of.clone(),
+                    items,
+                });
+            }
+        }
+        let again: Vec<LineFor> = next.iter().map(|m| m.of.clone()).collect();
+        self.next
+            .retain(|m| !again.contains(&m.of) && !reorder.not_next.contains(&m.of));
+        next.append(&mut self.next);
+        self.next = next;
+    }
+
+    /// Ends each mark all of whose items are `landed`.
+    pub fn end_marks(&mut self, landed: impl Fn(&str) -> bool) {
+        self.next.retain(|m| m.items.iter().any(|i| !landed(i)));
     }
 }
 
@@ -334,6 +451,9 @@ pub struct GroupCount {
     pub landed: u32,
     /// The conductor's line for it, or `null`.
     pub line: Option<String>,
+    /// Its place by when it was first named, which no new order changes
+    /// (ticket 0281): `null` for the items in no group.
+    pub named: Option<u32>,
 }
 
 impl GroupCount {
@@ -359,6 +479,7 @@ pub fn counts(grouping: &Grouping, items: &[(String, Option<Tally>)]) -> Vec<Gro
         .map(|g| GroupCount {
             name: Some(g.name.clone()),
             line: g.line.clone(),
+            named: Some(g.named),
             ..GroupCount::default()
         })
         .collect();
@@ -499,6 +620,16 @@ pub struct PaneRun {
     pub preview: Option<Preview>,
 }
 
+/// A mark on the pane (ticket 0281): `{"item": …}` or `{"group": …}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NextMark {
+    /// An item: a key, never drawn.
+    Item(String),
+    /// A group, by name.
+    Group(String),
+}
+
 /// Two runs that talk, and the unread messages between them (tickets
 /// 3730, 0167): a pair with none is no thread.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -539,8 +670,12 @@ pub struct Pane {
     pub questions: u32,
     /// The reviews waiting (0054's).
     pub reviews: Reviews,
-    /// Each group's counts.
+    /// Each group's counts, in the course's order of priority.
     pub groups: Vec<GroupCount>,
+    /// What is marked next and hasn't started, the first first (ticket
+    /// 0281); left out when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub next: Vec<NextMark>,
     /// The journal events since the last plan written, `null` when none was.
     pub plan_age: Option<u64>,
     /// The `item` of the run of the worktree the command runs in (ticket
@@ -629,7 +764,21 @@ pub fn pane(input: &PaneInput) -> Pane {
         })
         .filter(|g| g.name.is_none() || plain(g.name.as_deref()).is_some())
         .collect();
+    let begun = |id: &String| {
+        let item = input.items.iter().find(|i| i.id == *id);
+        item.is_some_and(|i| i.signals.open || i.signals.landed)
+    };
+    let next = grouping
+        .next
+        .iter()
+        .filter(|m| m.items.iter().any(|i| !begun(i)))
+        .filter_map(|m| match &m.of {
+            LineFor::Item(id) => Some(NextMark::Item(id.clone())),
+            LineFor::Group(name) => plain(Some(name)).map(NextMark::Group),
+        })
+        .collect();
     Pane {
+        next,
         cap: input.cap.clone(),
         goal: plain(input.goal.as_deref()),
         chats: input.chats,
@@ -999,6 +1148,135 @@ mod tests {
         assert_eq!(twice.groups[0].items, vec!["1".to_owned()]);
     }
 
+    fn order(g: &Grouping) -> Vec<(&str, u32)> {
+        g.groups
+            .iter()
+            .map(|g| (g.name.as_str(), g.named))
+            .collect()
+    }
+
+    /// Each mark in force, and the items it marks now.
+    fn marks(g: &Grouping) -> Vec<(String, String)> {
+        let name = |of: &LineFor| match of {
+            LineFor::Item(n) | LineFor::Group(n) => n.clone(),
+        };
+        let marks = g.next.iter();
+        marks.map(|m| (name(&m.of), m.items.join(" "))).collect()
+    }
+
+    fn regroup(groups: Vec<(String, Vec<String>)>) -> Change {
+        Change {
+            groups,
+            lines: vec![],
+        }
+    }
+
+    /// Ticket 0281: a new order moves the groups, never what colours them.
+    #[test]
+    fn a_new_order_moves_the_groups_and_a_rename_keeps_its_place() {
+        let (item, of) = (
+            |i: &str| LineFor::Item(i.to_owned()),
+            |g: &str| LineFor::Group(g.to_owned()),
+        );
+        let mut g = merge(
+            &[
+                group("a", &["1", "2"]),
+                group("b", &["3"]),
+                group("c", &["4"]),
+            ],
+            &[],
+        );
+        assert_eq!(order(&g), [("a", 0), ("b", 1), ("c", 2)]);
+        g.reorder(&Reorder {
+            order: vec!["c".to_owned(), "a".to_owned()],
+            next: vec![item("3"), of("a")],
+            not_next: vec![],
+        });
+        assert_eq!(order(&g), [("c", 2), ("a", 0), ("b", 1)]);
+        // The last call's marks go first, each once.
+        g.reorder(&Reorder {
+            next: vec![item("4"), item("3")],
+            ..Reorder::default()
+        });
+        let said = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+            let own = |(a, b): &(&str, &str)| ((*a).to_owned(), (*b).to_owned());
+            list.iter().map(own).collect()
+        };
+        assert_eq!(marks(&g), said(&[("4", "4"), ("3", "3"), ("a", "1 2")]));
+        // One that joins a marked group isn't marked, and a rename keeps the
+        // place, the colour and the mark, whichever flag comes first.
+        g.apply(&regroup(vec![group("a", &["1", "2", "5"])]));
+        for (from, to) in [("a", "sky"), ("sky", "light")] {
+            let mut change = vec![group(to, &["1", "2", "5"]), group(from, &[])];
+            if from == "sky" {
+                change.reverse();
+            }
+            g.apply(&regroup(change));
+            assert_eq!(order(&g), [("c", 2), (to, 0), ("b", 1)]);
+            assert_eq!(marks(&g)[2], (to.to_owned(), "1 2".to_owned()));
+        }
+        // A group that takes only some is a new one, last; the mark goes with
+        // the group removed.
+        let mut part = g.clone();
+        part.apply(&regroup(vec![group("new", &["1"]), group("light", &[])]));
+        assert_eq!(order(&part), [("c", 2), ("b", 1), ("new", 3)]);
+        assert_eq!(marks(&part), said(&[("4", "4"), ("3", "3")]));
+        // One that leaves a marked group is marked no more, back in it too.
+        let mut back = g.clone();
+        back.apply(&regroup(vec![group("b", &["3", "1"])]));
+        back.apply(&regroup(vec![group("light", &["1", "2", "5"])]));
+        assert_eq!(marks(&back)[2], ("light".to_owned(), "2".to_owned()));
+        // A mark ends once all its items landed.
+        g.end_marks(|i| ["1", "3"].contains(&i));
+        assert_eq!(marks(&g), said(&[("4", "4"), ("light", "1 2")]));
+        g.end_marks(|i| ["1", "2"].contains(&i));
+        assert_eq!(marks(&g), said(&[("4", "4")]));
+        g.reorder(&Reorder {
+            not_next: vec![item("4")],
+            ..Reorder::default()
+        });
+        assert_eq!(marks(&g), said(&[]));
+    }
+
+    /// Ticket 0281: the pane lists the marks that haven't started.
+    #[test]
+    fn the_snapshot_lists_the_marks_that_havent_started() {
+        let mut grouping = merge(&[group("sky", &["1", "2"]), group("sea", &["3"])], &[]);
+        grouping.reorder(&Reorder {
+            order: vec!["sea".to_owned()],
+            next: vec![
+                LineFor::Item("3".to_owned()),
+                LineFor::Group("sky".to_owned()),
+            ],
+            ..Reorder::default()
+        });
+        let snapshot = |facts: [&str; 3]| {
+            let items = ["1", "2", "3"].iter().zip(facts);
+            let items = items.map(|(id, f)| PaneItem {
+                id: (*id).to_owned(),
+                signals: with(None, f),
+                ..PaneItem::default()
+            });
+            pane(&PaneInput {
+                items: items.collect(),
+                grouping: grouping.clone(),
+                ..PaneInput::default()
+            })
+        };
+        let first = snapshot(["", "", ""]);
+        let json = serde_json::to_value(&first).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            json["next"],
+            serde_json::json!([{"item": "3"}, {"group": "sky"}])
+        );
+        let named: Vec<_> = first.groups.iter().map(|g| g.named).collect();
+        assert_eq!(named, [Some(1), Some(0)]);
+        let sky = [NextMark::Group("sky".to_owned())];
+        assert_eq!(snapshot(["o", "", "o"]).next, sky);
+        let none = serde_json::to_value(snapshot(["o", "l", "o"]));
+        assert!(none.is_ok_and(|n| n.get("next").is_none()));
+    }
+
     /// The counts' golden table.
     #[test]
     fn each_group_counts_its_items() {
@@ -1021,6 +1299,7 @@ mod tests {
         .map(|(i, t)| (i.to_owned(), t));
         let got = counts(&grouping, &items);
         let row = |name: Option<&str>, r, n, w, l, line: Option<&str>| GroupCount {
+            named: name.map(|n| u32::from(n == "shadows")),
             name: name.map(ToOwned::to_owned),
             ready: r,
             running: n,
@@ -1213,6 +1492,7 @@ mod tests {
                 grouping: Grouping {
                     groups: vec![],
                     lines: [("0001".to_owned(), "the light pass".to_owned())].into(),
+                    ..Grouping::default()
                 },
                 ids: vec!["0001".to_owned()],
                 ..PaneInput::default()

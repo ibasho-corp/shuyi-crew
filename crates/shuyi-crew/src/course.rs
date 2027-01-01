@@ -31,6 +31,8 @@ use shuyi_crew_plan::{
     Attention, Course, Failed, Human, Item, ItemId, Open, Params, Target, unfold,
 };
 
+pub mod order;
+
 use crate::config::Config;
 use crate::git;
 use crate::patch;
@@ -76,6 +78,15 @@ pub const HELP: &str = "\
                                   --branch and --pr go alone too.
                                   --agents changes the limit the course
                                   keeps
+  shuyi-crew course [--add <id>...] [--order <group>]... [--next <id or group>]...
+            [--not-next <id or group>]... [--harness <h>] --ack R<n>
+                                  what gets the next free slot (ticket 0281):
+                                  --order puts the named groups first, in the
+                                  order given; --next marks a ticket or a
+                                  group to go ahead of everything, with what
+                                  it waits for on the course, until it landed,
+                                  and --not-next takes the mark off. No run
+                                  is stopped for it. With --add, in one call
   shuyi-crew course --end --ack R<n>
                                   end the course: every ready item again
   shuyi-crew course --report      the end report, for the user: what landed,
@@ -143,6 +154,9 @@ impl Args {
     pub fn call(&self) -> String {
         match self {
             Args::Course { goal, .. } => format!("course {}", goal.join(" ")),
+            Args::Add(added) if added.ids.is_empty() && added.branches.is_empty() => {
+                format!("course {}", added.ordered.call())
+            }
             Args::Add(added) if added.ids.is_empty() => {
                 let items: Vec<&str> = added.branches.iter().map(|b| b.item.as_str()).collect();
                 format!("course --branch {}", items.join(" "))
@@ -167,6 +181,11 @@ impl Args {
             Args::Add(added) => (None, &added.groups),
             _ => return Ok(()),
         };
+        if let Args::Add(added) = self {
+            for (flag, name) in added.ordered.names() {
+                secret::refuse(&format!("`{flag}`"), name)?;
+            }
+        }
         if let Some(title) = title {
             secret::refuse("`--title`", title)?;
             plain("`--title`", title)?;
@@ -227,7 +246,8 @@ pub fn parse(words: &[&str]) -> Option<Result<Args, String>> {
 }
 
 fn course_flags(words: &[&str]) -> Result<Args, String> {
-    let (prose, chats, kept) = word_flags(words);
+    let (ordered, words) = order::Ordered::of(words)?;
+    let (prose, chats, kept) = word_flags(&words);
     let mut words = &kept[..];
     let (mut goal, mut fill, mut title, mut groups) = (Vec::new(), false, None, Vec::new());
     let (mut harness, mut agents) = (None, None);
@@ -284,14 +304,8 @@ fn course_flags(words: &[&str]) -> Result<Args, String> {
     if prose && harness.is_none() {
         return Err("`--prose` goes with `--harness <h>`".to_owned());
     }
-    for (item, pr) in prs {
-        let given = branches
-            .iter_mut()
-            .find(|b: &&mut GivenBranch| b.item == item)
-            .ok_or_else(|| format!("`--pr {item}={pr}` goes with `--branch {item}=<branch>`"))?;
-        given.pr = Some(pr);
-    }
-    if add || (!branches.is_empty() && goal.is_empty()) {
+    with_prs(&mut branches, prs)?;
+    if add || (!(branches.is_empty() && ordered.is_empty()) && goal.is_empty()) {
         if fill || title.is_some() || chats {
             return Err(
                 "`--add` keeps the course's title, --fill and --chats: set a new course to \
@@ -306,11 +320,13 @@ fn course_flags(words: &[&str]) -> Result<Args, String> {
             ids: added_ids(&goal)?,
             groups,
             branches,
+            ordered,
             harness,
             agents,
             prose,
         }));
     }
+    ordered.alone()?;
     if !branches.is_empty() {
         return Err("`--branch` and `--pr` go with `--add`, or alone".to_owned());
     }
@@ -327,6 +343,18 @@ fn course_flags(words: &[&str]) -> Result<Args, String> {
         prose,
         chats,
     })
+}
+
+/// Gives each of `branches` its pull request of `prs`.
+fn with_prs(branches: &mut [GivenBranch], prs: Vec<(String, u64)>) -> Result<(), String> {
+    for (item, pr) in prs {
+        let given = branches
+            .iter_mut()
+            .find(|b| b.item == item)
+            .ok_or_else(|| format!("`--pr {item}={pr}` goes with `--branch {item}=<branch>`"))?;
+        given.pr = Some(pr);
+    }
+    Ok(())
 }
 
 /// Refuses a group of `groups` that names an item not among `items`.
@@ -547,7 +575,7 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
                 println!("{line}");
             }
         }
-        Args::Add(added) => add(root, config, &store, &writer, added, over.as_ref())?,
+        Args::Add(added) => add(root, config, &store, &writer, &added, over.as_ref())?,
         Args::End => {
             let event = store.lock()?.append(Kind::CourseEnded {}, &writer)?;
             println!(
@@ -593,6 +621,8 @@ pub struct Added {
     pub groups: Vec<Group>,
     /// The branches given, each with its pull request, if one was named.
     pub branches: Vec<GivenBranch>,
+    /// What it changes of the order of priority (ticket 0281).
+    pub ordered: order::Ordered,
     /// The harness to run `step` for after it.
     pub harness: Option<String>,
     /// The user's agent count, which the course keeps (ticket 0193).
@@ -611,14 +641,14 @@ fn add(
     config: &Config,
     store: &Store,
     writer: &Writer,
-    added: Added,
+    added: &Added,
     over: Option<&BTreeSet<String>>,
 ) -> Result<(), String> {
     let events = store.events()?;
     let course = now(&events).ok_or_else(|| {
         "no course is in force: set one with `course <goal>`; nothing is written".to_owned()
     })?;
-    let branches = give(root, config, &course, &added)?;
+    let branches = give(root, config, &course, added)?;
     let (listing, _) = listing_given(root, config, &branches)?;
     let listing = listing.ok_or_else(|| {
         format!(
@@ -646,33 +676,25 @@ fn add(
         }
     }
     let relimited = added.agents.is_some() && added.agents != course.agents;
-    if new.is_empty() && added.branches.is_empty() && added.groups.is_empty() && !relimited {
+    let joins = !(new.is_empty() && added.branches.is_empty() && added.groups.is_empty());
+    let joins = joins || relimited;
+    if !joins && added.ordered.is_empty() {
         return Err(format!(
             "{} {} on the course already: nothing is written",
             added.ids.join(", "),
             if added.ids.len() == 1 { "is" } else { "are" }
         ));
     }
-    // The groups are joined under the lock, so a `groups` call that came
-    // meanwhile isn't undone.
-    let lock = store.lock()?;
-    let groups = joined(&crate::groups::in_force(&lock.events()?), &added.groups);
-    let event = lock.append(
-        Kind::CourseAdded {
-            items: new.clone(),
-            groups,
-            outside,
-            branches: added.branches,
-            agents: added.agents,
-            harness: added.harness.as_deref().map(canonical),
-        },
+    let (event, said) = write_added(
+        store,
         writer,
+        added,
+        joins.then_some((new, outside)),
+        &listing,
     )?;
-    drop(lock);
-    let (step, planned) = match added.harness {
+    let (step, planned) = match &added.harness {
         Some(harness) => {
-            let (line, planned) =
-                crate::step::after_with(root, config, &harness, None, added.prose);
+            let (line, planned) = crate::step::after_with(root, config, harness, None, added.prose);
             (Some(line), planned)
         }
         None => (None, None),
@@ -685,18 +707,70 @@ fn add(
     let events = store.events()?;
     let after = now(&events).unwrap_or(course);
     let groups = crate::groups::in_force(&events);
-    print!(
-        "{}",
-        bounded(
-            added_answer(&event, (&after, &groups), &waves, &planned, &listing),
-            added.prose,
-            step.as_deref()
-        )
-    );
+    let mut answer = match &event {
+        Some(event) if joins => added_answer(event, (&after, &groups), &waves, &planned, &listing),
+        _ => {
+            let mut head = order::head(event.as_ref(), &after);
+            groups_line(&mut head, &counts_of(&groups));
+            head
+        }
+    };
+    if !added.ordered.is_empty() {
+        order::answer(&mut answer, &said, &planned, &listing);
+    }
+    print!("{}", bounded(answer, added.prose, step.as_deref()));
     if let Some(line) = step {
         println!("{line}");
     }
     Ok(())
+}
+
+/// Writes what `added` adds (`joins`: the new items and the ids outside the
+/// listing, `None` when it adds nothing), then its order, under one lock and
+/// only once both are checked: the event its answer names, and what the
+/// order has to say.
+fn write_added(
+    store: &Store,
+    writer: &Writer,
+    added: &Added,
+    joins: Option<(Vec<String>, Vec<String>)>,
+    listing: &GraphV1,
+) -> Result<(Option<Event>, Vec<String>), String> {
+    // The groups are joined under the lock, so a `groups` call that came
+    // meanwhile isn't undone.
+    let lock = store.lock()?;
+    let mut events = lock.events()?;
+    let joining = joins.map(|(items, outside)| Kind::CourseAdded {
+        items,
+        groups: joined(&crate::groups::in_force(&events), &added.groups),
+        outside,
+        branches: added.branches.clone(),
+        agents: added.agents,
+        harness: added.harness.as_deref().map(canonical),
+    });
+    let mut said = Vec::new();
+    let mut ordering = None;
+    if !added.ordered.is_empty() {
+        // The order is read as if the items had joined already.
+        events.extend(joining.clone().map(|kind| Event {
+            v: 1,
+            id: String::new(),
+            at: 0,
+            branch: None,
+            head: None,
+            kind,
+        }));
+        (ordering, said) = order::event(&added.ordered, &events, listing)?;
+    }
+    let joined = joining.map(|kind| lock.append(kind, writer)).transpose()?;
+    let ordered = ordering.map(|kind| lock.append(kind, writer)).transpose()?;
+    Ok((joined.or(ordered), said))
+}
+
+/// Each group's name and how many items it holds.
+fn counts_of(groups: &shuyi_crew_plan::Grouping) -> Vec<(&str, usize)> {
+    let groups = groups.groups.iter();
+    groups.map(|g| (g.name.as_str(), g.items.len())).collect()
 }
 
 /// Each branch `added` gives, its worktree made (so an item only that
@@ -824,12 +898,7 @@ fn added_answer(
         event.id,
         course.items.len()
     );
-    let counts: Vec<(&str, usize)> = groups
-        .groups
-        .iter()
-        .map(|g| (g.name.as_str(), g.items.len()))
-        .collect();
-    groups_line(&mut out, &counts);
+    groups_line(&mut out, &counts_of(groups));
     crate::groups::regroup_lines(&mut out, &planned.events);
     item_lines(&mut out, waves, planned, listing);
     for b in branches {
@@ -871,39 +940,43 @@ fn item_lines(
     planned: &plan::Planned,
     listing: &GraphV1,
 ) {
-    let plan = &planned.plan;
-    let landed = plan::landed_items(&planned.events);
-    let title_of = |id: &str| {
-        listing
-            .items
-            .iter()
-            .find(|i| i.id == id)
-            .and_then(|i| i.title.clone())
-            .unwrap_or_default()
-    };
     for (id, wave) in waves {
-        let state = if let Some(at) = landed.get(&id.0) {
-            format!("landed at {at}")
-        } else if plan.run.contains(id) {
-            "runs now".to_owned()
-        } else if plan.speculative.contains(id) {
-            "runs now, speculative".to_owned()
-        } else if let Some(held) = plan.held.iter().find(|h| h.item == *id) {
-            let reason = held
-                .why
-                .line
-                .split_once(" waits: ")
-                .map_or(held.why.line.as_str(), |(_, r)| r);
-            format!(
-                "held ({}): {reason}",
-                shuyi_crew_plan::code_word(held.why.code)
-            )
-        } else if let Some(w) = planned.waiting.iter().find(|w| w.item == id.0) {
-            format!("waits for {}", w.text())
-        } else {
-            "running".to_owned()
-        };
-        let _ = writeln!(out, "wave {wave}  {id}  {}  {state}", title_of(&id.0));
+        let (title, state) = (title_in(listing, &id.0), state_of(&id.0, planned));
+        let _ = writeln!(out, "wave {wave}  {id}  {title}  {state}");
+    }
+}
+
+/// The title `listing` gives `id`, empty when it gives none.
+fn title_in<'a>(listing: &'a GraphV1, id: &str) -> &'a str {
+    let item = listing.items.iter().find(|i| i.id == id);
+    item.and_then(|i| i.title.as_deref()).unwrap_or_default()
+}
+
+/// What the plan does with `id` now (runs, or its hold and why), or that it
+/// landed.
+fn state_of(id: &str, planned: &plan::Planned) -> String {
+    let plan = &planned.plan;
+    let item = ItemId::new(id);
+    if let Some(at) = plan::landed_items(&planned.events).get(id) {
+        format!("landed at {at}")
+    } else if plan.run.contains(&item) {
+        "runs now".to_owned()
+    } else if plan.speculative.contains(&item) {
+        "runs now, speculative".to_owned()
+    } else if let Some(held) = plan.held.iter().find(|h| h.item == item) {
+        let reason = held
+            .why
+            .line
+            .split_once(" waits: ")
+            .map_or(held.why.line.as_str(), |(_, r)| r);
+        format!(
+            "held ({}): {reason}",
+            shuyi_crew_plan::code_word(held.why.code)
+        )
+    } else if let Some(w) = planned.waiting.iter().find(|w| w.item == id) {
+        format!("waits for {}", w.text())
+    } else {
+        "running".to_owned()
     }
 }
 
@@ -1582,6 +1655,8 @@ pub struct Planning {
     pub signed: Vec<String>,
     /// The last generation of follow-ups that runs (ticket 0055).
     pub generations: u32,
+    /// The course's order of priority (ticket 0281).
+    pub order: Vec<shuyi_crew_plan::Place>,
 }
 
 impl Planning {
@@ -1610,6 +1685,7 @@ impl Planning {
                 awaiting.push(item);
             }
         }
+        let order = order::places(events, listing.as_ref());
         Self {
             listing,
             course: now(events),
@@ -1618,6 +1694,7 @@ impl Planning {
             awaiting,
             signed,
             generations: config.course.follow_up_generations,
+            order,
         }
     }
 
@@ -1717,6 +1794,7 @@ impl Planning {
                             .collect(),
                         self.generations,
                     )
+                    .with_order(self.order.clone())
             }))
             .with_attention(self.attention)
             .with_failed(self.failed.clone())
@@ -2271,6 +2349,7 @@ mod tests {
                 "0119=#120",
             ]),
             Some(Ok(Args::Add(Added {
+                ordered: order::Ordered::default(),
                 ids: vec!["0119".to_owned(), "0120".to_owned()],
                 groups: vec![Group {
                     name: "The pane's polish".to_owned(),

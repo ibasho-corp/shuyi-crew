@@ -28,6 +28,12 @@ The likely cause, not proven: a wake ends once 3 s passed with nothing new
 writes two files and sends the second event. Where that takes over 3 s, the
 watcher has ended without it.
 
+Its sibling `a_list_that_hangs_holds_up_no_merge` failed once on
+2027-01-01 while 0281 was worked, among 1,661 tests with another worker's
+builds running: once the list hung, the watcher took over the 55 s the
+test allows to end ("it waited"). Alone it passed, in 26 s with its setup. That limit counts the
+computer's load beside the call's own 60 s it is there to tell apart.
+
 ## Nick input
 
 None.
@@ -41,6 +47,8 @@ None.
   computer's load, without a longer wait as the fix.
 - The other tests of `hosted.rs` that send an event inside that same quiet
   time.
+- The tests of `hosted.rs` that tell a hung call by 55 s of the clock
+  (`it waited`): they tell it whatever the load.
 
 **Out (do not do):**
 - A change of the watcher's times.

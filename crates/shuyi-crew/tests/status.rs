@@ -1691,9 +1691,14 @@ fn the_pane_counts_the_groups_the_conductor_names_and_moves() {
         "{out:?}"
     );
     let (snapshot, _) = pane(&dir, &[]);
+    // Each by its place when first named (ticket 0281).
+    let named = |name: Option<&str>| {
+        let groups = ["lighting", "shadows", "tests"];
+        name.and_then(|name| groups.iter().position(|n| *n == name))
+    };
     let count = |name: Option<&str>, ready, running, waiting, landed, line: Option<&str>| {
         json!({"name": name, "ready": ready, "running": running, "waiting": waiting,
-               "landed": landed, "line": line})
+               "landed": landed, "line": line, "named": named(name)})
     };
     assert_eq!(
         snapshot["groups"],

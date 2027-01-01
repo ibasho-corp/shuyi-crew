@@ -27,6 +27,10 @@ below that says background, watcher or sub-agent holds there.
   a group of one, a crowded one or too many groups: regroup with
   `shuyi-crew groups --group "<name>=<ids>" ... --ack R<n>` until the
   answer has no `regroup:` line.
+- **The groups' order is the order they get workers in** (ticket 0281):
+  give the `--group` flags in the order the user said, all of them, the
+  ones for later included. With no order from them, the group that frees
+  the most goes first.
 - `shuyi-crew course <ids or milestone> --title "<words>" --group
   "<name>=<id>,<id>" ... --harness <h> --ack R<n>`, in the background
   (ticket 0102): the user can talk to you while it runs. It unfolds the goal
@@ -115,6 +119,26 @@ below that says background, watcher or sub-agent holds there.
   on the user's word. An
   idea with no ticket is only reported: ticket it if the user asks.
 
+## Its order of priority
+
+A free worker goes to the first group with a ticket that can start
+(ticket 0281). When the user says what they want first, tell Crew in the
+same turn; the journal keeps it through a compaction, so it is never in
+your notes.
+
+| The user says | The call, with `--harness <h> --prose --ack R<n>` |
+|---|---|
+| "first", "then", "in this order" | `shuyi-crew course --order "<group>" --order "<group>"`; the others follow as they were |
+| "near the end", "last" | the group is the last one: `--order` with all the others, and `--not-next "<group>"` in the same call if it was marked next. A single ticket goes into the last group, its own mark taken off the same way |
+| "as soon as possible", "next", "now" | `shuyi-crew course --next <id or group>`; for a new ticket, `--next <id>` on its `--add` call |
+| "not that urgent after all" | `shuyi-crew course --not-next <id or group>` |
+
+What a marked ticket waits for on the course moves up with it, and the
+answer names what is off the course. No run is stopped, and a slot is
+never kept empty: where the first group has nothing that can start, the
+next one gets the worker, and the step's answer says why in one line.
+Tell the user that in their words.
+
 ## Adding to it
 
 The user asks for a ticket to be worked now, while the course runs
@@ -145,6 +169,8 @@ The user asks for a ticket to be worked now, while the course runs
      groups --group "<new name>=<all the ids>" --group "<old name>="
      --ack R<n>`; a new group only when neither fits. Then regroup until
      the answer has no `regroup:` line.
+   - **`--next <id>`** when the user wants it as soon as possible: it
+     gets the next free worker, ahead of every group.
    - **`--branch`** names the branch that carries the ticket. The call
      makes the item's worktree there, never a new branch from `main`,
      and reads the item from it when your checkout doesn't have the

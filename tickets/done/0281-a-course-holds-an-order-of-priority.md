@@ -5,10 +5,10 @@ type: feature
 milestone: "0.5.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-31
 ---
 
 # 0281 — A course holds an order of priority
@@ -52,7 +52,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew-plan/src/plan.rs`, `crates/shuyi-crew-plan/src/model.rs`, `crates/shuyi-crew-plan/src/pane.rs`, `crates/shuyi-crew-plan/src/status.rs`, `crates/shuyi-crew-plan/tests/golden/plans.ron`, `crates/shuyi-crew-plan/tests/golden.rs`, `crates/shuyi-crew-plan/tests/properties.rs`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/groups.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/plan.rs`, `crates/shuyi-crew/src/wave.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/next.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/schemas/status.v1.json`, `crates/shuyi-crew/schemas/status-pane.v1.json`, `crates/shuyi-crew/schemas/step.v1.json`, `docs/schemas/plan.v1.json`, `crates/shuyi-crew/tests/course.rs`, `crates/shuyi-crew/tests/next.rs`, `docs/course.md`, `docs/status.md`, `docs/live-state.md`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/course.md`, `studio/skills/conduct/references/off-thread.md`, `studio/skills/conduct/references/pause.md`, `studio/skills/conduct/references/journal-events.md`, `changelog/0281.md`
+**Touches:** `crates/shuyi-crew-plan/src/order.rs`, `crates/shuyi-crew-plan/src/lib.rs`, `crates/shuyi-crew-plan/src/plan.rs`, `crates/shuyi-crew-plan/src/model.rs`, `crates/shuyi-crew-plan/src/pane.rs`, `crates/shuyi-crew-plan/src/status.rs`, `crates/shuyi-crew-plan/tests/golden/plans.ron`, `crates/shuyi-crew-plan/tests/golden.rs`, `crates/shuyi-crew-plan/tests/properties.rs`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/course/order.rs`, `crates/shuyi-crew/src/mcp.rs`, `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/watch/question/tests.rs`, `crates/shuyi-crew/src/groups.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/plan.rs`, `crates/shuyi-crew/src/wave.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/next.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/schemas/status.v1.json`, `crates/shuyi-crew/schemas/status-pane.v1.json`, `crates/shuyi-crew/schemas/step.v1.json`, `docs/schemas/plan.v1.json`, `crates/shuyi-crew/tests/course.rs`, `crates/shuyi-crew/tests/next.rs`, `crates/shuyi-crew/tests/conduct.rs`, `docs/course.md`, `docs/status.md`, `docs/live-state.md`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/course.md`, `studio/skills/conduct/references/off-thread.md`, `studio/skills/conduct/references/pause.md`, `studio/skills/conduct/references/journal-events.md`, `changelog/0281.md`
 
 **In:**
 
@@ -184,38 +184,38 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] With groups A, B and C in that order, a free slot starts an item of A
+- [x] With groups A, B and C in that order, a free slot starts an item of A
       while A has one that can start, even one of a lower critical path or
       only speculative; then of B; then of C.
-- [ ] Where every item left in A is blocked or overlaps with running work,
+- [x] Where every item left in A is blocked or overlaps with running work,
       the slot goes to B in the same step, and no slot stays empty while any
       item of the course can start.
-- [ ] `course --order` in the middle of a course changes what the next free
+- [x] `course --order` in the middle of a course changes what the next free
       slot takes, and every run open before it is still open, unpaused and
       in its worktree. The same holds for `course --next`.
-- [ ] `course --next <id>` puts that ticket ahead of every group without
+- [x] `course --next <id>` puts that ticket ahead of every group without
       setting the course again, and `course --next "<group>"` a whole
       group; `--not-next` takes it back.
-- [ ] A marked ticket that is blocked: its open blockers on the course start
+- [x] A marked ticket that is blocked: its open blockers on the course start
       before anything else, through two levels. One not on the course is
       named, by the call and by `status`.
-- [ ] `course --add <id> --next <id> --harness <h>` with one free slot
+- [x] `course --add <id> --next <id> --harness <h>` with one free slot
       starts that ticket, not an earlier group's.
-- [ ] The order and the marks are read from the journal alone: a new process
+- [x] The order and the marks are read from the journal alone: a new process
       with no other state plans and shows the same.
-- [ ] `status` and `status --pane` show the groups in order, one with
+- [x] `status` and `status --pane` show the groups in order, one with
       nothing started included, and the marks; `named` doesn't change on a
       reorder.
-- [ ] A launch that passed over an earlier group carries the line, in the
+- [x] A launch that passed over an earlier group carries the line, in the
       step's prose and its JSON, and `shuyi-crew next` prints it. A launch
       that passed over nothing carries none.
-- [ ] A rename keeps the group's place and mark, and a mark ends once what
+- [x] A rename keeps the group's place and mark, and a mark ends once what
       it names has landed.
-- [ ] A plan with no group and no mark is byte for byte what it was.
-- [ ] The `conduct` skill names the command for each of the user's phrases
+- [x] A plan with no group and no mark is byte for byte what it was.
+- [x] The `conduct` skill names the command for each of the user's phrases
       above, and no page of it tells a conductor to keep an order in notes
       or to pause runs so that one goes first.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -239,11 +239,32 @@ A suggested plan.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each already written and each item starting with its
-id, or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+A course holds its order: the planner gives each free slot by place (marks,
+groups, no group, off the course), `course --order/--next/--not-next` write
+one `course-ordered` event, alone or with `--add`, and `status`, its pane,
+`step` and `next` show the order, the marks and why a later one started.
+The docs, the `conduct` skill and its guard in `tests/conduct.rs` go with it.
+
+What a reader wouldn't expect:
+
+- The marks print in `status` after `marked next`, as `next` is already the
+  label of the next action there; the JSON field is `next`.
+- Where some of a passed-over group already runs, the line says "the rest of
+  the docs group", not "everything in the docs group".
+- A rename needs the old name removed in the same call (`"<old>="`), as a
+  rename did before. A group left empty without that stays, and the new name
+  is a new group.
+- An item in no group now comes after every group, so a course with one
+  group and ungrouped items starts the group's first. One older test
+  (`a_course_keeps_the_users_limit_for_every_later_call`) expected the
+  lower id, and now expects the group's item.
+- A group's mark holds the items it had when it was marked, less those it
+  gave up since.
+- The groups' and marks' order has no use while no course is in force:
+  `course --order` is refused then.
+
+For Nick: the pane still draws groups as before; 0282 draws the order and
+the marks, with his sign-off.
+
+Follow-ups: 0305 (amended here: a second test of `hosted.rs` that failed
+under load)

@@ -71,6 +71,10 @@ struct Handed {
     compact: String,
     /// The words the chat goes on with.
     prompt: String,
+    /// Why it is this one, when an item ahead of it hasn't started (ticket
+    /// 0281).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    passed_over: Option<String>,
     /// Whether the hook took both.
     given: bool,
 }
@@ -178,10 +182,13 @@ fn take(root: &Path, store: &Store, events: &[Event], last: &Event) -> Result<St
 
 /// What the chat reads.
 fn answer(handed: &Handed) -> String {
+    let passed_over = handed.passed_over.as_ref();
     format!(
         "`{}` ({}) is this chat's next item. Don't start it in this turn: end the turn now, on \
-         your hand-back. Shuyi Studio then shortens this chat and tells you to go on.",
-        handed.item, handed.start
+         your hand-back. Shuyi Studio then shortens this chat and tells you to go on.{}",
+        handed.item,
+        handed.start,
+        passed_over.map_or_else(String::new, |line| format!("\n{line}"))
     )
 }
 
@@ -293,6 +300,7 @@ fn hand(
         branch: branch.clone(),
         compact,
         prompt,
+        passed_over: row.passed_over.clone(),
         given: false,
     }
 }
