@@ -244,20 +244,6 @@ project's ticket numbers on GitHub, never code or game files.
 - `xtask/tests/ticket_lint.rs`: this repository's own rules still run
   after the shared ones.
 
-## Progress
-
-- Done: all of Scope, CodeRabbit's eight findings and its follow-up. All
-  of it is pushed at 94f21a51, and every review thread is answered and
-  resolved. Only this section's commit is not pushed.
-- Pull request #253 is a draft, waits on the 0.4.1 release. 0264 and 0291
-  are on `main` and merged in here; the release itself is still to come.
-- Next: read the checks of 94f21a51 (they were running) and fix what
-  fails. After 0.4.1: merge `origin/main`, run the checks, remove this
-  section, `gh pr ready 253`. `land` leaves the merge to Nick, as
-  `shuyi-crew.ron` changes.
-- A checkout that takes this branch runs `cargo xtask crew` first: an
-  older build refuses the `tickets` section of `shuyi-crew.ron`.
-
 ## Completion notes
 
 `shuyi-crew tickets lint [--json]` is the shared checker
@@ -276,6 +262,10 @@ What differs from Scope:
 - A done ticket's blocker is read as still open only for this project's own
   ids: a sibling's may have been reopened since.
 - A title still `Parked:` in `done/` is an error of its own.
+
+Held until 0.4.1 was out (2027-01-01), as a patch release takes no feature,
+then merged with it: the release's new tickets pass the shared rules as they
+are.
 
 An older build of `shuyi-crew` refuses this repository's `shuyi-crew.ron`
 from now on: a checkout that merges this runs `cargo xtask crew` before
