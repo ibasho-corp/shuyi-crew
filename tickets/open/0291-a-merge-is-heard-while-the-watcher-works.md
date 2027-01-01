@@ -64,7 +64,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/beside.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/unwatched.rs`, `crates/shuyi-crew/src/stophook.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/deadline.rs`, `crates/shuyi-crew/tests/hosted.rs`, `docs/live-state.md`, `changelog/0291.md`
+**Touches:** `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/beside.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/unwatched.rs`, `crates/shuyi-crew/src/stophook.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/deadline.rs`, `crates/shuyi-crew/tests/hosted.rs`, `docs/live-state.md`, `changelog/0291.md`, `crates/shuyi-crew/src/watch/aside.rs`, `crates/shuyi-crew/src/watch/kept.rs`, `crates/shuyi-crew/src/claim.rs`, `crates/shuyi-crew/src/git.rs`, `crates/shuyi-crew/src/github.rs`, `crates/shuyi-crew/src/listen.rs`, `crates/shuyi-crew/src/preview.rs`, `crates/shuyi-crew/src/pull.rs`, `crates/shuyi-crew/src/ready.rs`, `docs/status.md`, `docs/shuyi-crew-ron.md`
 
 **In:**
 - Both watchers look at the host first. The branches' pass then runs beside
@@ -103,20 +103,20 @@ None.
 
 ## Acceptance criteria
 
-- [ ] With a merge of two branches held open (`slow_merges` in
+- [x] With a merge of two branches held open (`slow_merges` in
       `tests/watch.rs`), a watcher just started has its listeners up, and a
       merged pull request ends its wait, while that pass is still held (a
       test).
-- [ ] The same in the watcher beside a course of chats, which journals the
+- [x] The same in the watcher beside a course of chats, which journals the
       landing (a test).
-- [ ] With the pass held and the last look old by the clock given to
+- [x] With the pass held and the last look old by the clock given to
       `judged`, a watcher within its call's time is running and one past it
       isn't (a test with no waiting).
 - [ ] While the watcher is in a long step, the `Stop` hook holds no turn; a
       watcher whose call is past its time does have it held (tests).
-- [ ] A second watcher takes over from one whose pass is held, and the first
+- [x] A second watcher takes over from one whose pass is held, and the first
       leaves no process behind (a test).
-- [ ] A git call of the pass that never ends is stopped, said once, and the
+- [x] A git call of the pass that never ends is stopped, said once, and the
       next pass runs (a test with a short deadline).
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
@@ -132,6 +132,73 @@ watcher at work reads as stopped, or a hung one as running.
 
 **Estimated size:** medium to large; step 1 can land alone if it grows.
 
+## Progress
+
+Handed over at a compaction, 2026-12-31. No pull request is open, and
+nothing but the claim is pushed.
+
+**Done:** the code, its tests, the docs, `changelog/0291.md` and a draft of
+the completion notes below. Ticked criteria have a test seen passing here.
+
+**Next:**
+
+1. `a_long_step_holds_no_turn_until_its_call_is_past_its_time` fails.
+   Last seen: `at` stays on `commands.graph` while the footprint is held.
+   `say_calls` (`hosted.rs`) writes nothing when `until` is unchanged, and
+   two calls begun in one second have the same `until`, so `what` goes
+   stale. Likely fix: compare `what` too. An earlier run got past that and
+   failed at a later assertion (then line 3670), cause not read; the test
+   was changed since (`status --pane` in place of `unwatched`).
+2. `all_checks_finished_wakes_once_and_never_while_one_runs` failed once on
+   a loaded computer: "Every check has finished" was in the wake beside
+   `0001 #7: ready`. Not looked into: it may be this change (the look now
+   comes before the pass) or the load. Find out which, don't just rerun.
+3. Run the rest of `hosted`, `watch`, `wake`, `live` and `ready`: the last
+   run was stopped about half way. Before the last edits, 653 of 654 passed
+   of the unit tests and the other binaries picked there.
+4. Rule 9's checks: none has run on the final code, clippy included.
+5. `shuyi-crew announce` again: Touches grew (`watch/aside.rs`, `watch/kept.rs`,
+   `claim.rs`, `git.rs`, `github.rs`, `listen.rs`, `preview.rs`, `pull.rs`,
+   `ready.rs`, `docs/status.md`, `docs/shuyi-crew-ron.md`).
+6. Then `ticket done`, the report, `land`, the pull request.
+
+**Learned:** in a test, a merged pull request whose branch conflicts with
+another makes the verdict read run the held merge driver too, on the
+listening thread. So `held_pass` has three items, and the one that merges
+touches no shared file.
+
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+Both watchers look at the host first, and run the branches' pass on a thread
+of its own (`watch/aside.rs`), one at a time. `watcher.json` has `at`, the
+call the listening thread is in and when its deadline is over, and a watcher
+within it counts as running (`unwatched.rs`, read by the `Stop` hook, `step`,
+`status` and the pane, so `stophook.rs` needed no change).
+
+What a reader may not expect:
+
+- `deadline::share` and `alone` hold for their own thread. A thread started
+  to help gets its starter's bounds through `deadline::same`.
+- A stop kills the git call that runs, and does not wait for it: that is how
+  the ending watcher isn't kept waiting. A fetch has 5 s to end by itself, so
+  none leaves a ref locked. What a run's sweep deletes and journals, the
+  pass's journal and a preview's take-down are finished first.
+- One git merges 64 pairs, no longer all of them, so that a stopped pass
+  keeps what it had.
+- A pass's git call that reaches no remote has `deadlines.command_secs`. The
+  listening thread's own still has no deadline: its `at` says a command's, so
+  one that hangs counts as stopped after that.
+- Each note of a pass is said once a watcher, no longer once a pass.
+- Two threads of one process may let go of one run's claims at once, so a
+  release takes only the claims it marked itself (`claim.rs`).
+
+Guard: `a_merge_ends_the_wait_while_the_pass_is_held`,
+`the_watcher_beside_a_course_hears_a_merge_while_its_pass_is_held`,
+`a_second_watcher_takes_over_from_one_whose_pass_is_held` and
+`a_long_step_holds_no_turn_until_its_call_is_past_its_time` (`tests/hosted.rs`);
+`a_watcher_in_a_call_counts_until_the_calls_time_is_over` (`unwatched.rs`);
+`a_merge_that_hangs_is_stopped_said_once_and_made_by_a_later_pass`
+(`watch.rs`); `every_thread_that_helps_has_its_starters_bounds`
+(`deadline.rs`).
+
+Follow-ups: none

@@ -40,7 +40,7 @@ pub struct Aside {
     /// Whether `origin` is fetched first.
     fetch: bool,
     /// The seconds each git call that reaches no remote has.
-    each: u64,
+    pub(super) each: u64,
     running: Option<Running>,
 }
 

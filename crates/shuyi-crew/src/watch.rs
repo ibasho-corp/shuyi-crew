@@ -1766,6 +1766,74 @@ mod tests {
         (dir, store)
     }
 
+    /// Ticket 0291: a git call of the pass that never ends is stopped, said
+    /// once, and a later pass does what it didn't.
+    #[test]
+    fn a_merge_that_hangs_is_stopped_said_once_and_made_by_a_later_pass() {
+        const CONFIG: &str = "(version: 1, commands: (items: \"i\", footprint: \"f {id}\", \
+                              conflicts: \"c {ids}\", checks: []))";
+        let (dir, store) = repo("hangs");
+        let git = |args: &[&str]| git::text(&dir, args).unwrap_or_else(|e| panic!("{e}"));
+        let write = |file: &Path, text: &str| {
+            std::fs::write(file, text).unwrap_or_else(|e| panic!("{e}"));
+        };
+        let hold = dir.join(".git/hold");
+        write(&hold, "");
+        let held = hold.to_string_lossy().replace('\\', "/");
+        let driver = format!("if [ -e '{held}' ]; then sleep 600; fi; exit 1");
+        git(&["config", "merge.slow.driver", &driver]);
+        write(&dir.join(".git/info/attributes"), "f.txt merge=slow\n");
+        let mut journal = String::new();
+        for (n, side) in (1..).zip(["a", "b"]) {
+            let at = dir.join(format!("at-{side}"));
+            let at = at.to_string_lossy();
+            git(&["worktree", "add", "--quiet", &at, side]);
+            let start = serde_json::json!({"v": 1, "id": format!("E{n}"), "at": 1, "branch": side,
+                "head": "h", "kind": "start", "item": side, "worktree": at});
+            journal.push_str(&format!("{start}\n"));
+        }
+        write(&store.dir().join("journal.jsonl"), &journal);
+
+        let config = crate::config::parse(CONFIG).unwrap_or_else(|e| panic!("{e}"));
+        let hosted = crate::hosted::Hosted::default();
+        let mut aside = aside::Aside::new(&dir, &config, &store, None, false);
+        aside.each = 3;
+        let mut pass = || {
+            let waker = hosted.waker();
+            aside.start(waker).unwrap_or_else(|e| panic!("{e}"));
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(300);
+            while !aside.is_over() {
+                assert!(std::time::Instant::now() < end, "the pass hangs");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            aside.take().unwrap_or_else(|e| panic!("{e}"))
+        };
+        let mut said = crate::note::Said::default();
+        for _ in 0..2 {
+            let notes = pass();
+            let of_it = |n: &&String| {
+                n.contains("`a` / `b`") && n.contains("timed out after 3s: `git merge-tree")
+            };
+            let note = notes.iter().find(of_it);
+            said.say(note.unwrap_or_else(|| panic!("{notes:?}")).clone());
+        }
+        assert_eq!(said.count(), 1);
+        std::fs::remove_file(&hold).unwrap_or_else(|e| panic!("{e}"));
+        let found = || {
+            let events = store.events().unwrap_or_else(|e| panic!("{e}"));
+            let is_it =
+                |e: &Event| matches!(&e.kind, Kind::Conflict { a, b, .. } if a == "a" && b == "b");
+            events.iter().any(is_it)
+        };
+        assert!(!found(), "it was merged");
+        // On a loaded computer a merge may take longer than that again.
+        assert!((0..20).any(|_| {
+            pass();
+            found()
+        }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// No base, no `resources` command.
     fn unmarked() -> Marking<'static> {
         Marking {

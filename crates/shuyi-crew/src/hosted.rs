@@ -1385,20 +1385,19 @@ pub fn begin(store: &Store, beside: Option<&str>) {
 /// work is told by it from one that hangs. Only a new call sets it.
 pub fn say_calls(store: &Store) -> deadline::Shared {
     let store = store.clone();
-    let last = Mutex::new(0);
+    let one = Mutex::new(());
     deadline::telling(move |what, secs| {
         // Held as it is written: calls side by side each tell.
-        let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = one.lock().unwrap_or_else(PoisonError::into_inner);
         // What is left of a second is no earlier than its end.
         let until = watch::question::now()
             .saturating_add(secs)
             .saturating_add(1);
-        if *last == until {
-            return;
-        }
-        *last = until;
-        let own = |r: &WatcherRecord| r.process == std::process::id();
-        if let Some(mut record) = store.watcher_record().filter(own) {
+        // Many calls are short: one that says nothing new writes nothing.
+        let old = |r: &WatcherRecord| {
+            r.process == std::process::id() && r.at.as_ref().is_none_or(|at| at.until != until)
+        };
+        if let Some(mut record) = store.watcher_record().filter(old) {
             let what = crate::prose::short(what, 200);
             record.at = Some(At { what, until });
             // The watcher goes on without its record.

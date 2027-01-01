@@ -993,7 +993,8 @@ are 1,275 pairs, and five processes a pair took minutes.
 - One `git for-each-ref` reads every branch, for the sweep and the
   merges. A branch it doesn't list is asked for on its own before it
   counts as gone, as git leaves a ref it can't read out of the list.
-- One `git merge-tree --stdin` merges every pair. Git ends there on a pair
+- One `git merge-tree --stdin` merges 64 pairs at a time, so a pass that is
+  stopped loses no more than one git's answers (0291). Git ends there on a pair
   it can't merge: that one is asked on its own, for its warning, and
   another git takes the pairs after it. A project's merge driver could
   take pairs from git's input: where one is configured and an answer is
@@ -1004,12 +1005,32 @@ are 1,275 pairs, and five processes a pair took minutes.
 How two commits merge, and what a run's commits change, is kept in
 `merges.json` in the store, by the commits' ids, so the next pass and the
 next watcher ask only about a commit that moved. A pass drops what it
-didn't use. A file that can't be read, of another version, or written
+didn't use, unless it was stopped. A file that can't be read, of another version, or written
 under other rules counts as none: git's `merge.*` and `diff.*` settings,
 the clone's `info/attributes` and every `.gitattributes` of the worktree
 but an ignored one. A path's
 mechanical mark isn't kept: it hangs on the project's `resources` command
 too, asked at each pass.
+
+### A pass keeps no listener waiting
+
+`watch --until-event` looks at the host first. Its pass then runs on a
+thread of its own (ticket 0291, `watch/aside.rs`), one at a time: a timed
+pass that comes due while one runs is left out, the look at the host never.
+What a pass journals ends the wait once the pass is over, and each of its
+notes is said once a watcher.
+
+- Each of its git calls that reaches no remote has `command_secs`. One past
+  it is stopped with what it started, and is a note; a later pass tries
+  again.
+- A watcher that ends, on news or for another, stops its pass: no call
+  starts any more, and the one that runs is stopped with what it started (a
+  fetch has 5 s to end by itself, so it leaves no ref locked). What the pass
+  deletes on `origin` or writes to the journal is finished first. Nothing is
+  journaled of what a stopped pass read, but how commits merge is kept.
+
+`watch --once`, `watch --now` and a `watch` with no `--until-event` listen to
+nothing, and run their pass as before.
 
 ### When a pass holds the lock
 
@@ -1371,6 +1392,13 @@ read failed), `polled` and why, or `no`, not at all; without the lock held, it i
 It says when the watcher `began` too, and for each pull request not heard
 live, `since` when: a watcher that starts takes that over from the one
 before, and one that ends notes it for those it heard (0260).
+
+While the watcher waits for a call of its own between two looks (a verdict,
+the step's `footprint`), the record's `at` says `what` it is and `until` when
+its deadline lets it run (0291). A watcher counts as running while it looked
+less than 3 minutes ago or that time hasn't come. Each call sets it anew and
+no timer does, so one that hangs counts as stopped once its call's own time is
+over.
 
 #### Beside a course of chats
 

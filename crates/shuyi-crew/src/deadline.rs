@@ -1205,6 +1205,104 @@ mod tests {
         assert_eq!(at_most(60), 60);
     }
 
+    /// A call that hangs.
+    fn hanging() -> Command {
+        let mut git = crate::process::command("git");
+        git.args(["-c", "alias.hang=!sleep 600", "hang"])
+            .stdin(Stdio::null());
+        git
+    }
+
+    /// Ticket 0291: what one thread is in a hurry for bounds its own calls,
+    /// and those of a thread started to help it, and no other's.
+    #[test]
+    fn what_bounds_one_threads_calls_bounds_no_other_threads() {
+        let past = share(Instant::now());
+        std::thread::scope(|scope| {
+            let other = scope.spawn(|| within(60, "x"));
+            assert_eq!(other.join().ok(), Some(Ok(60)));
+            let helps = scope.spawn(same(|| within(60, "x")));
+            assert!(helps.join().is_ok_and(|secs| secs.is_err()));
+        });
+        drop(past);
+        let _each = each(7);
+        assert_eq!(within(u64::MAX, "x"), Ok(7));
+        assert_eq!(within(60, "x"), Ok(60), "it has a deadline of its own");
+    }
+
+    /// Ticket 0291: a thread's calls are stopped from another one, the one
+    /// that runs with them, but for what must be finished.
+    #[test]
+    fn a_stop_ends_the_call_that_runs_and_every_one_after_it() {
+        let stop = Stop::default();
+        let (to, from) = mpsc::channel();
+        let own = stop.clone();
+        let calls = std::thread::spawn(move || {
+            let _stop = until_stopped(&own);
+            let _told = telling(move |name, secs| {
+                let _ = to.send((name.to_owned(), secs));
+            });
+            let ran = output(&mut hanging(), u64::MAX, "`hang`").map(drop);
+            let next = output(&mut hanging(), u64::MAX, "`next`").map(drop);
+            let _own = alone();
+            let whole = output(&mut shell("echo hello"), 60, "`echo`").map(drop);
+            (ran, next, whole)
+        });
+        // It is waited for, for a command's time as it has none of its own.
+        let hang = ("`hang`".to_owned(), get().command);
+        assert_eq!(from.recv().ok(), Some(hang));
+        stop.now();
+        let (ran, next, whole) = calls.join().unwrap_or_else(|_| panic!("it panicked"));
+        assert_eq!(ran, Err(cut("`hang`")));
+        assert_eq!(next, Err(cut("`next`")));
+        assert_eq!(whole, Ok(()));
+        assert!(is_stopped(&cut("x")) && !is_timed_out(&cut("x")));
+    }
+
+    /// Ticket 0291: a fetch may end by itself once its thread's calls are
+    /// stopped, so none leaves a ref locked.
+    #[test]
+    fn a_call_that_writes_may_end_by_itself_once_stopped() {
+        let stop = Stop::default();
+        let own = stop.clone();
+        let _stop = until_stopped(&stop);
+        let _told = telling(move |_, _| own.now());
+        let _ends = finishing(Duration::from_secs(3600));
+        let mut short = crate::process::command("git");
+        short.arg("--version");
+        assert!(output(&mut short, 60, "x").is_ok());
+        assert!(is_cut());
+    }
+
+    /// Guard of ticket 0291: a thread started to read side by side has its
+    /// starter's bounds ([`same`]), or what must be told soon waits for it.
+    /// One that only feeds a pipe runs no call.
+    #[test]
+    fn every_thread_that_helps_has_its_starters_bounds() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        let mut helpers = 0;
+        for entry in std::fs::read_dir(&src).unwrap_or_else(|e| panic!("{e}")) {
+            let path = entry.unwrap_or_else(|e| panic!("{e}")).path();
+            if path.extension().is_none_or(|e| e != "rs") || path.ends_with("deadline.rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+            let text = text.split("\nmod tests {").next().unwrap_or_default();
+            for (at, _) in text.match_indices("scope.spawn(") {
+                let rest = &text[at..];
+                let call = &rest[..rest.find(['\n', ';']).unwrap_or(rest.len())];
+                if call.contains("deadline::same(") {
+                    helpers += 1;
+                } else if !call.contains("write_all(") {
+                    found.push(format!("{}: {call}", path.display()));
+                }
+            }
+        }
+        assert!(helpers >= 3, "the helpers weren't found: {helpers}");
+        assert!(found.is_empty(), "{found:#?}");
+    }
+
     #[test]
     fn the_defaults_are_each_at_least_one_second() {
         let d = Deadlines::DEFAULT;

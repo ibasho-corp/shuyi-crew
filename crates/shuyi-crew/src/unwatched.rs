@@ -546,6 +546,7 @@ pub fn a_let_go() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::At;
 
     fn record(session: Option<&str>, looked: u64) -> WatcherRecord {
         WatcherRecord {
@@ -567,6 +568,29 @@ mod tests {
         assert!(!runs(record(None, 1000), Some("a"), 1000));
         // Where the harness names no session, nothing tells them apart.
         assert!(runs(record(None, 1000), None, 1000));
+    }
+
+    /// Ticket 0291: one at work on a call is no stopped one, however long ago
+    /// it looked, and one whose call is past its own time is.
+    #[test]
+    fn a_watcher_in_a_call_counts_until_the_calls_time_is_over() {
+        let at = At {
+            what: "`commands.footprint`".to_owned(),
+            until: 2600,
+        };
+        let in_it = WatcherRecord {
+            at: Some(at),
+            ..record(Some("a"), 1000)
+        };
+        let runs = |conductor, now| {
+            matches!(
+                judged(in_it.clone(), Some(conductor), now),
+                Watcher::Runs(_)
+            )
+        };
+        assert!(runs("a", 2599));
+        assert!(!runs("a", 2600));
+        assert!(!runs("b", 2599), "it still wakes another chat");
     }
 
     fn watched(heard: &str, why: &str, on_github: bool) -> Watched {
