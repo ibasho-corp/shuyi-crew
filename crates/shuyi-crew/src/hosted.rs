@@ -28,6 +28,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::{Child, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use shuyi_crew::deadline;
@@ -39,13 +40,13 @@ use crate::course::AddedPr;
 use crate::fix_cmd::plain_branch;
 use crate::github::{self, Depth, Pr, Sought};
 use crate::landing::number;
-use crate::listen::{self, Listen, Open};
+use crate::listen::{self, Listen, Open, Waker};
 use crate::note::{Note, Said};
 use crate::pull::{self, Reader};
 use crate::ready::asked;
 use crate::run::ProjectCommand;
 use crate::store::{
-    Event, GivenBranch, Kind, Outcome, Store, Waits, Watched, WatcherRecord, Writer,
+    At, Event, GivenBranch, Kind, Outcome, Store, Waits, Watched, WatcherRecord, Writer,
     landed_branches, open_starts, start_item, waits,
 };
 use crate::unwatched::OpenPr;
@@ -309,6 +310,8 @@ pub enum Woke {
     Due,
     /// Something was heard, or is to be read again: look now.
     Look,
+    /// The branches' pass is over (ticket 0291): the host told of nothing.
+    Passed,
     /// Another watcher waits to take over.
     Replaced,
 }
@@ -424,8 +427,15 @@ impl Hosted {
         }
     }
 
-    fn say(&mut self, note: impl Into<Note>) {
+    /// Says `note` on standard error, once a watcher.
+    pub fn say(&mut self, note: impl Into<Note>) {
         self.said.say(note);
+    }
+
+    /// What ends a [`Self::wait`] from another thread, where what it asks
+    /// has something to say.
+    pub fn waker(&self) -> Waker {
+        self.listen.waker()
     }
 
     /// One look at the host, `timed` when it isn't a listener's or a fresh
@@ -753,6 +763,7 @@ impl Hosted {
                 .map_or(0, |d| d.as_secs()),
             course: self.beside.clone(),
             began: None,
+            at: None,
             prs: runs.iter().filter_map(watched).collect(),
         }
     }
@@ -1101,15 +1112,15 @@ impl Hosted {
 
     /// Waits until `until`, holding nothing; ends at once when a listener
     /// says something, when a fresh read does or is due, when a pull request
-    /// is added to the course in `store` or dropped, or when `replaced` says
-    /// that another watcher takes over.
+    /// is added to the course in `store` or dropped, or when `word` says that
+    /// another watcher takes over or that the branches' pass is over.
     pub fn wait(
         &mut self,
         root: &Path,
         config: &Config,
         store: Option<&Store>,
         until: Instant,
-        replaced: &dyn Fn() -> bool,
+        word: &dyn Fn() -> Option<Woke>,
     ) -> Woke {
         self.extent = Extent::All;
         loop {
@@ -1134,13 +1145,17 @@ impl Hosted {
                 ));
             }
             // First, so that however much there is to look at, another can.
-            if replaced() {
+            let word = word();
+            if word == Some(Woke::Replaced) {
                 return Woke::Replaced;
             }
             let journal = store.zip(self.journal.as_mut());
             let joined = journal.is_some_and(|(store, from)| store.pull_requests_since(from));
             if joined || heard || self.changed(root, config) || self.own_word() {
                 return Woke::Look;
+            }
+            if let Some(word) = word {
+                return word;
             }
             let now = Instant::now();
             if until <= now {
@@ -1327,7 +1342,7 @@ pub fn until_ended(
         hosted.last.insert(branch.to_owned(), PrState::Open);
         hosted.listen_to(root, config, std::iter::once(branch), timed);
         let until = Instant::now() + EVERY;
-        timed = hosted.wait(root, config, None, until, &|| false) == Woke::Due;
+        timed = hosted.wait(root, config, None, until, &|| None) == Woke::Due;
     }
 }
 
@@ -1355,6 +1370,7 @@ pub fn begin(store: &Store, beside: Option<&str>) {
         looked: now,
         course: beside.map(str::to_owned),
         began: Some(now),
+        at: None,
         prs: before.prs.iter().cloned().map(starting).collect(),
     };
     let record = record.after(Some(&before));
@@ -1362,6 +1378,33 @@ pub fn begin(store: &Store, beside: Option<&str>) {
     if let Err(e) = store.set_watcher_record(&record) {
         eprintln!("shuyi-crew: {e}");
     }
+}
+
+/// From now on the record in `store` says, of each call this thread waits
+/// for, what it is and until when that may take (ticket 0291): a watcher at
+/// work is told by it from one that hangs. Only a new call sets it.
+pub fn say_calls(store: &Store) -> deadline::Shared {
+    let store = store.clone();
+    let last = Mutex::new(0);
+    deadline::telling(move |what, secs| {
+        // Held as it is written: calls side by side each tell.
+        let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+        // What is left of a second is no earlier than its end.
+        let until = watch::question::now()
+            .saturating_add(secs)
+            .saturating_add(1);
+        if *last == until {
+            return;
+        }
+        *last = until;
+        let own = |r: &WatcherRecord| r.process == std::process::id();
+        if let Some(mut record) = store.watcher_record().filter(own) {
+            let what = crate::prose::short(what, 200);
+            record.at = Some(At { what, until });
+            // The watcher goes on without its record.
+            let _ = store.set_watcher_record(&record);
+        }
+    })
 }
 
 /// The course's pull requests that `reader` says are open, read by `end`;

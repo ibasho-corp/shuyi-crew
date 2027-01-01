@@ -61,16 +61,23 @@ pub fn finish(git: &mut Command, args: &[&str]) -> Result<Output, String> {
     let has_hook = || pre_push_hook(dir.as_deref().unwrap_or_else(|| Path::new(".")));
     let name = format!("`git {}`", args.join(" "));
     match limit(args, has_hook) {
-        // Its own time is without end; one shared by all still ends it.
-        Limit::Unbounded if deadline::is_shared() => deadline::output(git, u64::MAX, &name),
-        Limit::Unbounded => git.output().map_err(|e| format!("`git` didn't run: {e}")),
-        Limit::Network => deadline::output(git, deadline::get().network_git, &name).map_err(|e| {
-            if is_push(args) && deadline::is_timed_out(&e) {
-                format!("{e} (its limit is `deadlines.network_git_secs`)")
-            } else {
-                e
-            }
-        }),
+        // Its own time is without end; what bounds its thread's calls still
+        // ends it.
+        Limit::Unbounded if deadline::is_bound() => deadline::output(git, u64::MAX, &name),
+        Limit::Unbounded => {
+            deadline::tell(&name, u64::MAX);
+            git.output().map_err(|e| format!("`git` didn't run: {e}"))
+        }
+        Limit::Network => {
+            let _ends = deadline::finishing(WRITES);
+            deadline::output(git, deadline::get().network_git, &name).map_err(|e| {
+                if is_push(args) && deadline::is_timed_out(&e) {
+                    format!("{e} (its limit is `deadlines.network_git_secs`)")
+                } else {
+                    e
+                }
+            })
+        }
         Limit::Hooked => deadline::hooked_push(git, &name),
     }
 }
@@ -90,6 +97,10 @@ pub fn text_by(dir: &Path, args: &[&str], end: Instant) -> Result<String, String
     }
     Err(failed(args, &out))
 }
+
+/// How long a fetch still has once its thread's calls are stopped: one
+/// stopped as it writes a ref would leave it locked for every later one.
+const WRITES: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// What bounds a git call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

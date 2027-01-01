@@ -24,7 +24,9 @@ use crate::run::ProjectCommand;
 use crate::store::{
     Event, Kind, Locked, Store, Writer, landed_branches, open_starts, parent_holder,
 };
+use shuyi_crew::deadline;
 
+pub mod aside;
 mod kept;
 mod overlap;
 pub mod question;
@@ -680,6 +682,11 @@ pub fn pass(
     // Under the lock again: what was read above may be stale by now, so
     // the runs are read anew, and each pair's last state with them.
     let held = store.lock()?;
+    // What a pass that was stopped read says nothing sure (ticket 0291).
+    if deadline::is_cut() {
+        return Ok((Vec::new(), notes));
+    }
+    let _whole = deadline::alone();
     let lock = &held;
     // Who writes too: the merges, the project's `resources` command and the
     // wait for the lock took time, and `HEAD` may have moved (ticket 0196).
@@ -853,6 +860,9 @@ fn merge(
     }
 
     let (mut done, mut notes) = (Vec::new(), Vec::new());
+    if deadline::is_cut() {
+        return (done, notes);
+    }
     let mut listed = Listed::new();
     for ((a, b), commits) in pairs.into_iter().zip(&commits) {
         let mut state = || -> Result<Option<State>, String> {
@@ -894,8 +904,12 @@ fn merge(
 /// A pair of commits, and how it merges.
 type Answer = ((String, String), Result<Option<Merged>, String>);
 
-/// How each of `pairs`, two commits each, merges: all by one `git
-/// merge-tree --stdin` (ticket 0264). Git ends there on a pair it can't
+/// The most pairs one git merges: a pass that is stopped loses what the git
+/// at work had answered, and no more (ticket 0291).
+const TOGETHER: usize = 64;
+
+/// How each of `pairs`, two commits each, merges: [`TOGETHER`] at a time by
+/// one `git merge-tree --stdin` (ticket 0264). Git ends there on a pair it can't
 /// merge, so that pair is asked on its own, for its reason, and the ones
 /// after it go to another. Where git answers none that way though it
 /// merges the first pair on its own (a git without `--stdin`, or
@@ -905,8 +919,12 @@ fn merge_commits(root: &Path, pairs: &[&(String, String)], drivers: bool) -> Vec
     let mut left = pairs;
     let mut together = true;
     while let Some((first, rest)) = left.split_first() {
+        // Those answered are kept for the next pass.
+        if deadline::is_cut() {
+            break;
+        }
         if together {
-            let found = batch(root, left, drivers);
+            let found = batch(root, &left[..left.len().min(TOGETHER)], drivers);
             if !found.is_empty() {
                 let (done, more) = left.split_at(found.len());
                 let done = done.iter().map(|pair| (*pair).clone());

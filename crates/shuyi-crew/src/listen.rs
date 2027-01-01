@@ -348,6 +348,20 @@ enum Said {
     Word(u64, String),
     /// One of the two ended.
     End(u64),
+    /// Something else its watcher waits for came ([`Waker`]).
+    Wake,
+}
+
+/// Ends a [`Listen::wait`] from another thread.
+#[derive(Debug, Clone)]
+pub struct Waker(mpsc::Sender<Said>);
+
+impl Waker {
+    /// Ends the wait now, or the next one at once.
+    pub fn wake(&self) {
+        // With nobody left to wait, there is nobody to wake.
+        let _ = self.0.send(Said::Wake);
+    }
 }
 
 /// A listener at work.
@@ -766,7 +780,9 @@ impl Listen {
 
     /// Takes in what one of the pipes said.
     fn take(&mut self, said: Said) {
-        let (Said::Event(start) | Said::Word(start, _) | Said::End(start)) = &said;
+        let (Said::Event(start) | Said::Word(start, _) | Said::End(start)) = &said else {
+            return;
+        };
         let start = *start;
         let Some(running) = self
             .ears
@@ -792,7 +808,7 @@ impl Listen {
                 }
             }
             // Both pipes end with it, so the second finds it ended.
-            Said::End(_) => {}
+            Said::End(_) | Said::Wake => {}
         }
     }
 
@@ -855,6 +871,11 @@ impl Listen {
         while let Ok(said) = self.from.recv_timeout(Duration::from_millis(100)) {
             self.take(said);
         }
+    }
+
+    /// What ends a wait from another thread.
+    pub fn waker(&self) -> Waker {
+        Waker(self.to.clone())
     }
 
     /// Waits for a listener's word, for `span` at most.

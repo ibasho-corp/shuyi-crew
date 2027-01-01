@@ -14,6 +14,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use shuyi_crew::deadline;
+
 use super::Merged;
 use crate::git;
 use crate::store::Store;
@@ -130,9 +132,34 @@ impl Kept {
         or_make(&self.was.deleted, &mut self.now.deleted, key, read)
     }
 
-    /// Writes this pass's answers to `store`, unless it holds them.
-    pub fn save(&self, store: &Store) -> Result<(), String> {
-        if self.now == self.was {
+    /// Adds what the last pass's answers had and this one, cut short, didn't
+    /// come to use (ticket 0291).
+    fn with_the_rest(&mut self) {
+        let Answers {
+            merges,
+            ranges,
+            deleted,
+            ..
+        } = self.was.clone();
+        for (key, merged) in merges {
+            self.now.merges.entry(key).or_insert(merged);
+        }
+        for (key, range) in ranges {
+            self.now.ranges.entry(key).or_insert(range);
+        }
+        for (key, paths) in deleted {
+            self.now.deleted.entry(key).or_insert(paths);
+        }
+    }
+
+    /// Writes this pass's answers to `store`, unless it holds them, and the
+    /// last one's too where this one was cut short. Those made under rules
+    /// git couldn't say are no use to another.
+    pub fn save(&mut self, store: &Store) -> Result<(), String> {
+        if deadline::is_cut() {
+            self.with_the_rest();
+        }
+        if self.now == self.was || self.now.rules.is_none() {
             return Ok(());
         }
         let text = serde_json::to_string(&self.now).map_err(|e| e.to_string())?;

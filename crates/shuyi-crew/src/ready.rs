@@ -1024,7 +1024,12 @@ fn side_by_side(runs: &[Run], one: &(dyn Fn(&Run) -> Option<PrLine> + Sync)) -> 
     std::thread::scope(|scope| {
         let reads: Vec<_> = runs
             .iter()
-            .map(|run| (run, scope.spawn(move || one(run))))
+            .map(|run| {
+                (
+                    run,
+                    scope.spawn(shuyi_crew::deadline::same(move || one(run))),
+                )
+            })
             .collect();
         reads
             .into_iter()

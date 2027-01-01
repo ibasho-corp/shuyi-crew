@@ -634,6 +634,7 @@ fn write_json(store: &Store, name: &str, value: &impl Serialize) -> Result<(), S
 }
 
 fn note(root: &Path, store: &Store, kind: Kind) -> Result<(), String> {
+    let _own = shuyi_crew::deadline::alone();
     store.lock()?.append(kind, &Writer::here(root)).map(|_| ())
 }
 
@@ -651,6 +652,9 @@ fn turn(store: &Store, item: &str) -> Result<LandLock, String> {
     loop {
         if let Some(lock) = store.try_preview(&holder(item))? {
             return Ok(lock);
+        }
+        if shuyi_crew::deadline::is_cut() {
+            return Err(shuyi_crew::deadline::cut("the wait for the preview"));
         }
         if Instant::now() >= end {
             return Err(format!(
@@ -1018,6 +1022,9 @@ fn start(store: &Store, what: &What<'_>, line: &str, tree: &Path) -> Result<Stri
             write_json(store, "state.json", &state(Some(url.clone())))?;
             return Ok(url);
         }
+        if shuyi_crew::deadline::is_cut() {
+            return Err(shuyi_crew::deadline::cut("the wait for `land.preview`"));
+        }
         let gone = ran && !runs || !ran && began.elapsed().as_secs() > limits.command;
         if gone || began.elapsed().as_secs() > limits.checks.min(COMING_UP) {
             let how = if gone { "ended" } else { "still runs" };
@@ -1119,6 +1126,7 @@ fn running(store: &Store) -> Option<(u32, u64)> {
 /// Puts back what `state` changed and stops what it started. Run again
 /// after a crash in it, it ends the same.
 fn put_back(root: &Path, store: &Store, state: &State) -> Result<(), String> {
+    let _own = shuyi_crew::deadline::alone();
     let dir = folder(store);
     if let Some(swap) = &state.studio {
         // The chat's folder may be gone with its chat.
@@ -1145,6 +1153,7 @@ fn put_back(root: &Path, store: &Store, state: &State) -> Result<(), String> {
 
 /// Takes down what `state` says is shown, and journals it, `why`.
 fn take_down(root: &Path, store: &Store, state: &State, why: &str) -> Result<(), String> {
+    let _own = shuyi_crew::deadline::alone();
     put_back(root, store, state)?;
     note(
         root,
@@ -1239,6 +1248,8 @@ fn settled(root: &Path, config: &Config, store: &Store) -> Result<Vec<String>, S
         }
         let shown = match show(root, store, &onto, &what) {
             Ok(shown) => shown,
+            // Its watcher ends: the next one's pass shows it.
+            Err(_) if shuyi_crew::deadline::is_cut() => break,
             Err(why) => {
                 // Journaled, so that no later pass tries it over and over.
                 journal(root, store, &what, "none", None, Some(why.clone()))?;

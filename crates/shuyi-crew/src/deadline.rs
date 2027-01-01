@@ -17,11 +17,13 @@
 //! [`Deadlines::DEFAULT`]'s. Each default is sized from measured durations
 //! (`docs/shuyi-crew-ron.md`, *Deadlines*).
 
+use std::cell::RefCell;
 use std::io::Read as _;
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 /// The deadlines, in whole seconds, each at least 1.
@@ -79,24 +81,70 @@ pub fn get() -> Deadlines {
     }
 }
 
-/// The deadline every call of this process shares, while a [`Shared`] is
-/// held.
-static SHARED: Mutex<Option<Instant>> = Mutex::new(None);
-
-fn shared() -> MutexGuard<'static, Option<Instant>> {
-    SHARED.lock().unwrap_or_else(PoisonError::into_inner)
+/// What bounds the calls a thread waits for beside their own deadlines. It is
+/// one thread's, so what one is in a hurry for cuts short no other's calls
+/// (ticket 0291); a thread started to help has its starter's ([`same`]).
+#[derive(Clone, Default)]
+struct Bounds {
+    /// The deadline all of them share ([`share`]).
+    shared: Option<Instant>,
+    /// The seconds a call with no deadline of its own has ([`each`]).
+    each: Option<u64>,
+    /// What stops them ([`until_stopped`]).
+    stop: Option<Stop>,
+    /// How long after a stop the one that runs may still end by itself
+    /// ([`finishing`]).
+    grace: Duration,
+    /// Who is told of each ([`telling`]).
+    told: Option<Told>,
 }
 
-/// While it is held, no process this one waits for runs past one deadline,
-/// whatever its own ([`share`]), or each has its own again ([`alone`]).
+/// Told of a call as it is waited for: its name, and its seconds.
+type Told = Arc<dyn Fn(&str, u64) + Send + Sync>;
+
+thread_local! {
+    static BOUNDS: RefCell<Bounds> = RefCell::default();
+}
+
+fn bounds<T>(read: impl FnOnce(&Bounds) -> T) -> T {
+    BOUNDS.with_borrow(read)
+}
+
+/// While it is held, what bounds this thread's calls is changed ([`share`],
+/// [`alone`], [`each`], [`until_stopped`], [`finishing`], [`telling`]).
 /// Dropped, what was before it holds again.
-#[derive(Debug)]
 #[must_use = "it holds only until it is dropped"]
-pub struct Shared(Option<Instant>);
+pub struct Shared {
+    was: Bounds,
+    /// It is this thread's alone.
+    _here: PhantomData<*const ()>,
+}
 
 impl Drop for Shared {
     fn drop(&mut self) {
-        *shared() = self.0;
+        let was = std::mem::take(&mut self.was);
+        BOUNDS.with_borrow_mut(|now| *now = was);
+    }
+}
+
+fn change(how: impl FnOnce(&mut Bounds)) -> Shared {
+    BOUNDS.with_borrow_mut(|now| {
+        let was = now.clone();
+        how(now);
+        Shared {
+            was,
+            _here: PhantomData,
+        }
+    })
+}
+
+/// `work`, for a thread this one starts to help it: its calls are bounded
+/// there as this thread's are now.
+pub fn same<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
+    let own = bounds(Clone::clone);
+    move || {
+        let _own = change(|now| *now = own);
+        work()
     }
 }
 
@@ -104,20 +152,100 @@ impl Drop for Shared {
 /// already: something waits to be told meanwhile (ticket 0255). A new call
 /// needs nothing for it, as each is waited for here.
 pub fn share(end: Instant) -> Shared {
-    let mut now = shared();
-    let was = *now;
-    *now = Some(was.map_or(end, |was| was.min(end)));
-    Shared(was)
+    change(|now| now.shared = Some(now.shared.map_or(end, |was| was.min(end))))
 }
 
-/// Each call has its own deadline again: for what must not be cut short.
+/// Each call has its own deadline again, and none is stopped: for what must
+/// not be cut short.
 pub fn alone() -> Shared {
-    Shared(shared().take())
+    change(|now| {
+        now.shared = None;
+        now.stop = None;
+    })
+}
+
+/// A call with no deadline of its own, as a git that reaches no remote, has
+/// `secs` seconds from now on.
+pub fn each(secs: u64) -> Shared {
+    change(|now| now.each = Some(secs))
+}
+
+/// Stops the calls of the threads it was given to ([`until_stopped`]).
+#[derive(Debug, Clone, Default)]
+pub struct Stop(Arc<OnceLock<Instant>>);
+
+impl Stop {
+    /// From now on no call starts, and the one that runs is stopped with all
+    /// it started.
+    pub fn now(&self) {
+        let _ = self.0.set(Instant::now());
+    }
+
+    /// Whether it was said.
+    pub fn is_said(&self) -> bool {
+        self.0.get().is_some()
+    }
+}
+
+/// Calls go on only until `stop` says otherwise.
+pub fn until_stopped(stop: &Stop) -> Shared {
+    change(|now| now.stop = Some(stop.clone()))
+}
+
+/// A call that runs as they are stopped has `grace` to end by itself: one
+/// that writes what others read, and may leave it locked.
+pub fn finishing(grace: Duration) -> Shared {
+    change(|now| now.grace = grace)
+}
+
+/// `told` is told of each call waited for from now on, as it is.
+pub fn telling(told: impl Fn(&str, u64) + Send + Sync + 'static) -> Shared {
+    change(|now| now.told = Some(Arc::new(told)))
+}
+
+/// Says that a call `name` is waited for, `secs` seconds at most; one with
+/// no deadline is said to have a command's.
+pub fn tell(name: &str, secs: u64) {
+    if let Some(told) = bounds(|b| b.told.clone()) {
+        let secs = if secs == u64::MAX {
+            get().command
+        } else {
+            secs
+        };
+        told(name, secs);
+    }
+}
+
+/// Whether this thread's calls were stopped: what was read since may be
+/// wrong, and nothing is to be made of it.
+pub fn is_cut() -> bool {
+    bounds(|b| b.stop.as_ref().is_some_and(Stop::is_said))
+}
+
+/// Whether the call that runs is to go on.
+fn goes_on() -> bool {
+    bounds(|b| {
+        let at = b.stop.as_ref().and_then(|stop| stop.0.get());
+        at.is_none_or(|at| at.elapsed() < b.grace)
+    })
+}
+
+/// The error of a call, `name`, that wasn't made, or was stopped, as the
+/// work it was for is over.
+pub fn cut(name: &str) -> String {
+    format!("{CUT_MARK}{name}")
+}
+
+const CUT_MARK: &str = "stopped, as what it was for is over: ";
+
+/// Whether something bounds a call that has no deadline of its own.
+pub fn is_bound() -> bool {
+    bounds(|b| b.shared.is_some() || b.each.is_some() || b.stop.is_some())
 }
 
 /// Whether calls share a deadline now.
 pub fn is_shared() -> bool {
-    shared().is_some()
+    bounds(|b| b.shared).is_some()
 }
 
 /// Whether the shared deadline has passed, or a call may have been stopped
@@ -125,7 +253,7 @@ pub fn is_shared() -> bool {
 /// only one not looked for in time.
 pub fn is_spent() -> bool {
     // `within` gives whole seconds, so a call it stops leaves less than one.
-    shared()
+    bounds(|b| b.shared)
         .is_some_and(|end| end.saturating_duration_since(Instant::now()) < Duration::from_secs(1))
 }
 
@@ -136,9 +264,15 @@ pub fn at_most(secs: u64) -> u64 {
 }
 
 /// `secs`, or the seconds left of the shared deadline where that is
-/// sooner; an error with none left, `name` naming the call.
+/// sooner; an error with none left, or once calls were stopped, `name`
+/// naming the call. `u64::MAX` is no deadline of its own ([`each`]).
 fn within(secs: u64, name: &str) -> Result<u64, String> {
-    let Some(end) = *shared() else {
+    if is_cut() {
+        return Err(cut(name));
+    }
+    let each = bounds(|b| b.each).filter(|_| secs == u64::MAX);
+    let secs = each.unwrap_or(secs);
+    let Some(end) = bounds(|b| b.shared) else {
         return Ok(secs);
     };
     let left = end.saturating_duration_since(Instant::now());
@@ -159,10 +293,11 @@ const MARK: &str = "timed out after ";
 /// What a push stopped by a Ctrl-C says first ([`interrupt`]).
 const INTERRUPTED_MARK: &str = "stopped by Ctrl-C: ";
 
-/// Whether `error` is of a call stopped while it ran, at its deadline or by
-/// a Ctrl-C: a push that was may have arrived all the same.
+/// Whether `error` is of a call stopped while it ran, at its deadline, by
+/// a Ctrl-C or with its thread's: a push that was may have arrived all the
+/// same.
 pub fn is_stopped(error: &str) -> bool {
-    is_timed_out(error) || error.contains(INTERRUPTED_MARK)
+    is_timed_out(error) || error.contains(INTERRUPTED_MARK) || error.contains(CUT_MARK)
 }
 
 /// Whether `error`, or an error it wraps, is [`timed_out`]'s: the mark,
@@ -207,18 +342,28 @@ pub fn status(command: &mut Command, secs: u64, name: &str) -> Result<ExitStatus
 pub fn collect(mut child: Child, secs: u64, name: &str) -> Result<Output, String> {
     // It runs already, so with no time left it is stopped at once.
     let secs = within(secs, name).unwrap_or(0);
+    tell(name, secs);
     let end = after(Instant::now(), secs);
     let mut pipes = Pipes::of(&mut child);
-    gather(&mut child, &mut pipes, end, name, &mut || true).map_err(|short| match short {
-        Short::Failed(why) => why,
-        Short::Late | Short::Interrupted => {
-            // One that has ended is reaped, and its id may be another's.
-            if running(&mut child) {
-                stop(&mut child);
-            }
-            timed_out(secs, name)
+    gather(&mut child, &mut pipes, end, name, &mut goes_on).map_err(|short| {
+        if let Short::Failed(why) = short {
+            return why;
         }
+        // One that has ended is reaped, and its id may be another's.
+        if running(&mut child) {
+            stop(&mut child);
+        }
+        given_up(&short, secs, name)
     })
+}
+
+/// The error of a call `name` of `secs` seconds that was stopped.
+fn given_up(short: &Short, secs: u64, name: &str) -> String {
+    match short {
+        Short::Interrupted => cut(name),
+        Short::Late | Short::Failed(_) if is_cut() => cut(name),
+        Short::Late | Short::Failed(_) => timed_out(secs, name),
+    }
 }
 
 /// `secs` seconds after `start`, at most ten years: a deadline a project
@@ -328,13 +473,14 @@ fn gather(
 /// ([`stop`]) and that is [`timed_out`]'s error.
 pub fn wait(child: &mut Child, secs: u64, name: &str) -> Result<ExitStatus, String> {
     let secs = within(secs, name).unwrap_or(0);
+    tell(name, secs);
     let end = after(Instant::now(), secs);
-    ended(child, end, name, &mut || true).map_err(|short| match short {
-        Short::Failed(why) => why,
-        Short::Late | Short::Interrupted => {
-            stop(child);
-            timed_out(secs, name)
+    ended(child, end, name, &mut goes_on).map_err(|short| {
+        if let Short::Failed(why) = short {
+            return why;
         }
+        stop(child);
+        given_up(&short, secs, name)
     })
 }
 
@@ -520,6 +666,7 @@ pub fn interrupt() {
 pub fn hooked_push(push: &mut Command, name: &str) -> Result<Output, String> {
     let mut limits = get();
     limits.push = within(limits.push, name)?;
+    tell(name, limits.push);
     let mark = format!("{:x}-{:016x}", std::process::id(), nonce());
     let marks = match std::env::var(PUSH_MARK) {
         Ok(outer) => format!("{outer}:{mark}"),
@@ -547,12 +694,13 @@ pub fn hooked_push(push: &mut Command, name: &str) -> Result<Output, String> {
                 limits.push
             );
         }
-        !INTERRUPTED.swap(false, Ordering::SeqCst)
+        !INTERRUPTED.swap(false, Ordering::SeqCst) && goes_on()
     };
     let gathered = gather(&mut child, &mut pipes, end, name, &mut tick);
     gathered.map_err(|short| {
         let why = match short {
             Short::Failed(why) => return why,
+            Short::Interrupted if is_cut() => cut(name),
             Short::Interrupted => format!("{INTERRUPTED_MARK}{name}"),
             Short::Late => format!(
                 "{} (its limit is `deadlines.push_secs`: the project's pre-push hook runs \
