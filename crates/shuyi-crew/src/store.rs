@@ -1230,6 +1230,13 @@ pub struct PrLine {
     /// such.
     #[serde(skip)]
     pub unread: bool,
+    /// Its head commit, where it has no item (ticket 0295): the user is told
+    /// once of each that is ready.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    /// That commit again, once the user was told that it is ready.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<String>,
 }
 
 impl PrLine {

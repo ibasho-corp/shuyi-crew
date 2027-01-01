@@ -29,6 +29,7 @@ use sha2::{Digest as _, Sha256};
 use crate::claim;
 use crate::config;
 use crate::git;
+use crate::joined;
 use crate::live;
 use crate::rehydrate;
 use crate::stophook;
@@ -400,6 +401,7 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
         cwd: &cwd,
         commands: &config.commands,
     };
+    let shell = |command: &str, shell| call.noted(&config, &session, command, shell);
     let done = match event {
         Event::PreCompact
         | Event::SessionStart
@@ -424,11 +426,15 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
                         .map_or_else(|| fresh_key(&session), str::to_owned);
                     ceiling(&place, &input, &key, None)
                 }
-                (Harness::ClaudeCode | Harness::Codex, "Bash") | (Harness::GrokBuild, "Shell") => {
+                (Harness::ClaudeCode, "Bash") => shell(
+                    tool_input["command"].as_str().unwrap_or_default(),
+                    Shell::Posix,
+                ),
+                (Harness::Codex, "Bash") | (Harness::GrokBuild, "Shell") => {
                     call.shell(tool_input["command"].as_str().unwrap_or_default())
                 }
                 // Claude Code's PowerShell tool, on Windows (ticket 0105).
-                (Harness::ClaudeCode, "PowerShell") => call.shell_in(
+                (Harness::ClaudeCode, "PowerShell") => shell(
                     tool_input["command"].as_str().unwrap_or_default(),
                     Shell::PowerShell,
                 ),
@@ -736,6 +742,25 @@ impl Call<'_> {
         self.shell_in(command, Shell::Posix)
     }
 
+    /// [`Call::shell_in`] on Claude Code, which notes the branches that the
+    /// main chat works on by it (ticket 0295).
+    fn noted(
+        &self,
+        config: &config::Config,
+        session: &str,
+        command: &str,
+        shell: Shell,
+    ) -> Result<Answer, String> {
+        let answer = self.shell_in(command, shell);
+        if !matches!(answer, Ok(Answer::Deny { .. }))
+            && let Err(e) = joined::note(self.place, config, session, self.cwd, command, shell)
+        {
+            // The command runs all the same.
+            eprintln!("shuyi-crew: the branch wasn't noted: {e}");
+        }
+        answer
+    }
+
     /// A `shell` command: each `git commit` in it, and each `git merge
     /// --continue` (ticket 0200), claims, in process, every path its
     /// worktree would commit, and the first refusal denies the command
@@ -750,7 +775,7 @@ impl Call<'_> {
         // as in [`Call::edit`].
         let mut failed = None;
         let mut waits: Vec<String> = Vec::new();
-        // A push serves nothing yet (3719's).
+        // A push claims nothing; [`joined::note`] reads it.
         for commit in calls.iter().filter(|c| c.commits()) {
             let checked = self.commit_place(commit).and_then(|found| match found {
                 Some((place, _)) if seen.contains(&place.root) => Ok(Answer::Nothing),
@@ -1082,7 +1107,7 @@ fn crew_config(root: &Path) -> Result<Option<config::Config>, String> {
 
 /// `path` with its `.` and `..` parts taken out, as written (no link is
 /// followed).
-fn normal(path: &Path) -> PathBuf {
+pub fn normal(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for c in path.components() {
         match c {
@@ -1100,7 +1125,7 @@ fn normal(path: &Path) -> PathBuf {
 
 /// Whether `a` and `b` name one folder as written: their parts alike, a
 /// drive's letter in any case, and on Windows every part in any case.
-fn same_dir(a: &Path, b: &Path) -> bool {
+pub fn same_dir(a: &Path, b: &Path) -> bool {
     let (a, b) = (parts(a), parts(b));
     a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| same_part(x, y))
 }
@@ -1216,7 +1241,7 @@ impl GitCall {
     /// --continue`, by any abbreviation git takes (`--con`; `--co` could be
     /// `--commit`). Any other merge commits only what it brings (ticket
     /// 0145).
-    fn commits(&self) -> bool {
+    pub fn commits(&self) -> bool {
         match self.sub.as_str() {
             "commit" => true,
             "merge" => self
@@ -1264,7 +1289,7 @@ pub fn git_calls_in(command: &str, shell: Shell) -> Vec<GitCall> {
 
 /// `word` with Git Bash's form of a Windows drive, `/d` or `/d/...`, written
 /// as Windows does, `D:/...` (ticket 0213); any other word as it is.
-fn drive_path(word: &str) -> String {
+pub fn drive_path(word: &str) -> String {
     let mut chars = word.chars();
     if let (Some('/'), Some(letter), None | Some('/')) = (chars.next(), chars.next(), chars.next())
         && letter.is_ascii_alphabetic()
@@ -1316,20 +1341,20 @@ fn git_calls_on(command: &str, shell: Shell, windows: bool) -> Vec<GitCall> {
 }
 
 /// Whether `dir` names one folder whatever folder it is read from.
-fn absolute(dir: &str) -> bool {
+pub fn absolute(dir: &str) -> bool {
     let p = Path::new(dir);
     p.is_absolute() || p.has_root()
 }
 
 /// Whether the reader can follow `dir`: no `~` and no variable.
-fn readable(dir: &str) -> bool {
+pub fn readable(dir: &str) -> bool {
     !dir.starts_with('~') && !dir.contains(['$', '%', '`'])
 }
 
 /// Whether a call's own `-C` folders say where it runs, whatever the
 /// `cd`s before it (ticket 0207): the last absolute one, and each after
 /// it, can be followed.
-fn placed(dirs: &[String]) -> bool {
+pub fn placed(dirs: &[String]) -> bool {
     dirs.iter()
         .rposition(|d| absolute(d))
         .is_some_and(|i| dirs[i..].iter().all(|d| readable(d)))
@@ -1337,7 +1362,7 @@ fn placed(dirs: &[String]) -> bool {
 
 /// What follows a shell segment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Sep {
+pub enum Sep {
     /// `;`, a newline, or the command's end: the next runs whatever this
     /// did.
     Then,
@@ -1376,7 +1401,7 @@ fn cd_sure(segments: &[(Vec<String>, Sep)], i: usize, j: usize) -> bool {
 }
 
 /// What a shell segment does to the folder.
-enum Cd {
+pub enum Cd {
     /// Nothing: it changes no folder.
     Not,
     /// It goes to this folder.
@@ -1387,7 +1412,7 @@ enum Cd {
 }
 
 /// What the segment `words` does to the folder.
-fn cd_target(words: &[String]) -> Cd {
+pub fn cd_target(words: &[String]) -> Cd {
     let Some(first) = words.first().map(|w| w.to_ascii_lowercase()) else {
         return Cd::Not;
     };
@@ -1403,7 +1428,7 @@ fn cd_target(words: &[String]) -> Cd {
     }
 }
 
-fn git_call(words: &[String]) -> Option<GitCall> {
+pub fn git_call(words: &[String]) -> Option<GitCall> {
     let mut rest = words
         .iter()
         .skip_while(|w| is_assignment(w))
@@ -1447,7 +1472,7 @@ fn is_assignment(word: &str) -> bool {
 /// `command`'s segments, each its words, quotes taken off, and what
 /// follows it, read as `shell` reads it. A newline after `&&`, `||` or `|`
 /// continues the line.
-fn segments(command: &str, shell: Shell) -> Vec<(Vec<String>, Sep)> {
+pub fn segments(command: &str, shell: Shell) -> Vec<(Vec<String>, Sep)> {
     let mut segments = Vec::new();
     let mut words: Vec<String> = Vec::new();
     let mut word = String::new();

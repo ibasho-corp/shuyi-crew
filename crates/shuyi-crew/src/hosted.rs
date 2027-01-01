@@ -39,6 +39,7 @@ use crate::config::Config;
 use crate::course::AddedPr;
 use crate::fix_cmd::plain_branch;
 use crate::github::{self, Depth, Pr, Sought};
+use crate::joined;
 use crate::landing::number;
 use crate::listen::{self, Listen, Open, Waker};
 use crate::note::{Note, Said};
@@ -368,6 +369,15 @@ enum Extent {
     Due,
 }
 
+/// Whether the main chat's own pull requests were looked for (ticket 0295)
+/// since the last timed pass.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Own {
+    #[default]
+    Looked,
+    Due,
+}
+
 /// What a watcher keeps of the host from pass to pass.
 #[derive(Debug, Default)]
 pub struct Hosted {
@@ -412,6 +422,8 @@ pub struct Hosted {
     /// How much of the journal was looked through for a pull request added
     /// or dropped.
     journal: Option<u64>,
+    /// Whether the main chat's own pull requests are still to be looked for.
+    own: Own,
     /// What was said on standard error, each thing once.
     said: Said,
     /// The course of chats its watcher was started beside (ticket 0258).
@@ -475,7 +487,24 @@ impl Hosted {
         if let Err(e) = store.set_watcher_record(&record) {
             self.say(e);
         }
-        Ok(!watch::after(&store.events()?, before).is_empty())
+        let news = !watch::after(&store.events()?, before).is_empty();
+        if timed {
+            self.own = Own::Due;
+        }
+        // After what ended, and never before it is told. What joins is heard
+        // by the next look, which its event calls for.
+        if self.own == Own::Due && !news && !deadline::is_shared() {
+            self.own = Own::Looked;
+            self.join(root, config, store);
+        }
+        Ok(news)
+    }
+
+    /// Puts the main chat's own pull requests on the course (ticket 0295).
+    fn join(&mut self, root: &Path, config: &Config, store: &Store) {
+        if let Err(e) = joined::look(root, config, store) {
+            self.say(Note::because(&e, |e| format!("{}: {e}", joined::UNREAD)));
+        }
     }
 
     /// [`Self::pass`] on GitHub, by Shuyi Crew's own listeners: a merge and
@@ -777,6 +806,7 @@ impl Hosted {
         config: &Config,
         store: &Store,
     ) -> Result<(), String> {
+        self.join(root, config, store);
         self.look(root, config, store)?;
         for _ in 0..PROOFS {
             if self.fresh.is_empty() {

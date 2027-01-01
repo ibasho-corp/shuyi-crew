@@ -80,6 +80,13 @@ impl Told {
             .unwrap_or_default()
     }
 
+    /// Whether the conductor was told that `pr`, of a pull request with no
+    /// item, is ready at its commit (ticket 0295).
+    pub fn knows(&self, pr: &PrLine) -> bool {
+        let verdict = self.lines.get(pr.key()).and_then(|l| l.verdict.as_ref());
+        verdict.is_some_and(|told| is_told(told, pr))
+    }
+
     /// Whether a step of `watch --now` ran for every one of `new`.
     pub fn stepped_for(&self, new: &[&Event]) -> bool {
         new.last()
@@ -451,6 +458,15 @@ impl<'e> Verdicts<'e> {
     }
 }
 
+/// Whether `told`, said last of the pull request of `now`, which has no item,
+/// said that this commit is ready, or that it was said before. A line from
+/// before 0295 names no commit.
+fn is_told(told: &PrLine, now: &PrLine) -> bool {
+    now.head.is_some()
+        && (told.head.is_none() || told.head == now.head)
+        && (told.verdict == READY || told.told.is_some())
+}
+
 /// Whether `now` says something of a pull request that `told`, what the
 /// conductor knows of it, doesn't; `read`, whether it was read in between.
 /// Read again after it couldn't be for long, only `ready` is said anew: it
@@ -467,6 +483,14 @@ fn differs(told: Option<&Said>, now: &Said, read: bool) -> bool {
     let Some(told) = told.and_then(|told| told.verdict.as_ref()) else {
         return now.verdict != WAITING;
     };
+    if now.head.is_some() && now.verdict != FIX {
+        // Each commit of one with no item is ready once, whatever it waited
+        // for in between.
+        let knows = is_told(told, now);
+        if now.verdict == READY || knows {
+            return !knows || (now.verdict == READY && lost);
+        }
+    }
     told.verdict != now.verdict
         || (now.verdict == FIX && told.line != now.line)
         || (now.verdict == READY && lost)
