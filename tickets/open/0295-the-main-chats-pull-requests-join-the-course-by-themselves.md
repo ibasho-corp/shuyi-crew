@@ -61,7 +61,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/joined.rs`, `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/ready.rs`, `crates/shuyi-crew/src/stophook.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/tests/joined.rs`, `docs/live-state.md`, `docs/studio-hooks.md`, `changelog/0295.md`
+**Touches:** `crates/shuyi-crew/src/joined.rs`, `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/ready.rs`, `crates/shuyi-crew/src/stophook.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/watch/question.rs`, `crates/shuyi-crew/src/watch/question/tests.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/schemas/step.v1.json`, `crates/shuyi-crew/tests/joined.rs`, `docs/live-state.md`, `docs/studio-hooks.md`, `changelog/0295.md`
 
 **In:**
 - **The note.** While a course is in force, the rail on `git` notes the
@@ -107,22 +107,22 @@ None.
 
 ## Acceptance criteria
 
-- [ ] **With a main chat that never runs `pr --add`**, and no skill or brief
+- [x] **With a main chat that never runs `pr --add`**, and no skill or brief
       in play, a pull request one of its sub-agents opened during a course is
       on the course within two timed passes of the watcher, and its turning
       green wakes the main chat with the line above, once (a test from the
       hook's input to the watcher's output).
-- [ ] The same where the main chat itself opened it, where the branch, the
+- [x] The same where the main chat itself opened it, where the branch, the
       commit and the push are one command, and where it was opened while no
       watcher ran: the `Stop` hook finds it (a test each).
-- [ ] One whose branch only another session committed to never joins, also
+- [x] One whose branch only another session committed to never joins, also
       from a worktree beside the main chat's; nor does an item's, nor one
       that was dropped (a test each).
-- [ ] With no course in force nothing is noted and nothing joins (a test).
-- [ ] One the host settles late is told as ready once it has (a test).
-- [ ] In a repository without a `shuyi-crew.ron` the hook does nothing, as
+- [x] With no course in force nothing is noted and nothing joins (a test).
+- [x] One the host settles late is told as ready once it has (a test).
+- [x] In a repository without a `shuyi-crew.ron` the hook does nothing, as
       before.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -135,11 +135,38 @@ fails once following a pull request depends on an agent again.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each already written and each item starting with its
-id, or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+The rail's hook notes the branch of each `git commit` and `git push` of the
+main chat's session in the store's `joined/`; the watcher, `watch --now` and
+the `Stop` hook ask GitHub for the open pull requests of the noted branches and
+put them on the course (`joined.rs`). Where a command makes a branch and
+doesn't name it, its folder is noted and git's log of `HEAD` there says which.
+
+What a reader may not expect:
+
+- **A call of its own.** The look asks for the noted branches in one light
+  call beside the watcher's own read, not in it: what joined is then read and
+  listened for by the next look at once, and a slow answer never holds up a
+  merge. It runs after that read, and only when there is nothing to tell.
+- **The folder is the likely one**, not the sure one a claim needs: `cd x &&
+  check 2>&1 | tail && git commit` and a variable set in the command are read.
+  A folder that can't be read (`cd "$(...)"`) is noted only where a push names
+  the branch.
+- **"Once for each commit" starts anew after `needs a fix`**, as the user heard
+  otherwise in between. A wait in between (GitHub working out the merge, a
+  check run again) says nothing new.
+- **Two new fields** of a pull request's line, `head` and `told`, in the
+  journal and in `step`'s answer, for one with no item only.
+- **The main chat is who last ran `step`**, as for the `Stop` hook: what a new
+  chat commits between `course` and its first `step` isn't noted.
+
+**#246's silence:** the journal has nothing at all between its last line
+(E5992) and E5993 eight hours later, so no watcher looked in between. One that
+runs tells it once the host settles, by a path that needed no change and that
+`one_the_host_settles_late_is_told_as_ready_once_it_has` now holds.
+
+Guard: `a_sub_agents_pull_request_joins_by_itself_and_its_green_is_told_once`
+in `tests/joined.rs`, from the hook's input to the watcher's words, with no
+`pr --add` in the file. 0256 had this problem before; its fix didn't hold, as
+an agent had to remember it.
+
+Follow-ups: none
