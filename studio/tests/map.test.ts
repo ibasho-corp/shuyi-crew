@@ -1,10 +1,10 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HOVER_MIN, HUB_R, MAP_MIN, MIN_DESK, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, atDesk, cardSvg, columnsFor, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, mapWidthFor, nameLines, pillText, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg, mapAspect, roomStyle, talkOf, talkWays, CELL_PX, PX_PER_ROW, TALK_LINE } from '../hooks/map'
+import { HOVER_MIN, HUB_R, MAP_MIN, MIN_DESK, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, atDesk, cardSvg, columnsFor, chipSvg, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, mapWidthFor, nameLines, pillText, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg, upNextAlt, mapAspect, roomStyle, talkOf, talkWays, CELL_PX, PX_PER_ROW, TALK_LINE } from '../hooks/map'
 import type { Box, MapPlace, Point } from '../hooks/map'
 import { FAILURE_WORDS, LEVELS, asideName, asideNames, asksAutoUpdate, capLine, cargoRoot, cloneDir, countStates, crewNeed, crewVersion, errorWords, failedLooksText, installArgv, isOlder, lastLine, levelInForce, levelIndex, levelLine, lookExit, lookFailure, mainCheckout, oldLine, ownsCrew, parseSnapshot, readFailureText, readingTime, runFailure } from '../hooks/model'
 import type { Snapshot } from '../types'
-import { BETWEEN, CROWDED, CROWDED_DESKS, HELD, HELD_STARTED, LANDED_ONLY, LANDED_ROOMS, LARGEST, LEAKY, LONE_ROOM, LONE_WIDE_ROOM, LONG_NAMES, MINE, NO_COURSE, NO_GOAL, ROOM_ALONE, ROOM_BESIDE, SCREENSHOT, SKETCH, withSessions } from './fixtures'
+import { BETWEEN, CROWDED, CROWDED_DESKS, HELD, HELD_STARTED, LANDED_ONLY, LANDED_ROOMS, LARGEST, LEAKY, LONE_ROOM, LONE_WIDE_ROOM, LONG_NAMES, MARKED, MINE, NO_COURSE, NO_GOAL, ROOM_ALONE, ROOM_BESIDE, SCREENSHOT, SKETCH, withPlaces, withSessions } from './fixtures'
 import * as fixtures from './fixtures'
 import { leak, leaks, svgWords } from './plain'
 
@@ -55,11 +55,12 @@ test('the map draws one ring segment per piece, a room per group with a desk', a
 })
 
 test('no word the drawings show leaks an id, a branch, a path or a hold code', async () => {
-  for (const board of [SKETCH, LARGEST, NO_GOAL, NO_COURSE]) {
+  for (const board of [SKETCH, LARGEST, NO_GOAL, NO_COURSE, MARKED]) {
     const words = [
       ...svgWords(mapSvg(board, USUAL)),
       ...svgWords(nextBarSvg(board)),
-      ...chips(board).map(({ group }) => chipWords(group)),
+      ...chips(board).flatMap(({ words, said }) => [words, said]),
+      upNextAlt(board),
       ...LEVELS.flatMap((_, i) => [...svgWords(sliderSvg(300, i, false)), ...svgWords(sliderSvg(300, i, true))]),
       ...[null, ...LEVELS.map(stop => stop.word)].map(levelLine),
       mapAlt(board),
@@ -70,7 +71,7 @@ test('no word the drawings show leaks an id, a branch, a path or a hold code', a
 })
 
 test('the guard fails a board that would leak', async () => {
-  const words = [...svgWords(mapSvg(LEAKY, USUAL)), ...chips(LEAKY).map(({ group }) => chipWords(group)), LEAKY.goal ?? '']
+  const words = [...svgWords(mapSvg(LEAKY, USUAL)), ...chips(LEAKY).map(({ words }) => words), LEAKY.goal ?? '']
   expect(leaks(words).length).toBeGreaterThan(0)
   expect(leak('Finish 0046')).not.toBe(null)
   expect(leak('on t0046-shuyi-studio')).not.toBe(null)
@@ -118,7 +119,7 @@ test('the band names a plugin older than its shuyi-crew', async () => {
 })
 
 test('up next: a chip only for a group with work to come, and a bar that stretches', async () => {
-  expect(chips(SKETCH).map(({ group }) => chipWords(group))).toEqual([
+  expect(chips(SKETCH).map(({ words }) => words)).toEqual([
     'Lighting · 1 next',
     'Shadows · 3 next · after your answer',
     'Tests · 1 next · after your answer',
@@ -126,9 +127,105 @@ test('up next: a chip only for a group with work to come, and a bar that stretch
   const bar = nextBarSvg(SKETCH)
   expect(bar).toContain('width="100%" height="8"')
   expect(bar.includes('viewBox')).toBe(false)
-  const chip = chipSvg(SKETCH.groups[1]!, 1)
+  const chip = chipSvg(chips(SKETCH)[1]!)
   expect(chip.source).toContain('textLength=')
   expect(chip.width).toBeLessThan(240)
+})
+
+/** `MARKED` with nothing marked, and the same course in the order its groups were named in (0282). */
+const REORDERED: Snapshot = { ...MARKED, next: [] }
+const IN_ORDER: Snapshot = { ...REORDERED, groups: [...MARKED.groups].sort((a, b) => (a.named ?? Infinity) - (b.named ?? Infinity)) }
+
+/** The "Up next" bar's segments, left to right: each one's words, colour and width in percent. */
+function segments(board: Snapshot): { said: string; edge: string; x: number; width: number }[] {
+  const found = nextBarSvg(board).matchAll(/<svg x="([\d.]+)%" y="0" width="([\d.]+)%"[^>]*><rect [^>]*fill="([^"]+)"><title>([^<]*)<\/title>/g)
+  return [...found].map(m => ({ said: m[4]!, edge: m[3]!, x: Number(m[1]), width: Number(m[2]) }))
+}
+
+test('up next follows the course\'s order, a group not started included, then Other, and no room moves (0282)', () => {
+  const words = (board: Snapshot) => chips(board).map(chip => chip.words)
+  expect(words(IN_ORDER)).toEqual([
+    'Lighting · 1 next',
+    'Shadows · 3 next · after your answer',
+    'Tests · 1 next · after your answer',
+    'Footsteps · 2 next',
+    'Other · 1 next',
+  ])
+  expect(words(REORDERED)).toEqual([
+    'Footsteps · 2 next',
+    'Tests · 1 next · after your answer',
+    'Shadows · 3 next · after your answer',
+    'Lighting · 1 next',
+    'Other · 1 next',
+  ])
+  for (const board of [IN_ORDER, REORDERED, MARKED]) {
+    // The bar reads as the chips do, in their colours, each segment where the last one ends.
+    const bar = segments(board)
+    expect(bar.map(s => [s.said, s.edge])).toEqual(chips(board).map(chip => [chip.said, roomStyle(chip.index).edge]))
+    let end = 0
+    for (const { x, width } of bar) {
+      expect(Math.abs(x - end)).toBeLessThan(0.05)
+      end = x + width
+    }
+    expect(Math.abs(end - 100)).toBeLessThan(0.05)
+    // Every chip has the colour it had before the new order.
+    const place = (said: string) => chips(IN_ORDER).find(chip => chip.words.split(' · ')[0] === said.split(' · ')[0])?.index
+    for (const chip of chips(board).slice(board === MARKED ? 1 : 0)) expect(chip.index).toBe(place(chip.words)!)
+    // The map is the same drawing, room for room.
+    expect(mapSvg(board, USUAL) === mapSvg(IN_ORDER, USUAL)).toBe(true)
+    expect(mapAlt(board)).toBe(mapAlt(IN_ORDER))
+  }
+  // A group removed leaves the others their colours.
+  const fewer = { ...IN_ORDER, groups: IN_ORDER.groups.slice(1), runs: IN_ORDER.runs.filter(r => r.group !== 'Lighting') }
+  expect(chips(fewer).map(chip => chip.index)).toEqual(chips(IN_ORDER).slice(1).map(chip => chip.index))
+})
+
+test('what is marked next comes first, in the snapshot\'s order, and says "first" (0282)', () => {
+  expect(chips(MARKED).map(chip => chip.words)).toEqual([
+    'Footsteps on gravel, on wet… · first',
+    'Shadows · 3 next · first · after your answer',
+    'Footsteps · 2 next',
+    'Tests · 1 next · after your answer',
+    'Lighting · 1 next',
+    'Other · 1 next',
+  ])
+  // The ticket is in its group's colour, and its title whole for the hover and a reader.
+  const [ticket, , group] = chips(MARKED)
+  expect(ticket!.index).toBe(group!.index)
+  expect(ticket!.said).toBe('Footsteps on gravel, on wet stone and on the old wooden stairs · first')
+  expect(upNextAlt(MARKED)).toBe(
+    'Up next: Footsteps on gravel, on wet stone and on the old wooden stairs · first; Shadows · 3 next · first · after your answer; ' +
+      'Footsteps · 2 next; Tests · 1 next · after your answer; Lighting · 1 next; Materials · 0 next; Other · 1 next',
+  )
+  // Its piece is its own segment, off its group's: eight pieces to come, each drawn once.
+  expect(segments(MARKED).map(s => Math.round((s.width * 8) / 100))).toEqual([1, 3, 1, 1, 1, 1])
+  // The other order of the marks is the other order of the chips.
+  const turned = { ...MARKED, next: [...MARKED.next!].reverse() }
+  expect(chips(turned).slice(0, 2).map(chip => chip.words)).toEqual([chips(MARKED)[1]!.words, chips(MARKED)[0]!.words])
+  // Once the ticket has started the snapshot names it no more, and its chip is gone.
+  expect(chips({ ...MARKED, next: [{ group: 'Shadows' }] }).map(chip => chip.words)).not.toContain(ticket!.words)
+  // A mark of nothing on the board, or of a group with nothing to come, draws nothing.
+  expect(chips({ ...REORDERED, next: [{ item: 'gone' }, { group: 'Gone' }, { group: 'Materials' }] })).toEqual(chips(REORDERED))
+})
+
+test('a marked ticket\'s chip fits the narrowest map, whatever its title (0282)', () => {
+  for (const title of ['Footsteps on gravel, on wet stone', 'W'.repeat(60), 'Mmmmm wwwww Mmmmm wwwww Mmmmm', 'Short']) {
+    const board = { ...MARKED, runs: MARKED.runs.map(r => (r.item === '0114' ? { ...r, title } : r)) }
+    const first = chips(board)[0]!
+    expect([title, chipSvg(first).width <= MAP_MIN]).toEqual([title, true])
+    expect(first.words).toMatch(/ · first$/)
+    expect(first.said).toBe(`${title} · first`)
+  }
+})
+
+test('with no mark and no new order, the places change nothing drawn (0282)', () => {
+  for (const board of [SKETCH, LARGEST, HELD, SCREENSHOT, NO_GOAL, NO_COURSE, LONG_NAMES]) {
+    const placed = withPlaces(board)
+    expect(chips(placed)).toEqual(chips(board))
+    expect(nextBarSvg(placed)).toBe(nextBarSvg(board))
+    expect(mapSvg(placed, USUAL) === mapSvg(board, USUAL)).toBe(true)
+    expect(upNextAlt(placed)).toBe(upNextAlt(board))
+  }
 })
 
 test('an emote sits over its worker, under its room\'s name', async () => {
@@ -932,7 +1029,7 @@ test('a paused run draws as a worker waiting, never at work, its hover saying it
 
 test('a room goes with its last desk and comes back with it, and the other rooms keep their order (0227)', () => {
   expect(legendItems(HELD).map(i => i.alt)).toContain('6 waiting')
-  expect(chips(HELD).map(({ group }) => chipWords(group))).toEqual(['Landing · 2 next', 'Reports · 3 next', 'Release · 1 next'])
+  expect(chips(HELD).map(({ words }) => words)).toEqual(['Landing · 2 next', 'Reports · 3 next', 'Release · 1 next'])
   expect(mapAlt(HELD)).toContain('Reports: 3 waiting')
   for (const width of HELD_AT) {
     const names = (board: Snapshot) => rowsOfRooms(placeMap(board, width)).map(row => row.map(r => r.room.name))
@@ -1049,8 +1146,8 @@ function everyoneTalks(board: Snapshot): Snapshot {
   return { ...board, threads: [...pairs, ...items.slice(0, 1).flatMap(a => [{ runs: [a, '9999'], unread: 2 }, { runs: [a, '9998'], unread: 0 }])] }
 }
 
-/** Boards with threads: each fixture that has some, and each fixture with everyone talking to everyone. */
-const TALK_BOARDS: [string, Snapshot][] = EVERY_BOARD.filter(([, b]) => b.runs.length < 40).flatMap(([name, b]): [string, Snapshot][] => [...(b.threads.length > 0 ? [[name, b] as [string, Snapshot]] : []), [`${name}, all talking`, everyoneTalks(b)]])
+/** Boards with threads: each fixture that has some, and each fixture with everyone talking to everyone. `MARKED`'s rooms are `SKETCH`'s, desk for desk (0282), so it isn't measured again. */
+const TALK_BOARDS: [string, Snapshot][] = EVERY_BOARD.filter(([name, b]) => name !== 'MARKED' && b.runs.length < 40).flatMap(([name, b]): [string, Snapshot][] => [...(b.threads.length > 0 ? [[name, b] as [string, Snapshot]] : []), [`${name}, all talking`, everyoneTalks(b)]])
 
 /** Each speech bubble drawn over a worker: its box and its words. */
 function bubblesIn(source: string): { box: Box; words: string }[] {
@@ -1227,7 +1324,7 @@ test('six rooms have six colours and six icons, each icon drawn in the map and i
   const map = mapSvg(SKETCH, USUAL)
   styles.forEach(({ icon }, i) => {
     expect(map).toContain(`<symbol id="${icon}"`)
-    expect(chipSvg(SKETCH.groups[0]!, i).source).toContain(`<symbol id="${icon}"`)
+    expect(chipSvg({ words: 'Lighting · 1 next', index: i }).source).toContain(`<symbol id="${icon}"`)
   })
 })
 

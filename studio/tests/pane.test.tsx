@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, columnsFor, hitButtons, hitMap, knobProps, legendItems, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
 import { BAND_MIN, LEVELS, arrival, bandColumns, bandRow, canMeet, gitFolders, longUnwatched, nextAsking, ownFiles, peerNote, previewFolder, rowColumns, textColumns, unwatchedLine } from '../hooks/model'
-import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, unwatchedOf, withSessions } from './fixtures'
+import { BETWEEN, HELD, LARGEST, MARKED, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, unwatchedOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 import { register } from '../hooks/register'
 import { COLOR } from '../hooks/model'
@@ -2212,6 +2212,29 @@ test('nextAsking: a piece gone from the board starts at the first, and one the t
   expect(nextAsking(THREE_ASK.runs, 'gone', null)?.item).toBe('0105')
   expect(nextAsking(THREE_ASK.runs, '0105', '0101')?.item).toBe('0106')
   expect(nextAsking(NO_GOAL.runs, null, null)).toBe(null)
+})
+
+test('the pane draws a ticket marked next first, then the marked group, then the course\'s order, and no id (0282)', async ($, on) => {
+  const m: Machine = { board: MARKED, ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  for (const surface of ['desktop', 'vscode'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface } as any)
+    const tree = elements(await ui.drawn())
+    const drawn = tree.filter(el => el.type === 'Svg' && el.path.at(-1) === 'chips')
+    expect(drawn.map(el => el.props.alt)).toEqual([
+      'Footsteps on gravel, on wet stone and on the old wooden stairs · first',
+      'Shadows · 3 next · first · after your answer',
+      'Footsteps · 2 next',
+      'Tests · 1 next · after your answer',
+      'Lighting · 1 next',
+      'Other · 1 next',
+    ])
+    expect(String(drawn[0]?.props.source)).toContain('>Footsteps on gravel, on wet… · first</text>')
+    for (const chip of drawn) expect(Number(chip.props.width)).toBeLessThanOrEqual(mapWidthFor(60))
+    expect(leaks(strings(await ui.drawn()))).toEqual([])
+    await ui.unmount()
+  }
 })
 
 test('the rows of the Up next chips and of the legend have a gap when they wrap (0155)', async ($, on) => {

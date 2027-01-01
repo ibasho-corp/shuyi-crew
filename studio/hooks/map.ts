@@ -133,21 +133,30 @@ function n(value: number): string {
   return String(Math.round(value * 100) / 100)
 }
 
-/** A room: its group and the runs in it. */
+/** A room: its group, the runs in it, and its place, which sets its style (`placesOf`). */
 export type Room = { name: string; line: string | null; runs: Run[]; index: number }
 
-/** Each group and its runs, in the conductor's order; a run in no named group goes to "Other". */
+/**
+ * Each group's place, which sets its room's colour, icon and turn on the
+ * map: when it was first named (0282), so a new order of the course moves
+ * no room. "Other" comes after every named one; from a CLI before 0281 the
+ * place is the group's turn in the snapshot.
+ */
+function placesOf(groups: readonly Group[]): number[] {
+  const last = Math.max(-1, ...groups.map(g => g.named ?? -1))
+  return groups.map((g, i) => g.named ?? (last < 0 ? i : last + 1))
+}
+
+/** Each group and its runs, by place; a run in no named group goes to "Other". */
 function groupsOf(snapshot: Snapshot): Room[] {
-  const list: Room[] = snapshot.groups.map((group: Group, index) => ({
-    name: groupName(group.name),
-    line: group.line,
-    runs: [],
-    index,
-  }))
+  const places = placesOf(snapshot.groups)
+  const list: Room[] = snapshot.groups
+    .map((group: Group, i) => ({ name: groupName(group.name), line: group.line, runs: [], index: places[i]! }))
+    .sort((a, b) => a.index - b.index)
   for (const run of snapshot.runs) {
     let room = list.find(r => r.name === groupName(run.group))
     if (room === undefined) {
-      room = { name: groupName(run.group), line: null, runs: [], index: list.length }
+      room = { name: groupName(run.group), line: null, runs: [], index: list.length === 0 ? 0 : list[list.length - 1]!.index + 1 }
       list.push(room)
     }
     room.runs.push(run)
@@ -159,7 +168,7 @@ function groupsOf(snapshot: Snapshot): Room[] {
  * The rooms the map draws: each group with a desk (0227: Nick saw empty
  * rooms, twice). What waits in the others is in the legend and "Up next",
  * what landed in the ring; with no desk anywhere the ring stands alone.
- * Each keeps its group's index, so its colour still matches its chip.
+ * Each keeps its group's place, so its colour still matches its chip.
  */
 export function rooms(snapshot: Snapshot): Room[] {
   return groupsOf(snapshot).filter(r => r.runs.some(atDesk))
@@ -1330,17 +1339,78 @@ export function mapSvg(snapshot: Snapshot, mapWidth: number, marked: string | nu
   )
 }
 
-/** A chip's words: the group, how many of its pieces come next, and the conductor's line. */
-export function chipWords(group: Group): string {
-  const line = group.line === null ? '' : ` · ${group.line}`
-  return `${groupName(group.name)} · ${group.ready + group.waiting} next${line}`
+/** What a chip says of a mark (0282): not "next", which counts what is to come. */
+const FIRST = ' · first'
+
+/** The widest a marked ticket's title is drawn on its chip, in CSS pixels (0282): with it the chip fits the narrowest map, `MAP_MIN`. */
+const CHIP_TITLE = 150
+
+/** A marked ticket's title, cut to fit its chip. */
+function chipTitle(title: string): string {
+  let most = title.length
+  while (most > 1 && chipTextWidth(shortName(title, most)) > CHIP_TITLE) most--
+  return shortName(title, most)
 }
 
-/** The groups with work to come, each with its room's index: one chip each. */
-export function chips(snapshot: Snapshot): { group: Group; index: number }[] {
-  return snapshot.groups
-    .map((group, index) => ({ group, index }))
-    .filter(({ group }) => group.ready + group.waiting > 0)
+/** How many of a group's pieces come next. */
+function toCome(group: Group): number {
+  return group.ready + group.waiting
+}
+
+/** A group's chip's words: the group, how many of its pieces come next, whether it is marked next, and the conductor's line. */
+function groupWords(group: Group, isFirst: boolean): string {
+  const line = group.line === null ? '' : ` · ${group.line}`
+  return `${groupName(group.name)} · ${toCome(group)} next${isFirst ? FIRST : ''}${line}`
+}
+
+/**
+ * One entry of "Up next" (0282): a group, or a ticket marked next. `words`
+ * is what its chip draws, `said` the same with a title whole, for the
+ * hover and a reader that can't see it; `index` its room's place, and
+ * `share` the pieces its segment of the bar stands for.
+ */
+export type Next = { words: string; said: string; index: number; share: number; hasChip: boolean }
+
+/**
+ * "Up next" in the order workers are given (0282): what is marked next,
+ * in the snapshot's order, then the other groups in the course's. A marked
+ * ticket's piece is its own segment of the bar, taken off its group's, so
+ * the bar still stands for each piece once; the group's chip counts it.
+ */
+export function upNext(snapshot: Snapshot): Next[] {
+  const places = placesOf(snapshot.groups)
+  const indexOf = (name: string | null) => snapshot.groups.findIndex(g => g.name === name)
+  const marked: ({ run: Run; at: number } | { at: number })[] = []
+  for (const mark of snapshot.next ?? []) {
+    if ('group' in mark) {
+      const at = indexOf(mark.group)
+      if (at >= 0 && toCome(snapshot.groups[at]!) > 0) marked.push({ at })
+      continue
+    }
+    const run = snapshot.runs.find(r => r.item === mark.item)
+    const at = run === undefined ? -1 : indexOf(run.group)
+    if (run !== undefined && at >= 0) marked.push({ run, at })
+  }
+  const ofGroup = (at: number, isFirst: boolean): Next => {
+    const group = snapshot.groups[at]!
+    const words = groupWords(group, isFirst)
+    const apart = marked.filter(m => 'run' in m && m.at === at).length
+    return { words, said: words, index: places[at]!, share: Math.max(0, toCome(group) - apart), hasChip: toCome(group) > 0 }
+  }
+  const isMarked = (at: number) => marked.some(m => !('run' in m) && m.at === at)
+  return [
+    ...marked.map(m => {
+      if (!('run' in m)) return ofGroup(m.at, true)
+      const title = runName(m.run)
+      return { words: `${chipTitle(title)}${FIRST}`, said: `${title}${FIRST}`, index: places[m.at]!, share: 1, hasChip: true }
+    }),
+    ...snapshot.groups.flatMap((_, at) => (isMarked(at) ? [] : [ofGroup(at, false)])),
+  ]
+}
+
+/** The chips of "Up next": a marked ticket's, and one for each group with work to come. */
+export function chips(snapshot: Snapshot): Next[] {
+  return upNext(snapshot).filter(next => next.hasChip)
 }
 
 /** The bar's drawing's height: the 8 px bar and a 4 px gap under it. */
@@ -1363,23 +1433,21 @@ export const NEXT_GAP = 0.2
 export const CHIP_ROW_GAP = 0.2
 
 /**
- * The "Up next" bar: one segment per group with work to come, as wide as
- * its share. Laid out in percentages at a fixed height, so it takes the
+ * The "Up next" bar: one segment per group with work to come and per
+ * ticket marked next, in the chips' order, as wide as its share. Laid out in percentages at a fixed height, so it takes the
  * width the pane gives it, the map's (0173), while it stays as thick.
  */
 export function nextBarSvg(snapshot: Snapshot): string {
-  const next = snapshot.groups.map(g => g.ready + g.waiting)
-  const total = next.reduce((a, b) => a + b, 0)
+  const next = upNext(snapshot).filter(({ share }) => share > 0)
+  const total = next.reduce((sum, { share }) => sum + share, 0)
   let bar = '<rect x="0" y="0" width="100%" height="8" rx="4" fill="#D3D1C7" opacity=".4"/>'
   if (total > 0) {
     let at = 0
-    snapshot.groups.forEach((g, i) => {
-      const count = next[i] ?? 0
-      if (count === 0) return
-      const share = (100 * count) / total
-      bar += `<svg x="${n(at)}%" y="0" width="${n(share)}%" height="8"><rect x="0" y="0" width="100%" height="8" rx="4" fill="${roomStyle(i).edge}"><title>${esc(chipWords(g))}</title></rect></svg>`
-      at += share
-    })
+    for (const { said, index, share } of next) {
+      const wide = (100 * share) / total
+      bar += `<svg x="${n(at)}%" y="0" width="${n(wide)}%" height="8"><rect x="0" y="0" width="100%" height="8" rx="4" fill="${roomStyle(index).edge}"><title>${esc(said)}</title></rect></svg>`
+      at += wide
+    }
   }
   // 4 px under the bar, so the chips don't sit on it.
   return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="${BAR_HEIGHT}">${bar}</svg>`
@@ -1394,19 +1462,23 @@ function charWidth(c: string): number {
   return 6
 }
 
+/** About how wide `text` draws on a chip, in CSS pixels. */
+function chipTextWidth(text: string): number {
+  return Math.round([...text].reduce((sum, c) => sum + charWidth(c), 0))
+}
+
 /** A chip's height, in CSS pixels. */
 export const CHIP_HEIGHT = 18
 
 /**
- * One chip: the room's icon and the chip's words on a rounded pill as
+ * One chip: its room's icon and its `words` on a rounded pill as
  * tall as its text. The words are set to the width the pill gives them
  * (`textLength`), so the pill ends where they do; the pane wraps the
  * chips by its width.
  */
-export function chipSvg(group: Group, index: number): { source: string; width: number } {
+export function chipSvg({ words, index }: Pick<Next, 'words' | 'index'>): { source: string; width: number } {
   const style = roomStyle(index)
-  const words = chipWords(group)
-  const textWidth = Math.round([...words].reduce((sum, c) => sum + charWidth(c), 0))
+  const textWidth = chipTextWidth(words)
   const width = 21 + textWidth + 7
   const symbol = `${SYMBOLS}${ICONS}`.match(new RegExp(`<symbol id="${style.icon}"[^]*?</symbol>`))?.[0] ?? ''
   const source =
@@ -1585,5 +1657,5 @@ export function knobProps(width: number, chosen: number, isDefault: boolean): Kn
 /** The words "Up next" draws, for a reader that can't see it. */
 export function upNextAlt(snapshot: Snapshot): string {
   if (snapshot.groups.length === 0) return 'Up next: no groups yet'
-  return `Up next: ${snapshot.groups.map(chipWords).join('; ')}`
+  return `Up next: ${upNext(snapshot).map(next => next.said).join('; ')}`
 }
