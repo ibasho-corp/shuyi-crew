@@ -30,9 +30,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde_json::{Value, json};
+use shuyi_crew::tickets::lint::{Gh, read};
+use shuyi_crew::tickets::{Folder, Ticket, is_number, list_items, placeholder};
 
 use crate::ticket::Hold;
-use crate::ticket_lint::{self, Ticket};
+use crate::ticket_lint::ENGINE;
 
 pub mod feedback;
 pub mod hosted;
@@ -86,9 +88,9 @@ pub trait EngineDone {
     fn done(&self) -> Result<BTreeSet<String>, String>;
 }
 
-impl EngineDone for ticket_lint::GhEngineTickets {
+impl EngineDone for Gh {
     fn done(&self) -> Result<BTreeSet<String>, String> {
-        self.numbers_in(&["done"])
+        self.folder(ENGINE, "done")
     }
 }
 
@@ -125,35 +127,15 @@ pub fn done(root: &Path, runner: &dyn sessions::Runner) -> Result<Vec<String>, S
 
 /// The tickets of `tickets/open/` and `tickets/done/`, by id.
 fn read_all(tickets: &Path) -> Result<BTreeMap<String, Ticket>, String> {
-    let mut all = BTreeMap::new();
-    for folder in ["open", "done"] {
-        let dir = tickets.join(folder);
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(format!("{}: can't be read: {e}", dir.display())),
-        };
-        for entry in entries {
-            let path = entry
-                .map_err(|e| format!("{}: can't be read: {e}", dir.display()))?
-                .path();
-            if path.extension().is_none_or(|ext| ext != "md") {
-                continue;
-            }
-            let file = path
-                .file_name()
-                .map_or_default(|f| f.to_string_lossy().into_owned());
-            let name = format!("{folder}/{file}");
-            let text = std::fs::read_to_string(&path)
-                .map_err(|e| format!("{name}: can't be read: {e}"))?;
-            let ticket = ticket_lint::parse(&name, &file, folder == "done", &text)?;
-            let Some(id) = ticket.file_number.clone() else {
-                continue;
-            };
-            all.insert(id, ticket);
-        }
+    let mut errors = Vec::new();
+    let all = read(&Folder::at(tickets)?, &mut errors);
+    match errors.into_iter().next() {
+        Some(first) => Err(first),
+        None => Ok(all
+            .into_iter()
+            .filter_map(|ticket| Some((ticket.file_number.clone()?, ticket)))
+            .collect()),
     }
-    Ok(all)
 }
 
 /// Shuyi Engine's done tickets, read once and only when a blocker asks.
@@ -170,7 +152,7 @@ impl<'a> EngineCache<'a> {
     /// Whether `blocker` of ticket `id` is done, by `tickets/README.md`'s
     /// *Blockers*: this repository's id in `done/`, an `engine#` in Shuyi
     /// Engine's `tickets/done/`. A blocker not yet a ticket
-    /// ([`ticket_lint::placeholder`]) is never done. A blocker that can't
+    /// ([`placeholder`]) is never done. A blocker that can't
     /// be checked (Shuyi Engine unreadable, a private `game#`) isn't done,
     /// with a warning.
     fn is_done(
@@ -180,7 +162,7 @@ impl<'a> EngineCache<'a> {
         blocker: &str,
         warnings: &mut Vec<String>,
     ) -> bool {
-        if ticket_lint::placeholder(blocker).is_some() {
+        if placeholder(blocker).is_some() {
             false
         } else if let Some(number) = blocker.strip_prefix("engine#") {
             let engine = self.engine;
@@ -194,7 +176,7 @@ impl<'a> EngineCache<'a> {
                     false
                 }
             }
-        } else if ticket_lint::is_number(blocker) {
+        } else if is_number(blocker) {
             all.get(blocker).is_some_and(|b| b.done)
         } else {
             warnings.push(format!(
@@ -240,7 +222,7 @@ pub fn ready(
         {
             continue;
         }
-        let Some(blockers) = ticket_lint::list_items(field("blocked_by")) else {
+        let Some(blockers) = list_items(field("blocked_by")) else {
             warnings.push(format!(
                 "{}: `blocked_by` isn't a list: not ready",
                 ticket.name
@@ -304,19 +286,18 @@ pub fn graph(
         if !field("milestone").is_empty() {
             item.insert("milestone".into(), json!(field("milestone")));
         }
-        let waits_for: Vec<&str> =
-            if let Some(blockers) = ticket_lint::list_items(field("blocked_by")) {
-                blockers
-                    .into_iter()
-                    .filter(|b| !engine.is_done(&all, id, b, &mut warnings))
-                    .collect()
-            } else {
-                warnings.push(format!(
-                    "{}: `blocked_by` isn't a list: it waits for nothing here",
-                    ticket.name
-                ));
-                Vec::new()
-            };
+        let waits_for: Vec<&str> = if let Some(blockers) = list_items(field("blocked_by")) {
+            blockers
+                .into_iter()
+                .filter(|b| !engine.is_done(&all, id, b, &mut warnings))
+                .collect()
+        } else {
+            warnings.push(format!(
+                "{}: `blocked_by` isn't a list: it waits for nothing here",
+                ticket.name
+            ));
+            Vec::new()
+        };
         if !waits_for.is_empty() {
             item.insert("waits_for".into(), json!(waits_for));
         }
@@ -337,7 +318,7 @@ pub fn graph(
         }
         let unwritten = waits_for
             .iter()
-            .find_map(|b| ticket_lint::placeholder(b))
+            .find_map(|b| placeholder(b))
             .map(|slug| format!("waits on {slug}, not yet a ticket"));
         let reason = match (held.get(id), field("status")) {
             _ if ticket.done => Some("done here, not on `main` yet".to_owned()),

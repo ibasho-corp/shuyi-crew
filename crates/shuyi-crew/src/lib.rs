@@ -21,6 +21,7 @@ pub mod process;
 pub mod refs;
 pub mod roles;
 pub mod secret;
+pub mod tickets;
 pub mod usage;
 pub mod wave;
 

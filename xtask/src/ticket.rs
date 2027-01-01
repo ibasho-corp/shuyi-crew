@@ -32,9 +32,11 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use shuyi_crew::git;
+use shuyi_crew::tickets::is_date;
+use shuyi_crew::tickets::lint::{Report, Siblings};
 
 use crate::ids::{parse_id, repo_of};
-use crate::ticket_lint::{self, EngineTickets, Report};
+use crate::ticket_lint;
 
 /// The exit code of a ticket another session has taken: distinct from an
 /// error's 1 and bad usage's 2.
@@ -720,7 +722,7 @@ pub struct Done {
 /// `ticket done <id>`: sets `status: done` and `completed: <date>`, moves
 /// the ticket with `git mv` into `tickets/done/` and runs the ticket lint
 /// on the worktree's `tickets/`.
-pub fn done(dir: &Path, id: &str, date: &str, engine: &dyn EngineTickets) -> Result<Done, String> {
+pub fn done(dir: &Path, id: &str, date: &str, siblings: &dyn Siblings) -> Result<Done, String> {
     parse_id(id).ok_or_else(|| format!("`{id}` isn't a ticket id"))?;
     if !is_date(date) {
         return Err(format!("`{date}` isn't a date YYYY-MM-DD"));
@@ -748,19 +750,8 @@ pub fn done(dir: &Path, id: &str, date: &str, engine: &dyn EngineTickets) -> Res
         .map_err(|e| format!("tickets/done/ can't be made: {e}"))?;
     git(&root, &["mv", &from, &to])?;
     git(&root, &["add", "--", &to])?;
-    let lint = ticket_lint::lint(&root.join("tickets"), engine);
+    let lint = ticket_lint::lint(&root.join("tickets"), siblings);
     Ok(Done { path: to, lint })
-}
-
-/// Whether `text` is `YYYY-MM-DD`.
-fn is_date(text: &str) -> bool {
-    let b = text.as_bytes();
-    b.len() == 10
-        && b[4] == b'-'
-        && b[7] == b'-'
-        && b.iter()
-            .enumerate()
-            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
 }
 
 /// Today's date, UTC, as `YYYY-MM-DD`.

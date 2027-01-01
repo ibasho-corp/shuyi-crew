@@ -67,8 +67,7 @@ pub fn parse_id(digits: &str) -> Option<u32> {
 /// and an id has one spelling: `00032` or a number too long to hold is no
 /// ticket, which the lint fails.
 pub fn ticket_number(file: &str) -> Option<&str> {
-    let (number, slug) = file.strip_suffix(".md")?.split_once('-')?;
-    (parse_id(number).is_some() && !slug.is_empty()).then_some(number)
+    shuyi_crew::tickets::file_number(file)
 }
 
 /// The id of a ticket file, `tickets/open/0032-slug.md`; `None` for any

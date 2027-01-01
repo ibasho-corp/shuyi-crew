@@ -56,6 +56,10 @@ pub struct Config {
     /// Crew's own repository names one.
     #[serde(default)]
     pub crew: Option<crate::handoff::Crew>,
+    /// The rules of the project's tickets (`shuyi-crew tickets lint`,
+    /// ticket 0271, `docs/tickets.md`); without it no ticket file is read.
+    #[serde(default)]
+    pub tickets: Option<shuyi_crew::tickets::Rules>,
 }
 
 /// `retry`: the fix attempts an item gets after its first run fails,
@@ -823,6 +827,9 @@ fn check(config: &Config) -> Result<(), (String, String)> {
     }
     check_amounts(config)?;
     check_crew(config)?;
+    if let Some(tickets) = &config.tickets {
+        tickets.check()?;
+    }
     let land = &config.land;
     check_land(land)?;
     let c = &config.commands;
@@ -1047,6 +1054,7 @@ mod tests {
                 deadlines: Deadlines::default(),
                 retry: Retry::default(),
                 course: CourseRules::default(),
+                tickets: None,
                 crew: None,
             }
         );
@@ -1479,6 +1487,22 @@ mod tests {
         );
         let e = error(&kind("(name: \"t\", digits: 4, size: 3)"));
         assert!(e.contains("size"), "{e}");
+    }
+
+    /// Ticket 0271: the section is optional, as every one added since
+    /// version 1, and its own check runs with the file's.
+    #[test]
+    fn tickets_is_read_left_out_is_none_and_its_errors_name_their_field() {
+        assert_eq!(parse(GOOD).map(|c| c.tickets), Ok(None));
+        let with_tickets =
+            |tickets: &str| with("commands: (", &format!("tickets: {tickets}, commands: ("));
+        let read = parse(&with_tickets("Some((folder: \"work\", blocks: true))"));
+        let read = read.map(|c| c.tickets.map(|t| (t.folder, t.blocks, t.either_order)));
+        assert_eq!(read, Ok(Some(("work".to_owned(), true, false))));
+        assert_names(&with_tickets("Some((folder: \"../x\"))"), "tickets.folder");
+        assert_names(&with_tickets("Some((blocks: 3))"), "tickets.blocks");
+        let error = error(&with_tickets("Some((block: true))"));
+        assert!(error.contains("`block`"), "{error}");
     }
 
     #[test]

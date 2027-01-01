@@ -8,6 +8,8 @@ and lands what passes the project's own checks. It knows no game and no
 engine: it works for any git repository with tickets or work items, and
 reaches a project only through the commands that project names in its
 `shuyi-crew.ron` ([`docs/shuyi-crew-ron.md`](docs/shuyi-crew-ron.md)).
+Where that file asks for it, it checks the project's ticket files too
+([`docs/tickets.md`](docs/tickets.md)).
 Its crates are `shuyi-crew` (the program) and `shuyi-crew-plan` (the
 pure planner).
 

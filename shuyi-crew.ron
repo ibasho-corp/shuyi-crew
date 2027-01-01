@@ -48,6 +48,20 @@
         // (ticket 0158, docs/scope.md).
         amend: Some("cargo xtask tickets amend {id} {event}"),
     )),
+    // The rules of this repository's tickets, which `shuyi-crew tickets
+    // lint` checks and `cargo xtask ticket-lint` adds its own to (ticket
+    // 0271, docs/tickets.md). The game's repository is private, so its ids
+    // are taken by their form.
+    tickets: Some((
+        more_fields: ["change", "release", "tier"],
+        siblings: {
+            "engine": LookUp("ibasho-corp/shuyi-engine"),
+            "game": ByForm,
+        },
+        placeholders: true,
+        either_order: true,
+        notes: Some(()),
+    )),
     land: (
         to: PullRequest,
         // CI runs every check on each pull request, so finished tickets
