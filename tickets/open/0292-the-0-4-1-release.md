@@ -155,3 +155,10 @@ id, or saying `Follow-ups: none`. A `bug` adds a `Guard:`
 line: what now fails if the problem comes back, or `Guard: none, <why>`.
 A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
 moved to NNNN)` or `(not done: dropped, <why>)`.)*
+
+## Progress
+
+- Coordinated: 0271 only waits, not told
+- Step 1: versions at `0.4.1`, the changelog's `0.4.1` section collected.
+  The five tickets since `v0.4.0` (0264, 0291, 0294, 0295, 0307) are
+  fixes, each with its entry.
