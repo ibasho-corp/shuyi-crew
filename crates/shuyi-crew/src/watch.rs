@@ -9,21 +9,27 @@
 //! also reads each run's worktree, and journals an `overlap` when two
 //! runs change one resource before either commits (`overlap`, ticket
 //! 0126). A pass holds the store's lock to read the runs and again to
-//! write its events, never while git merges (ticket 0127).
+//! write its events, never while git merges (ticket 0127). Its git
+//! processes grow with the runs, never with their pairs (ticket 0264): one
+//! reads every ref, one merges every pair, and what two commits gave is
+//! kept for the next pass and the next watcher (`kept`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::claim::{runs, sweep};
-use crate::git;
+use crate::claim::{runs, sweep_with};
+use crate::git::{self, Refs};
 use crate::others::{self, Remote};
 use crate::run::ProjectCommand;
 use crate::store::{
     Event, Kind, Locked, Store, Writer, landed_branches, open_starts, parent_holder,
 };
 
+mod kept;
 mod overlap;
 pub mod question;
+
+use kept::Kept;
 
 /// The kinds the conduct skill's journal-event table acts on (ticket
 /// 3708): `watch --until-event` ends on one of them, where it holds
@@ -610,23 +616,20 @@ pub fn pass(
     resources: Option<&str>,
     remote: Option<&Remote>,
 ) -> Result<(Vec<Event>, Vec<String>), String> {
-    let mut notes = sweep(store, root, writer)?;
-    let has_base = git::run(
-        root,
-        &[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("{base}^{{commit}}"),
-        ],
-    )
-    .is_ok_and(|o| o.status.success());
+    // Read once, first: a branch made since is asked for on its own, and one
+    // that moved since is merged as it was, and again at the next pass.
+    let refs = Refs::read(root);
+    let mut notes = sweep_with(store, root, writer, &refs)?;
+    let base_commit = refs.commit(root, base).ok();
+    let has_base = base_commit.is_some();
+    let mut kept = Kept::read(store, root);
     let then = Runs::read(&store.lock()?)?;
     let changes = overlap::read_all(
         root,
         &then.live,
-        has_base.then_some(base),
+        base_commit.as_deref(),
         resources,
+        &mut kept,
         &mut notes,
     );
     // A sub-agent's branch and its parent are one run (ticket 3708): their
@@ -666,8 +669,13 @@ pub fn pass(
         base: has_base.then_some(base),
         resources,
     };
-    let (merges, merge_notes) = merge(root, pairs, &marking);
+    let (merges, merge_notes) = merge(root, &refs, &mut kept, pairs, &marking);
     notes.extend(merge_notes);
+    if let Err(e) = kept.save(store) {
+        notes.push(format!(
+            "warning: this pass's merges aren't kept, so the next one makes them again: {e}"
+        ));
+    }
 
     // Under the lock again: what was read above may be stale by now, so
     // the runs are read anew, and each pair's last state with them.
@@ -811,35 +819,68 @@ struct Merge {
     state: Option<State>,
 }
 
-/// Merges each of `pairs`, without the store's lock: a merge can be slow,
-/// and there is one a pair (ticket 0127). A pair git can't merge (a branch
-/// deleted since the runs were read, a ref git can't read) is a note and
-/// left out, its state kept.
+/// Merges each of `pairs`, without the store's lock: a merge can be slow
+/// (ticket 0127). A pair whose two commits `kept` knows isn't merged again,
+/// and the others all go to one git ([`merge_commits`], ticket 0264). A
+/// pair git can't merge (a branch deleted since the runs were read, a ref
+/// git can't read) is a note and left out, its state kept.
 fn merge(
     root: &Path,
+    refs: &Refs,
+    kept: &mut Kept,
     pairs: Vec<(String, String)>,
     marking: &Marking<'_>,
 ) -> (Vec<Merge>, Vec<String>) {
+    let commits: Vec<Result<(String, String), String>> = pairs
+        .iter()
+        .map(|(a, b)| Ok((refs.commit(root, a)?, refs.commit(root, b)?)))
+        .collect();
+    let unknown: BTreeSet<&(String, String)> = commits
+        .iter()
+        .flatten()
+        .filter(|(a, b)| kept.merged(a, b).is_err())
+        .collect();
+    let mut failed = BTreeMap::new();
+    for (pair, merged) in
+        merge_commits(root, &unknown.into_iter().collect::<Vec<_>>(), kept.drivers)
+    {
+        match merged {
+            Ok(merged) => kept.keep(&pair.0, &pair.1, merged),
+            Err(e) => {
+                failed.insert(pair, e);
+            }
+        }
+    }
+
     let (mut done, mut notes) = (Vec::new(), Vec::new());
-    for (a, b) in pairs {
-        let state = |notes: &mut Vec<String>| -> Result<Option<State>, String> {
-            let Some(merged) = conflicts(root, &a, &b)? else {
+    let mut listed = Listed::new();
+    for ((a, b), commits) in pairs.into_iter().zip(&commits) {
+        let mut state = || -> Result<Option<State>, String> {
+            let pair = commits.as_ref().map_err(Clone::clone)?;
+            let (of_a, of_b) = (pair.0.as_str(), pair.1.as_str());
+            let merged = kept
+                .merged(of_a, of_b)
+                .map_err(|unknown| failed.get(pair).cloned().unwrap_or(unknown))?;
+            let Some(merged) = merged else {
                 return Ok(None);
             };
-            // The runs whose commits a landing replays: the branch alone
-            // against the base, or both.
-            let runs: Vec<&str> = if marking.base == Some(b.as_str()) {
-                vec![a.as_str()]
-            } else {
-                vec![a.as_str(), b.as_str()]
+            let base = marking.base.map(|base| refs.commit(root, base));
+            let base = base.transpose()?;
+            // The runs whose commits a landing replays, each after what its
+            // fork is with: the branch alone against the base, or both.
+            let runs = match &base {
+                Some(base) if marking.base == Some(b.as_str()) => vec![(base.as_str(), of_a)],
+                Some(base) => vec![(base.as_str(), of_a), (base.as_str(), of_b)],
+                None => vec![(of_b, of_a), (of_a, of_b)],
             };
-            let mechanical = marks(root, &merged, &runs, marking, notes)?;
+            let (listed, notes) = (&mut listed, &mut notes);
+            let mechanical = marks(root, &merged, &runs, marking, kept, listed, notes)?;
             Ok(Some(State {
                 paths: merged.paths,
                 mechanical,
             }))
         };
-        match state(&mut notes) {
+        match state() {
             Ok(state) => done.push(Merge { a, b, state }),
             Err(e) => notes.push(format!(
                 "warning: the pair `{a}` / `{b}` isn't merged this pass, its state is \
@@ -848,6 +889,89 @@ fn merge(
         }
     }
     (done, notes)
+}
+
+/// A pair of commits, and how it merges.
+type Answer = ((String, String), Result<Option<Merged>, String>);
+
+/// How each of `pairs`, two commits each, merges: all by one `git
+/// merge-tree --stdin` (ticket 0264). Git ends there on a pair it can't
+/// merge, so that pair is asked on its own, for its reason, and the ones
+/// after it go to another. Where git answers none that way though it
+/// merges the first pair on its own (a git without `--stdin`, or
+/// [`batch`]'s `drivers`), each is asked on its own.
+fn merge_commits(root: &Path, pairs: &[&(String, String)], drivers: bool) -> Vec<Answer> {
+    let mut answers: Vec<Answer> = Vec::new();
+    let mut left = pairs;
+    let mut together = true;
+    while let Some((first, rest)) = left.split_first() {
+        if together {
+            let found = batch(root, left, drivers);
+            if !found.is_empty() {
+                let (done, more) = left.split_at(found.len());
+                let done = done.iter().map(|pair| (*pair).clone());
+                answers.extend(done.zip(found.into_iter().map(Ok)));
+                left = more;
+                continue;
+            }
+        }
+        let one = conflicts(root, &first.0, &first.1);
+        together &= one.is_err();
+        answers.push(((*first).clone(), one));
+        left = rest;
+    }
+    answers
+}
+
+/// How the first of `pairs` merge, as far as one `git merge-tree --stdin`
+/// went.
+///
+/// A project's merge driver has git's own standard input, so one that reads
+/// it takes pairs from git, and the answers after are of other pairs. There
+/// are fewer answers than pairs then, and nothing says which are missing: so
+/// with `drivers`, where the project may have one, fewer count as none.
+/// Without, only git reads its input, and the answers are the first pairs'.
+fn batch(root: &Path, pairs: &[&(String, String)], drivers: bool) -> Vec<Option<Merged>> {
+    let lines: Vec<String> = pairs.iter().map(|(a, b)| format!("{a} {b}")).collect();
+    let input = lines.join("\n") + "\n";
+    let args = ["merge-tree", "--write-tree", "--stdin", "--no-messages"];
+    let Ok(out) = git::run_with(root, &args, &input) else {
+        return Vec::new();
+    };
+    let found = batched(&String::from_utf8_lossy(&out.stdout));
+    let whole = found.len() == pairs.len() && out.status.success();
+    if found.len() > pairs.len() || (drivers && !whole) {
+        return Vec::new();
+    }
+    found
+}
+
+/// `merge-tree --stdin`'s output read, how each pair merges:
+/// `1` (cleanly) or `0`, the tree, the stages ([`stages`]), then an empty
+/// entry. One cut short is left out, and so is all after it.
+fn batched(out: &str) -> Vec<Option<Merged>> {
+    let mut found = Vec::new();
+    let mut left = out;
+    while let Some((status, rest)) = left.split_once('\0') {
+        let Some((_tree, entries)) = rest.split_once('\0') else {
+            break;
+        };
+        // Where the empty entry is.
+        let end = if entries.starts_with('\0') {
+            0
+        } else if let Some(at) = entries.find("\0\0") {
+            at + 1
+        } else {
+            break;
+        };
+        found.push(match status {
+            "1" => None,
+            "0" => Some(stages(&entries[..end])),
+            _ => break,
+        });
+        left = &entries[end + 1..];
+    }
+    found
 }
 
 /// Journals, under the store's lock, what changed of `merges`: a conflict
@@ -994,60 +1118,28 @@ fn last_states(events: &[Event]) -> BTreeMap<(String, String), Option<State>> {
 
 /// A merge that conflicts: its paths, in git's order, and those of them
 /// both sides have (a stage 2 and a stage 3 entry), so neither deleted.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Merged {
     paths: Vec<String>,
     both: BTreeSet<String>,
 }
 
-/// The commit `s` names: the branch `refs/heads/<s>` when there is one,
-/// else `s` as given (the base). One git can't read is an error naming it.
-fn commit_of(root: &Path, s: &str) -> Result<String, String> {
-    let name = if git::has_branch(root, s)? {
-        format!("refs/heads/{s}")
-    } else {
-        s.to_owned()
-    };
-    let args = [
-        "rev-parse",
-        "--verify",
-        "--quiet",
-        &format!("{name}^{{commit}}"),
-    ];
-    let out = git::run(root, &args)?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
-    } else {
-        Err(format!(
-            "`{s}` is no commit here (a branch deleted since the runs were read?): \
-             `git {}` exited {}",
-            args.join(" "),
-            out.status
-                .code()
-                .map_or_else(|| "on a signal".to_owned(), |c| c.to_string())
-        ))
-    }
-}
-
-/// How `a` and `b` merge: `None` when cleanly, else its conflicting paths
-/// and their stages.
+/// How the commits `a` and `b` merge: `None` when cleanly, else its
+/// conflicting paths and their stages.
 ///
-/// Each side is resolved to a commit first: `git merge-tree` exits 1, its
-/// "they conflict", for a side it can't read too, so a deleted branch
-/// would read as a conflict on no path (ticket 0017). An exit of 1 whose
-/// output doesn't start with a tree is an error for the same reason.
+/// They are commits, not names: `git merge-tree` exits 1, its "they
+/// conflict", for a side it can't read too, so a deleted branch would read
+/// as a conflict on no path (ticket 0017). An exit of 1 whose output
+/// doesn't start with a tree is an error for the same reason.
 fn conflicts(root: &Path, a: &str, b: &str) -> Result<Option<Merged>, String> {
-    let (a, b) = (commit_of(root, a)?, commit_of(root, b)?);
-    let args = ["merge-tree", "--write-tree", "-z", "--no-messages", &a, &b];
+    let args = ["merge-tree", "--write-tree", "-z", "--no-messages", a, b];
     let out = git::run(root, &args)?;
-    let tree = out
-        .stdout
-        .split(|&c| c == 0)
-        .next()
-        .is_some_and(|t| !t.is_empty() && t.iter().all(u8::is_ascii_hexdigit));
+    let text = String::from_utf8_lossy(&out.stdout);
+    let (tree, entries) = text.split_once('\0').unwrap_or_default();
+    let is_tree = !tree.is_empty() && tree.bytes().all(|c| c.is_ascii_hexdigit());
     match out.status.code() {
         Some(0) => Ok(None),
-        Some(1) if tree => Ok(Some(stages(&out.stdout))),
+        Some(1) if is_tree => Ok(Some(stages(entries))),
         _ => Err(format!(
             "`git {}` failed: {}",
             args.join(" "),
@@ -1056,14 +1148,12 @@ fn conflicts(root: &Path, a: &str, b: &str) -> Result<Option<Merged>, String> {
     }
 }
 
-/// `merge-tree --write-tree -z`'s output read: the tree, then each stage
-/// of each conflicting path (`<mode> <oid> <stage>\t<path>`), up to an
-/// empty entry.
-fn stages(stdout: &[u8]) -> Merged {
+/// `merge-tree`'s entries after the tree read: each stage of each
+/// conflicting path (`<mode> <oid> <stage>\t<path>`), up to an empty entry.
+fn stages(entries: &str) -> Merged {
     let mut merged = Merged::default();
     let mut seen: BTreeMap<String, (bool, bool)> = BTreeMap::new();
-    let text = String::from_utf8_lossy(stdout);
-    for entry in text.split('\0').skip(1).take_while(|e| !e.is_empty()) {
+    for entry in entries.split('\0').take_while(|e| !e.is_empty()) {
         let Some((info, path)) = entry.split_once('\t') else {
             continue;
         };
@@ -1086,17 +1176,23 @@ fn stages(stdout: &[u8]) -> Merged {
     merged
 }
 
+/// What the project's `resources` command answered for each list of paths
+/// this pass asked it about: many pairs conflict on the same ones.
+type Listed = BTreeMap<String, Result<serde_json::Value, String>>;
+
 /// Which of `merged`'s paths are mechanical, read from the repository:
 /// the project's `resources` command is asked about the paths both sides
 /// have, and the paths a commit of a run's range deletes are read with
-/// `git log` (each of `runs`, from its fork with `base`, or with the
-/// other side when there is no base). A `resources` command that fails
+/// `git log` (each of `runs` is two commits: the one its fork is with, the
+/// base or without one the other side, and its tip). A `resources` command that fails
 /// is a note, and no path is mechanical: a conflict is never hidden.
 fn marks(
     root: &Path,
     merged: &Merged,
-    runs: &[&str],
+    runs: &[(&str, &str)],
     marking: &Marking<'_>,
+    kept: &mut Kept,
+    before: &mut Listed,
     notes: &mut Vec<String>,
 ) -> Result<Vec<String>, String> {
     let Some(line) = marking.resources else {
@@ -1113,26 +1209,20 @@ fn marks(
     }
     let command = ProjectCommand::new("commands.resources", line, &[]);
     let input = asked.join("\n") + "\n";
-    let listed = match command.json_with(root, Some(&input)) {
-        Ok(listed) => listed,
+    let listed = before
+        .entry(input)
+        .or_insert_with_key(|input| command.json_with(root, Some(input)));
+    let listed = match listed {
+        Ok(listed) => listed.clone(),
         Err(e) => {
             notes.push(format!("{e}: no conflicting path is marked mechanical"));
             return Ok(Vec::new());
         }
     };
     let mut deleted = BTreeSet::new();
-    for run in runs {
-        let tip = commit_of(root, run)?;
-        let other = match marking.base {
-            Some(base) => commit_of(root, base)?,
-            None => runs
-                .iter()
-                .find(|r| *r != run)
-                .map(|r| commit_of(root, r))
-                .transpose()?
-                .unwrap_or_else(|| tip.clone()),
-        };
-        deleted.extend(deleted_in_range(root, &other, &tip)?);
+    for (other, tip) in runs {
+        let read = || deleted_in_range(root, other, tip);
+        deleted.extend(kept.deleted(other, tip, read)?);
     }
     match mechanical(merged, listed, &deleted) {
         Ok(marked) => Ok(marked),
@@ -1672,7 +1762,13 @@ mod tests {
         dir: &Path,
         pairs: Vec<(String, String)>,
     ) -> (Vec<Event>, Vec<String>) {
-        let (merges, notes) = merge(dir, pairs, &unmarked());
+        let (merges, notes) = merge(
+            dir,
+            &Refs::read(dir),
+            &mut Kept::default(),
+            pairs,
+            &unmarked(),
+        );
         let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
         let written = journal(&lock, &writer(), merges, &BTreeMap::new(), 0)
             .unwrap_or_else(|e| panic!("{e}"));
@@ -1756,17 +1852,95 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// `merge-tree -z`'s output: the tree, then `(stage, path)` entries.
-    fn tree_output(entries: &[(u8, &str)]) -> Vec<u8> {
-        let mut out = b"e82821f8ea57d8b9079ebf847f1596e166f69795\0".to_vec();
-        for (stage, path) in entries {
-            out.extend(
-                format!("100644 587be6b4c3f93f93c489c0111bba5596147a26cb {stage}\t{path}\0")
-                    .as_bytes(),
-            );
+    // Ticket 0264: one git for every pair says what one git a pair says, of
+    // pairs that conflict, that merge, and that git can't merge (a commit
+    // that isn't here, histories with nothing in common), wherever they
+    // are in the list.
+    #[test]
+    fn one_git_for_every_pair_says_what_one_git_a_pair_does() {
+        let (dir, _store) = repo("batch");
+        let git = |args: &[&str]| git::text(&dir, args).unwrap_or_else(|e| panic!("{e}"));
+        let tree = git(&["rev-parse", "a^{tree}"]);
+        let who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+        let orphan = git(&[&who[..], &["commit-tree", "-m", "alone", &tree]].concat());
+        let [a, b, main] = ["a", "b", "main"].map(|r| git(&["rev-parse", r]));
+        let missing = "1234567890123456789012345678901234567890".to_owned();
+        let sides = [&missing, &a, &orphan, &b, &main];
+        let pairs: Vec<(String, String)> = sides
+            .iter()
+            .flat_map(|x| sides.iter().map(|y| ((*x).clone(), (*y).clone())))
+            .collect();
+        let alone: Vec<Answer> = pairs
+            .iter()
+            .map(|p| (p.clone(), conflicts(&dir, &p.0, &p.1)))
+            .collect();
+        let count = |f: fn(&Answer) -> bool| alone.iter().filter(|a| f(a)).count();
+        assert_eq!(count(|(_, m)| matches!(m, Ok(Some(_)))), 2, "{alone:?}");
+        assert!(count(|(_, m)| m.is_err()) >= 9 + 6, "{alone:?}");
+        let together = merge_commits(&dir, &pairs.iter().collect::<Vec<_>>(), false);
+        assert_eq!(together, alone);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Ticket 0264: a merge driver that reads its input takes pairs git has
+    // yet to read, so the answers after are of other pairs. Read to its end
+    // or one line at a time, no answer goes to another pair for it.
+    #[test]
+    fn a_merge_driver_that_reads_its_input_changes_no_answer() {
+        let (dir, _store) = repo("driver");
+        let git = |args: &[&str]| git::text(&dir, args).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(dir.join(".git/info/attributes"), "f.txt merge=reads\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let [a, b, main] = ["a", "b", "main"].map(|r| git(&["rev-parse", r]));
+        let (conflict, clean) = ((a.clone(), b), (a, main));
+        // 82 bytes a pair, so 164 kB: how far git reads ahead is the
+        // system's to say, 4 kB on one and 64 on another, and never all of
+        // this. Only the first pair starts the driver.
+        let mut long = vec![&clean; 2000];
+        long[0] = &conflict;
+        for reads in ["cat", "head -c 82"] {
+            let driver = format!("{reads} > /dev/null; exit 1");
+            git(&["config", "merge.reads.driver", &driver]);
+            assert_eq!(batch(&dir, &long, true), [], "{reads}");
         }
-        out.push(0);
-        out
+        // And whether the driver finds something to take or not, each answer
+        // is its own pair's. The last ones merge cleanly whichever they are.
+        let asked: Vec<&(String, String)> = (0..70)
+            .map(|n| {
+                if n % 3 == 0 && n < 60 {
+                    &conflict
+                } else {
+                    &clean
+                }
+            })
+            .collect();
+        for (at, (_, merged)) in merge_commits(&dir, &asked, true).iter().enumerate() {
+            let conflicts = merged.as_ref().is_ok_and(Option::is_some);
+            assert_eq!(conflicts, at % 3 == 0 && at < 60, "pair {at}: {merged:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_batch_cut_short_keeps_only_its_whole_answers() {
+        let whole = "0\0aa\x00100644 11 2\tf\x00100644 22 3\tf\0\x001\0bb\0\0";
+        let both = batched(whole);
+        assert_eq!(both.len(), 2, "{both:?}");
+        assert_eq!(both[0].as_ref().map(|m| m.paths.len()), Some(1));
+        assert_eq!(both[1], None);
+        for cut in 1..=5 {
+            assert_eq!(batched(&whole[..whole.len() - cut]), both[..1], "{cut}");
+        }
+        assert_eq!(batched("0\0aa\x00100644 11 2\tf\0"), []);
+        assert_eq!(batched(""), []);
+    }
+
+    /// `merge-tree -z`'s entries after its tree: `(stage, path)` each.
+    fn tree_output(entries: &[(u8, &str)]) -> String {
+        let entry = |(stage, path): &(u8, &str)| {
+            format!("100644 587be6b4c3f93f93c489c0111bba5596147a26cb {stage}\t{path}\0")
+        };
+        entries.iter().map(entry).collect::<String>() + "\0"
     }
 
     fn strings(s: &[&str]) -> Vec<String> {

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
-use crate::git;
+use crate::git::{self, Refs};
 use crate::refs::{self, NotCreated};
 use crate::refusal;
 use crate::store::{
@@ -399,11 +399,21 @@ impl How {
 /// or an error when git or the file system can't say (ticket 0013), which
 /// counts as live.
 pub fn gone(root: &Path, branch: &str, worktree: &str) -> Result<Option<String>, String> {
+    gone_in(&Refs::default(), root, branch, worktree)
+}
+
+/// [`gone`], the branch looked for in `refs` first.
+fn gone_in(
+    refs: &Refs,
+    root: &Path,
+    branch: &str,
+    worktree: &str,
+) -> Result<Option<String>, String> {
     // Its chat hasn't said yet where the app put it (ticket 0097).
     if crate::adopt::awaits(branch) {
         return Ok(None);
     }
-    if !git::has_branch(root, branch)? {
+    if !refs.has_branch(root, branch)? {
         return Ok(Some(format!("branch `{branch}` is gone")));
     }
     match Path::new(worktree).try_exists() {
@@ -2064,6 +2074,22 @@ pub fn release_landed(store: &Store, root: &Path, writer: &Writer) -> Result<Vec
 /// claim of which another process is claiming or releasing now, until
 /// that is done.
 pub fn sweep(store: &Store, root: &Path, writer: &Writer) -> Result<Vec<String>, String> {
+    let any = !runs(&store.lock()?)?.is_empty();
+    let refs = if any {
+        Refs::read(root)
+    } else {
+        Refs::default()
+    };
+    sweep_with(store, root, writer, &refs)
+}
+
+/// [`sweep`], with the clone's `refs` as read before it (ticket 0264).
+pub fn sweep_with(
+    store: &Store,
+    root: &Path,
+    writer: &Writer,
+    refs: &Refs,
+) -> Result<Vec<String>, String> {
     let (runs, dead) = {
         let lock = store.lock()?;
         let mut dead: BTreeMap<String, Vec<u32>> = BTreeMap::new();
@@ -2076,7 +2102,7 @@ pub fn sweep(store: &Store, root: &Path, writer: &Writer) -> Result<Vec<String>,
     };
     let mut notes = Vec::new();
     for (branch, worktree) in runs {
-        let why = match gone(root, &branch, &worktree) {
+        let why = match gone_in(refs, root, &branch, &worktree) {
             Ok(Some(why)) => why,
             Ok(None) => {
                 if let Some(pids) = dead.get(&branch) {
