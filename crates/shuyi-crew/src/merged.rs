@@ -26,7 +26,7 @@
 //! local branch never gets. A run that only just started is behind nearly any
 //! merge of its branch, so an older tip counts only for one that made a
 //! commit or waits for its merge. Where git can't tell, the run is neither
-//! closed nor offered, and a note says why.
+//! closed nor, where it waits, offered, and a note says why.
 //!
 //! And only by a merge made after the run started (ticket 0215): a ticket is
 //! often worked on the branch that first carried it, whose pull request
@@ -483,12 +483,20 @@ fn close_runs(root: &Path, config: &Config, late: &[Late]) -> Read {
         ));
     }
     for (run, what) in found.unread {
-        read.notes.push(format!(
-            "{}'s run {} isn't closed, nor offered again: {what}",
-            run.item, run.start
-        ));
+        read.notes.push(unread_note(&run, &what));
     }
     read
+}
+
+/// The note on `run`, whose pull request ended, `what` saying why it can't be
+/// told whether with its work. Only one that waits is kept from being offered:
+/// any other is the plan's as before.
+fn unread_note(run: &Run, what: &str) -> String {
+    let offered = if run.waits { ", nor offered again" } else { "" };
+    format!(
+        "{}'s run {} isn't closed{offered}: {what}",
+        run.item, run.start
+    )
 }
 
 /// When what reaches the network from now on has to be done.
@@ -1223,6 +1231,15 @@ mod tests {
                 assert_eq!(count(&found), sorted, "{said}: {found:?}");
             }
         }
+
+        // One that waits for no merge is offered as any idle run is, and its
+        // note says nothing else.
+        let idle = Run {
+            waits: false,
+            ..waits.clone()
+        };
+        assert!(unread_note(&waits, "x").contains("isn't closed, nor offered again: x"));
+        assert!(unread_note(&idle, "x").ends_with("isn't closed: x"));
 
         // Where no list names a merged head, nothing is known of it.
         let mut found = Found::default();
