@@ -158,7 +158,7 @@ unwatched    Not watched live: #12 (checked every 15 seconds: GitHub allows no m
 ```
 
 - **Watched live** means: a watcher holds its lock, it looked less than 3
-  minutes ago, the conductor's own session started it, and its record says
+  minutes ago or is in a call whose own deadline isn't over (0291), the conductor's own session started it, and its record says
   `live` for that pull request. One of another chat wakes nobody here, so
   it counts as none. The watcher Shuyi Crew starts beside a course of chats
   counts by the course its record names (0258).

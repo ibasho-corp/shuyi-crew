@@ -32,7 +32,7 @@ use shuyi_crew::fix::{PrState, pr_word};
 
 use crate::config::{Config, Land};
 use crate::fix_cmd::plain_branch;
-use crate::github::{self, Pr, Sought, State};
+use crate::github::{self, Depth, Pr, Sought, State};
 use crate::merged::branches_of_runs;
 use crate::others::{self, Ended, Host};
 use crate::prose::short;
@@ -41,6 +41,7 @@ use crate::run::{ProjectCommand, check_id};
 use crate::store::{
     Event, Kind, PrLine, Store, Waits, Writer, idle, open_starts, paused, start_item, waits,
 };
+use crate::watch::question::Told;
 use crate::{git, refusal, rerun};
 
 /// The help lines of this subcommand.
@@ -151,6 +152,7 @@ impl From<github::Verdict> for Verdict {
         match verdict {
             github::Verdict::Ready(note) => Self::new(READY, note),
             github::Verdict::Waiting(why) => Self::waiting(why),
+            github::Verdict::Unread(why) => Self::unread(&why),
             github::Verdict::Unsettled => Self {
                 settling: true,
                 ..Self::waiting(UNSETTLED)
@@ -375,28 +377,72 @@ fn add(root: &Path, config: &Config, named: &Named) -> Result<String, String> {
              repository can be added"
         )));
     }
-    if let Some(item) = crate::hosted::item_of(root, &repo, &events, &pr)? {
-        return Ok(format!(
-            "{named} is {item}'s, which the course has already."
-        ));
+    Ok(match join(root, &store, &repo, &pr, false)? {
+        Joined::Added => format!("{named} is on the course."),
+        Joined::Already => format!("{named} is on the course already."),
+        Joined::Items(item) => format!("{named} is {item}'s, which the course has already."),
+        Joined::Kept => return Err(no_course()),
+    })
+}
+
+/// What came of putting a pull request on the course.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Joined {
+    /// It is on the course now.
+    Added,
+    /// It was.
+    Already,
+    /// It is this item's.
+    Items(String),
+    /// It stays off: no course is in force, or somebody dropped it and this
+    /// wasn't asked for.
+    Kept,
+}
+
+/// Puts `pr`, an open one of `repo`, on the course in force; `by_itself`
+/// where nobody asked for it (ticket 0295), which never brings back one that
+/// was dropped.
+pub fn join(
+    root: &Path,
+    store: &Store,
+    repo: &str,
+    pr: &Pr,
+    by_itself: bool,
+) -> Result<Joined, String> {
+    let refused = |events: &[Event]| {
+        let is_it = |e: &Event| {
+            matches!(e.kind, Kind::PullRequestDropped { number, ended: None, .. }
+                if number == pr.number)
+        };
+        if crate::course::added(events)
+            .iter()
+            .any(|a| a.number == pr.number)
+        {
+            return Some(Joined::Already);
+        }
+        let stays = crate::course::now(events).is_none() || (by_itself && events.iter().any(is_it));
+        stays.then_some(Joined::Kept)
+    };
+    let events = store.events()?;
+    // Which item has it may take a call to tell.
+    if by_itself && let Some(refused) = refused(&events) {
+        return Ok(refused);
+    }
+    if let Some(item) = crate::hosted::item_of(root, repo, &events, pr)? {
+        return Ok(Joined::Items(item));
     }
     let writer = Writer::here(root);
     let lock = store.lock()?;
-    let events = lock.events()?;
-    if crate::course::now(&events).is_none() {
-        return Err(no_course());
-    }
-    let added = crate::course::added(&events);
-    if added.iter().any(|a| a.number == pr.number) {
-        return Ok(format!("{named} is on the course already."));
+    if let Some(refused) = refused(&lock.events()?) {
+        return Ok(refused);
     }
     let kind = Kind::PullRequestAdded {
         number: pr.number,
-        title: pr.title,
-        pr_branch: pr.branch,
+        title: pr.title.clone(),
+        pr_branch: pr.branch.clone(),
     };
     lock.append(kind, &writer)?;
-    Ok(format!("{named} is on the course."))
+    Ok(Joined::Added)
 }
 
 /// `pr --drop`: takes the pull request `named` off the course.
@@ -493,10 +539,12 @@ fn of_item(root: &Path, config: &Config, item: &str, wait: bool) -> Result<ExitC
             let sought = Sought {
                 branch: &run.branch,
                 number: None,
+                open: None,
+                unread: false,
                 tip: tip.as_deref(),
             };
             let taken = branches_of_runs(&events);
-            let read = github::read_runs(root, &repo, &[sought], &taken, end)
+            let read = github::read_runs(root, &repo, &[sought], &taken, Depth::Checks, end)
                 .remove(&run.branch)
                 .unwrap_or_else(|| Err("GitHub's answer leaves it out".to_owned()));
             of_github(root, config, &repo, &mut run, read, start.at, end)
@@ -710,7 +758,14 @@ fn left(end: Instant) -> u64 {
 /// [`verdict`] by Shuyi Crew itself, of `run`'s branch in `repo`, where the
 /// project's `land.pr_state` says where it stands.
 fn judged(root: &Path, config: &Config, repo: &str, run: &Run, end: Instant) -> Verdict {
-    match github::of_branch(root, repo, &run.branch, end) {
+    let sought = Sought {
+        branch: &run.branch,
+        number: None,
+        open: None,
+        unread: false,
+        tip: None,
+    };
+    match github::one(root, repo, sought, end) {
         Ok(prs) => match github::current(&prs).filter(|pr| pr.state == State::Open) {
             Some(pr) => verdict(root, config, run, Some((repo, pr)), end),
             None => Verdict::waiting("its branch has no pull request"),
@@ -903,7 +958,27 @@ fn line(run: &Run, verdict: &Verdict) -> PrLine {
         settling: verdict.settling,
         again: verdict.again,
         unread: verdict.unread,
+        head: None,
+        told: None,
     }
+}
+
+/// What the line of a pull request with no item says of its merge (ticket
+/// 0295), which is the user's: `told` has what was printed before. Each of
+/// its commits is called ready once.
+fn owned(mut line: PrLine, head: &str, told: &Told) -> PrLine {
+    line.head = Some(head.to_owned());
+    let knows = line.verdict != FIX && told.knows(&line);
+    line.told = knows.then(|| head.to_owned());
+    let words = match (line.verdict.as_str(), knows) {
+        (READY, false) => ": every check is green. Tell the user that it is theirs to merge.",
+        (READY | WAITING, true) => "; the user was told that it is theirs to merge",
+        _ => return line,
+    };
+    // The words stay whole, whatever its title.
+    let most = (LINE_BYTES - 3).saturating_sub(words.len() + 3);
+    line.line = short(&line.line, most) + words;
+    line
 }
 
 /// What a line says once a pull request couldn't be read for
@@ -978,10 +1053,13 @@ fn read(
         .map(|(run, tip)| Sought {
             branch: run.key(),
             number: run.added.as_ref().map(|(number, _)| *number),
+            open: None,
+            unread: false,
             tip: tip.as_deref(),
         })
         .collect();
-    let read = github::read_runs(root, repo, &sought, &branches_of_runs(events), end);
+    let taken = branches_of_runs(events);
+    let read = github::read_runs(root, repo, &sought, &taken, Depth::Checks, end);
     // One an item has now has that item's line alone.
     let items: BTreeSet<u64> = (runs.iter())
         .filter(|run| run.added.is_none())
@@ -991,13 +1069,19 @@ fn read(
         .collect();
     let own = |run: &Run| (run.added.as_ref()).is_none_or(|(number, _)| !items.contains(number));
     let runs: Vec<Run> = runs.iter().filter(|run| own(run)).cloned().collect();
+    let told = Store::open(root).map_or_else(|_| Told::default(), |store| Told::read(&store));
     let of_run = |mut run: Run| -> Option<PrLine> {
         match read.get(run.key())? {
             Ok(prs) => {
                 let pr = github::current(prs).filter(|pr| pr.state == State::Open)?;
                 run.pr = Some(format!("#{}", pr.number));
                 let verdict = verdict(root, config, &run, Some((repo, pr)), end);
-                Some(line(&run, &verdict))
+                let line = line(&run, &verdict);
+                Some(if run.added.is_some() {
+                    owned(line, pr.head.commit(), &told)
+                } else {
+                    line
+                })
             }
             // Only a run handed back is known to have one.
             Err(why) => (run.worker.is_none()).then(|| line(&run, &Verdict::unread(why))),
@@ -1011,7 +1095,12 @@ fn side_by_side(runs: &[Run], one: &(dyn Fn(&Run) -> Option<PrLine> + Sync)) -> 
     std::thread::scope(|scope| {
         let reads: Vec<_> = runs
             .iter()
-            .map(|run| (run, scope.spawn(move || one(run))))
+            .map(|run| {
+                (
+                    run,
+                    scope.spawn(shuyi_crew::deadline::same(move || one(run))),
+                )
+            })
             .collect();
         reads
             .into_iter()
@@ -1106,7 +1195,12 @@ pub fn prose(lines: &[PrLine]) -> Vec<String> {
     if crate::prose::fits(&whole, bytes) {
         return whole;
     }
-    let mut kept: Vec<String> = whole.iter().map(|l| short(l, 110)).collect();
+    // What the user is to be told is said whole.
+    let most = |l: &PrLine| {
+        let owed = l.head.is_some() && l.verdict == READY && l.told.is_none();
+        if owed { LINE_BYTES } else { 110 }
+    };
+    let mut kept: Vec<String> = lines.iter().map(|l| short(&l.line, most(l))).collect();
     let more = |n: usize| format!("{n} more open pull requests: `shuyi-crew pr <item>` says each.");
     let mut cut = 0;
     while kept.len() > 1 && !crate::prose::fits(&kept, bytes.saturating_sub(more(99_999).len() + 1))
@@ -1433,7 +1527,13 @@ impl Watching {
             return was_lost || (was_ready && (self.once || at.saturating_sub(since) >= SETTLE));
         }
         self.unsettled.remove(now.key());
-        was_lost || was.is_some_and(|w| w.settling) || was_ready != (now.verdict == READY)
+        // Another commit of one with no item is ready anew (ticket 0295).
+        let another = was.is_some_and(|w| w.head.is_some() && w.head != now.head);
+        let is_ready = now.verdict == READY;
+        was_lost
+            || was.is_some_and(|w| w.settling)
+            || was_ready != is_ready
+            || (is_ready && another)
     }
 }
 

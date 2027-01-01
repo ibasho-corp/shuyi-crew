@@ -3,7 +3,7 @@ id: "0236"
 title: "A branch whose work is merged holds no claim and isn't shown as running, whether or not its run was ever journaled as started"
 type: bug
 change: fix
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
@@ -62,6 +62,13 @@ raised numbers. In a scratch repository with `--agents 2`, one holder and
 three free items, `plan` rightly ran two and held the third with `cap: 3 of
 3 running`; `status` said `cap 2` and, below it, the same `3 of 3`. A run
 that only waits (0195) goes through the same code.
+
+**Seen again on 2026-12-31**, on a branch that isn't merged and never had a
+worker: `tickets-release-0-4-1` (#256) holds only tickets. Its two commits
+claimed them (E6126, E6141), and with a limit of 4 the main chat read `5 of 5
+running`. By `wave::cap` it took no worker's place, but the line had the main
+chat believe so. The last point of *In* is the fix for it, whether or not the
+branch ever merges.
 
 **The fixes that didn't hold:** 0183 (a merged run holds no slot) took
 "every open start" as its class. 0134 named this very kind of run in its
@@ -222,6 +229,9 @@ A suggested plan.
 - [ ] With a limit of 2, one holder and three free items, `plan` runs two
       and holds the third with `cap: 2 of 2 running`; the same with a run
       that only waits in the holder's place.
+- [ ] The same where the holder is an open pull request's branch that adds only
+      tickets: the item that is free starts, and neither `status` nor `plan`
+      counts that branch as a worker at work.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required

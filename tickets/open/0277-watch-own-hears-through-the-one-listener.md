@@ -3,7 +3,7 @@ id: "0277"
 title: "A session that waits for its own merge uses the listener the clone already has: `watch-own` waits as `shuyi-crew pr --wait` does, and both listen for the watcher's event types"
 type: infra
 change: fix
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

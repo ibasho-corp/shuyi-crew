@@ -2,7 +2,7 @@
 id: "0246"
 title: "A chat's last folder that Crew made is removed once its item landed and the chat is done with it, not only when another course is set or this one is ended"
 type: bug
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

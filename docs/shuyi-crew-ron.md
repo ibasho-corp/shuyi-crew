@@ -358,8 +358,8 @@ says so.
 
 Where `origin` is on `github.com` (by its URL's host, never by a folder or
 a longer name that has it), Shuyi Crew reads the course's pull requests
-itself, through `gh` with the sign-in it has, in one question for all of
-them (ticket 0254). A project names nothing for it. Each of `land.pr_state`
+itself, through `gh` with the sign-in it has, a few at a time (tickets 0254
+and 0294). A project names nothing for it. Each of `land.pr_state`
 and `land.pr_ready` that is named is asked in place of that reading; a
 project on another host names both, else nobody reads its pull requests,
 and Crew says so once.
@@ -982,7 +982,8 @@ timed out after 600s: `commands.items` (`cargo xtask tickets ready`)
 
 `land.pr_state` keeps its own limit, `land --wait` ([`land.md`](land.md));
 the watcher reads a course's at once, under one `network_git_secs`.
-A git call that doesn't reach a remote has no deadline.
+A git call that doesn't reach a remote has no deadline, but in the pass of
+`watch --until-event` (ticket 0291): `command_secs`.
 
 A push under `push_secs` that has run for `network_git_secs` says once,
 on standard error, that the pre-push hook may still be running, and until

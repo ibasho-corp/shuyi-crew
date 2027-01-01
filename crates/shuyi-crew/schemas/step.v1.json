@@ -156,7 +156,9 @@
           "verdict": { "enum": ["ready", "waiting", "needs a fix"] },
           "line": { "type": "string", "maxLength": 300 },
           "settling": { "type": "boolean", "description": "It waits only for the host to work out whether it merges." },
-          "again": { "type": "boolean", "description": "It needs the base taken in and its checks run again (ticket 0212): its run is offered under `resume`." }
+          "again": { "type": "boolean", "description": "It needs the base taken in and its checks run again (ticket 0212): its run is offered under `resume`." },
+          "head": { "type": "string", "description": "The head commit of one with no item (ticket 0295)." },
+          "told": { "type": "string", "description": "That commit again, where it was said before that it is ready and the user's to merge (ticket 0295)." }
         }
       }
     },

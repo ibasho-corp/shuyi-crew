@@ -6,7 +6,8 @@
 //! Whether a watcher runs is read from this computer alone: the lock it
 //! holds, and what it says of itself in its record ([`watcher`]). One of
 //! another chat wakes that chat, or nobody once it is closed, so it counts
-//! as none, and so does one that no longer looks.
+//! as none, and so does one that no longer looks and is in no call that may
+//! still take its time.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -67,12 +68,20 @@ pub fn watcher(store: &Store, events: &[Event]) -> Watcher {
 /// live now.
 pub fn hears(store: &Store, branch: &str) -> bool {
     let live = |r: WatcherRecord| {
-        question::now().saturating_sub(r.looked) < LOOKED
+        is_at_work(&r, question::now())
             && r.prs
                 .iter()
                 .any(|w| w.branch == branch && w.heard == "live")
     };
     store.watcher_runs() && store.watcher_record().is_some_and(live)
+}
+
+/// Whether the watcher of `record` looked lately, or at `now` is in a call
+/// whose own time isn't over (ticket 0291): one that hangs counts as stopped
+/// once that is.
+fn is_at_work(record: &WatcherRecord, now: u64) -> bool {
+    now.saturating_sub(record.looked) < LOOKED
+        || record.at.as_ref().is_some_and(|at| now < at.until)
 }
 
 /// What the watcher of `record`, which holds its lock, is at `now` to the
@@ -81,7 +90,7 @@ fn judged(record: WatcherRecord, conductor: Option<&str>, now: u64) -> Watcher {
     if conductor.is_some_and(|c| record.session.as_deref() != Some(c)) {
         return Watcher::None(OTHER_CHAT);
     }
-    if now.saturating_sub(record.looked) >= LOOKED {
+    if !is_at_work(&record, now) {
         return Watcher::None("the watcher that runs has stopped looking");
     }
     Watcher::Runs(record)
@@ -537,6 +546,7 @@ pub fn a_let_go() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::At;
 
     fn record(session: Option<&str>, looked: u64) -> WatcherRecord {
         WatcherRecord {
@@ -558,6 +568,29 @@ mod tests {
         assert!(!runs(record(None, 1000), Some("a"), 1000));
         // Where the harness names no session, nothing tells them apart.
         assert!(runs(record(None, 1000), None, 1000));
+    }
+
+    /// Ticket 0291: one at work on a call is no stopped one, however long ago
+    /// it looked, and one whose call is past its own time is.
+    #[test]
+    fn a_watcher_in_a_call_counts_until_the_calls_time_is_over() {
+        let at = At {
+            what: "`commands.footprint`".to_owned(),
+            until: 2600,
+        };
+        let in_it = WatcherRecord {
+            at: Some(at),
+            ..record(Some("a"), 1000)
+        };
+        let runs = |conductor, now| {
+            matches!(
+                judged(in_it.clone(), Some(conductor), now),
+                Watcher::Runs(_)
+            )
+        };
+        assert!(runs("a", 2599));
+        assert!(!runs("a", 2600));
+        assert!(!runs("b", 2599), "it still wakes another chat");
     }
 
     fn watched(heard: &str, why: &str, on_github: bool) -> Watched {

@@ -2,7 +2,7 @@
 id: "0268"
 title: "An item kept for later comes off the course with one call and stays off, taking no worker slot; and a course set before milestones were recorded takes in no follow-up planned for a release once its own items have all landed"
 type: bug
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

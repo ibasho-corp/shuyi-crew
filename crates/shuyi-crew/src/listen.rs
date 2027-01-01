@@ -348,6 +348,20 @@ enum Said {
     Word(u64, String),
     /// One of the two ended.
     End(u64),
+    /// Something else its watcher waits for came ([`Waker`]).
+    Wake,
+}
+
+/// Ends a [`Listen::wait`] from another thread.
+#[derive(Debug, Clone)]
+pub struct Waker(mpsc::Sender<Said>);
+
+impl Waker {
+    /// Ends the wait now, or the next one at once.
+    pub fn wake(&self) {
+        // With nobody left to wait, there is nobody to wake.
+        let _ = self.0.send(Said::Wake);
+    }
 }
 
 /// A listener at work.
@@ -462,7 +476,7 @@ fn listed(root: &Path) -> Result<Vec<Row>, String> {
 
 /// The number of the pull request of `repo` at `url`, whatever the case; of
 /// anything else none.
-fn number_in(url: &str, repo: &str) -> Option<u64> {
+pub fn number_in(url: &str, repo: &str) -> Option<u64> {
     let url = url.to_ascii_lowercase();
     let own = format!("https://{}/{repo}/pull/", github::HOST).to_ascii_lowercase();
     url.strip_prefix(&own)?.parse().ok()
@@ -477,6 +491,9 @@ pub struct Heard {
     pub look: bool,
     /// An event came, whatever it says: the verdicts too.
     pub event: bool,
+    /// A listener attached: what came before it wasn't heard. With neither,
+    /// only what isn't heard is to be read (ticket 0294).
+    pub attached: bool,
 }
 
 /// A line to say once, and to journal: live watching stopped, or is back.
@@ -542,7 +559,7 @@ impl Listen {
         self.off = None;
         self.version = None;
         self.full = false;
-        self.heard.look = false;
+        self.heard = Heard::default();
     }
 
     /// Whether GitHub can't be asked, so a merge is looked for with git.
@@ -763,7 +780,9 @@ impl Listen {
 
     /// Takes in what one of the pipes said.
     fn take(&mut self, said: Said) {
-        let (Said::Event(start) | Said::Word(start, _) | Said::End(start)) = &said;
+        let (Said::Event(start) | Said::Word(start, _) | Said::End(start)) = &said else {
+            return;
+        };
         let start = *start;
         let Some(running) = self
             .ears
@@ -775,22 +794,21 @@ impl Listen {
         };
         match said {
             Said::Event(_) => {
-                self.heard = Heard {
-                    look: true,
-                    event: true,
-                };
+                self.heard.look = true;
+                self.heard.event = true;
             }
             Said::Word(_, word) => {
                 if word.to_lowercase().contains("listening for events") {
                     running.attached = Some(Instant::now());
                     self.heard.look = true;
+                    self.heard.attached = true;
                 }
                 if running.words.len() < WORDS {
                     running.words.push_str(&word);
                 }
             }
             // Both pipes end with it, so the second finds it ended.
-            Said::End(_) => {}
+            Said::End(_) | Said::Wake => {}
         }
     }
 
@@ -853,6 +871,11 @@ impl Listen {
         while let Ok(said) = self.from.recv_timeout(Duration::from_millis(100)) {
             self.take(said);
         }
+    }
+
+    /// What ends a wait from another thread.
+    pub fn waker(&self) -> Waker {
+        Waker(self.to.clone())
     }
 
     /// Waits for a listener's word, for `span` at most.
@@ -923,6 +946,11 @@ impl Listen {
             Tidy::Due(_) | Tidy::Done => None,
         };
         poll.into_iter().chain(next).chain(tidy).min()
+    }
+
+    /// Whether a listener hears the pull request `number` now.
+    pub fn hears(&self, number: u64) -> bool {
+        self.ears.get(&number).is_some_and(Ear::live)
     }
 
     /// How the open pull request `number` is watched now: `live`, or

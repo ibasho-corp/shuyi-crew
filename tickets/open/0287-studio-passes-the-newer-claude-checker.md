@@ -2,12 +2,12 @@
 id: "0287"
 title: "`claude plugin validate --strict studio` passes on the Claude Code people run: four type errors its newer checker finds in Studio and its tests are fixed, and CI uses that checker"
 type: bug
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: sonnet-5.6 / gpt-6.1-terra
 effort: low
 status: todo
 blocked_by: []
-nick_input: none
+nick_input: sign-off
 completed:
 ---
 
@@ -36,7 +36,8 @@ four alone would leave the next ones unseen.
 
 ## Nick input
 
-None.
+**Sign-off:** the studio pane looks as before. Only a type in `map.ts` changes,
+but a change to a file Studio draws with always waits for his yes (0132).
 
 ## Scope
 

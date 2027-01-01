@@ -634,6 +634,7 @@ fn write_json(store: &Store, name: &str, value: &impl Serialize) -> Result<(), S
 }
 
 fn note(root: &Path, store: &Store, kind: Kind) -> Result<(), String> {
+    let _own = shuyi_crew::deadline::alone();
     store.lock()?.append(kind, &Writer::here(root)).map(|_| ())
 }
 
@@ -651,6 +652,9 @@ fn turn(store: &Store, item: &str) -> Result<LandLock, String> {
     loop {
         if let Some(lock) = store.try_preview(&holder(item))? {
             return Ok(lock);
+        }
+        if shuyi_crew::deadline::is_cut() {
+            return Err(shuyi_crew::deadline::cut("the wait for the preview"));
         }
         if Instant::now() >= end {
             return Err(format!(
@@ -977,6 +981,46 @@ struct Serve {
     out: PathBuf,
     /// Its process, while it runs: `<pid> <start>`.
     server: PathBuf,
+    /// Holds `token` until the preview is put back: with another or none,
+    /// its command isn't to start.
+    asked: PathBuf,
+    token: String,
+}
+
+impl Serve {
+    /// Whether the preview is still wanted.
+    fn is_asked(&self) -> bool {
+        fs::read_to_string(&self.asked).is_ok_and(|t| t == self.token)
+    }
+
+    /// Writes this process where [`put_back`] finds it. False where that one
+    /// came first, and nothing is to start: it takes `asked` away under the
+    /// same lock, before it looks for the process (ticket 0291).
+    fn publish(&self) -> Result<bool, String> {
+        let _one = asked_lock(&self.asked)?;
+        if !self.is_asked() {
+            return Ok(false);
+        }
+        let pid = std::process::id();
+        let at = process::started(pid).ok_or("this process's start can't be read")?;
+        // Whole at once: a reader never sees half of it.
+        let new = self.server.with_extension("new");
+        fs::write(&new, format!("{pid} {at}"))
+            .and_then(|()| fs::rename(&new, &self.server))
+            .map_err(|e| format!("{}: {e}", self.server.display()))?;
+        Ok(true)
+    }
+}
+
+/// Held while `asked` is taken away, or a process is written as it says.
+fn asked_lock(asked: &Path) -> Result<fs::File, String> {
+    let path = asked.with_extension("lock");
+    let open = || {
+        let file = fs::File::create(&path)?;
+        file.lock()?;
+        Ok(file)
+    };
+    open().map_err(|e: std::io::Error| format!("{}: {e}", path.display()))
 }
 
 /// Starts the project's `land.preview` in `tree`, in a process that
@@ -992,9 +1036,18 @@ fn start(store: &Store, what: &What<'_>, line: &str, tree: &Path) -> Result<Stri
         tree: absolute(tree.to_owned())?,
         out: absolute(dir.join("out.log"))?,
         server: absolute(dir.join("server"))?,
+        asked: absolute(dir.join("asked"))?,
+        token: format!(
+            "{} {}",
+            std::process::id(),
+            std::time::UNIX_EPOCH
+                .elapsed()
+                .map_or(0, |since| since.as_nanos())
+        ),
     };
     fs::write(&serve.out, "").map_err(|e| format!("{}: {e}", serve.out.display()))?;
     remove(&serve.server)?;
+    fs::write(&serve.asked, &serve.token).map_err(|e| format!("{}: {e}", serve.asked.display()))?;
     let state = |url: Option<String>| State {
         item: what.item.to_owned(),
         branch: what.branch.to_owned(),
@@ -1017,6 +1070,9 @@ fn start(store: &Store, what: &What<'_>, line: &str, tree: &Path) -> Result<Stri
             let url = found?;
             write_json(store, "state.json", &state(Some(url.clone())))?;
             return Ok(url);
+        }
+        if shuyi_crew::deadline::is_cut() {
+            return Err(shuyi_crew::deadline::cut("the wait for `land.preview`"));
         }
         let gone = ran && !runs || !ran && began.elapsed().as_secs() > limits.command;
         if gone || began.elapsed().as_secs() > limits.checks.min(COMING_UP) {
@@ -1074,13 +1130,9 @@ pub fn serve() -> ExitCode {
         let create = |p: &Path| fs::File::create(p).map_err(|e| format!("{}: {e}", p.display()));
         let out = create(&serve.out)?;
         let err = create(&serve.out.with_file_name("err.log"))?;
-        let pid = std::process::id();
-        let at = process::started(pid).ok_or("this process's start can't be read")?;
-        // Whole at once: a reader never sees half of it.
-        let new = serve.server.with_extension("new");
-        fs::write(&new, format!("{pid} {at}"))
-            .and_then(|()| fs::rename(&new, &serve.server))
-            .map_err(|e| format!("{}: {e}", serve.server.display()))?;
+        if !serve.publish()? {
+            return Ok(());
+        }
         let command = ProjectCommand::new(
             "land.preview",
             &serve.line,
@@ -1119,6 +1171,7 @@ fn running(store: &Store) -> Option<(u32, u64)> {
 /// Puts back what `state` changed and stops what it started. Run again
 /// after a crash in it, it ends the same.
 fn put_back(root: &Path, store: &Store, state: &State) -> Result<(), String> {
+    let _own = shuyi_crew::deadline::alone();
     let dir = folder(store);
     if let Some(swap) = &state.studio {
         // The chat's folder may be gone with its chat.
@@ -1132,6 +1185,12 @@ fn put_back(root: &Path, store: &Store, state: &State) -> Result<(), String> {
         }
     } else {
         let server = dir.join("server");
+        // First: what hasn't started by now never does ([`Serve::publish`]).
+        let asked = dir.join("asked");
+        if asked.exists() {
+            let _one = asked_lock(&asked)?;
+            remove(&asked)?;
+        }
         if let Some((pid, at)) = running(store)
             && !shuyi_crew::deadline::stop_tree(pid, at)
         {
@@ -1145,6 +1204,7 @@ fn put_back(root: &Path, store: &Store, state: &State) -> Result<(), String> {
 
 /// Takes down what `state` says is shown, and journals it, `why`.
 fn take_down(root: &Path, store: &Store, state: &State, why: &str) -> Result<(), String> {
+    let _own = shuyi_crew::deadline::alone();
     put_back(root, store, state)?;
     note(
         root,
@@ -1239,6 +1299,8 @@ fn settled(root: &Path, config: &Config, store: &Store) -> Result<Vec<String>, S
         }
         let shown = match show(root, store, &onto, &what) {
             Ok(shown) => shown,
+            // Its watcher ends: the next one's pass shows it.
+            Err(_) if shuyi_crew::deadline::is_cut() => break,
             Err(why) => {
                 // Journaled, so that no later pass tries it over and over.
                 journal(root, store, &what, "none", None, Some(why.clone()))?;
@@ -1285,6 +1347,34 @@ fn over(events: &[Event], store: &Store, state: &State) -> Option<&'static str> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ticket 0291: a preview put back before its process said where it is
+    /// never starts its command, however late that process comes.
+    #[test]
+    fn a_preview_put_back_before_its_process_came_never_starts() {
+        let dir = std::env::temp_dir().join(format!("shuyi-crew-asked-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let of = |token: &str| Serve {
+            line: String::new(),
+            item: String::new(),
+            branch: String::new(),
+            tree: dir.clone(),
+            out: dir.join("out.log"),
+            server: dir.join("server"),
+            asked: dir.join("asked"),
+            token: token.to_owned(),
+        };
+        let (old, new) = (of("1"), of("2"));
+        assert_eq!(old.publish(), Ok(false), "it was put back");
+        assert!(!old.server.exists());
+        // The next preview is none of the old process's.
+        fs::write(&new.asked, &new.token).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(old.publish(), Ok(false));
+        assert_eq!(new.publish(), Ok(true));
+        assert!(new.server.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn only_an_address_of_the_users_own_is_shown() {

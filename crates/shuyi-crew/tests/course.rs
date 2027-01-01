@@ -2025,6 +2025,315 @@ fn a_run_fast_forwarded_to_a_newer_main_is_not_closed() {
     }
 }
 
+// ---- A merge of more than the local branch (0307) --------------------------
+
+/// The reads and the merges a landing is proven by: by GitHub's answer alone
+/// or with `land.pr_state`'s, of a squash or a merge commit.
+const PROOFS: [(&str, bool, bool); 4] = [
+    ("gh-squash", true, true),
+    ("gh-merge", true, false),
+    ("state-squash", false, true),
+    ("state-merge", false, false),
+];
+
+/// A run of [`on_a_merged_branch`] that made a commit, pushed it and waits
+/// for its merge: the project, the run's worktree, and a clone that stands
+/// in for GitHub's own side, where its *Update branch* has added a merge of a
+/// newer `main` to the branch, as its pull request #2.
+fn updated_on_github(name: &str, gh: bool) -> (PathBuf, PathBuf, PathBuf) {
+    updated_after(name, gh, &["--waits", "merge"])
+}
+
+/// [`updated_on_github`], the run's session ended with `flags`.
+fn updated_after(name: &str, gh: bool, flags: &[&str]) -> (PathBuf, PathBuf, PathBuf) {
+    let (dir, worktree) = on_a_merged_branch(name, gh);
+    let origin = dir
+        .with_file_name(format!("{name}-host"))
+        .join("r.git")
+        .to_string_lossy()
+        .replace('\\', "/");
+    if !gh {
+        on_github::origin(&dir, Path::new(&origin));
+        on_github::gh(&dir);
+    }
+    work(&worktree, "0001");
+    git(&worktree, &["push", "--quiet", "origin", "t0001-x"]);
+    ends(&dir, "0001", "ended-unfinished", flags);
+    let host = dir.with_file_name(format!("{name}-github"));
+    let _ = fs::remove_dir_all(&host);
+    git(
+        &dir,
+        &["clone", "--quiet", &origin, &host.to_string_lossy()],
+    );
+    for (key, value) in [
+        ("user.name", "GitHub"),
+        ("user.email", "github@example.invalid"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git(&host, &["config", key, value]);
+    }
+    git(&host, &["switch", "--quiet", "main"]);
+    write(&host, "newer.txt", "another's work\n");
+    git(&host, &["add", "newer.txt"]);
+    git(&host, &["commit", "--quiet", "-m", "newer"]);
+    git(&host, &["switch", "--quiet", "t0001-x"]);
+    let update = ["merge", "--quiet", "--no-ff", "-m", "update", "main"];
+    git(&host, &update);
+    (dir, worktree, host)
+}
+
+/// GitHub merges #2 of [`updated_on_github`], squashed or not, and deletes
+/// its branch. Returns the merged head, which the project lacks.
+fn github_merges(dir: &Path, host: &Path, squash: bool) -> String {
+    let head = git(host, &["rev-parse", "HEAD"]);
+    git(host, &["switch", "--quiet", "main"]);
+    if squash {
+        git(host, &["merge", "--quiet", "--squash", "t0001-x"]);
+        git(host, &["commit", "--quiet", "-m", "squashed"]);
+    } else {
+        let merge = ["merge", "--quiet", "--no-ff", "-m", "merged", "t0001-x"];
+        git(host, &merge);
+    }
+    let kept = "t0001-x:refs/pull/2/head";
+    let push = ["push", "--quiet", "origin", "main", kept, ":t0001-x"];
+    git(host, &push);
+    let first = git(dir, &["rev-parse", "main^2"]);
+    gh_lists(dir, &first, Some((&head, "2099-01-01T00:00:00Z")));
+    assert!(!has(dir, &head), "the project has the merged head already");
+    head
+}
+
+/// Whether the project has the commit.
+fn has(dir: &Path, commit: &str) -> bool {
+    Command::new("git")
+        .args(["cat-file", "-e", commit])
+        .current_dir(dir)
+        .output()
+        .is_ok_and(|out| out.status.success())
+}
+
+/// A step's notes.
+fn notes_of(step: &Value) -> String {
+    step["notes"].to_string()
+}
+
+/// The report of 2026-12-31: GitHub added a merge of `main` to the branch
+/// before it merged, and the local branch never got it. Nothing is missing,
+/// so the run is closed, its head fetched where the merge didn't bring it,
+/// and isn't offered again. On a `main` without ticket 0307 it is, as merged
+/// "without the branch's tip", but by `land.pr_state` with a merge commit.
+#[test]
+fn a_run_behind_what_merged_is_landed() {
+    for (proof, gh, squash) in PROOFS {
+        let (dir, worktree, host) = updated_on_github(&format!("behind-{proof}"), gh);
+        // A change not committed stays, and its worktree with it.
+        if squash {
+            write(&worktree, "src/0001.rs", "// not committed\n");
+        }
+        github_merges(&dir, &host, squash);
+        let landed = step(&dir, &["--agents", "2"]);
+        let finished = landed_finishes(&dir);
+        assert_eq!(finished.len(), 1, "{proof}: {landed}");
+        assert_eq!(items_of(&landed["resume"]), Vec::<String>::new());
+        let notes = notes_of(&landed);
+        assert!(!notes.contains("without the branch's tip"), "{notes}");
+        let row = if squash { "kept" } else { "removed" };
+        assert_eq!(items_of(&landed[row]), ["0001"], "{proof}: {landed}");
+        assert_eq!(worktree.join("src/0001.rs").is_file(), squash, "{landed}");
+    }
+}
+
+/// The same with a commit in the local branch that what merged lacks: that
+/// one is work still to land, so the run stays open and is offered again,
+/// with the warning.
+#[test]
+fn a_run_with_a_commit_the_merge_lacks_is_offered_again() {
+    for (proof, gh, squash) in PROOFS {
+        let (dir, worktree, host) = updated_on_github(&format!("lacks-{proof}"), gh);
+        write(&worktree, "src/0001.rs", "// more\n");
+        git(&worktree, &["commit", "--quiet", "-am", "more"]);
+        github_merges(&dir, &host, squash);
+        let answer = step(&dir, &["--agents", "2"]);
+        assert_eq!(items_of(&answer["resume"]), ["0001"], "{proof}: {answer}");
+        assert_eq!(landed_finishes(&dir).len(), 0, "{proof}: {answer}");
+        let notes = notes_of(&answer);
+        assert!(
+            notes.contains("waits for a merge that won't come")
+                && notes.contains("merged without the branch's tip"),
+            "{proof}: {notes}"
+        );
+    }
+}
+
+/// A merged head that isn't to be had, and one nothing names, prove nothing
+/// either way: the run waits on, isn't offered, and the note says why and
+/// the call that closes it, which does.
+#[test]
+fn a_merge_that_cant_be_read_leaves_its_run_waiting() {
+    for (name, gh) in [("unread-gh", true), ("unread-state", false)] {
+        let (dir, worktree, host) = updated_on_github(name, gh);
+        github_merges(&dir, &host, true);
+        let first = git(&dir, &["rev-parse", "main^2"]);
+        let gone = "ab".repeat(20);
+        let second = (gone.as_str(), "2099-01-01T00:00:00Z");
+        gh_lists(&dir, &first, Some(second));
+        let answer = step(&dir, &["--agents", "2"]);
+        assert_eq!(items_of(&answer["waiting"]), ["0001"], "{name}: {answer}");
+        assert_eq!(items_of(&answer["resume"]), Vec::<String>::new());
+        let notes = notes_of(&answer);
+        let why = notes.contains("can't be read") && notes.contains(&gone);
+        assert!(why, "{name}: {notes}");
+        closes_by_its_note(&dir, &worktree, &notes);
+    }
+
+    // `land.pr_state` alone, its word with no commit: a guess no more.
+    let dir = three_runs("unnamed-state");
+    ends(&dir, "0001", "ended-unfinished", &["--waits", "merge"]);
+    pr_is(&dir, "0001", "merged");
+    let answer = step(&dir, &["--agents", "1"]);
+    assert_eq!(items_of(&answer["waiting"]), ["0001"], "{answer}");
+    assert_eq!(items_of(&answer["resume"]), Vec::<String>::new());
+    let notes = notes_of(&answer);
+    assert!(notes.contains("nothing names the commit"), "{notes}");
+    closes_by_its_note(&dir, &worktree_of(&dir, "0001"), &notes);
+}
+
+/// An idle run that said nothing of a wait is withheld all the same while
+/// what merged can't be read: in the step, and in every plan that reads no
+/// pull request, as the stop hook's. Once it can be read, it is closed, or
+/// offered again where it has a commit the merge lacks.
+#[test]
+fn an_idle_run_whose_merge_cant_be_read_is_withheld_too() {
+    for (name, gh, more) in [
+        ("idle-gh", true, false),
+        ("idle-state", false, false),
+        ("idle-more", true, true),
+    ] {
+        let (dir, worktree, host) = updated_after(name, gh, &[]);
+        if more {
+            write(&worktree, "src/0001.rs", "// more\n");
+            git(&worktree, &["commit", "--quiet", "-am", "more"]);
+        }
+        let head = github_merges(&dir, &host, true);
+        let first = git(&dir, &["rev-parse", "main^2"]);
+        let at = "2099-01-01T00:00:00Z";
+        gh_lists(&dir, &first, Some((&"ab".repeat(20), at)));
+        let finishes = count(&dir, "finish");
+        for _ in 0..2 {
+            let answer = step(&dir, &["--agents", "2"]);
+            assert_eq!(items_of(&answer["resume"]), Vec::<String>::new());
+            assert_eq!(items_of(&answer["waiting"]), ["0001"], "{name}: {answer}");
+            let notes = notes_of(&answer);
+            assert!(notes.contains("nor offered again"), "{name}: {notes}");
+        }
+        assert_eq!(count(&dir, "finish"), finishes + 1, "{name}: said once");
+        let stop = stop_hook(&dir, false);
+        assert!(!stop.contains("0001"), "{name}: {stop}");
+
+        gh_lists(&dir, &first, Some((&head, at)));
+        let answer = step(&dir, &["--agents", "2"]);
+        let landed = landed_finishes(&dir).len();
+        let resumed = items_of(&answer["resume"]).len();
+        let (no, yes) = (usize::from(!more), usize::from(more));
+        assert_eq!((landed, resumed), (no, yes), "{name}: {answer}");
+    }
+}
+
+/// The call `notes` names closes the one run they are of.
+fn closes_by_its_note(dir: &Path, worktree: &Path, notes: &str) {
+    assert!(!notes.contains("without the branch's tip"), "{notes}");
+    assert_eq!(landed_finishes(dir).len(), 0, "{notes}");
+    let call = notes
+        .split("`shuyi-crew ")
+        .find_map(|part| part.split_once("` closes it"))
+        .map_or_else(|| panic!("no call in {notes}"), |(call, _)| call);
+    ok(worktree, &call.split(' ').collect::<Vec<_>>());
+    assert_eq!(landed_finishes(dir).len(), 1, "{notes}");
+}
+
+/// A run that has made no commit yet is behind nearly any merge of its
+/// branch: one that merged since it started closes it only at its very tip.
+#[test]
+fn a_run_that_made_nothing_is_not_closed_by_a_newer_merge() {
+    for (name, gh) in [("nothing-gh", true), ("nothing-state", false)] {
+        let dir = stale_runs(name, "git config --file prs.cfg pr.{branch}");
+        if gh {
+            let ron = fs::read_to_string(dir.join("shuyi-crew.ron"))
+                .unwrap_or_else(|e| panic!("{e}"))
+                .replace(
+                    ", pr_state: Some(\"git config --file prs.cfg pr.{branch}\")",
+                    "",
+                );
+            assert!(!ron.contains("pr_state"), "{ron}");
+            write(&dir, "shuyi-crew.ron", &ron);
+            let origin = dir.with_file_name(format!("{name}-origin.git"));
+            on_github::origin(&dir, &origin);
+            on_github::gh(&dir);
+        }
+        // Two more, each started at the work it found: one's pull request
+        // merges there, the other's once another clone pushed to it.
+        let mut rows = Vec::new();
+        for (item, newer) in [("5000", false), ("5001", true)] {
+            let branch = format!("t{item}");
+            let at = dir.with_file_name(format!("{name}-{item}"));
+            let _ = fs::remove_dir_all(&at);
+            git(
+                &dir,
+                &[
+                    "worktree",
+                    "add",
+                    "--quiet",
+                    "-b",
+                    &branch,
+                    &at.to_string_lossy(),
+                ],
+            );
+            write(&at, &format!("{item}.txt"), "work\n");
+            git(&at, &["add", "."]);
+            git(&at, &["commit", "--quiet", "-m", "work"]);
+            ok(&at, &["journal", "start", item]);
+            let mut head = git(&at, &["rev-parse", "HEAD"]);
+            if newer {
+                let tree = format!("{head}^{{tree}}");
+                let commit = ["commit-tree", &tree, "-p", &head, "-m", "another's"];
+                head = git(&dir, &commit);
+            }
+            git(&dir, &["merge", "--quiet", "--no-ff", "-m", "merge", &head]);
+            let key = format!("pr.{branch}");
+            git(&dir, &["config", "--file", "prs.cfg", &key, "merged"]);
+            let number = item.parse().unwrap_or_default();
+            let pr = on_github::pr(number, &branch, &head, "0");
+            rows.push(on_github::merged(pr, "2099-01-01T00:00:00Z", "0"));
+        }
+        git(&dir, &["push", "--quiet", "origin", "main"]);
+        git(&dir, &["fetch", "--quiet", "origin"]);
+        if gh {
+            on_github::has(&dir, &rows);
+        }
+        let running = running_in_status(&dir);
+        let landed: Vec<String> = landed_finishes(&dir).into_iter().map(|(i, _)| i).collect();
+        assert!(landed.contains(&"5000".to_owned()), "{name}: {landed:?}");
+        assert!(!landed.contains(&"5001".to_owned()), "{name}: {landed:?}");
+        assert!(running.contains(&"5001".to_owned()), "{name}: {running:?}");
+    }
+}
+
+/// A pull request updated on GitHub and then closed unmerged has the run's
+/// work all the same: its wait is over, and it is offered again.
+#[test]
+fn an_updated_pull_request_closed_unmerged_ends_the_wait() {
+    let (dir, _, host) = updated_on_github("updated-closed", true);
+    git(&host, &["push", "--quiet", "origin", "t0001-x"]);
+    let head = git(&host, &["rev-parse", "HEAD"]);
+    let pr = on_github::pr(2, "t0001-x", &head, "0");
+    on_github::has(&dir, &[on_github::closed(pr, "2099-01-01T00:00:00Z")]);
+    let answer = step(&dir, &["--agents", "2"]);
+    assert_eq!(items_of(&answer["resume"]), ["0001"], "{answer}");
+    let notes = notes_of(&answer);
+    assert!(notes.contains("pull/2 closed unmerged"), "{notes}");
+    assert_eq!(landed_finishes(&dir).len(), 0, "{answer}");
+}
+
 /// The end report's first line.
 fn outcome_line(dir: &Path) -> String {
     let report = ok(dir, &["course", "--report"]);

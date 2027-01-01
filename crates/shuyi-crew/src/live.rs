@@ -25,6 +25,7 @@ use crate::store::{
     Writer, session_of,
 };
 use crate::watch;
+use crate::watch::aside::Aside;
 use crate::watch::question::{self, Asking, Holds, Told};
 
 /// The help lines of these subcommands.
@@ -1107,7 +1108,8 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
     Ok(ExitCode::SUCCESS)
 }
 
-/// `watch`'s loop, as `live`, a [`Live::Watch`], says.
+/// `watch`, as `live`, a [`Live::Watch`], says: with `--until-event` the
+/// watcher ([`watch_until`]), else a pass, and each `every` another.
 fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(), String> {
     let Live::Watch {
         every,
@@ -1120,22 +1122,52 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
     else {
         return Ok(());
     };
-    let (every, once, fetch, until) = (*every, *once, *fetch, *until);
     if until.is_some() {
-        crate::now::not_beside_chats(&store.events()?)?;
+        return watch_until(root, config, store, live);
     }
-    // One watcher a clone (ticket 0255), for as long as this process lives.
-    let _one = if until.is_some() {
-        let Some(lock) = store.watcher()? else {
-            println!("{REPLACED}");
+    loop {
+        let (events, notes) = watch_pass(store, root, config, base.as_deref(), *fetch)?;
+        for note in notes {
+            eprintln!("shuyi-crew: {note}");
+        }
+        // A pass's commands are summed up once a pass, not once a
+        // watcher, which may never end (ticket 0026).
+        crate::stderr::print_summary();
+        for event in &events {
+            println!(
+                "{}",
+                serde_json::to_string(event).map_err(|e| e.to_string())?
+            );
+        }
+        if *once {
             return Ok(());
-        };
-        crate::hosted::begin(store, None);
-        Some(lock)
-    } else {
-        None
+        }
+        std::thread::sleep(Duration::from_secs(*every));
+    }
+}
+
+/// `watch --until-event`'s loop: the host is looked at first, and the
+/// branches' pass runs beside the listening ([`Aside`], ticket 0291).
+fn watch_until(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(), String> {
+    let Live::Watch {
+        every,
+        base,
+        fetch,
+        until: Some(after),
+        ..
+    } = live
+    else {
+        return Ok(());
     };
-    let replaced = || until.is_some() && store.watcher_is_replaced();
+    crate::now::not_beside_chats(&store.events()?)?;
+    // One watcher a clone (ticket 0255), for as long as this process lives.
+    let Some(_one) = store.watcher()? else {
+        println!("{REPLACED}");
+        return Ok(());
+    };
+    crate::hosted::begin(store, None);
+    let _calls = crate::hosted::say_calls(store);
+    let replaced = || store.watcher_is_replaced().then_some(Woke::Replaced);
     let mut watching = crate::ready::Watching::live();
     let mut hosted = Hosted::default();
     let mut timed = true;
@@ -1143,76 +1175,65 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
     // When the verdicts are read again, the host having more to work out.
     let mut verdicts: Option<Instant> = None;
     let mut passing = Passing::default();
+    // Dropped, and so ended, before the lock is let go of.
+    let mut aside = Aside::new(root, config, store, base.as_deref(), *fetch);
+    // Whether the host is looked at, and not only the pass's end seen.
+    let mut looks = true;
     loop {
         // The conductor's last handled event, for the stop hook (ticket
         // 3732): what it waits past is what it has handled.
-        if let Some(n) = until
-            && store.last_handled() != Some(n)
-        {
-            store.handled(n)?;
+        if store.last_handled() != Some(*after) {
+            store.handled(*after)?;
         }
-        let (events, notes) = if timed {
-            let passed = watch_pass(store, root, config, base.as_deref(), fetch)?;
-            due = Instant::now() + Duration::from_secs(every);
-            passed
-        } else {
-            (Vec::new(), Vec::new())
-        };
-        for note in notes {
-            eprintln!("shuyi-crew: {note}");
+        // What the pass wrote is printed with the rest of what is waited
+        // for, once.
+        for note in aside.take()? {
+            hosted.say(note);
         }
-        // A pass's commands are summed up once a pass, not once a
-        // watcher, which may never end (ticket 0026).
+        // Summed up as it goes: a watcher may never end (ticket 0026).
         crate::stderr::print_summary();
-        // With `--until-event`, what this pass wrote is printed with
-        // the rest of what it waited for, once.
-        for event in events.iter().filter(|_| until.is_none()) {
-            println!(
-                "{}",
-                serde_json::to_string(event).map_err(|e| e.to_string())?
-            );
+        // The host, read with no lock held: what merged is journaled
+        // as landed and let go of (ticket 0134), then the course's
+        // open pull requests are answered for (ticket 0185).
+        let news = looks && hosted.pass(root, config, store, timed)?;
+        if timed {
+            // After the look: what merged is heard whatever the pass takes.
+            due = Instant::now() + Duration::from_secs(*every);
+            aside.start(hosted.waker())?;
         }
-        if once {
+        if news && !gather(root, config, store, &mut hosted, &replaced) {
+            println!("{REPLACED}");
             break;
         }
-        if until.is_some() {
-            // The host, read with no lock held: what merged is journaled
-            // as landed and let go of (ticket 0134), then the course's
-            // open pull requests are answered for (ticket 0185).
-            let news = hosted.pass(root, config, store, timed)?;
-            if news && !gather(root, config, store, &mut hosted, &replaced) {
-                println!("{REPLACED}");
-                break;
+        let asked = timed || news || verdicts.is_some_and(|at| at <= Instant::now());
+        if hosted.verdicts_due(store, asked, news)? {
+            // What isn't read by then, the next watcher tells.
+            let all = news.then(|| shuyi_crew::deadline::share(Instant::now() + VERDICTS));
+            match watching.pass(root, config, store) {
+                Err(e) if news => eprintln!("shuyi-crew: {e}"),
+                read => read?,
             }
-            let asked = timed || news || verdicts.is_some_and(|at| at <= Instant::now());
-            if hosted.verdicts_due(store, asked, news)? {
-                // What isn't read by then, the next watcher tells.
-                let all = news.then(|| shuyi_crew::deadline::share(Instant::now() + VERDICTS));
-                match watching.pass(root, config, store) {
-                    Err(e) if news => eprintln!("shuyi-crew: {e}"),
-                    read => read?,
-                }
-                drop(all);
-                verdicts = watching.again().map(|span| Instant::now() + span);
-            } else if asked {
-                verdicts = None;
-            }
-            if tell(root, config, store, live, &mut passing)? {
-                break;
-            }
-            hosted.tidy(root, TIDIES);
+            drop(all);
+            verdicts = watching.again().map(|span| Instant::now() + span);
+        } else if asked {
+            verdicts = None;
         }
+        if tell(root, config, store, live, &mut passing)? {
+            break;
+        }
+        hosted.tidy(root, TIDIES);
         // A listener that heard something is looked at once, the branches
         // merged again only on time.
         let sooner = verdicts.into_iter().chain(passing.due);
         let until = sooner.fold(due, Instant::min);
-        match hosted.wait(root, config, Some(store), until, &replaced) {
-            Woke::Due | Woke::Look => timed = due <= Instant::now(),
-            Woke::Replaced => {
-                println!("{REPLACED}");
-                break;
-            }
+        let word = || replaced().or_else(|| aside.is_over().then_some(Woke::Passed));
+        let woke = hosted.wait(root, config, Some(store), until, &word);
+        if woke == Woke::Replaced {
+            println!("{REPLACED}");
+            break;
         }
+        timed = due <= Instant::now();
+        looks = timed || woke != Woke::Passed;
     }
     Ok(())
 }
@@ -1239,7 +1260,7 @@ fn gather(
     config: &Config,
     store: &Store,
     hosted: &mut Hosted,
-    replaced: &dyn Fn() -> bool,
+    replaced: &dyn Fn() -> Option<Woke>,
 ) -> bool {
     // Whatever is asked meanwhile, and by whom: no call is given longer.
     let all = shuyi_crew::deadline::share(Instant::now() + GATHERED);
@@ -1258,7 +1279,7 @@ fn gather_by(
     config: &Config,
     store: &Store,
     hosted: &mut Hosted,
-    replaced: &dyn Fn() -> bool,
+    replaced: &dyn Fn() -> Option<Woke>,
 ) -> Result<bool, String> {
     let end = Instant::now() + GATHERED;
     let mut quiet = Instant::now() + QUIET;
@@ -1463,6 +1484,10 @@ pub fn watch_pass(
     let writer = Writer::here(root);
     let (events, more) = watch::pass(store, root, &writer, &base, resources, remote.as_ref())?;
     notes.extend(more);
+    // One that was stopped is no pass: the next one does the rest.
+    if shuyi_crew::deadline::is_cut() {
+        return Ok((events, notes));
+    }
     notes.extend(crate::preview::settle(root, config, store));
     crate::need_cmd::observe(&shuyi_crew::machine::ThisMachine, root, store);
     store.passed(

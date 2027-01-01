@@ -25,6 +25,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use shuyi_crew::conduct::pauses;
+use trace::Trace;
+
+mod trace;
 
 const FIXTURE: &str = "SHUYI_CREW_FIXTURE";
 
@@ -1238,6 +1241,194 @@ fn a_runs_own_change_on_top_of_a_merge_still_overlaps() {
         // Its own path alone, never the others the merge brought.
         assert_eq!(e["resources"], json!(["path:other.txt", "rules"]), "{e}");
     }
+}
+
+// ---- A pass's git processes (ticket 0264) ----------------------------------
+
+/// One pass of a new watcher in `dir`: the git processes it started, but
+/// those git started, and what it said.
+fn traced(dir: &Path) -> (Vec<String>, String) {
+    let trace = Trace::new(&dir.with_file_name("trace"));
+    let out = trace
+        .on(&mut Command::new(env!("CARGO_BIN_EXE_shuyi-crew")))
+        .args(["watch", "--once"])
+        .current_dir(dir)
+        .env(FIXTURE, "1")
+        .output()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+    assert!(out.status.success(), "watch: {out:?}");
+    (trace.own(), stderr(&out))
+}
+
+fn merges(started: &[String]) -> usize {
+    started
+        .iter()
+        .filter(|l| l.starts_with("merge-tree"))
+        .count()
+}
+
+/// Asserts that a pass over `runs` runs started at most `each` git
+/// processes a run, and 12 more.
+fn grows_with_the_runs(started: &[String], runs: usize, each: usize) {
+    let limit = runs * each + 12;
+    assert!(
+        started.len() <= limit,
+        "{} git processes, over {limit}, {each} for each of {runs} runs:\n{}",
+        started.len(),
+        started.join("\n")
+    );
+}
+
+/// `count` runs, `r0` and up, each in a worktree of its own with a commit
+/// of a file of its own; the first two also change one line of
+/// `other.txt`. One git makes every commit, and every start but the first
+/// is that one's line written again, so making them takes seconds.
+fn many_runs(main: &Path, count: usize) {
+    let mut import = Vec::new();
+    for n in 0..count {
+        import.push(format!(
+            "commit refs/heads/r{n}\ncommitter t <t@example.invalid> {n} +0000\ndata 0\n\
+             from refs/heads/main^0\nM 100644 inline own-{n}.txt\ndata 4\none\n\n"
+        ));
+        if n < 2 {
+            let text = format!("one\ntwo, by {n}\nthree\n");
+            import.push(format!(
+                "M 100644 inline other.txt\ndata {}\n{text}\n",
+                text.len()
+            ));
+        }
+    }
+    let file = main.with_file_name("import");
+    fs::write(&file, import.concat()).unwrap_or_else(|e| panic!("{e}"));
+    let input = fs::File::open(&file).unwrap_or_else(|e| panic!("{e}"));
+    let made = Command::new("git")
+        .args(["fast-import", "--quiet"])
+        .current_dir(main)
+        .stdin(input)
+        .output()
+        .unwrap_or_else(|e| panic!("git didn't run: {e}"));
+    assert!(made.status.success(), "{made:?}");
+
+    let place = |n: usize| {
+        let dir = main.with_file_name(format!("run-{n}"));
+        dir.to_string_lossy().replace('\\', "/")
+    };
+    for n in 0..count {
+        let branch = format!("r{n}");
+        git(main, &["worktree", "add", "--quiet", &place(n), &branch]);
+    }
+    ok(Path::new(&place(0)), &["journal", "start", "0001"]);
+    let started = events(main);
+    let mut lines = Vec::new();
+    for n in 1..count {
+        let mut start = started
+            .iter()
+            .find(|e| e["kind"] == "start")
+            .cloned()
+            .unwrap_or_else(|| panic!("no start: {started:#?}"));
+        start["id"] = json!(format!("E{}", started.len() + n));
+        start["branch"] = json!(format!("r{n}"));
+        start["item"] = json!(format!("{:04}", n + 1));
+        start["worktree"] = json!(place(n));
+        lines.push(format!("{start}\n"));
+    }
+    let journal = main.join(".git/shuyi-crew/journal.jsonl");
+    let mut text = fs::read_to_string(&journal).unwrap_or_else(|e| panic!("{e}"));
+    text += &lines.concat();
+    fs::write(&journal, text).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Guard of ticket 0264: 50 runs are 1,275 pairs, which took 13 minutes at
+/// five processes a pair. A limit on the time would fail on a loaded
+/// computer and pass on a fast one, so it is on the processes.
+#[test]
+fn a_pass_over_fifty_runs_starts_git_by_the_run_and_never_by_the_pair() {
+    const RUNS: usize = 50;
+    /// What one git merges at most (`TOGETHER` in `watch.rs`), so that a
+    /// pass stopped midway keeps the rest (ticket 0291).
+    const TOGETHER: usize = 64;
+    let main = folder("fifty").join("repo");
+    fs::create_dir_all(&main).unwrap_or_else(|e| panic!("{e}"));
+    repo(&main, "LocalMain", "main");
+    many_runs(&main, RUNS);
+
+    let (first, said) = traced(&main);
+    assert!(!said.contains("warning"), "{said}");
+    let pairs = RUNS * (RUNS + 1) / 2;
+    assert_eq!(merges(&first), pairs.div_ceil(TOGETHER), "{first:#?}");
+    let others: Vec<String> = first
+        .into_iter()
+        .filter(|l| !l.starts_with("merge-tree"))
+        .collect();
+    grows_with_the_runs(&others, RUNS, 4);
+    let found = conflicts(&main);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!([&found[0]["a"], &found[0]["b"]], ["r0", "r1"]);
+
+    // Nothing changed, and a new watcher.
+    let (second, _) = traced(&main);
+    assert_eq!(merges(&second), 0, "{second:#?}");
+    grows_with_the_runs(&second, RUNS, 1);
+    assert_eq!(conflicts(&main).len(), 1);
+}
+
+/// Each pair of the last pass, as the store keeps it, made one that
+/// conflicts on `kept.txt`, so a pair not merged again shows.
+fn mark_kept(main: &Path) {
+    let file = main.join(".git/shuyi-crew/merges.json");
+    let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}"));
+    let mut kept: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}"));
+    let pairs = kept["merges"].as_object_mut();
+    for (_, merged) in pairs.unwrap_or_else(|| panic!("no pairs: {text}")) {
+        *merged = json!({"paths": ["kept.txt"], "both": []});
+    }
+    fs::write(&file, kept.to_string()).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// The pairs whose last `conflict` is on `kept.txt`.
+fn on_kept(main: &Path) -> Vec<String> {
+    let mut pairs: Vec<String> = conflicts(main)
+        .iter()
+        .filter(|c| c["paths"] == json!(["kept.txt"]))
+        .map(|c| format!("{} {}", c["a"], c["b"]).replace('"', ""))
+        .collect();
+    pairs.sort();
+    pairs
+}
+
+#[test]
+fn a_commit_that_moved_has_its_pairs_merged_again_and_no_other() {
+    let (main, a, _) = two_runs("moved");
+    run(&main, "c", "0003");
+    watch(&main, &[]);
+    mark_kept(&main);
+    write(&a, "moved.txt", "a\n");
+    commit(&a, "a moves");
+    let (started, _) = traced(&main);
+    assert_eq!(merges(&started), 1, "{started:#?}");
+    assert_eq!(on_kept(&main), ["b c", "b main", "c main"]);
+}
+
+/// The kept answers are a cache: none that can't be read, that another
+/// version wrote, or that other merge attributes gave.
+#[test]
+fn kept_merges_that_arent_this_versions_or_these_attributes_count_as_none() {
+    let (main, _, _) = two_runs("not-kept");
+    let file = main.join(".git/shuyi-crew/merges.json");
+    watch(&main, &[]);
+    for text in ["", "{\"v\":1", "{\"v\":2,\"merges\":{}}"] {
+        fs::write(&file, text).unwrap_or_else(|e| panic!("{e}"));
+        let (started, said) = traced(&main);
+        assert_eq!(merges(&started), 1, "{text}: {started:#?}");
+        assert!(!said.contains("warning"), "{said}");
+    }
+    mark_kept(&main);
+    write(&main, ".git/info/attributes", "other.txt merge=union\n");
+    let (started, _) = traced(&main);
+    assert_eq!(merges(&started), 1, "{started:#?}");
+    assert_eq!(on_kept(&main), Vec::<String>::new());
+    // And with `union` the two edits no longer conflict.
+    assert_eq!(pair_kinds(&main), ["conflict", "overlap", "cleared"]);
 }
 
 // ---- The store's lock during a pass (ticket 0127) -------------------------

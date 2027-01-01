@@ -62,8 +62,8 @@ name stays an alias.
   each segment split on `&&`, `||`, `;`, `|` and newlines outside quotes,
   past env assignments (`A=b`) and `git`'s own options (`-C <dir>`, `-c
   <k=v>`, `--no-pager`). A segment whose first word isn't `git` is no git
-  call: `echo git commit` isn't a commit. A `git push` serves nothing yet
-  (3719's). A segment that changes folder (`cd`, `chdir`, `pushd`,
+  call: `echo git commit` isn't a commit. A `git push` claims nothing,
+  and is noted (*The main chat's branches*, below). A segment that changes folder (`cd`, `chdir`, `pushd`,
   `Set-Location`, `sl`, `Push-Location`) moves the git calls after it
   that run only where it ran, and their `-C` is taken from there (ticket
   0101). `&&` and `||` are read left to right at one precedence, as a
@@ -242,6 +242,23 @@ is (ticket 0200); any other `git merge` claims nothing. The claim is
 made, as the commit would make it. A claim that made nothing (a push that
 timed out, a pending claim that never finished) denies the call: `claim
 --staged` refuses the commit then too.
+
+**The main chat's branches** (ticket 0295). On Claude Code, a `git commit`
+or a `git push` of the session that conducts, its sub-agents' included as
+they have its session id, notes its branch in the store's `joined/`, a file
+each, while a course is in force. A pull request of a noted branch then joins
+the course by itself ([`live-state.md`](live-state.md#a-merge-heard-by-the-watcher)).
+
+- The command hasn't run yet: a branch it makes is read from its `git
+  switch -c`, `git checkout -b`, `git worktree add -b` or the push's own
+  words. Where they don't say it, the folder is noted, and git's log of
+  `HEAD` there tells the branch of the first commit since.
+- The folder is the likely one, where a claim needs the sure one: a `cd`
+  counts past a pipe or an `||` after it, and a variable that the command sets
+  itself is read. One that can't be read is noted only for a push that names
+  its branch.
+- `main` and an item's branch are never noted. A note that can't be written
+  is a line on standard error, and the command runs.
 
 **On an edit.** The work of `claim --check` ([`live-state.md`](live-state.md),
 *A check that claims nothing*): it denies only what a claim would

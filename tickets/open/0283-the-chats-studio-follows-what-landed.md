@@ -2,7 +2,7 @@
 id: "0283"
 title: "After a change of Shuyi Studio merges, the main chat's own copy of Studio is the merged one, never the older one a preview found there"
 type: bug
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo
@@ -67,6 +67,7 @@ None.
 **Out (do not do):**
 - An installed plugin, which every chat shares: only a folder `preview --mod`
   takes.
+- The band's line that such a copy is older than its `shuyi-crew`: 0290.
 - Rebuilding the chat's `shuyi-crew` where the landed Studio needs a newer
   one (0262 says that at the look).
 
