@@ -981,6 +981,39 @@ struct Serve {
     out: PathBuf,
     /// Its process, while it runs: `<pid> <start>`.
     server: PathBuf,
+    /// Holds `token` until the preview is put back: with another or none,
+    /// its command isn't to start.
+    asked: PathBuf,
+    token: String,
+}
+
+impl Serve {
+    /// Whether the preview is still wanted.
+    fn is_asked(&self) -> bool {
+        fs::read_to_string(&self.asked).is_ok_and(|t| t == self.token)
+    }
+
+    /// Writes this process where [`put_back`] finds it. False where that one
+    /// came first, and nothing is to start: it takes `asked` away before it
+    /// looks for the process, and this looks at `asked` after it wrote that,
+    /// so one of the two always sees the other (ticket 0291).
+    fn publish(&self) -> Result<bool, String> {
+        if !self.is_asked() {
+            return Ok(false);
+        }
+        let pid = std::process::id();
+        let at = process::started(pid).ok_or("this process's start can't be read")?;
+        // Whole at once: a reader never sees half of it.
+        let new = self.server.with_extension("new");
+        fs::write(&new, format!("{pid} {at}"))
+            .and_then(|()| fs::rename(&new, &self.server))
+            .map_err(|e| format!("{}: {e}", self.server.display()))?;
+        if self.is_asked() {
+            return Ok(true);
+        }
+        remove(&self.server)?;
+        Ok(false)
+    }
 }
 
 /// Starts the project's `land.preview` in `tree`, in a process that
@@ -996,9 +1029,18 @@ fn start(store: &Store, what: &What<'_>, line: &str, tree: &Path) -> Result<Stri
         tree: absolute(tree.to_owned())?,
         out: absolute(dir.join("out.log"))?,
         server: absolute(dir.join("server"))?,
+        asked: absolute(dir.join("asked"))?,
+        token: format!(
+            "{} {}",
+            std::process::id(),
+            std::time::UNIX_EPOCH
+                .elapsed()
+                .map_or(0, |since| since.as_nanos())
+        ),
     };
     fs::write(&serve.out, "").map_err(|e| format!("{}: {e}", serve.out.display()))?;
     remove(&serve.server)?;
+    fs::write(&serve.asked, &serve.token).map_err(|e| format!("{}: {e}", serve.asked.display()))?;
     let state = |url: Option<String>| State {
         item: what.item.to_owned(),
         branch: what.branch.to_owned(),
@@ -1081,13 +1123,9 @@ pub fn serve() -> ExitCode {
         let create = |p: &Path| fs::File::create(p).map_err(|e| format!("{}: {e}", p.display()));
         let out = create(&serve.out)?;
         let err = create(&serve.out.with_file_name("err.log"))?;
-        let pid = std::process::id();
-        let at = process::started(pid).ok_or("this process's start can't be read")?;
-        // Whole at once: a reader never sees half of it.
-        let new = serve.server.with_extension("new");
-        fs::write(&new, format!("{pid} {at}"))
-            .and_then(|()| fs::rename(&new, &serve.server))
-            .map_err(|e| format!("{}: {e}", serve.server.display()))?;
+        if !serve.publish()? {
+            return Ok(());
+        }
         let command = ProjectCommand::new(
             "land.preview",
             &serve.line,
@@ -1140,6 +1178,8 @@ fn put_back(root: &Path, store: &Store, state: &State) -> Result<(), String> {
         }
     } else {
         let server = dir.join("server");
+        // First: what hasn't started by now never does ([`Serve::publish`]).
+        remove(&dir.join("asked"))?;
         if let Some((pid, at)) = running(store)
             && !shuyi_crew::deadline::stop_tree(pid, at)
         {
@@ -1296,6 +1336,34 @@ fn over(events: &[Event], store: &Store, state: &State) -> Option<&'static str> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ticket 0291: a preview put back before its process said where it is
+    /// never starts its command, however late that process comes.
+    #[test]
+    fn a_preview_put_back_before_its_process_came_never_starts() {
+        let dir = std::env::temp_dir().join(format!("shuyi-crew-asked-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let of = |token: &str| Serve {
+            line: String::new(),
+            item: String::new(),
+            branch: String::new(),
+            tree: dir.clone(),
+            out: dir.join("out.log"),
+            server: dir.join("server"),
+            asked: dir.join("asked"),
+            token: token.to_owned(),
+        };
+        let (old, new) = (of("1"), of("2"));
+        assert_eq!(old.publish(), Ok(false), "it was put back");
+        assert!(!old.server.exists());
+        // The next preview is none of the old process's.
+        fs::write(&new.asked, &new.token).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(old.publish(), Ok(false));
+        assert_eq!(new.publish(), Ok(true));
+        assert!(new.server.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn only_an_address_of_the_users_own_is_shown() {

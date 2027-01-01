@@ -1396,7 +1396,8 @@ before, and one that ends notes it for those it heard (0260).
 While the watcher waits for a call of its own between two looks (a verdict,
 the step's `footprint`), the record's `at` says `what` it is and `until` when
 its deadline lets it run (0291). A watcher counts as running while it looked
-less than 3 minutes ago or that time hasn't come. Each call sets it anew and
+less than 3 minutes ago or that time hasn't come. Of calls side by side the
+one that may take longest counts. Each call sets it anew and
 no timer does, so one that hangs counts as stopped once its call's own time is
 over.
 

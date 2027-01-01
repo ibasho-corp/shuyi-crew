@@ -65,7 +65,7 @@ pub fn finish(git: &mut Command, args: &[&str]) -> Result<Output, String> {
         // ends it.
         Limit::Unbounded if deadline::is_bound() => deadline::output(git, u64::MAX, &name),
         Limit::Unbounded => {
-            deadline::tell(&name, u64::MAX);
+            let _told = deadline::tell(&name, u64::MAX);
             git.output().map_err(|e| format!("`git` didn't run: {e}"))
         }
         Limit::Network => {

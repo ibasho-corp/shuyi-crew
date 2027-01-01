@@ -100,7 +100,28 @@ struct Bounds {
 }
 
 /// Told of a call as it is waited for: its name, and its seconds.
-type Told = Arc<dyn Fn(&str, u64) + Send + Sync>;
+type Told = Arc<dyn Fn(&str, u64) -> Waited + Send + Sync>;
+
+/// A call being waited for. Dropped, it is over, and who was told of it is
+/// told that.
+#[derive(Default)]
+#[must_use = "the call counts as over once it is dropped"]
+pub struct Waited(Option<Box<dyn FnOnce()>>);
+
+impl Waited {
+    /// Once the call is over, `over` is run.
+    pub fn until(over: impl FnOnce() + 'static) -> Self {
+        Self(Some(Box::new(over)))
+    }
+}
+
+impl Drop for Waited {
+    fn drop(&mut self) {
+        if let Some(over) = self.0.take() {
+            over();
+        }
+    }
+}
 
 thread_local! {
     static BOUNDS: RefCell<Bounds> = RefCell::default();
@@ -199,21 +220,22 @@ pub fn finishing(grace: Duration) -> Shared {
 }
 
 /// `told` is told of each call waited for from now on, as it is.
-pub fn telling(told: impl Fn(&str, u64) + Send + Sync + 'static) -> Shared {
+pub fn telling(told: impl Fn(&str, u64) -> Waited + Send + Sync + 'static) -> Shared {
     change(|now| now.told = Some(Arc::new(told)))
 }
 
-/// Says that a call `name` is waited for, `secs` seconds at most; one with
-/// no deadline is said to have a command's.
-pub fn tell(name: &str, secs: u64) {
-    if let Some(told) = bounds(|b| b.told.clone()) {
-        let secs = if secs == u64::MAX {
-            get().command
-        } else {
-            secs
-        };
-        told(name, secs);
-    }
+/// Says that a call `name` is waited for, `secs` seconds at most, until what
+/// it returns is dropped; one with no deadline is said to have a command's.
+pub fn tell(name: &str, secs: u64) -> Waited {
+    let Some(told) = bounds(|b| b.told.clone()) else {
+        return Waited::default();
+    };
+    let secs = if secs == u64::MAX {
+        get().command
+    } else {
+        secs
+    };
+    told(name, secs)
 }
 
 /// Whether this thread's calls were stopped: what was read since may be
@@ -270,6 +292,12 @@ fn within(secs: u64, name: &str) -> Result<u64, String> {
     if is_cut() {
         return Err(cut(name));
     }
+    left(secs, name)
+}
+
+/// [`within`], of a call that runs already: a stop ends it by
+/// [`goes_on`], with the time it may have to end by itself.
+fn left(secs: u64, name: &str) -> Result<u64, String> {
     let each = bounds(|b| b.each).filter(|_| secs == u64::MAX);
     let secs = each.unwrap_or(secs);
     let Some(end) = bounds(|b| b.shared) else {
@@ -341,8 +369,8 @@ pub fn status(command: &mut Command, secs: u64, name: &str) -> Result<ExitStatus
 /// the answer may not be whole.
 pub fn collect(mut child: Child, secs: u64, name: &str) -> Result<Output, String> {
     // It runs already, so with no time left it is stopped at once.
-    let secs = within(secs, name).unwrap_or(0);
-    tell(name, secs);
+    let secs = left(secs, name).unwrap_or(0);
+    let _told = tell(name, secs);
     let end = after(Instant::now(), secs);
     let mut pipes = Pipes::of(&mut child);
     gather(&mut child, &mut pipes, end, name, &mut goes_on).map_err(|short| {
@@ -472,8 +500,8 @@ fn gather(
 /// Waits for `child` for at most `secs` seconds; past them it is stopped
 /// ([`stop`]) and that is [`timed_out`]'s error.
 pub fn wait(child: &mut Child, secs: u64, name: &str) -> Result<ExitStatus, String> {
-    let secs = within(secs, name).unwrap_or(0);
-    tell(name, secs);
+    let secs = left(secs, name).unwrap_or(0);
+    let _told = tell(name, secs);
     let end = after(Instant::now(), secs);
     ended(child, end, name, &mut goes_on).map_err(|short| {
         if let Short::Failed(why) = short {
@@ -666,7 +694,7 @@ pub fn interrupt() {
 pub fn hooked_push(push: &mut Command, name: &str) -> Result<Output, String> {
     let mut limits = get();
     limits.push = within(limits.push, name)?;
-    tell(name, limits.push);
+    let _told = tell(name, limits.push);
     let mark = format!("{:x}-{:016x}", std::process::id(), nonce());
     let marks = match std::env::var(PUSH_MARK) {
         Ok(outer) => format!("{outer}:{mark}"),
@@ -1241,6 +1269,7 @@ mod tests {
             let _stop = until_stopped(&own);
             let _told = telling(move |name, secs| {
                 let _ = to.send((name.to_owned(), secs));
+                Waited::default()
             });
             let ran = output(&mut hanging(), u64::MAX, "`hang`").map(drop);
             let next = output(&mut hanging(), u64::MAX, "`next`").map(drop);
@@ -1266,12 +1295,24 @@ mod tests {
         let stop = Stop::default();
         let own = stop.clone();
         let _stop = until_stopped(&stop);
-        let _told = telling(move |_, _| own.now());
+        let _told = telling(move |_, _| {
+            own.now();
+            Waited::default()
+        });
         let _ends = finishing(Duration::from_secs(3600));
         let mut short = crate::process::command("git");
         short.arg("--version");
         assert!(output(&mut short, 60, "x").is_ok());
         assert!(is_cut());
+        // Stopped as it was started, before it was waited for.
+        let started = || {
+            let mut short = crate::process::command("git");
+            short.arg("--version").stdout(Stdio::piped());
+            short.spawn().unwrap_or_else(|e| panic!("{e}"))
+        };
+        assert!(collect(started(), 60, "x").is_ok());
+        assert!(wait(&mut started(), 60, "x").is_ok());
+        assert!(output(&mut short, 60, "x").is_err(), "a new one");
     }
 
     /// Guard of ticket 0291: a thread started to read side by side has its

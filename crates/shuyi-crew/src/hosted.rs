@@ -28,7 +28,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::{Child, Stdio};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use shuyi_crew::deadline;
@@ -1380,32 +1380,52 @@ pub fn begin(store: &Store, beside: Option<&str>) {
     }
 }
 
-/// From now on the record in `store` says, of each call this thread waits
-/// for, what it is and until when that may take (ticket 0291): a watcher at
-/// work is told by it from one that hangs. Only a new call sets it.
+/// The calls a watcher waits for side by side, by number, and the next one's.
+type Calls = (BTreeMap<u64, At>, u64);
+
+/// From now on the record in `store` says, of the calls this thread waits
+/// for, which may take longest and until when (ticket 0291): a watcher at
+/// work is told by it from one that hangs. Only a call that begins or ends
+/// sets it, and the last one that ends leaves it.
 pub fn say_calls(store: &Store) -> deadline::Shared {
     let store = store.clone();
-    let one = Mutex::new(());
+    let calls: Arc<Mutex<Calls>> = Arc::default();
     deadline::telling(move |what, secs| {
-        // Held as it is written: calls side by side each tell.
-        let _one = one.lock().unwrap_or_else(PoisonError::into_inner);
-        // What is left of a second is no earlier than its end.
-        let until = watch::question::now()
-            .saturating_add(secs)
-            .saturating_add(1);
         let at = At {
             what: crate::prose::short(what, 200),
-            until,
+            // What is left of a second is no earlier than its end.
+            until: watch::question::now()
+                .saturating_add(secs)
+                .saturating_add(1),
         };
-        // Many calls are short: one that says nothing new writes nothing. Two
-        // begun in one second differ in what they are.
-        let old = |r: &WatcherRecord| r.process == std::process::id() && r.at.as_ref() != Some(&at);
-        if let Some(mut record) = store.watcher_record().filter(old) {
-            record.at = Some(at);
-            // The watcher goes on without its record.
-            let _ = store.set_watcher_record(&record);
-        }
+        // Held as it is written: calls side by side each tell.
+        let mut all = calls.lock().unwrap_or_else(PoisonError::into_inner);
+        let number = all.1;
+        all.1 += 1;
+        all.0.insert(number, at);
+        say_longest(&store, &all.0);
+        drop(all);
+        let (store, calls) = (store.clone(), calls.clone());
+        deadline::Waited::until(move || {
+            let mut all = calls.lock().unwrap_or_else(PoisonError::into_inner);
+            all.0.remove(&number);
+            say_longest(&store, &all.0);
+        })
     })
+}
+
+/// Has the record in `store` say which of `calls` may take longest.
+fn say_longest(store: &Store, calls: &BTreeMap<u64, At>) {
+    let Some(at) = calls.values().max_by_key(|at| at.until) else {
+        return;
+    };
+    // Many calls are short: one that says nothing new writes nothing.
+    let old = |r: &WatcherRecord| r.process == std::process::id() && r.at.as_ref() != Some(at);
+    if let Some(mut record) = store.watcher_record().filter(old) {
+        record.at = Some(at.clone());
+        // The watcher goes on without its record.
+        let _ = store.set_watcher_record(&record);
+    }
 }
 
 /// The course's pull requests that `reader` says are open, read by `end`;
@@ -1626,6 +1646,30 @@ pub fn settle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ticket 0291: of calls side by side the one that may take longest
+    /// counts, until it ends, whatever begins after it.
+    #[test]
+    fn a_shorter_call_hides_no_longer_one_beside_it() {
+        let dir = std::env::temp_dir().join(format!("shuyi-crew-calls-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::at(dir.clone()).unwrap_or_else(|e| panic!("{e}"));
+        begin(&store, None);
+        let said = || {
+            let at = store.watcher_record().and_then(|r| r.at);
+            at.unwrap_or_default().what
+        };
+        let _calls = say_calls(&store);
+        let long = deadline::tell("long", 9000);
+        let short = deadline::tell("short", 10);
+        assert_eq!(said(), "long");
+        drop(long);
+        assert_eq!(said(), "short", "one that ended counts no more");
+        drop(short);
+        let _next = deadline::tell("next", 10);
+        assert_eq!(said(), "next");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Ticket 0258: a merge is journaled within 10 s. What this watcher
     /// itself waits for is less, a listener's word seen late and one old
