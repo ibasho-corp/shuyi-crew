@@ -2,7 +2,7 @@
 id: "0243"
 title: "A `git add -A 2>/dev/null` claims no path `2>/dev/null`: the hook reads a redirection as the shell does, not as a file the command names"
 type: bug
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: low
 status: todo

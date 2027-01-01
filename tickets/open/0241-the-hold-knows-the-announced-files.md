@@ -2,7 +2,7 @@
 id: "0241"
 title: "A chat that waits for the person is woken by a peer's message about a file it announced itself, not only about its ticket's planned files"
 type: bug
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: low
 status: todo

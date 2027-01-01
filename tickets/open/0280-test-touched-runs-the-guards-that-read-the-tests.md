@@ -2,7 +2,7 @@
 id: "0280"
 title: "A change to a test file runs the guards that read every test file, so CI isn't the first to say what they refuse"
 type: bug
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

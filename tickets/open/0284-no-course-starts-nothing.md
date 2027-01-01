@@ -2,7 +2,7 @@
 id: "0284"
 title: "With no course in force, a step starts no ticket by itself: ending a course no longer sets off every ready ticket of the repository"
 type: bug
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

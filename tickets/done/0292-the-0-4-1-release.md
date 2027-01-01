@@ -7,10 +7,10 @@ milestone: "0.4.1"
 release: "0.4.1"
 model: sonnet-5.6 / gpt-6.1-terra
 effort: medium
-status: todo
+status: done
 blocked_by: ["0264", "0291", "0294", "0295", "0307"]
 nick_input: setup
-completed:
+completed: 2027-01-01
 ---
 
 # 0292 — Release 0.4.1
@@ -130,16 +130,16 @@ exists.
 
 ## Acceptance criteria
 
-- [ ] Both crates are on crates.io at `0.4.1`, and `cargo install
+- [x] Both crates are on crates.io at `0.4.1`, and `cargo install
       shuyi-crew --version 0.4.1 --locked` into a scratch root installs a
       `shuyi-crew` whose `--version` prints `0.4.1`.
-- [ ] `CHANGELOG.md` has a `0.4.1` section naming its tickets.
-- [ ] `ci.yml` and `engine-profile.yml` passed on the released commit.
-- [ ] The tag `v0.4.1` and its GitHub release exist, and the release's
+- [x] `CHANGELOG.md` has a `0.4.1` section naming its tickets.
+- [x] `ci.yml` and `engine-profile.yml` passed on the released commit.
+- [x] The tag `v0.4.1` and its GitHub release exist, and the release's
       `notify-dependents.yml` run passed.
-- [ ] The marketplace names Studio at `v0.4.1`.
-- [ ] No feature is in the released commit since `v0.4.0`.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The marketplace names Studio at `v0.4.1`.
+- [x] No feature is in the released commit since `v0.4.0`.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -147,14 +147,33 @@ exists.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each already written and each item starting with its
-id, or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+Done in two pull requests, `[0292] Release 0.4.1: the versions and the
+changelog` (#265) and the pointer's.
+
+- **#265** set both crates, `shuyi-crew`'s requirement on the planner and
+  Studio's three plugin manifests to `0.4.1`, and collected the
+  changelog's `0.4.1` section (0264, 0291, 0294, 0295, 0307). Each ticket
+  since `v0.4.0` is a fix and had its entry.
+- **Dry runs** (`cargo publish --dry-run -p shuyi-crew-plan -p
+  shuyi-crew`): `shuyi-crew-plan` 26 files, 391.1 KiB (96.4 KiB
+  compressed); `shuyi-crew` 160 files, 4.8 MiB (1.2 MiB compressed). Both
+  verified and stopped at "aborting upload due to dry run".
+- **Green on the released commit, `b67697ee7d`** (#265's merge):
+  `ci.yml` (run 53180066413) and `engine-profile.yml` run by hand (run
+  53180093427) passed. `changelog/` was empty there.
+- **Publish:** Nick published both crates. `cargo install shuyi-crew
+  --version 0.4.1 --locked` into a scratch root installed a program whose
+  `--version` printed `shuyi-crew 0.4.1`.
+- **Tag and release:** the annotated tag `v0.4.1` is on `b67697ee7d`, and
+  the GitHub release *0.4.1: a big course is watched again* is published.
+  Its `notify-dependents.yml` run (53185406857) passed.
+- **The pointer's pull request** names Studio at `v0.4.1` and moves the
+  tickets still open at milestone `0.4.1` to `0.4.2` (step 7).
+- **After that merge** (step 6): the hold on #253 and #255 is lifted,
+  Nick's Studio is updated from `D:\crew`, and he presses the update button
+  for his installed `shuyi-crew`.
+
+Follow-ups: none
 
 ## Progress
 
@@ -168,3 +187,4 @@ moved to NNNN)` or `(not done: dropped, <why>)`.)*
   and stopped at "aborting upload due to dry run".
 - This pull request is merged by Nick and the ticket stays open: steps 2
   to 7 follow the merge.
+- Steps 2 to 5 done: the completion notes.

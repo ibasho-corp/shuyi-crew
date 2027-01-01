@@ -2,7 +2,7 @@
 id: "0217"
 title: "A worker's usage and its handle are journaled by the mod when the worker's turn ends, never typed by the conductor, and a step says how many ended sessions have no usage journaled"
 type: bug
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

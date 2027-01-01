@@ -2,7 +2,7 @@
 id: "0245"
 title: "A finished course is not today's goal in a fresh chat: once all its items landed and none runs, only the chat that conducted it keeps its map, and any other shows an empty studio with one quiet line"
 type: bug
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

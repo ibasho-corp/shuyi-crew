@@ -3,7 +3,7 @@ id: "0286"
 title: "The pinned Rust is 1.100.1, as Shuyi Engine's is"
 type: infra
 change: fix
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: sonnet-5.6 / gpt-6.1-terra
 effort: low
 status: todo

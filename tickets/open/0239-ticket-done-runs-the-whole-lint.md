@@ -2,7 +2,7 @@
 id: "0239"
 title: "`cargo xtask ticket done` runs the whole ticket lint, so it never says a branch passes that CI then refuses"
 type: bug
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: low
 status: todo

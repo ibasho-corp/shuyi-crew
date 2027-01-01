@@ -2,7 +2,7 @@
 id: "0240"
 title: "Two calls that write one small state file at the same moment both succeed: each writes beside it under a name of its own"
 type: bug
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: low
 status: todo

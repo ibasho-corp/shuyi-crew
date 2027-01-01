@@ -3,7 +3,7 @@ id: "0236"
 title: "A branch whose work is merged holds no claim and isn't shown as running, whether or not its run was ever journaled as started"
 type: bug
 change: fix
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
