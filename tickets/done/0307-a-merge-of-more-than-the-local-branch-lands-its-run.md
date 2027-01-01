@@ -167,6 +167,13 @@ other's.
   it waits on, with the note.
 - A pull request closed unmerged at a head that can't be read leaves its run
   waiting too. Its note names no `journal finish … landed`, as nothing landed.
+- An idle run that said nothing of a wait would have been offered while its
+  merged head can't be read. Shuyi Crew journals its wait once, a `finish
+  ended-unfinished` that waits for the merge, so the stop hook's plan, which
+  reads no pull request, leaves it alone too. A later read ends that wait as
+  any. Where `land.pr_state` alone says merged and nothing names the commit,
+  such a run is offered as before: it is no proof that there was a merge of
+  this work.
 - The watcher's line on a closed pull request names it where it closed at a
   head past the local tip (`ended_at`).
 - `step` in the first of the `Guard:` tests keeps a worktree with a change

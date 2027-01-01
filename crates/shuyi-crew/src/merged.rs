@@ -26,7 +26,8 @@
 //! local branch never gets. A run that only just started is behind nearly any
 //! merge of its branch, so an older tip counts only for one that made a
 //! commit or waits for its merge. Where git can't tell, the run is neither
-//! closed nor, where it waits, offered, and a note says why.
+//! closed nor offered, and a note says why: an idle one that said nothing of a
+//! wait is journaled as one that waits for its merge ([`hold`]).
 //!
 //! And only by a merge made after the run started (ticket 0215): a ticket is
 //! often worked on the branch that first carried it, whose pull request
@@ -55,7 +56,7 @@ use crate::land::{Brought, brought};
 use crate::pull::Reader;
 use crate::run::ProjectCommand;
 use crate::store::{
-    Event, FinishBy, Kind, Outcome, Store, Waits, Writer, open_starts, start_item, waits,
+    Event, FinishBy, Kind, Outcome, Store, Waits, Writer, idle, open_starts, start_item, waits,
 };
 use crate::{git, github};
 
@@ -73,6 +74,8 @@ struct Run {
     from: Option<String>,
     /// It only waits for its pull request's merge (ticket 0195).
     waits: bool,
+    /// No session is on it: the plan offers it, unless it waits.
+    idle: bool,
     /// Its start was closed with another outcome before the merge (ticket
     /// 0134), as the watcher found it: its landing is journaled all the same.
     late: bool,
@@ -483,20 +486,59 @@ fn close_runs(root: &Path, config: &Config, late: &[Late]) -> Read {
         ));
     }
     for (run, what) in found.unread {
+        if let Err(e) = hold(root, &store, &run, &what) {
+            read.notes.push(format!(
+                "{}'s run {} may be offered again, as its wait wasn't journaled ({e}): {what}",
+                run.item, run.start
+            ));
+            continue;
+        }
         read.notes.push(unread_note(&run, &what));
     }
     read
 }
 
 /// The note on `run`, whose pull request ended, `what` saying why it can't be
-/// told whether with its work. Only one that waits is kept from being offered:
-/// any other is the plan's as before.
+/// told whether with its work. One at work is offered to nobody anyway.
 fn unread_note(run: &Run, what: &str) -> String {
-    let offered = if run.waits { ", nor offered again" } else { "" };
+    let offered = if run.waits || run.idle {
+        ", nor offered again"
+    } else {
+        ""
+    };
     format!(
         "{}'s run {} isn't closed{offered}: {what}",
         run.item, run.start
     )
+}
+
+/// Journals that `run`, idle with no word of a wait for its merge, waits for
+/// it: its pull request ended, `what` saying why it can't be told whether with
+/// its work. Every plan then leaves it alone, the stop hook's too, which reads
+/// no pull request, until a later look can tell or someone takes it up. One
+/// at work, or that says so already, is left as it is.
+fn hold(root: &Path, store: &Store, run: &Run, what: &str) -> Result<(), String> {
+    if !run.idle || run.waits || run.late {
+        return Ok(());
+    }
+    let _own = deadline::alone();
+    let lock = store.lock()?;
+    let events = lock.events()?;
+    let still = open_starts(&events)
+        .into_iter()
+        .any(|s| s.id == run.start && idle(&events, s) && waits(&events, s) != Some(Waits::Merge));
+    if !still || commit(root, &format!("refs/heads/{}", run.branch)).as_ref() != Some(&run.tip) {
+        return Ok(());
+    }
+    let writer = Writer {
+        branch: Some(run.branch.clone()),
+        head: Some(run.tip.clone()),
+        unreadable: None,
+    };
+    let why = (Some(what), Some(Waits::Merge));
+    let by = FinishBy::Start(run.start.clone());
+    lock.finish_waiting(&run.item, &Outcome::EndedUnfinished, why, &by, &writer)
+        .map(|_| ())
 }
 
 /// When what reaches the network from now on has to be done.
@@ -557,6 +599,7 @@ fn runs(root: &Path, events: &[crate::store::Event], late: &[Late]) -> Vec<Run> 
                 at: first.at,
                 from: first.head.clone(),
                 waits: waits(events, s) == Some(Waits::Merge),
+                idle: idle(events, s),
                 late: !is_open(&s.id),
             })
         })
@@ -1038,6 +1081,7 @@ mod tests {
             at: 100,
             from: None,
             waits: false,
+            idle: false,
             late: false,
         }
     }
@@ -1232,14 +1276,13 @@ mod tests {
             }
         }
 
-        // One that waits for no merge is offered as any idle run is, and its
-        // note says nothing else.
-        let idle = Run {
+        // One at work is offered to nobody, so its note says nothing of it.
+        let at_work = Run {
             waits: false,
             ..waits.clone()
         };
         assert!(unread_note(&waits, "x").contains("isn't closed, nor offered again: x"));
-        assert!(unread_note(&idle, "x").ends_with("isn't closed: x"));
+        assert!(unread_note(&at_work, "x").ends_with("isn't closed: x"));
 
         // Where no list names a merged head, nothing is known of it.
         let mut found = Found::default();

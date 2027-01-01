@@ -2040,6 +2040,11 @@ const PROOFS: [(&str, bool, bool); 4] = [
 /// in for GitHub's own side, where its *Update branch* has added a merge of a
 /// newer `main` to the branch, as its pull request #2.
 fn updated_on_github(name: &str, gh: bool) -> (PathBuf, PathBuf, PathBuf) {
+    updated_after(name, gh, &["--waits", "merge"])
+}
+
+/// [`updated_on_github`], the run's session ended with `flags`.
+fn updated_after(name: &str, gh: bool, flags: &[&str]) -> (PathBuf, PathBuf, PathBuf) {
     let (dir, worktree) = on_a_merged_branch(name, gh);
     let origin = dir
         .with_file_name(format!("{name}-host"))
@@ -2052,7 +2057,7 @@ fn updated_on_github(name: &str, gh: bool) -> (PathBuf, PathBuf, PathBuf) {
     }
     work(&worktree, "0001");
     git(&worktree, &["push", "--quiet", "origin", "t0001-x"]);
-    ends(&dir, "0001", "ended-unfinished", &["--waits", "merge"]);
+    ends(&dir, "0001", "ended-unfinished", flags);
     let host = dir.with_file_name(format!("{name}-github"));
     let _ = fs::remove_dir_all(&host);
     git(
@@ -2190,6 +2195,47 @@ fn a_merge_that_cant_be_read_leaves_its_run_waiting() {
     let notes = notes_of(&answer);
     assert!(notes.contains("nothing names the commit"), "{notes}");
     closes_by_its_note(&dir, &worktree_of(&dir, "0001"), &notes);
+}
+
+/// An idle run that said nothing of a wait is withheld all the same while
+/// what merged can't be read: in the step, and in every plan that reads no
+/// pull request, as the stop hook's. Once it can be read, it is closed, or
+/// offered again where it has a commit the merge lacks.
+#[test]
+fn an_idle_run_whose_merge_cant_be_read_is_withheld_too() {
+    for (name, gh, more) in [
+        ("idle-gh", true, false),
+        ("idle-state", false, false),
+        ("idle-more", true, true),
+    ] {
+        let (dir, worktree, host) = updated_after(name, gh, &[]);
+        if more {
+            write(&worktree, "src/0001.rs", "// more\n");
+            git(&worktree, &["commit", "--quiet", "-am", "more"]);
+        }
+        let head = github_merges(&dir, &host, true);
+        let first = git(&dir, &["rev-parse", "main^2"]);
+        let at = "2099-01-01T00:00:00Z";
+        gh_lists(&dir, &first, Some((&"ab".repeat(20), at)));
+        let finishes = count(&dir, "finish");
+        for _ in 0..2 {
+            let answer = step(&dir, &["--agents", "2"]);
+            assert_eq!(items_of(&answer["resume"]), Vec::<String>::new());
+            assert_eq!(items_of(&answer["waiting"]), ["0001"], "{name}: {answer}");
+            let notes = notes_of(&answer);
+            assert!(notes.contains("nor offered again"), "{name}: {notes}");
+        }
+        assert_eq!(count(&dir, "finish"), finishes + 1, "{name}: said once");
+        let stop = stop_hook(&dir, false);
+        assert!(!stop.contains("0001"), "{name}: {stop}");
+
+        gh_lists(&dir, &first, Some((&head, at)));
+        let answer = step(&dir, &["--agents", "2"]);
+        let landed = landed_finishes(&dir).len();
+        let resumed = items_of(&answer["resume"]).len();
+        let (no, yes) = (usize::from(!more), usize::from(more));
+        assert_eq!((landed, resumed), (no, yes), "{name}: {answer}");
+    }
 }
 
 /// The call `notes` names closes the one run they are of.

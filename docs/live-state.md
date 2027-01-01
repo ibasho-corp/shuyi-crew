@@ -203,10 +203,12 @@ Each line is a JSON object, its schema
   no commit and waits for no merge lands only at the very tip that merged. A
   branch with a commit the merged head lacks, pushed or not, is still work,
   and stays a run. A merged head this clone lacks is fetched by its id, no
-  ref written. Where it can't be, or nothing names it, the run isn't closed,
-  one that waits for its merge isn't offered again, and a note says what
-  couldn't be read and the `journal finish … landed --start E<n>` that
-  closes it by hand.
+  ref written. Where it can't be, or nothing names it, a run that waits is
+  neither closed nor offered again, and a note says what couldn't be read
+  and the `journal finish … landed --start E<n>` that
+  closes it by hand. An idle run that said nothing of a wait, its merged head
+  not to be read, is journaled once as `ended-unfinished --waits merge`, so
+  no plan offers it either, until a later read can tell.
   And only by a merge made since the run started (ticket 0215): a ticket
   worked on the branch that first carried it starts at a tip that merged
   already. GitHub gives the merge's time (`mergedAt`); for
