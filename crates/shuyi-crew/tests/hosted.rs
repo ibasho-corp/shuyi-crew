@@ -1228,6 +1228,50 @@ fn a_project_on_github_that_names_nothing_has_its_merge_heard_and_its_run_closed
     assert!(out.contains("0001"), "{out}");
 }
 
+/// Ticket 0307: GitHub's *Update branch* added a merge of `main` to the
+/// branch before it merged, squashed: the watcher hears it, fetches the
+/// merged head, which the local branch is behind, and closes the run.
+#[test]
+fn the_watcher_closes_a_run_whose_branch_is_behind_what_merged() {
+    let c = Course::new("behind", 1, "1", "");
+    c.push("0001");
+    let host = c.dir.with_file_name("github");
+    let origin = c.dir.with_file_name("r.git");
+    let (origin, at) = (origin.to_string_lossy(), host.to_string_lossy());
+    git(&c.dir, &["clone", "--quiet", &origin, &at]);
+    for (key, value) in [
+        ("user.name", "GitHub"),
+        ("user.email", "github@example.invalid"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git(&host, &["config", key, value]);
+    }
+    let name = branch("0001");
+    git(&host, &["switch", "--quiet", "main"]);
+    write(&host, "newer.txt", "another's work\n");
+    git(&host, &["add", "newer.txt"]);
+    git(&host, &["commit", "--quiet", "-m", "newer"]);
+    git(&host, &["switch", "--quiet", &name]);
+    let update = ["merge", "--quiet", "--no-ff", "-m", "update", "main"];
+    git(&host, &update);
+    let head = git(&host, &["rev-parse", "HEAD"]);
+    git(&host, &["switch", "--quiet", "main"]);
+    git(&host, &["merge", "--quiet", "--squash", &name]);
+    git(&host, &["commit", "--quiet", "-m", "squashed"]);
+    let merge = git(&host, &["rev-parse", "HEAD"]);
+    let kept = format!("{name}:refs/pull/7/head");
+    let gone = format!(":{name}");
+    git(&host, &["push", "--quiet", "origin", "main", &kept, &gone]);
+    let pr = on_github::pr(7, &name, &head, "0");
+    let pr = on_github::merged(pr, "2099-01-01T00:00:00Z", &merge);
+    on_github::has(&c.dir, &[pr]);
+
+    let (out, err) = c.watch("1").ended();
+    assert_eq!(c.landings("0001").len(), 1, "{out}{err}");
+    assert!(!err.contains("without the branch's tip"), "{err}");
+    assert!(out.contains("0001"), "{out}");
+}
+
 /// Moved here from 0185: a listener's exit has the verdicts read at once,
 /// and a change no listener tells of is heard at the next timed read.
 ///
