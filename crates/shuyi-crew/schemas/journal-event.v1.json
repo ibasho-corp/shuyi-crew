@@ -768,7 +768,9 @@
               "verdict": { "enum": ["ready", "waiting", "needs a fix"] },
               "line": { "type": "string", "maxLength": 300, "description": "As `shuyi-crew pr` prints it." },
               "settling": { "type": "boolean", "description": "It waits only for the host to work out whether it merges; its settled answer is one more event." },
-              "again": { "type": "boolean", "description": "It needs the base taken in and its checks run again, for a conflict or a merge its checks depend on (ticket 0212)." }
+              "again": { "type": "boolean", "description": "It needs the base taken in and its checks run again, for a conflict or a merge its checks depend on (ticket 0212)." },
+              "head": { "type": "string", "description": "The head commit of one with no item (ticket 0295)." },
+              "told": { "type": "string", "description": "That commit again, where it was said before that it is ready and the user's to merge (ticket 0295)." }
             }
           }
         }

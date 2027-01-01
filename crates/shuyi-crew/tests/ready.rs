@@ -11,10 +11,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::slice::from_ref;
 
 use serde_json::{Value, json};
 
 mod on_github;
+
+use on_github::Broken;
 
 const RUNS: [(&str, u32); 2] = [("0001", 159), ("0002", 161)];
 
@@ -757,6 +760,32 @@ fn an_unread_answer_of_githubs_waits_and_says_why() {
     assert_eq!(fork, "0001: waiting: its branch has no pull request");
 }
 
+/// One whose checks can't be read is open all the same, and neither ready
+/// nor failed (ticket 0294).
+#[test]
+fn a_pull_request_whose_checks_werent_read_is_never_ready() {
+    let p = on_github("own-no-checks", "main: \"main\"");
+    on_github::exact(&p.dir);
+    let mut row = p.pull("0001");
+    p.github(from_ref(&row));
+    assert_eq!(p.pr("0001"), "0001 #159: ready");
+    let checks = ["pullRequest(number:159){...p}"];
+    for how in [Broken::TimedOut, Broken::CutShort] {
+        on_github::breaks(&p.dir, how, &checks);
+        let said = p.pr("0001");
+        let want = "0001 #159: waiting: couldn't read it (its checks weren't read: ";
+        assert!(said.starts_with(want), "{said}");
+        assert!(!p.ok(&["status"]).contains(": ready"));
+    }
+    // Nor is a check that failed made up, or kept from before.
+    let head = p.head("0001");
+    row["commits"]["nodes"][0]["commit"] = on_github::commit(&head, &[("lint", Some("FAILURE"))]);
+    p.github(&[row]);
+    assert!(p.pr("0001").contains("couldn't read it"));
+    on_github::breaks(&p.dir, Broken::CutShort, &[]);
+    assert_eq!(p.pr("0001"), "0001 #159: needs a fix: lint failed");
+}
+
 /// The 2026-12-28 report: merged pull requests were offered as ready.
 #[test]
 fn one_that_merged_since_is_never_offered_again() {
@@ -923,16 +952,17 @@ fn a_push_between_two_readings_never_shows_the_old_heads_checks() {
     assert_eq!(said, "0001 #159: waiting: no check has reported yet");
 }
 
-/// All of a course's pull requests are one call.
+/// A few pull requests are asked for together, never in a call each.
 #[test]
-fn every_pull_request_is_read_in_one_call() {
+fn a_few_pull_requests_are_read_together() {
     let p = on_github("own-once", "main: \"main\"");
     let asked = || fs::read_to_string(p.dir.join("asked")).map_or(0, |t| t.lines().count());
     let lines = |out: String| out.lines().filter(|l| l.starts_with("pr  ")).count();
     let before = asked();
     assert_eq!(lines(p.ok(&["status"])), 2);
-    // One for what merged, one for the lines.
-    assert_eq!(asked(), before + 2);
+    // One for what merged; for the lines, one that finds them and one for
+    // the checks of the open ones (ticket 0294).
+    assert_eq!(asked(), before + 3);
 }
 
 /// Ticket 0256: one by its number, read afresh, whoever's it is.

@@ -6,10 +6,10 @@ change: fix
 milestone: "0.4.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: ["0264"]
 nick_input: none
-completed:
+completed: 2027-01-01
 ---
 
 # 0291 — A merge is heard while the watcher works
@@ -64,7 +64,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/beside.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/unwatched.rs`, `crates/shuyi-crew/src/stophook.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/deadline.rs`, `crates/shuyi-crew/tests/hosted.rs`, `docs/live-state.md`, `changelog/0291.md`
+**Touches:** `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/beside.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/unwatched.rs`, `crates/shuyi-crew/src/stophook.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/deadline.rs`, `crates/shuyi-crew/tests/hosted.rs`, `docs/live-state.md`, `changelog/0291.md`, `crates/shuyi-crew/src/watch/aside.rs`, `crates/shuyi-crew/src/watch/kept.rs`, `crates/shuyi-crew/src/claim.rs`, `crates/shuyi-crew/src/git.rs`, `crates/shuyi-crew/src/github.rs`, `crates/shuyi-crew/src/listen.rs`, `crates/shuyi-crew/src/preview.rs`, `crates/shuyi-crew/src/pull.rs`, `crates/shuyi-crew/src/ready.rs`, `docs/status.md`, `docs/shuyi-crew-ron.md`, `crates/shuyi-crew/tests/watch.rs`, `crates/shuyi-crew/tests/wake.rs`
 
 **In:**
 - Both watchers look at the host first. The branches' pass then runs beside
@@ -103,22 +103,22 @@ None.
 
 ## Acceptance criteria
 
-- [ ] With a merge of two branches held open (`slow_merges` in
+- [x] With a merge of two branches held open (`slow_merges` in
       `tests/watch.rs`), a watcher just started has its listeners up, and a
       merged pull request ends its wait, while that pass is still held (a
       test).
-- [ ] The same in the watcher beside a course of chats, which journals the
+- [x] The same in the watcher beside a course of chats, which journals the
       landing (a test).
-- [ ] With the pass held and the last look old by the clock given to
+- [x] With the pass held and the last look old by the clock given to
       `judged`, a watcher within its call's time is running and one past it
       isn't (a test with no waiting).
-- [ ] While the watcher is in a long step, the `Stop` hook holds no turn; a
+- [x] While the watcher is in a long step, the `Stop` hook holds no turn; a
       watcher whose call is past its time does have it held (tests).
-- [ ] A second watcher takes over from one whose pass is held, and the first
+- [x] A second watcher takes over from one whose pass is held, and the first
       leaves no process behind (a test).
-- [ ] A git call of the pass that never ends is stopped, said once, and the
+- [x] A git call of the pass that never ends is stopped, said once, and the
       next pass runs (a test with a short deadline).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -134,4 +134,48 @@ watcher at work reads as stopped, or a hung one as running.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+Both watchers look at the host first, and run the branches' pass on a thread
+of its own (`watch/aside.rs`), one at a time. `watcher.json` has `at`, the
+call the listening thread is in and when its deadline is over, and a watcher
+within it counts as running (`unwatched.rs`, read by the `Stop` hook, `step`,
+`status` and the pane, so `stophook.rs` needed no change).
+
+What a reader may not expect:
+
+- `deadline::share` and `alone` hold for their own thread. A thread started
+  to help gets its starter's bounds through `deadline::same`.
+- A stop kills the git call that runs, and does not wait for it: that is how
+  the ending watcher isn't kept waiting. A fetch has 5 s to end by itself, so
+  none leaves a ref locked. What a run's sweep deletes and journals, the
+  pass's journal and a preview's take-down are finished first.
+- One git merges 64 pairs, no longer all of them, so that a stopped pass
+  keeps what it had and a big course's merges fit in one call's deadline.
+  0264's guard (`tests/watch.rs`) asked for one git for 1,275 pairs, and now
+  for 20, counted apart from its limit of git processes a run, which stands.
+- A watcher with news at its first look ends before its pass is over, so
+  that pass's finds are the next one's to tell (a test in `tests/wake.rs`
+  counted on them).
+- A pass's git call that reaches no remote has `deadlines.command_secs`. The
+  listening thread's own still has no deadline: its `at` says a command's, so
+  one that hangs counts as stopped after that.
+- Each note of a pass is said once a watcher, no longer once a pass.
+- Two threads of one process may let go of one run's claims at once, so a
+  release takes only the claims it marked itself (`claim.rs`).
+
+Guard: `a_merge_ends_the_wait_while_the_pass_is_held`,
+`the_watcher_beside_a_course_hears_a_merge_while_its_pass_is_held`,
+`a_second_watcher_takes_over_from_one_whose_pass_is_held` and
+`a_long_step_holds_no_turn_until_its_call_is_past_its_time` (`tests/hosted.rs`);
+`a_watcher_in_a_call_counts_until_the_calls_time_is_over` (`unwatched.rs`);
+`a_merge_that_hangs_is_stopped_said_once_and_made_by_a_later_pass`
+(`watch.rs`); `every_thread_that_helps_has_its_starters_bounds`
+(`deadline.rs`).
+
+`all_checks_finished_wakes_once_and_never_while_one_runs` failed once on a
+loaded computer. That is no regression of this ticket: where the verdicts
+aren't read within their 15 s, the step reads them, and both are said. It
+fails the same way each time with those 15 s set to 0, in code this ticket
+didn't change.
+
+Follow-ups: 0308 (finished checks are said once when the step has the
+verdict)

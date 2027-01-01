@@ -3,7 +3,7 @@ id: "0247"
 title: "One command makes a demo copy of Studio under a name of its own and checks that it starts, so a live run never fails on its copy"
 type: infra
 change: fix
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

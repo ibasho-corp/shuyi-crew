@@ -188,17 +188,27 @@ Each line is a JSON object, its schema
 - **Who writes a `finish landed`.** The run's own worker, after its
   landing; its conductor; and, for a project that lands by pull request,
   `course`, `step`, `status` and `plan` themselves (ticket 0183), for
-  every open start of this clone whose pull request merged at its
+  every open start of this clone whose pull request merged with its
   branch's local tip, whoever started it, on the course or off it.
   Before they count what runs, they read the merged pull requests once,
   outside the store's lock: the project's `land.pr_state` for each open
   start's branch where it names one, the looks sharing one
   `network_git_secs`, else one question to GitHub for all the branches,
-  through `gh`, where `origin` is on `github.com` (ticket 0254). A run is closed only on proof that its tip is what
-  merged: GitHub's merged head is that commit, or `land.pr_state` answers
-  `merged` and the tip is on the main it lands on (a squash is proven by
-  GitHub's answer; without GitHub it stays a run). A branch with commits past
-  its merged tip, pushed or not, is still work, and stays a run.
+  through `gh`, where `origin` is on `github.com` (ticket 0254). A run is
+  closed only on proof that what merged has its tip: GitHub's merged head is
+  that commit or descends from it, or `land.pr_state` answers `merged` and
+  the tip is on the main it lands on (a squash is proven by GitHub's answer;
+  without GitHub it stays a run). So a local branch that is only behind, as
+  after GitHub's *Update branch*, lands its run (ticket 0307); one that made
+  no commit and waits for no merge lands only at the very tip that merged. A
+  branch with a commit the merged head lacks, pushed or not, is still work,
+  and stays a run. A merged head this clone lacks is fetched by its id, no
+  ref written. Where it can't be, or nothing names it, a run that waits is
+  neither closed nor offered again, and a note says what couldn't be read
+  and the `journal finish … landed --start E<n>` that
+  closes it by hand. An idle run that said nothing of a wait, its merged head
+  not to be read, is journaled once as `ended-unfinished --waits merge`, so
+  no plan offers it either, until a later read can tell.
   And only by a merge made since the run started (ticket 0215): a ticket
   worked on the branch that first carried it starts at a tip that merged
   already. GitHub gives the merge's time (`mergedAt`); for
@@ -262,8 +272,9 @@ Each line is a JSON object, its schema
   held as a run's (ticket 0195). A finish without `waits` reads as one
   when its `why` has the worker's brief's words, or its landing is still
   queued. The read of ticket 0183 ends a wait for a merge that won't
-  come: a pull request closed unmerged, or merged without the branch's
-  tip. A reader takes
+  come: a pull request closed unmerged, its head the branch's local tip or a
+  descendant of it, or merged without that tip. One whose head can't be read
+  ends no wait (ticket 0307). A reader takes
   an outcome word it doesn't know, an older journal's, as `other`,
   never as a failure, and it closes the run as it did when written.
   `--why` says why in at most 2,048 bytes; longer is refused, never cut.
@@ -985,6 +996,53 @@ ends by writing its time to `watch.pass` in the store, and `status`'s
 clock shows how long ago that was ([`status.md`](status.md#the-clock-beside-the-body)),
 so a watcher that died is seen, never read as "no conflicts".
 
+### What a pass asks git
+
+A pass starts git by the run, never by the pair (ticket 0264): 50 runs
+are 1,275 pairs, and five processes a pair took minutes.
+
+- One `git for-each-ref` reads every branch, for the sweep and the
+  merges. A branch it doesn't list is asked for on its own before it
+  counts as gone, as git leaves a ref it can't read out of the list.
+- One `git merge-tree --stdin` merges 64 pairs at a time, so a pass that is
+  stopped loses no more than one git's answers (0291). Git ends there on a pair
+  it can't merge: that one is asked on its own, for its warning, and
+  another git takes the pairs after it. A project's merge driver could
+  take pairs from git's input: where one is configured and an answer is
+  missing, each pair is asked on its own instead.
+- One `git status` a run reads its worktree, and three more read its
+  commits, only when its branch or the base moved.
+
+How two commits merge, and what a run's commits change, is kept in
+`merges.json` in the store, by the commits' ids, so the next pass and the
+next watcher ask only about a commit that moved. A pass drops what it
+didn't use, unless it was stopped. A file that can't be read, of another version, or written
+under other rules counts as none: git's `merge.*` and `diff.*` settings,
+the clone's `info/attributes` and every `.gitattributes` of the worktree
+but an ignored one. A path's
+mechanical mark isn't kept: it hangs on the project's `resources` command
+too, asked at each pass.
+
+### A pass keeps no listener waiting
+
+`watch --until-event` looks at the host first. Its pass then runs on a
+thread of its own (ticket 0291, `watch/aside.rs`), one at a time: a timed
+pass that comes due while one runs is left out, the look at the host never.
+What a pass journals ends the wait once the pass is over, and each of its
+notes is said once a watcher.
+
+- Each of its git calls that reaches no remote has `command_secs`. One past
+  it is stopped with what it started, and is a note; a later pass tries
+  again.
+- A watcher that ends, on news or for another, stops its pass: no call
+  starts any more, and the one that runs is stopped with what it started (a
+  fetch has 5 s to end by itself, so it leaves no ref locked). What the pass
+  deletes on `origin` or writes to the journal is finished first. Nothing is
+  journaled of what a stopped pass read, but how commits merge is kept.
+
+`watch --once`, `watch --now` and a `watch` with no `--until-event` listen to
+nothing, and run their pass as before.
+
 ### When a pass holds the lock
 
 A pass takes the store's lock for short reads and writes only (ticket
@@ -1250,8 +1308,45 @@ once for a head commit and a change:
 Right before it is written, the branch's commit is read again: nothing is said
 of one that isn't the head any more.
 
-**A pull request with no item** (ticket 0256), such as one that only adds
-tickets, joins the course by its number:
+**It asks GitHub for a few at a time** (ticket 0294), as GitHub gives up on a
+query after about ten seconds and the checks take most of that:
+
+- The pull requests are found by branch without their checks, at most 25 a
+  call. Then the open ones are read by number with theirs, at most 15 a call.
+  Four calls go at once. What only asks where one stands (a merge, the `Stop`
+  hook) reads no checks.
+- A call that fails is asked again at once in two halves, and what still fails
+  15 s later, apart from the others. It says nothing of any other pull request.
+- One whose checks weren't read is still open, merged or closed. It is never
+  `ready` and never failed: its verdict couldn't be read, unless it needs a fix
+  whatever they say (a conflict, or a review that asks for changes).
+- One that wasn't read is listened for by the URL that `watcher.json` has,
+  also the last watcher's, until a read says it ended.
+- A look every 15 s asks only for those not heard live, not read, with a check
+  at work, or whose checks GitHub gave for an older commit, by number. One with
+  more checks than GitHub gives at once isn't asked for again for that.
+
+On 2026-12-31, 52 open pull requests took 5.6 s and 11 of GitHub's 5,000
+points an hour to find and read, and 3.1 s and 4 points by number: 960 points
+for an hour of looks every 15 s.
+
+**The main chat's own pull requests join by themselves** (ticket 0295), its
+sub-agents' too. The hook before `git commit` and `git push` notes each branch
+its session works on ([`studio-hooks.md`](studio-hooks.md#the-rails)). The
+watcher, as it starts and at each timed pass, `watch --now` and the main
+chat's `Stop` hook ask GitHub for the open pull request of each noted branch,
+and put it on the course as `pr --add` does. So it is found however it was
+opened, and whether or not a watcher ran.
+
+- Never by itself: an item's branch, one that was taken off with `pr --drop`,
+  a fork's, and a branch that only another chat worked on.
+- A note goes once its pull request ended or the course did.
+- Once it is ready, its line says that every check is green and to tell the
+  user that it is theirs to merge: once for each head commit, and again only
+  after it needed a fix. Beside other news it says that the user was told.
+
+**A pull request with no item** (ticket 0256) that this can't know, such as
+one opened in another chat, joins the course by its number:
 
 ```text
 shuyi-crew pr --add <number>     its URL works too
@@ -1318,11 +1413,22 @@ repository, whoever made it and whatever it hears (ticket 0276):
 lives. A second one takes over: the first ends with one line that says so.
 `watcher.json` beside it says which session started it, when it last looked
 (as it starts, that it did: each pull request it knows of is `starting`),
-and for each open pull request whether it is heard `live`, `polled` and why,
-or `no`, not at all; without the lock held, it is what the last watcher said.
+and for each open pull request whether it is heard `live` (also where its last
+read failed), `polled` and why, or `no`, not at all; without the lock held, it is what the last watcher said.
 It says when the watcher `began` too, and for each pull request not heard
 live, `since` when: a watcher that starts takes that over from the one
 before, and one that ends notes it for those it heard (0260).
+
+While the watcher waits for a call of its own between two looks (a verdict,
+the step's `footprint`), the record's `at` says `what` it is and `until` when
+its deadline lets it run (0291). A watcher counts as running while it looked
+less than 3 minutes ago or that time hasn't come. Of calls side by side the
+one that may take longest counts. Each call sets it anew and
+no timer does, so one that hangs counts as stopped once its call's own time is
+over.
+It stays after the last call ended, until the next call or look: between two
+calls of one step a watcher is at work too, and one that stalls there counts
+as stopped at that same time.
 
 #### Beside a course of chats
 

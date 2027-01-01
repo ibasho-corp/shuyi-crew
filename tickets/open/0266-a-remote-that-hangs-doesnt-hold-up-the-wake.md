@@ -3,7 +3,7 @@ id: "0266"
 title: "The main chat hears what happened at once even while the remote hangs: the watcher's step before it has a bound"
 type: bug
 change: fix
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

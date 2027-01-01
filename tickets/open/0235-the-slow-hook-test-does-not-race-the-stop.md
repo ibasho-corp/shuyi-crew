@@ -3,7 +3,7 @@ id: "0235"
 title: "The test of a hook slower to start than `push_secs` no longer depends on how fast a loaded machine stops the push"
 type: bug
 change: fix
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

@@ -24,6 +24,8 @@
 //! - `clone-id`: this clone's id, written once at its first use
 //!   ([`Store::clone_id`]): a landing's attempt is `<clone>-<folder>`, so
 //!   two clones' attempts never share a name (ticket 0031).
+//! - `merges.json`: what a watcher's pass read of commits, for the next
+//!   (ticket 0264);
 //! - `watch.pass`: when a watcher's pass last ended, for `status`'s clock
 //!   (ticket 0017).
 //!
@@ -69,6 +71,9 @@ const LANDER_LOCK: &str = "lander.lock";
 const LANDER_HOLDER: &str = "lander.holder";
 const CLONE_ID: &str = "clone-id";
 const WATCH_PASS: &str = "watch.pass";
+
+/// What a watcher's pass read of commits, for the next one (ticket 0264).
+const MERGES: &str = "merges.json";
 const HANDLED: &str = "handled";
 const STOP_HOOK: &str = "stop-hook.json";
 /// Held by the one watcher of the clone while it lives (ticket 0255).
@@ -1225,6 +1230,13 @@ pub struct PrLine {
     /// such.
     #[serde(skip)]
     pub unread: bool,
+    /// Its head commit, where it has no item (ticket 0295): the user is told
+    /// once of each that is ready.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    /// That commit again, once the user was told that it is ready.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<String>,
 }
 
 impl PrLine {
@@ -1850,8 +1862,20 @@ pub struct WatcherRecord {
     /// When it began, in seconds since the epoch (ticket 0260).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub began: Option<u64>,
+    /// What it is at between two looks (ticket 0291); none once it looked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<At>,
     /// The course's open pull requests as it watches them.
     pub prs: Vec<Watched>,
+}
+
+/// The one call a watcher waits for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct At {
+    /// Its command.
+    pub what: String,
+    /// When its deadline is over, in seconds since the epoch.
+    pub until: u64,
 }
 
 impl WatcherRecord {
@@ -2020,6 +2044,9 @@ impl Store {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(secs);
         let mut pause = std::time::Duration::from_millis(1);
         loop {
+            if shuyi_crew::deadline::is_cut() {
+                return Err(shuyi_crew::deadline::cut("the wait for the store's lock"));
+            }
             match file.try_lock() {
                 Ok(()) => break,
                 Err(std::fs::TryLockError::WouldBlock) => {}
@@ -2225,6 +2252,26 @@ impl Store {
         fs::rename(&new, &path).map_err(|e| format!("{}: {e}", path.display()))
     }
 
+    /// What the last watcher's pass read of commits (`watch::kept`, ticket
+    /// 0264), if one kept any.
+    pub fn merges(&self) -> Option<String> {
+        fs::read_to_string(self.dir.join(MERGES)).ok()
+    }
+
+    /// Keeps `text` for the next pass, in place of the last one's. Two
+    /// watchers may write at once, so each writes a file of its own first.
+    pub fn keep_merges(&self, text: &str) -> Result<(), String> {
+        let path = self.dir.join(MERGES);
+        let new = self
+            .dir
+            .join(format!("{MERGES}.{}.new", std::process::id()));
+        let kept = fs::write(&new, text).and_then(|()| fs::rename(&new, &path));
+        kept.map_err(|e| {
+            let _ = fs::remove_file(&new);
+            format!("{}: {e}", path.display())
+        })
+    }
+
     /// Records the conductor's last handled event, `E<n>` (ticket 3732):
     /// the `--after` it gave `watch --until-event`. The stop hook takes
     /// the events after it as not yet handled.
@@ -2355,6 +2402,7 @@ impl Store {
         let record = self.watcher_record().unwrap_or_default().ended(now());
         self.set_watcher_record(&WatcherRecord {
             looked: 0,
+            at: None,
             ..record
         })
     }

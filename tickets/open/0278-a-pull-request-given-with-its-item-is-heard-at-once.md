@@ -3,7 +3,7 @@ id: "0278"
 title: "A pull request given to the course with its item is watched, and named when it isn't, before the item's worker starts"
 type: bug
 change: fix
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

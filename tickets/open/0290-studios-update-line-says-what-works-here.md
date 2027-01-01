@@ -2,7 +2,7 @@
 id: "0290"
 title: "Studio's line on its own update says only what works in the person's setup, with one press that does it where one can, and is absent where there is nothing to do"
 type: bug
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

@@ -3,7 +3,7 @@ id: "0250"
 title: "A reserved id can be handed to another branch: a ticket written on one branch and carried by another's pull request fails the ids guard, and no command moves the reservation"
 type: bug
 change: fix
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

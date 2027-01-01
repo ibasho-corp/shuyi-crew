@@ -2,7 +2,7 @@
 id: "0288"
 title: "Right after `cargo xtask crew`, `shuyi-crew` no longer says its build is older than its sources because a test or a page changed"
 type: bug
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

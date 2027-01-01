@@ -2,7 +2,7 @@
 id: "0249"
 title: "A project whose `conflicts` answers only the pairs it knows about says so in its answer, and `plan` then warns of no missing row: this repository's own plans stop warning on every call"
 type: bug
-milestone: "0.4.1"
+milestone: "0.4.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: low
 status: todo

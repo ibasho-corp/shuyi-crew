@@ -39,6 +39,7 @@ mod harness_cmd;
 mod hook;
 mod hosted;
 mod id;
+mod joined;
 mod kept;
 mod land;
 mod landed;

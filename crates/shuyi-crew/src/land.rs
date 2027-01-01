@@ -2741,7 +2741,7 @@ fn see(
 
 /// What the merge of a commit says of a push of the same branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Brought {
+pub enum Brought {
     /// It has the push.
     In,
     /// It is of an earlier push.
@@ -2776,8 +2776,9 @@ impl Brought {
 
 /// Whether the merge of `head` brought `push` in: `head` is it, or descends
 /// from it. Either that this clone doesn't have (pushed from another, its
-/// branch deleted since) is fetched by its id, no ref written.
-fn brought(root: &Path, push: &str, head: &str) -> Brought {
+/// branch deleted since) is fetched by its id, no ref written. A run's
+/// landing asks the same of its branch's tip ([`crate::merged`]).
+pub fn brought(root: &Path, push: &str, head: &str) -> Brought {
     if head == push {
         return Brought::In;
     }

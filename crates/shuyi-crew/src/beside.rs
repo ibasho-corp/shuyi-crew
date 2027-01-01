@@ -25,11 +25,11 @@ use crate::course;
 use crate::detach;
 use crate::hosted::{self, Hosted, Woke};
 use crate::listen::TIDIES;
-use crate::live;
 use crate::pull::Reader;
 use crate::ready::Watching;
 use crate::store::{Event, Store};
 use crate::unwatched::{self, Watcher};
+use crate::watch::aside::Aside;
 use crate::watch::question::now;
 
 /// The course its process watches, and the worktree it does so from.
@@ -147,6 +147,7 @@ fn watch(root: &Path, course: &str, store: &Store) -> Result<String, String> {
         crate::handoff::keep_name(root, crew, &format!("{}-{}", now(), std::process::id()));
     }
     hosted::begin(store, Some(course));
+    let _calls = hosted::say_calls(store);
     // The app removes a chat's folder, which Windows refuses for the folder a
     // process is in.
     std::env::set_current_dir(store.dir()).map_err(|e| e.to_string())?;
@@ -171,18 +172,22 @@ fn watch_on(
     let ending = Ending::new(root, course, store);
     let mut watching = Watching::live();
     let mut verdicts: Option<Instant> = None;
+    let mut aside = Aside::new(root, config, store, None, true);
     let mut due = Instant::now();
     let mut timed = true;
+    // Whether the host is looked at, and not only the pass's end seen.
+    let mut looks = true;
     loop {
-        if timed {
-            let (_, notes) = live::watch_pass(store, root, config, None, true)?;
-            due = Instant::now() + every();
-            for note in notes {
-                eprintln!("shuyi-crew: {note}");
-            }
+        for note in aside.take()? {
+            hosted.say(note);
         }
         crate::stderr::print_summary();
-        let news = hosted.pass(root, config, store, timed)?;
+        let news = looks && hosted.pass(root, config, store, timed)?;
+        if timed {
+            // After the look: what merged is heard whatever the pass takes.
+            due = Instant::now() + every();
+            aside.start(hosted.waker())?;
+        }
         let asked = timed || news || verdicts.is_some_and(|at| at <= Instant::now());
         if hosted.verdicts_due(store, asked, news)? {
             watching.pass(root, config, store)?;
@@ -192,9 +197,15 @@ fn watch_on(
         }
         hosted.tidy(root, TIDIES);
         let until = verdicts.into_iter().fold(due, Instant::min);
-        let over = || store.watcher_is_replaced() || ending.is_over();
-        match hosted.wait(root, config, Some(store), until, &over) {
-            Woke::Due | Woke::Look => {}
+        let word = || {
+            if store.watcher_is_replaced() || ending.is_over() {
+                return Some(Woke::Replaced);
+            }
+            aside.is_over().then_some(Woke::Passed)
+        };
+        let woke = hosted.wait(root, config, Some(store), until, &word);
+        match woke {
+            Woke::Due | Woke::Look | Woke::Passed => {}
             Woke::Replaced if store.watcher_is_replaced() => return Ok(REPLACED),
             Woke::Replaced => {
                 // From here on it counts as none, so a call that comes now
@@ -206,6 +217,7 @@ fn watch_on(
             }
         }
         timed = due <= Instant::now();
+        looks = timed || woke != Woke::Passed;
     }
 }
 

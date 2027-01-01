@@ -724,3 +724,43 @@ fn the_steps_answer_holds_something_only_to_do() {
     };
     assert_eq!(later.after(earlier).notes, ["c", "a", "b"]);
 }
+
+/// Ticket 0295: one with no item, at a commit, and whether the user was told
+/// of it.
+#[test]
+fn each_commit_of_one_with_no_item_is_ready_once() {
+    let at = |verdict: &str, head: &str, told: bool| {
+        let mut pr = pr("#20", "tickets", verdict, "");
+        pr["head"] = json!(head);
+        if told {
+            pr["told"] = json!(head);
+        }
+        vec![verdicts(50, &[pr])]
+    };
+    let old = || vec![verdicts(50, &[pr("#20", "tickets", "ready", "")])];
+    for (before, now, holds_it) in [
+        (at("waiting", "a", false), at("ready", "a", false), true),
+        (at("ready", "a", false), at("ready", "a", true), false),
+        // The host works it out again, and has.
+        (at("ready", "a", false), at("waiting", "a", true), false),
+        (at("waiting", "a", true), at("ready", "a", true), false),
+        // Another commit.
+        (at("ready", "a", false), at("ready", "b", false), true),
+        (at("waiting", "a", true), at("ready", "b", false), true),
+        (at("ready", "a", false), at("waiting", "b", false), true),
+        // What needs a fix is always said, and its end.
+        (at("ready", "a", false), at("needs a fix", "a", false), true),
+        (at("needs a fix", "a", false), at("ready", "a", false), true),
+        // Told before 0295.
+        (old(), at("ready", "a", false), false),
+    ] {
+        let more: Vec<Event> = now
+            .into_iter()
+            .map(|e| Event {
+                id: "E60".to_owned(),
+                ..e
+            })
+            .collect();
+        assert_eq!(holds(&before, &more), holds_it, "{before:?} {more:?}");
+    }
+}
