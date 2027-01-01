@@ -288,7 +288,8 @@ degrades to the CLI's own check, never to no check.
      order of the `--group` flags when you set the course, and `--order
      "<group>"`, repeated, once it runs.
    - "near the end", "last": the group named after all the others. A
-     single ticket goes into the last group.
+     single ticket goes into the last group. One marked next before has
+     its mark taken off in that call (`--not-next`), or it still goes first.
    - "as soon as possible", "next", "now": `--next <id or group>`, with
      `--add` in the same call for a new ticket. What it waits for on the
      course moves up with it; add what the answer names as off the course

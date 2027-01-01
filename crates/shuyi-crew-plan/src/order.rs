@@ -78,6 +78,8 @@ pub enum Passed {
     Footprint,
     /// It needs another model or effort than the chat that asks.
     Chat,
+    /// Its start failed, or the project doesn't say how it starts.
+    Launch,
 }
 
 impl Passed {
@@ -118,6 +120,7 @@ impl Passed {
             (Self::Footprint, false) => "have no readable footprint",
             (Self::Chat, true) => "needs another model or effort than this chat's",
             (Self::Chat, false) => "need another model or effort than this chat's",
+            (Self::Launch, _) => "couldn't be launched",
         }
     }
 }
@@ -217,12 +220,12 @@ impl Plan {
     }
 
     /// What `item` passes over as it starts, if anything: each mark and
-    /// group ahead of it with an item held, or left (`left`, ready ones the
-    /// chat that asks can't run).
-    pub fn passed(&self, item: &ItemId, left: &[ItemId]) -> Option<PassedOver> {
+    /// group ahead of it with an item held, or left (`left`, ready ones that
+    /// didn't start, each with why).
+    pub fn passed(&self, item: &ItemId, left: &[(ItemId, Passed)]) -> Option<PassedOver> {
         let why = |id: &ItemId| {
-            if left.contains(id) {
-                return Some(Passed::Chat);
+            if let Some((_, why)) = left.iter().find(|(i, _)| i == id) {
+                return Some(*why);
             }
             let held = self.held.iter().find(|h| h.item == *id);
             held.map(|h| Passed::of(h.why.code))
@@ -402,14 +405,19 @@ mod tests {
         assert_eq!(said(&left), "");
         left.places[0].items = alloc::vec!["1".into()];
         left.run.push("1".into());
-        let line = left.passed(&"9".into(), &["1".into()]).map(|p| p.line);
-        assert_eq!(
-            line.as_deref(),
-            Some(
-                "9 started: everything in the docs group needs another model or effort than \
-                 this chat's"
-            )
-        );
+        for (why, said) in [
+            (
+                Passed::Chat,
+                "needs another model or effort than this chat's",
+            ),
+            (Passed::Launch, "couldn't be launched"),
+        ] {
+            let line = left.passed(&"9".into(), &[("1".into(), why)]);
+            assert_eq!(
+                line.map(|p| p.line),
+                Some(format!("9 started: everything in the docs group {said}"))
+            );
+        }
     }
 
     #[test]

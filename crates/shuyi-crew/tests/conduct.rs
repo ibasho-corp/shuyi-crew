@@ -227,6 +227,9 @@ fn the_skill_gives_the_users_order_to_the_course() {
             let after = after.unwrap_or_else(|| panic!("{name} says nothing of {phrase}"));
             let near: String = after.chars().take(300).collect();
             assert!(near.contains(flag), "{name}, {phrase}: {near}");
+            // A mark goes ahead of every order of the groups.
+            let last = phrase.contains("last");
+            assert!(!last || near.contains("--not-next"), "{name}: {near}");
         }
     }
     assert!(steps.contains("never keep a group or an order in your notes"));

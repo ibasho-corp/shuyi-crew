@@ -348,6 +348,11 @@
           "description": "It needs another model or effort than the chat that asks.",
           "type": "string",
           "const": "chat"
+        },
+        {
+          "description": "Its start failed, or the project doesn't say how it starts.",
+          "type": "string",
+          "const": "launch"
         }
       ]
     },

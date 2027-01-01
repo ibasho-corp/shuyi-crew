@@ -3782,6 +3782,18 @@ fn a_ticket_marked_next_pulls_its_blockers_up_until_it_is_marked_no_more() {
     assert_eq!(plan(&dir, "1")["run"], json!(["0001"]));
     assert_eq!(pane(&dir)["next"], Value::Null);
 
+    // What it waits for through one off the course moves up too, as `status`
+    // says.
+    let mut past = graph(&["0006"]);
+    past["items"][5] = item("0006", &["0005"]);
+    write(&dir, "graph.json", &past.to_string());
+    assert_eq!(plan(&dir, "1")["run"], json!(["0001"]));
+    let said = acked(&dir, &["course", "--next", "0003"]);
+    assert!(said.contains("moved up with it: 0005"), "{said}");
+    assert_eq!(plan(&dir, "1")["run"], json!(["0005"]));
+    acked(&dir, &["course", "--not-next", "0003"]);
+    write(&dir, "graph.json", &graph(&waits).to_string());
+
     // A whole group, which a rename neither moves nor unmarks.
     acked(&dir, &["course", "--next", "sound"]);
     assert_eq!(plan(&dir, "1")["run"], json!(["0005"]));
@@ -3843,4 +3855,22 @@ fn a_ticket_added_and_marked_in_one_call_gets_the_free_slot() {
     let next = step(&dir, &["--agents", "1"]);
     assert_eq!(items_of(&next["launches"]), ["0001"], "{next}");
     assert!(!ok(&dir, &["status"]).contains("\nmarked next "));
+}
+
+/// An earlier group's item that couldn't be launched is passed over too.
+#[test]
+fn a_launch_that_failed_is_said_by_the_later_one_that_starts() {
+    let dir = folder("order-failed");
+    let mut graph = launchable();
+    graph["items"][0]["effort"] = Value::Null;
+    project(&dir, &graph, &["0001", "0002"]);
+    let set = "course 0001,0002 --group docs=0001 --group sound=0002";
+    acked(&dir, &set.split_whitespace().collect::<Vec<_>>());
+    let next = step(&dir, &["--agents", "2"]);
+    assert_eq!(items_of(&next["not_started"]), ["0001"], "{next}");
+    assert_eq!(items_of(&next["launches"]), ["0002"], "{next}");
+    assert_eq!(
+        next["launches"][0]["passed_over"],
+        json!("0002 started: everything in the docs group couldn't be launched")
+    );
 }

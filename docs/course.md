@@ -866,7 +866,7 @@ Each in [`../crates/shuyi-crew/schemas/journal-event.v1.json`](../crates/shuyi-c
 |---|---|---|
 | `course` | `course` | the goal, its items, `fill`, the title, the groups, `outside`, the conductor's worktree, the `milestones` of the items the goal names |
 | `course-added` | `course --add`, `course --branch` | the items added to the course in force, the groups it names, `outside`, each item's given branch with its pull request, and `agents`, the user's limit when given (alone, from `step` or `watch`: ticket 0193) |
-| `course-ordered` | `course --order`, `--next`, `--not-next` | the groups that go first (`order`), what is marked next (`next`) and what no more (`not_next`), each of these an `item` or a `group` (ticket 0281) |
+| `course-ordered` | `course --order`, `--next`, `--not-next` | the names of the groups that go first (`order`); what is marked next (`next`) and what no more (`not_next`), each a list of objects with an `item` or a `group` (ticket 0281) |
 | `course-grown` | the first call that plans after a course item's `landed` | the `course` event, the landed item (`from`), the items `added` (each with its `generation`, and `blocks`, the follow-up that waits on it when it joined only for that), those `held` with their code, the `unknown` entries that name no item, `outside`, and those `left_out` with their milestone |
 | `course-ended` | `course --end` | no course now |
 | `pull-request-added`, `pull-request-dropped` | `pr --add`, `pr --drop`, the watcher | a pull request with no item joined the course, or left it, merged, closed or dropped ([`live-state.md`](live-state.md#a-merge-heard-by-the-watcher)) |

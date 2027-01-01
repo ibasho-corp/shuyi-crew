@@ -24,7 +24,7 @@ use shuyi_crew::answers::GraphV1;
 use shuyi_crew::conduct::{self, Place, worker_brief, worker_prompt};
 use shuyi_crew::harness::{self, Harnesses};
 use shuyi_crew::roles::Role;
-use shuyi_crew_plan::{ItemId, Target};
+use shuyi_crew_plan::{ItemId, Passed, Target};
 
 use crate::config::Config;
 use crate::course;
@@ -951,7 +951,7 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
         match starter.start(&item, turn.map(|t| t.start.as_str()), speculative, scored) {
             Ok(Started::New(mut row)) => {
                 made.insert(row.start.clone());
-                row.passed_over = passed_over(&planned, &item, &[]);
+                row.passed_over = passed_over(&planned, &item, &failed(&answer));
                 answer.notes.extend(row.note.take());
                 answer.launches.push(*row);
             }
@@ -1030,10 +1030,17 @@ fn watched(root: &Path, config: &Config, store: &Store, events: &[Event], answer
     answer.unwatched = unwatched.rows;
 }
 
-/// Why `item` starts before what is ahead of it, `left` the ready items of
-/// another model or effort than the chat that asks.
-fn passed_over(planned: &plan::Planned, item: &str, left: &[String]) -> Option<String> {
-    let left: Vec<ItemId> = left.iter().map(|i| ItemId::new(i.as_str())).collect();
+/// The items whose start failed, in `answer` so far.
+fn failed(answer: &StepV1) -> Vec<(String, Passed)> {
+    let items = answer.not_started.iter().map(|n| n.item.clone());
+    items.map(|i| (i, Passed::Launch)).collect()
+}
+
+/// Why `item` starts before what is ahead of it, `left` the ready items that
+/// didn't start, each with why.
+fn passed_over(planned: &plan::Planned, item: &str, left: &[(String, Passed)]) -> Option<String> {
+    let left = left.iter().map(|(i, why)| (ItemId::new(i.as_str()), *why));
+    let left: Vec<(ItemId, Passed)> = left.collect();
     let passed = planned.plan.passed(&ItemId::new(item), &left)?;
     Some(passed.line)
 }
@@ -1125,26 +1132,40 @@ pub fn one(
     let events = store.events()?;
     let open = open_starts(&events);
     let agents = course::now(&events).and_then(|c| c.agents);
-    let mut left: Vec<String> = Vec::new();
+    let mut left: Vec<(String, Passed)> = Vec::new();
+    let mut failed: Vec<(String, Passed)> = Vec::new();
     loop {
         let before = left.len();
         for (item, speculative) in admitted(&planned) {
-            if left.contains(&item) || open.iter().any(|s| start_item(s) == Some(&item)) {
+            if left.iter().any(|(i, _)| *i == item)
+                || open.iter().any(|s| start_item(s) == Some(&item))
+            {
                 continue;
             }
-            let launch = starter.launch_of(&item, &events);
-            if !launch.is_ok_and(|l| l.model == asker.model && l.effort == asker.effort) {
-                left.push(item);
-                continue;
+            match starter.launch_of(&item, &events) {
+                Ok(l) if l.model == asker.model && l.effort == asker.effort => {}
+                Ok(_) => {
+                    left.push((item, Passed::Chat));
+                    continue;
+                }
+                Err(why) => {
+                    eprintln!("shuyi-crew: {item} isn't started: {why}");
+                    left.push((item, Passed::Launch));
+                    continue;
+                }
             }
             let scored = planned.scored.get(&item).map_or(&[][..], Vec::as_slice);
             match starter.start(&item, None, speculative, scored) {
                 Ok(Started::New(mut row)) => {
+                    left.append(&mut failed);
                     row.passed_over = passed_over(&planned, &item, &left);
                     return Ok(One::Row(row));
                 }
                 Ok(Started::Resume(_)) => {}
-                Err(why) => eprintln!("shuyi-crew: {item} isn't started: {why}"),
+                Err(why) => {
+                    eprintln!("shuyi-crew: {item} isn't started: {why}");
+                    failed.push((item, Passed::Launch));
+                }
             }
         }
         // The free place went to an item of another model or effort: look
@@ -1156,12 +1177,16 @@ pub fn one(
         let past = agents.saturating_add(u32::try_from(left.len()).unwrap_or(u32::MAX));
         planned = plan::wave_again(root, config, Some(past), None, Some(&over), &again)?;
     }
-    Ok(One::None(if left.is_empty() {
+    let other: Vec<&str> = (left.iter())
+        .filter(|(_, why)| *why == Passed::Chat)
+        .map(|(i, _)| i.as_str())
+        .collect();
+    Ok(One::None(if other.is_empty() {
         "no item is ready for it".to_owned()
     } else {
         format!(
             "what is ready ({}) needs another model or effort than this chat's",
-            left.join(", ")
+            other.join(", ")
         )
     }))
 }

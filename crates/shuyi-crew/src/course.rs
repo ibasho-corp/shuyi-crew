@@ -1685,6 +1685,7 @@ impl Planning {
                 awaiting.push(item);
             }
         }
+        let order = order::places(events, listing.as_ref());
         Self {
             listing,
             course: now(events),
@@ -1693,7 +1694,7 @@ impl Planning {
             awaiting,
             signed,
             generations: config.course.follow_up_generations,
-            order: order::places(events),
+            order,
         }
     }
 

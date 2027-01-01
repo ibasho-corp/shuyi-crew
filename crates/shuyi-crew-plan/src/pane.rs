@@ -248,7 +248,8 @@ pub struct Reorder {
 pub struct Mark {
     /// What the user named.
     pub of: LineFor,
-    /// The items it marks: a group's are those it held when it was marked.
+    /// The items it marks: a group's are those it held when it was marked,
+    /// less each that left it since, which no return marks again.
     pub items: Vec<String>,
 }
 
@@ -323,6 +324,14 @@ impl Grouping {
                         named,
                     });
                 }
+            }
+        }
+        for mark in &mut self.next {
+            let LineFor::Group(name) = &mark.of else {
+                continue;
+            };
+            if let Some(g) = self.groups.iter().find(|g| g.name == *name) {
+                mark.items.retain(|i| g.items.contains(i));
             }
         }
         for (target, line) in &change.lines {
@@ -406,21 +415,9 @@ impl Grouping {
         self.next = next;
     }
 
-    /// The items `mark` marks now: a group's that left it are marked no more.
-    pub fn marked<'a>(&'a self, mark: &'a Mark) -> impl Iterator<Item = &'a String> {
-        let group = match &mark.of {
-            LineFor::Group(name) => self.groups.iter().find(|g| g.name == *name),
-            LineFor::Item(_) => None,
-        };
-        let items = mark.items.iter();
-        items.filter(move |i| group.is_none_or(|g| g.items.contains(i)))
-    }
-
     /// Ends each mark all of whose items are `landed`.
     pub fn end_marks(&mut self, landed: impl Fn(&str) -> bool) {
-        let mut marks = core::mem::take(&mut self.next);
-        marks.retain(|m| self.marked(m).any(|i| !landed(i)));
-        self.next = marks;
+        self.next.retain(|m| m.items.iter().any(|i| !landed(i)));
     }
 }
 
@@ -774,7 +771,7 @@ pub fn pane(input: &PaneInput) -> Pane {
     let next = grouping
         .next
         .iter()
-        .filter(|m| grouping.marked(m).any(|i| !begun(i)))
+        .filter(|m| m.items.iter().any(|i| !begun(i)))
         .filter_map(|m| match &m.of {
             LineFor::Item(id) => Some(NextMark::Item(id.clone())),
             LineFor::Group(name) => plain(Some(name)).map(NextMark::Group),
@@ -1163,13 +1160,8 @@ mod tests {
         let name = |of: &LineFor| match of {
             LineFor::Item(n) | LineFor::Group(n) => n.clone(),
         };
-        let items = |m| {
-            g.marked(m)
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
-        g.next.iter().map(|m| (name(&m.of), items(m))).collect()
+        let marks = g.next.iter();
+        marks.map(|m| (name(&m.of), m.items.join(" "))).collect()
     }
 
     fn regroup(groups: Vec<(String, Vec<String>)>) -> Change {
@@ -1229,6 +1221,11 @@ mod tests {
         part.apply(&regroup(vec![group("new", &["1"]), group("light", &[])]));
         assert_eq!(order(&part), [("c", 2), ("b", 1), ("new", 3)]);
         assert_eq!(marks(&part), said(&[("4", "4"), ("3", "3")]));
+        // One that leaves a marked group is marked no more, back in it too.
+        let mut back = g.clone();
+        back.apply(&regroup(vec![group("b", &["3", "1"])]));
+        back.apply(&regroup(vec![group("light", &["1", "2", "5"])]));
+        assert_eq!(marks(&back)[2], ("light".to_owned(), "2".to_owned()));
         // A mark ends once all its items landed.
         g.end_marks(|i| ["1", "3"].contains(&i));
         assert_eq!(marks(&g), said(&[("4", "4"), ("light", "1 2")]));

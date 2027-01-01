@@ -129,7 +129,7 @@ your notes.
 | The user says | The call, with `--harness <h> --prose --ack R<n>` |
 |---|---|
 | "first", "then", "in this order" | `shuyi-crew course --order "<group>" --order "<group>"`; the others follow as they were |
-| "near the end", "last" | the group is the last one: `--order` with all the others. A single ticket goes into the last group |
+| "near the end", "last" | the group is the last one: `--order` with all the others, and `--not-next "<group>"` in the same call if it was marked next. A single ticket goes into the last group, its own mark taken off the same way |
 | "as soon as possible", "next", "now" | `shuyi-crew course --next <id or group>`; for a new ticket, `--next <id>` on its `--add` call |
 | "not that urgent after all" | `shuyi-crew course --not-next <id or group>` |
 

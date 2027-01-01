@@ -97,6 +97,7 @@ fn course(name: &str, items: &[(&str, &str)], agents: usize) -> PathBuf {
     let graph: Vec<Value> = items
         .iter()
         .map(|(id, effort)| {
+            let effort = (!effort.is_empty()).then_some(effort);
             json!({"id": id, "title": format!("item {id}"), "branch": format!("t{id}-x"),
                    "model": "opus-5.5 / gpt-6.1-sol", "effort": effort})
         })
@@ -677,7 +678,17 @@ fn a_chat_takes_its_next_item_by_the_courses_order() {
         ("0004", "medium"),
         ("0005", "high"),
     ];
-    let dir = course("order", &items, 2);
+    let other = "needs another model or effort";
+    passes_over("order", &items, other);
+    // One the project gives no effort isn't called another's.
+    let mut unsaid = items;
+    unsaid[3].1 = "";
+    passes_over("order-unsaid", &unsaid, "couldn't be launched");
+}
+
+/// The chat's next item is 0005, past 0004 of an earlier group, which `why`.
+fn passes_over(name: &str, items: &[(&str, &str)], why: &str) {
+    let dir = course(name, items, 2);
     let read = read_id(&dir);
     let set = "course --add 0003 --group docs=0003 --group art=0004 --group sound=0005 \
                --order art --order sound --ack";
@@ -689,7 +700,7 @@ fn a_chat_takes_its_next_item_by_the_courses_order() {
     let given = ok(&at, &["next", "0002"]);
     assert!(given.starts_with("`0005` (E"), "{given}");
     assert!(
-        given.contains("0005 started: everything in the art group needs another model or effort"),
+        given.contains(&format!("0005 started: everything in the art group {why}")),
         "{given}"
     );
 }

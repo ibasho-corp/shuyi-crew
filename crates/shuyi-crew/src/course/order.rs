@@ -201,11 +201,55 @@ fn at_work(events: &[Event]) -> BTreeSet<String> {
         .collect()
 }
 
+/// An open blocker of what is marked.
+struct Blocker<'a> {
+    id: &'a String,
+    /// Whether the project lists it.
+    listed: bool,
+    /// Whether it was reached through one off the course, which the planner
+    /// doesn't know.
+    past: bool,
+}
+
+/// The open blockers of `own` as `listing` gives them, through every level,
+/// `course`'s items and the others. What is `done` waits for none.
+fn blockers<'a>(
+    own: &BTreeSet<&'a String>,
+    course: &[String],
+    listing: Option<&'a GraphV1>,
+    done: impl Fn(&str) -> bool,
+) -> Vec<Blocker<'a>> {
+    let mut found = Vec::new();
+    let mut stack: Vec<(&String, bool)> = own.iter().map(|i| (*i, false)).collect();
+    let mut seen = own.clone();
+    while let Some((id, past)) = stack.pop() {
+        if done(id) {
+            continue;
+        }
+        let listed = listing.and_then(|l| l.items.iter().find(|i| i.id == *id));
+        if !own.contains(id) {
+            found.push(Blocker {
+                id,
+                listed: listed.is_some(),
+                past,
+            });
+        }
+        let off = !course.contains(id);
+        let waits = listed.into_iter().flat_map(|i| &i.waits_for);
+        stack.extend(waits.filter(|b| seen.insert(b)).map(|b| (b, off)));
+    }
+    found
+}
+
 /// The planner's order of the course in force in `events`: each mark, then
-/// each group, with their items not landed.
-pub fn places(events: &[Event]) -> Vec<Place> {
+/// each group, with their items not landed. A mark has too what its items
+/// wait for through a ticket off the course, as the project's `listing` gives
+/// it: the planner moves up only what it finds through the course's own.
+pub fn places(events: &[Event], listing: Option<&GraphV1>) -> Vec<Place> {
     let force = groups::in_force(events);
     let landed = grown::landed(events);
+    let at_work = at_work(events);
+    let course = now(events).map_or_else(Vec::new, |c| c.items);
     let open = |items: Vec<&String>| -> Vec<ItemId> {
         let left = items.into_iter().filter(|i| !landed.contains(i.as_str()));
         left.map(|i| ItemId::new(i.as_str())).collect()
@@ -215,7 +259,11 @@ pub fn places(events: &[Event]) -> Vec<Place> {
             LineFor::Item(i) => Priority::NextItem(ItemId::new(i.as_str())),
             LineFor::Group(g) => Priority::NextGroup(g.clone()),
         };
-        Place::new(by, open(force.marked(m).collect()))
+        let own: BTreeSet<&String> = m.items.iter().collect();
+        let done = |i: &str| landed.contains(i) || at_work.contains(i);
+        let past = blockers(&own, &course, listing, done).into_iter();
+        let past = past.filter(|b| b.past && course.contains(b.id));
+        Place::new(by, open(m.items.iter().chain(past.map(|b| b.id)).collect()))
     });
     let groups = force.groups.iter().map(|g| {
         let by = Priority::Group(g.name.clone());
@@ -239,25 +287,17 @@ pub fn marks(events: &[Event], listing: Option<&GraphV1>) -> Vec<NextLine> {
             LineFor::Item(i) => line.item = Some(i.clone()),
             LineFor::Group(g) => line.group = Some(g.clone()),
         }
-        let own: BTreeSet<&String> = force.marked(mark).collect();
-        let mut stack: Vec<&String> = own.iter().copied().collect();
-        let mut seen: BTreeSet<&String> = own.clone();
-        while let Some(id) = stack.pop() {
-            if at_work.contains(id) || landed.contains(id.as_str()) {
-                continue;
-            }
-            let listed = listing.and_then(|l| l.items.iter().find(|i| i.id == *id));
-            if !own.contains(id) {
-                if listed.is_none() {
-                    line.elsewhere.push(id.clone());
-                } else if course.items.contains(id) {
-                    line.up.push(id.clone());
-                } else {
-                    line.off_course.push(id.clone());
-                }
-            }
-            let blockers = listed.into_iter().flat_map(|i| &i.waits_for);
-            stack.extend(blockers.filter(|b| seen.insert(b)));
+        let own: BTreeSet<&String> = mark.items.iter().collect();
+        let done = |i: &str| landed.contains(i) || at_work.contains(i);
+        for b in blockers(&own, &course.items, listing, done) {
+            let ids = if !b.listed {
+                &mut line.elsewhere
+            } else if course.items.contains(b.id) {
+                &mut line.up
+            } else {
+                &mut line.off_course
+            };
+            ids.push(b.id.clone());
         }
         for ids in [&mut line.up, &mut line.off_course, &mut line.elsewhere] {
             ids.sort();
@@ -284,7 +324,7 @@ pub fn answer(out: &mut String, said: &[String], planned: &Planned, listing: &Gr
             let _ = writeln!(out, "next  {}", state(&line.name()));
         } else {
             let _ = writeln!(out, "next  {}", line.name());
-            for id in force.marked(mark) {
+            for id in &mark.items {
                 let _ = writeln!(out, "      {}", state(id));
             }
         }

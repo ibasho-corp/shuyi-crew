@@ -30,8 +30,8 @@ watcher has ended without it.
 
 Its sibling `a_list_that_hangs_holds_up_no_merge` failed once on
 2027-01-01 while 0281 was worked, among 1,661 tests with another worker's
-builds running: the merge took over the 55 s the test allows ("it
-waited"). Alone it passed, in 26 s with its setup. That limit counts the
+builds running: once the list hung, the watcher took over the 55 s the
+test allows to end ("it waited"). Alone it passed, in 26 s with its setup. That limit counts the
 computer's load beside the call's own 60 s it is there to tell apart.
 
 ## Nick input

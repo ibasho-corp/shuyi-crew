@@ -509,6 +509,8 @@ pub enum PassedWhyV1 {
     Footprint,
     /// It needs another model or effort than the chat that asks.
     Chat,
+    /// Its start failed, or the project doesn't say how it starts.
+    Launch,
 }
 
 /// An item held, and why.

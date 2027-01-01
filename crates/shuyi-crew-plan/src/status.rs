@@ -17,7 +17,7 @@ use core::fmt::Write as _;
 
 use serde::Serialize;
 
-use crate::model::{Code, EdgeKind, Plan};
+use crate::model::{Code, EdgeKind, ItemId, Plan};
 use crate::pane::Group;
 
 /// The default budget, in bytes (ADR-0187 §4). Set by the ADR; no round
@@ -657,7 +657,7 @@ pub fn status(input: &StatusInput, budget: usize) -> Status {
         held,
     };
     let problems = problem_rows(&input.problems);
-    let next_action = next_action(&running, &next_wave, &blocked, &checks, &problems);
+    let next_action = next_action(input, &running, &next_wave, &blocked, &checks, &problems);
     let unworded = unworded(input, &next_wave.held, &blocked);
     Status {
         brief: input.brief.clone(),
@@ -858,8 +858,10 @@ fn problem_rows(problems: &[ProblemIn]) -> Vec<ProblemRow> {
         .collect()
 }
 
-/// The one next action.
+/// The one next action: to start the item whose turn is first, a clean one
+/// before a speculative one of the same turn (ticket 0281).
 fn next_action(
+    input: &StatusInput,
     running: &[RunningRow],
     wave: &Wave,
     blocked: &[HeldRow],
@@ -873,7 +875,10 @@ fn next_action(
             c.item, c.check, c.reference, c.item
         );
     }
-    if let Some(first) = wave.run.first() {
+    let turn = |row: &WaveRow| input.plan.turn(&ItemId::new(row.item.as_str()));
+    let speculative = wave.speculative.first();
+    let clean = wave.run.first();
+    if let Some(first) = clean.filter(|c| speculative.is_none_or(|s| turn(c) <= turn(s))) {
         let more = wave.run.len() - 1;
         let also = if more == 0 {
             String::new()
@@ -885,7 +890,7 @@ fn next_action(
             first.item, first.item
         );
     }
-    if let Some(first) = wave.speculative.first() {
+    if let Some(first) = speculative {
         return format!(
             "Start {} as speculative: it lands after {}.",
             first.item,
@@ -1346,7 +1351,8 @@ pub fn text(status: &Status, digest: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Edge, Held, ItemId, Why};
+    use crate::model::{Edge, Held, Why};
+    use crate::order::{Place, Priority};
     use alloc::vec;
 
     fn plan(run: &[&str], held: &[(&str, Code)]) -> Plan {
@@ -1821,5 +1827,15 @@ mod tests {
             status(&i, BUDGET).next_action,
             "Start 0004 as speculative: it lands after 0002."
         );
+        // A clean item goes first, but not before an earlier group's.
+        i.plan.run = vec![ItemId::from("0003")];
+        let said = status(&i, BUDGET).next_action;
+        assert!(said.starts_with("Start a worker on 0003"), "{said}");
+        let group = |name: &str, item: &str| {
+            Place::new(Priority::Group(name.to_owned()), vec![ItemId::from(item)])
+        };
+        i.plan.places = vec![group("a", "0004"), group("b", "0003")];
+        let said = status(&i, BUDGET).next_action;
+        assert!(said.starts_with("Start 0004 as speculative"), "{said}");
     }
 }
