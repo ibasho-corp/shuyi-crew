@@ -1400,6 +1400,9 @@ less than 3 minutes ago or that time hasn't come. Of calls side by side the
 one that may take longest counts. Each call sets it anew and
 no timer does, so one that hangs counts as stopped once its call's own time is
 over.
+It stays after the last call ended, until the next call or look: between two
+calls of one step a watcher is at work too, and one that stalls there counts
+as stopped at that same time.
 
 #### Beside a course of chats
 

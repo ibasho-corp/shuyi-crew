@@ -1386,7 +1386,8 @@ type Calls = (BTreeMap<u64, At>, u64);
 /// From now on the record in `store` says, of the calls this thread waits
 /// for, which may take longest and until when (ticket 0291): a watcher at
 /// work is told by it from one that hangs. Only a call that begins or ends
-/// sets it, and the last one that ends leaves it.
+/// sets it. The last one that ends leaves it: a step makes one call after
+/// another, and between two of them its watcher is at work too.
 pub fn say_calls(store: &Store) -> deadline::Shared {
     let store = store.clone();
     let calls: Arc<Mutex<Calls>> = Arc::default();

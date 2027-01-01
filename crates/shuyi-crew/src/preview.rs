@@ -994,10 +994,10 @@ impl Serve {
     }
 
     /// Writes this process where [`put_back`] finds it. False where that one
-    /// came first, and nothing is to start: it takes `asked` away before it
-    /// looks for the process, and this looks at `asked` after it wrote that,
-    /// so one of the two always sees the other (ticket 0291).
+    /// came first, and nothing is to start: it takes `asked` away under the
+    /// same lock, before it looks for the process (ticket 0291).
     fn publish(&self) -> Result<bool, String> {
+        let _one = asked_lock(&self.asked)?;
         if !self.is_asked() {
             return Ok(false);
         }
@@ -1008,12 +1008,19 @@ impl Serve {
         fs::write(&new, format!("{pid} {at}"))
             .and_then(|()| fs::rename(&new, &self.server))
             .map_err(|e| format!("{}: {e}", self.server.display()))?;
-        if self.is_asked() {
-            return Ok(true);
-        }
-        remove(&self.server)?;
-        Ok(false)
+        Ok(true)
     }
+}
+
+/// Held while `asked` is taken away, or a process is written as it says.
+fn asked_lock(asked: &Path) -> Result<fs::File, String> {
+    let path = asked.with_extension("lock");
+    let open = || {
+        let file = fs::File::create(&path)?;
+        file.lock()?;
+        Ok(file)
+    };
+    open().map_err(|e: std::io::Error| format!("{}: {e}", path.display()))
 }
 
 /// Starts the project's `land.preview` in `tree`, in a process that
@@ -1179,7 +1186,11 @@ fn put_back(root: &Path, store: &Store, state: &State) -> Result<(), String> {
     } else {
         let server = dir.join("server");
         // First: what hasn't started by now never does ([`Serve::publish`]).
-        remove(&dir.join("asked"))?;
+        let asked = dir.join("asked");
+        if asked.exists() {
+            let _one = asked_lock(&asked)?;
+            remove(&asked)?;
+        }
         if let Some((pid, at)) = running(store)
             && !shuyi_crew::deadline::stop_tree(pid, at)
         {
