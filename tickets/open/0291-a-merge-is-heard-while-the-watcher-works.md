@@ -156,6 +156,8 @@ the completion notes below. Ticked criteria have a test seen passing here.
 3. Run the rest of `hosted`, `watch`, `wake`, `live` and `ready`: the last
    run was stopped about half way. Before the last edits, 653 of 654 passed
    of the unit tests and the other binaries picked there.
+   The test beside a course of chats passed before `held_pass` got its third
+   item, and has not run since.
 4. Rule 9's checks: none has run on the final code, clippy included.
 5. `shuyi-crew announce` again: Touches grew (`watch/aside.rs`, `watch/kept.rs`,
    `claim.rs`, `git.rs`, `github.rs`, `listen.rs`, `preview.rs`, `pull.rs`,
