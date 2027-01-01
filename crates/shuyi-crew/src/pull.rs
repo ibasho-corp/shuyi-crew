@@ -99,7 +99,9 @@ impl Reader {
             Self::Command(line) => std::thread::scope(|scope| {
                 let reads: Vec<_> = branches
                     .iter()
-                    .map(|branch| scope.spawn(move || ask(line, branch)))
+                    .map(|branch| {
+                        scope.spawn(shuyi_crew::deadline::same(move || ask(line, branch)))
+                    })
                     .collect();
                 reads
                     .into_iter()

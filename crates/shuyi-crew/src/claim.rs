@@ -1685,7 +1685,11 @@ fn release_where(
 
     let lock = store.lock()?;
     let mut claims = lock.claims()?;
-    let marked = |c: &Claim| c.branch == holder && c.pending == Some(me);
+    // Its own marks alone: another thread of this process, whose marks read
+    // the same, may be at the holder's others (ticket 0291).
+    let mine: BTreeSet<String> = was.iter().map(|(r, _)| r.clone()).collect();
+    let marked =
+        |c: &Claim| c.branch == holder && c.pending == Some(me) && mine.contains(&c.resource);
     let (deleted, theirs) = match deleted {
         Ok(deleted) => deleted,
         Err(e) => {
@@ -2102,7 +2106,14 @@ pub fn sweep_with(
     };
     let mut notes = Vec::new();
     for (branch, worktree) in runs {
-        let why = match gone_in(refs, root, &branch, &worktree) {
+        if deadline::is_cut() {
+            break;
+        }
+        let gone = gone_in(refs, root, &branch, &worktree);
+        // What is let go of is let go of whole: on `origin`, here and in the
+        // journal.
+        let _own = deadline::alone();
+        let why = match gone {
             Ok(Some(why)) => why,
             Ok(None) => {
                 if let Some(pids) = dead.get(&branch) {

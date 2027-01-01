@@ -14,6 +14,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use shuyi_crew::deadline;
+
 use super::Merged;
 use crate::git;
 use crate::store::Store;
@@ -130,9 +132,34 @@ impl Kept {
         or_make(&self.was.deleted, &mut self.now.deleted, key, read)
     }
 
-    /// Writes this pass's answers to `store`, unless it holds them.
-    pub fn save(&self, store: &Store) -> Result<(), String> {
-        if self.now == self.was {
+    /// Adds what the last pass's answers had and this one, cut short, didn't
+    /// come to use (ticket 0291).
+    fn with_the_rest(&mut self) {
+        let Answers {
+            merges,
+            ranges,
+            deleted,
+            ..
+        } = self.was.clone();
+        for (key, merged) in merges {
+            self.now.merges.entry(key).or_insert(merged);
+        }
+        for (key, range) in ranges {
+            self.now.ranges.entry(key).or_insert(range);
+        }
+        for (key, paths) in deleted {
+            self.now.deleted.entry(key).or_insert(paths);
+        }
+    }
+
+    /// Writes this pass's answers to `store`, unless it holds them, and the
+    /// last one's too where this one was cut short. Those made under rules
+    /// git couldn't say are no use to another.
+    pub fn save(&mut self, store: &Store) -> Result<(), String> {
+        if deadline::is_cut() {
+            self.with_the_rest();
+        }
+        if self.now == self.was || self.now.rules.is_none() {
             return Ok(());
         }
         let text = serde_json::to_string(&self.now).map_err(|e| e.to_string())?;
@@ -220,6 +247,41 @@ fn rules(root: &Path) -> Rules {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ticket 0291: a pass cut short costs the next one no answer, neither
+    /// the last pass's nor its own.
+    #[test]
+    fn a_pass_cut_short_keeps_every_answer_there_was() {
+        let dir = std::env::temp_dir().join(format!("shuyi-crew-cut-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::at(dir.clone()).unwrap_or_else(|e| panic!("{e}"));
+        let with = |pair: &str| Answers {
+            v: VERSION,
+            rules: Some("r".to_owned()),
+            merges: BTreeMap::from([(pair.to_owned(), None)]),
+            ..Answers::default()
+        };
+        let save = |now: Answers| {
+            let was = with("a b");
+            let mut kept = Kept {
+                was,
+                now,
+                drivers: false,
+            };
+            kept.save(&store).unwrap_or_else(|e| panic!("{e}"));
+            let text = store.merges().unwrap_or_default();
+            let kept: Answers = serde_json::from_str(&text).unwrap_or_default();
+            kept.merges.into_keys().collect::<Vec<_>>()
+        };
+        assert_eq!(save(with("c d")), ["c d"], "a whole pass keeps its own");
+        let stop = deadline::Stop::default();
+        let _stop = deadline::until_stopped(&stop);
+        stop.now();
+        assert_eq!(save(with("c d")), ["a b", "c d"]);
+        // One stopped before it knew how git merges changes nothing.
+        assert_eq!(save(Answers::default()), ["a b", "c d"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     // Ticket 0264: a pair is merged again once what says how git merges it
     // changed, in any folder of the worktree or in git's settings.

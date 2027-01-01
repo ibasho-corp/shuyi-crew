@@ -982,7 +982,8 @@ timed out after 600s: `commands.items` (`cargo xtask tickets ready`)
 
 `land.pr_state` keeps its own limit, `land --wait` ([`land.md`](land.md));
 the watcher reads a course's at once, under one `network_git_secs`.
-A git call that doesn't reach a remote has no deadline.
+A git call that doesn't reach a remote has no deadline, but in the pass of
+`watch --until-event` (ticket 0291): `command_secs`.
 
 A push under `push_secs` that has run for `network_git_secs` says once,
 on standard error, that the pre-push hook may still be running, and until

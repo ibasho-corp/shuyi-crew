@@ -632,7 +632,7 @@ fn side_by_side<T: Sync, R: Send>(all: &[T], one: &(dyn Fn(&T) -> R + Sync)) -> 
     };
     let mut done = std::thread::scope(|scope| {
         let others: Vec<_> = (1..all.len().min(AT_ONCE))
-            .map(|_| scope.spawn(work))
+            .map(|_| scope.spawn(shuyi_crew::deadline::same(work)))
             .collect();
         let mut done = work();
         for other in others {

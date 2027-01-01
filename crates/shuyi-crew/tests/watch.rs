@@ -1344,6 +1344,9 @@ fn many_runs(main: &Path, count: usize) {
 #[test]
 fn a_pass_over_fifty_runs_starts_git_by_the_run_and_never_by_the_pair() {
     const RUNS: usize = 50;
+    /// What one git merges at most (`TOGETHER` in `watch.rs`), so that a
+    /// pass stopped midway keeps the rest (ticket 0291).
+    const TOGETHER: usize = 64;
     let main = folder("fifty").join("repo");
     fs::create_dir_all(&main).unwrap_or_else(|e| panic!("{e}"));
     repo(&main, "LocalMain", "main");
@@ -1351,8 +1354,13 @@ fn a_pass_over_fifty_runs_starts_git_by_the_run_and_never_by_the_pair() {
 
     let (first, said) = traced(&main);
     assert!(!said.contains("warning"), "{said}");
-    assert_eq!(merges(&first), 1, "{first:#?}");
-    grows_with_the_runs(&first, RUNS, 4);
+    let pairs = RUNS * (RUNS + 1) / 2;
+    assert_eq!(merges(&first), pairs.div_ceil(TOGETHER), "{first:#?}");
+    let others: Vec<String> = first
+        .into_iter()
+        .filter(|l| !l.starts_with("merge-tree"))
+        .collect();
+    grows_with_the_runs(&others, RUNS, 4);
     let found = conflicts(&main);
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!([&found[0]["a"], &found[0]["b"]], ["r0", "r1"]);

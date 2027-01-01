@@ -1855,8 +1855,20 @@ pub struct WatcherRecord {
     /// When it began, in seconds since the epoch (ticket 0260).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub began: Option<u64>,
+    /// What it is at between two looks (ticket 0291); none once it looked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<At>,
     /// The course's open pull requests as it watches them.
     pub prs: Vec<Watched>,
+}
+
+/// The one call a watcher waits for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct At {
+    /// Its command.
+    pub what: String,
+    /// When its deadline is over, in seconds since the epoch.
+    pub until: u64,
 }
 
 impl WatcherRecord {
@@ -2025,6 +2037,9 @@ impl Store {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(secs);
         let mut pause = std::time::Duration::from_millis(1);
         loop {
+            if shuyi_crew::deadline::is_cut() {
+                return Err(shuyi_crew::deadline::cut("the wait for the store's lock"));
+            }
             match file.try_lock() {
                 Ok(()) => break,
                 Err(std::fs::TryLockError::WouldBlock) => {}
@@ -2380,6 +2395,7 @@ impl Store {
         let record = self.watcher_record().unwrap_or_default().ended(now());
         self.set_watcher_record(&WatcherRecord {
             looked: 0,
+            at: None,
             ..record
         })
     }

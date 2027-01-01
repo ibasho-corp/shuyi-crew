@@ -2002,6 +2002,9 @@ fn with_no_run_left_a_watcher_without_gh_stays_quiet() {
     write(&c.dir, "gone", "");
     let mut watcher = c.watch("600");
     watcher.until("it said so", || !c.watching(false).is_empty());
+    // Its pass runs beside that, and would tell of a run that is gone.
+    let passed = c.dir.join(".git/shuyi-crew/watch.pass");
+    watcher.until("its pass is over", || passed.exists());
     let at = c.worktree("0001").to_string_lossy().into_owned();
     git(&c.dir, &["worktree", "remove", "--force", &at]);
     git(&c.dir, &["branch", "-D", &branch("0001")]);
@@ -3514,4 +3517,167 @@ fn codex_is_held_for_it_beside_its_other_reasons() {
     assert_eq!(held.len(), first + 3, "{held:?}");
     let line = last["systemMessage"].as_str().unwrap_or_default();
     assert_eq!(line, "This pull request isn't watched: #7.", "{last}");
+}
+
+// ---- What the watcher does between two looks (ticket 0291) -----------------
+
+/// What git's merge driver runs here: while `hold` is there it writes to
+/// `beats` until `go` is, ten minutes at most, which `gave-up` tells of.
+const SLOW: &str = "if [ -e hold ]; then n=0; while [ ! -e go ] && [ $n -lt 6000 ]; do \
+                    echo x >> beats; sleep 0.1; n=$((n+1)); done; \
+                    [ -e go ] || : > gave-up; fi; exit 1";
+
+/// What a held [`Course::slow_footprints`] is waited for with.
+const FP_SH: &str = "[ -e hold ] && echo x >> held\nn=0\n\
+                     while [ -e hold ] && [ $n -lt 6000 ]; do\n\
+                     n=$((n+1))\nsleep 0.1\ndone\ncat \"fp/$1.json\"\n";
+
+impl Course {
+    /// Of three items, each pushed and its pull request open, #7 to #9: the
+    /// last two work on one file, and a merge of the two is held open until
+    /// it is let go.
+    fn held_pass(name: &str) -> (Self, Vec<Value>) {
+        let c = Self::new(name, 3, "3", "");
+        let git_dir = c.dir.join(".git").to_string_lossy().replace('\\', "/");
+        let driver = format!("cd '{git_dir}'; {SLOW}");
+        git(&c.dir, &["config", "merge.slow.driver", &driver]);
+        write(&c.dir, ".git/info/attributes", "both.txt merge=slow\n");
+        write(&c.dir, ".git/hold", "");
+        let rows: Vec<Value> = (7..)
+            .zip(["0001", "0002", "0003"])
+            .map(|(number, item)| {
+                if item != "0001" {
+                    write(&c.worktree(item), "both.txt", item);
+                }
+                c.push(item);
+                c.open(item, number, NONE)
+            })
+            .collect();
+        on_github::has(&c.dir, &rows);
+        (c, rows)
+    }
+
+    /// Whether a pass merges, held open.
+    fn merges(&self) -> bool {
+        self.count(".git/beats") > 0
+    }
+
+    /// The pass was held all the while, and nothing of it is left at work.
+    fn left_nothing(&self) {
+        assert!(!self.dir.join(".git/gave-up").exists(), "the merge ended");
+        let beats = self.count(".git/beats");
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(self.count(".git/beats"), beats, "a merge is still at work");
+    }
+
+    /// Has each footprint wait while `hold` is there.
+    fn slow_footprints(&self) {
+        let ron = text(&self.dir.join("shuyi-crew.ron"));
+        let fast = format!("{:?}", print_file("fp/{id}.json"));
+        let slow = format!("{:?}", "git -c alias.fp=\"!sh fp.sh\" fp {id}");
+        assert!(ron.contains(&fast), "{ron}");
+        write(&self.dir, "shuyi-crew.ron", &ron.replace(&fast, &slow));
+        write(&self.dir, "fp.sh", FP_SH);
+    }
+
+    /// Changes what the watcher says of itself.
+    fn rewrite(&self, change: impl Fn(&mut Value)) {
+        let mut record = self.record();
+        change(&mut record);
+        write(
+            &self.dir,
+            ".git/shuyi-crew/watcher.json",
+            &record.to_string(),
+        );
+    }
+}
+
+#[test]
+fn a_merge_ends_the_wait_while_the_pass_is_held() {
+    let (c, rows) = Course::held_pass("held-pass");
+    let mut watcher = c.watch_with("600", &c.last(), &["--prose"]);
+    watcher.until("its pass merges", || c.merges());
+    c.until_heard(&mut watcher, "live", &Value::Null);
+    let merged = c.merged("0001", 7, true).0;
+    on_github::has(&c.dir, &[&[merged], &rows[1..]].concat());
+    c.event(7);
+    let (out, err) = watcher.ended();
+    assert!(out.contains("0001"), "{out}{err}");
+    assert_eq!(c.landings("0001").len(), 1, "{err}");
+    assert_eq!(c.of_kind("conflict"), Vec::<Value>::new());
+    c.left_nothing();
+}
+
+/// It goes on, and what its pass found is journaled once that is over.
+#[test]
+fn the_watcher_beside_a_course_hears_a_merge_while_its_pass_is_held() {
+    let (c, rows) = Course::held_pass("chats-held-pass");
+    c.of_chats("0001-0003");
+    until("its pass merges", || c.merges());
+    let process = c.beside(8);
+    c.beside(7);
+    let merged = c.merged("0001", 7, true).0;
+    on_github::has(&c.dir, &[&[merged], &rows[1..]].concat());
+    c.event(7);
+    let journal = c.dir.join(".git/shuyi-crew/journal.jsonl");
+    until("the merge is journaled", || {
+        text(&journal).contains("\"landed\"")
+    });
+    assert!(!c.dir.join(".git/gave-up").exists(), "the merge ended");
+    assert_eq!(c.record()["process"], process, "another one was started");
+    write(&c.dir, ".git/go", "");
+}
+
+#[test]
+fn a_second_watcher_takes_over_from_one_whose_pass_is_held() {
+    let (c, _) = Course::held_pass("held-take-over");
+    let mut first = c.watch("600");
+    first.until("its pass merges", || c.merges());
+    // The second one's own pass isn't held.
+    fs::remove_file(c.dir.join(".git/hold")).unwrap_or_else(|e| panic!("{e}"));
+    let mut second = c.watch("600");
+    let (out, err) = first.ended();
+    assert!(out.contains("took over"), "{out}{err}");
+    c.left_nothing();
+    let process = second.child.id();
+    second.until("its record", || c.record()["process"] == process);
+}
+
+/// A step that asks the project for long is no stopped watcher, until the
+/// one call it is in is past its own deadline.
+#[test]
+fn a_long_step_holds_no_turn_until_its_call_is_past_its_time() {
+    let c = Course::new("long-step", 3, "2", "");
+    let mut rows: Vec<Value> = (7..)
+        .zip(["0001", "0002"])
+        .map(|(number, item)| {
+            c.push(item);
+            c.open(item, number, NONE)
+        })
+        .collect();
+    on_github::has(&c.dir, &rows);
+    c.slow_footprints();
+    let mut watcher = c.watch("600");
+    c.until_heard(&mut watcher, "live", &Value::Null);
+    write(&c.dir, "hold", "");
+    rows[0] = c.merged("0001", 7, true).0;
+    on_github::has(&c.dir, &rows);
+    c.event(7);
+    watcher.until("its step asks for a footprint", || {
+        let what = c.record()["at"]["what"].to_string();
+        what.contains("commands.footprint") && c.count("held") > 0
+    });
+
+    // It looked long ago, and writes nothing while it waits.
+    c.rewrite(|record| record["looked"] = json!(1));
+    assert_eq!(c.stop(false), Value::Null, "{}", watcher.said());
+    let pane = || c.ok(&["status", "--pane"]);
+    assert!(!pane().contains("Not watched"), "{}", pane());
+    c.rewrite(|record| record["at"]["until"] = json!(2));
+    let held = c.stop(false);
+    assert_eq!(held["decision"], "block", "{held}");
+    assert!(held["reason"].to_string().contains("#8"), "{held}");
+    assert!(pane().contains("stopped looking"), "{}", pane());
+    fs::remove_file(c.dir.join("hold")).unwrap_or_else(|e| panic!("{e}"));
+    watcher.ended();
 }

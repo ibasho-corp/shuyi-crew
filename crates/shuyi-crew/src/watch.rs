@@ -24,7 +24,9 @@ use crate::run::ProjectCommand;
 use crate::store::{
     Event, Kind, Locked, Store, Writer, landed_branches, open_starts, parent_holder,
 };
+use shuyi_crew::deadline;
 
+pub mod aside;
 mod kept;
 mod overlap;
 pub mod question;
@@ -680,6 +682,11 @@ pub fn pass(
     // Under the lock again: what was read above may be stale by now, so
     // the runs are read anew, and each pair's last state with them.
     let held = store.lock()?;
+    // What a pass that was stopped read says nothing sure (ticket 0291).
+    if deadline::is_cut() {
+        return Ok((Vec::new(), notes));
+    }
+    let _whole = deadline::alone();
     let lock = &held;
     // Who writes too: the merges, the project's `resources` command and the
     // wait for the lock took time, and `HEAD` may have moved (ticket 0196).
@@ -853,6 +860,9 @@ fn merge(
     }
 
     let (mut done, mut notes) = (Vec::new(), Vec::new());
+    if deadline::is_cut() {
+        return (done, notes);
+    }
     let mut listed = Listed::new();
     for ((a, b), commits) in pairs.into_iter().zip(&commits) {
         let mut state = || -> Result<Option<State>, String> {
@@ -894,8 +904,12 @@ fn merge(
 /// A pair of commits, and how it merges.
 type Answer = ((String, String), Result<Option<Merged>, String>);
 
-/// How each of `pairs`, two commits each, merges: all by one `git
-/// merge-tree --stdin` (ticket 0264). Git ends there on a pair it can't
+/// The most pairs one git merges: a pass that is stopped loses what the git
+/// at work had answered, and no more (ticket 0291).
+const TOGETHER: usize = 64;
+
+/// How each of `pairs`, two commits each, merges: [`TOGETHER`] at a time by
+/// one `git merge-tree --stdin` (ticket 0264). Git ends there on a pair it can't
 /// merge, so that pair is asked on its own, for its reason, and the ones
 /// after it go to another. Where git answers none that way though it
 /// merges the first pair on its own (a git without `--stdin`, or
@@ -905,8 +919,12 @@ fn merge_commits(root: &Path, pairs: &[&(String, String)], drivers: bool) -> Vec
     let mut left = pairs;
     let mut together = true;
     while let Some((first, rest)) = left.split_first() {
+        // Those answered are kept for the next pass.
+        if deadline::is_cut() {
+            break;
+        }
         if together {
-            let found = batch(root, left, drivers);
+            let found = batch(root, &left[..left.len().min(TOGETHER)], drivers);
             if !found.is_empty() {
                 let (done, more) = left.split_at(found.len());
                 let done = done.iter().map(|pair| (*pair).clone());
@@ -1746,6 +1764,81 @@ mod tests {
         git(&["switch", "--quiet", "main"]);
         let store = crate::store::Store::at(dir.join("store")).unwrap_or_else(|e| panic!("{e}"));
         (dir, store)
+    }
+
+    /// Ticket 0291: a git call of the pass that never ends is stopped, said
+    /// once, and a later pass does what it didn't.
+    #[test]
+    fn a_merge_that_hangs_is_stopped_said_once_and_made_by_a_later_pass() {
+        const CONFIG: &str = "(version: 1, commands: (items: \"i\", footprint: \"f {id}\", \
+                              conflicts: \"c {ids}\", checks: []))";
+        let (dir, store) = repo("hangs");
+        let git = |args: &[&str]| git::text(&dir, args).unwrap_or_else(|e| panic!("{e}"));
+        let write = |file: &Path, text: &str| {
+            std::fs::write(file, text).unwrap_or_else(|e| panic!("{e}"));
+        };
+        let hold = dir.join(".git/hold");
+        write(&hold, "");
+        let holds = hold.to_string_lossy().replace('\\', "/");
+        let driver = format!("if [ -e '{holds}' ]; then sleep 600; fi; exit 1");
+        git(&["config", "merge.slow.driver", &driver]);
+        write(&dir.join(".git/info/attributes"), "f.txt merge=slow\n");
+        let mut journal = Vec::new();
+        for (n, side) in (1..).zip(["a", "b"]) {
+            let at = dir.join(format!("at-{side}"));
+            let at = at.to_string_lossy();
+            git(&["worktree", "add", "--quiet", &at, side]);
+            let start = serde_json::json!({"v": 1, "id": format!("E{n}"), "at": 1, "branch": side,
+                "head": "h", "kind": "start", "item": side, "worktree": at});
+            journal.push(start.to_string());
+        }
+        write(
+            &store.dir().join("journal.jsonl"),
+            &(journal.join("\n") + "\n"),
+        );
+
+        let config = crate::config::parse(CONFIG).unwrap_or_else(|e| panic!("{e}"));
+        let hosted = crate::hosted::Hosted::default();
+        let mut aside = aside::Aside::new(&dir, &config, &store, None, false);
+        aside.each = 3;
+        let mut pass = || {
+            let waker = hosted.waker();
+            aside.start(waker).unwrap_or_else(|e| panic!("{e}"));
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(300);
+            while !aside.is_over() {
+                assert!(std::time::Instant::now() < end, "the pass hangs");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            aside.take().unwrap_or_else(|e| panic!("{e}"))
+        };
+        let mut said = crate::note::Said::default();
+        let of_it = |n: &String| {
+            n.contains("`a` / `b`") && n.contains("timed out after 3s: `git merge-tree")
+        };
+        // On a loaded computer a call before it may take that long too.
+        let twice: Vec<String> = (0..20)
+            .filter_map(|_| pass().into_iter().find(of_it))
+            .take(2)
+            .collect();
+        assert_eq!(twice.len(), 2);
+        for note in twice {
+            said.say(note);
+        }
+        assert_eq!(said.count(), 1);
+        std::fs::remove_file(&hold).unwrap_or_else(|e| panic!("{e}"));
+        let found = || {
+            let events = store.events().unwrap_or_else(|e| panic!("{e}"));
+            let is_it =
+                |e: &Event| matches!(&e.kind, Kind::Conflict { a, b, .. } if a == "a" && b == "b");
+            events.iter().any(is_it)
+        };
+        assert!(!found(), "it was merged");
+        // On a loaded computer a merge may take longer than that again.
+        assert!((0..20).any(|_| {
+            pass();
+            found()
+        }));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// No base, no `resources` command.
