@@ -985,6 +985,32 @@ ends by writing its time to `watch.pass` in the store, and `status`'s
 clock shows how long ago that was ([`status.md`](status.md#the-clock-beside-the-body)),
 so a watcher that died is seen, never read as "no conflicts".
 
+### What a pass asks git
+
+A pass starts git by the run, never by the pair (ticket 0264): 50 runs
+are 1,275 pairs, and five processes a pair took minutes.
+
+- One `git for-each-ref` reads every branch, for the sweep and the
+  merges. A branch it doesn't list is asked for on its own before it
+  counts as gone, as git leaves a ref it can't read out of the list.
+- One `git merge-tree --stdin` merges every pair. Git ends there on a pair
+  it can't merge: that one is asked on its own, for its warning, and
+  another git takes the pairs after it. A project's merge driver could
+  take pairs from git's input: where one is configured and an answer is
+  missing, each pair is asked on its own instead.
+- One `git status` a run reads its worktree, and three more read its
+  commits, only when its branch or the base moved.
+
+How two commits merge, and what a run's commits change, is kept in
+`merges.json` in the store, by the commits' ids, so the next pass and the
+next watcher ask only about a commit that moved. A pass drops what it
+didn't use. A file that can't be read, of another version, or written
+under other rules counts as none: git's `merge.*` and `diff.*` settings,
+the clone's `info/attributes` and every `.gitattributes` of the worktree
+but an ignored one. A path's
+mechanical mark isn't kept: it hangs on the project's `resources` command
+too, asked at each pass.
+
 ### When a pass holds the lock
 
 A pass takes the store's lock for short reads and writes only (ticket
