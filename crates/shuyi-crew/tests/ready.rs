@@ -952,16 +952,17 @@ fn a_push_between_two_readings_never_shows_the_old_heads_checks() {
     assert_eq!(said, "0001 #159: waiting: no check has reported yet");
 }
 
-/// All of a course's pull requests are one call.
+/// A few pull requests are asked for together, never in a call each.
 #[test]
-fn every_pull_request_is_read_in_one_call() {
+fn a_few_pull_requests_are_read_together() {
     let p = on_github("own-once", "main: \"main\"");
     let asked = || fs::read_to_string(p.dir.join("asked")).map_or(0, |t| t.lines().count());
     let lines = |out: String| out.lines().filter(|l| l.starts_with("pr  ")).count();
     let before = asked();
     assert_eq!(lines(p.ok(&["status"])), 2);
-    // One for what merged, one for the lines.
-    assert_eq!(asked(), before + 2);
+    // One for what merged; for the lines, one that finds them and one for
+    // the checks of the open ones (ticket 0294).
+    assert_eq!(asked(), before + 3);
 }
 
 /// Ticket 0256: one by its number, read afresh, whoever's it is.
