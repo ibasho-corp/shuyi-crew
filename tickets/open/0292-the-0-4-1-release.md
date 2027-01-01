@@ -162,3 +162,9 @@ moved to NNNN)` or `(not done: dropped, <why>)`.)*
 - Step 1: versions at `0.4.1`, the changelog's `0.4.1` section collected.
   The five tickets since `v0.4.0` (0264, 0291, 0294, 0295, 0307) are
   fixes, each with its entry.
+- Dry run (`cargo publish --dry-run -p shuyi-crew-plan -p shuyi-crew`):
+  `shuyi-crew-plan` 26 files, 391.1 KiB (96.4 KiB compressed);
+  `shuyi-crew` 160 files, 4.8 MiB (1.2 MiB compressed). Both verified
+  and stopped at "aborting upload due to dry run".
+- This pull request is merged by Nick and the ticket stays open: steps 2
+  to 7 follow the merge.
