@@ -35,9 +35,9 @@ use crate::plan;
 use crate::report;
 use crate::run::check_id;
 use crate::store::{
-    Event, GivenBranch, Kind, Locked, Outcome, PrLine, Reported, ScoredAgainst, StartWith, Store,
-    Waits, Writer, claimed_while_idle, open_starts, paused, session_of, start_item, takes,
-    unlaunched, waits,
+    Event, GivenBranch, Kind, Locked, Outcome, Reported, ScoredAgainst, StartWith, Store, Waits,
+    Writer, claimed_while_idle, open_starts, paused, session_of, start_item, takes, unlaunched,
+    waits,
 };
 use crate::waiting::Waiting;
 
@@ -937,8 +937,7 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
 
     // Read before the plan: a run whose pull request needs the base taken
     // in has work again (ticket 0212).
-    let before = store.events()?;
-    let (again, prs) = pull_requests(root, config, &before, args.answered, &mut answer);
+    let (again, read) = pull_requests(root, config, &store.events()?, args.answered, &mut answer);
     over.extend(again.keys().cloned());
 
     let planned = plan::wave_again(root, config, args.agents, None, Some(&over), &again)?;
@@ -1028,11 +1027,7 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
     let next: Vec<&str> = answer.launches.iter().map(|l| l.item.as_str()).collect();
     answer.landed = landing::rows(&landings, since, &next);
     watched(root, config, &store, &events, &mut answer);
-    let read = output::Read {
-        prs: &prs,
-        after: before.len(),
-    };
-    free_build_folders(root, config, &store, read, &mut answer);
+    free_build_folders(root, config, &store, &read, &mut answer);
     Ok((answer, planned))
 }
 
@@ -1044,7 +1039,7 @@ fn free_build_folders(
     root: &Path,
     config: &Config,
     store: &Store,
-    read: output::Read<'_>,
+    read: &output::Read,
     answer: &mut StepV1,
 ) {
     let rows = answer.launches.iter().chain(&answer.resume);
@@ -1265,13 +1260,13 @@ fn pull_requests(
     events: &[Event],
     answered: bool,
     answer: &mut StepV1,
-) -> (BTreeMap<String, String>, Vec<PrLine>) {
+) -> (BTreeMap<String, String>, output::Read) {
     let merging: Vec<&Event> = open_starts(events)
         .into_iter()
         .filter(|s| waits(events, s) == Some(Waits::Merge))
         .collect();
     if answered && (merging.is_empty() || !config.land.side_by_side()) {
-        return (BTreeMap::new(), Vec::new());
+        return (BTreeMap::new(), output::Read::default());
     }
     let prs = crate::ready::lines(root, config, events);
     let again = prs
@@ -1287,7 +1282,8 @@ fn pull_requests(
     if !answered {
         answer.prs.clone_from(&prs);
     }
-    (again, prs)
+    let after = events.len();
+    (again, output::Read { prs, after })
 }
 
 /// What `step` does of each landing before it plans, so the plan sees

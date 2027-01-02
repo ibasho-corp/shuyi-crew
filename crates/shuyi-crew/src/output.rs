@@ -174,16 +174,16 @@ fn closed_as(events: &[Event], start: &Event) -> Option<Outcome> {
 }
 
 /// The pull requests a step read itself.
-#[derive(Debug, Clone, Copy)]
-pub struct Read<'a> {
-    pub prs: &'a [PrLine],
+#[derive(Debug, Default)]
+pub struct Read {
+    pub prs: Vec<PrLine>,
     /// How many events the journal had before: a verdict after them is newer.
     pub after: usize,
 }
 
 /// The last verdict on the pull request of each branch, the journal's or the
 /// step's own `read`.
-fn verdicts(events: &[Event], read: Read<'_>) -> BTreeMap<String, String> {
+fn verdicts(events: &[Event], read: &Read) -> BTreeMap<String, String> {
     let (before, since) = events.split_at(read.after.min(events.len()));
     let journaled = |events: &'_ [Event]| {
         let prs = events.iter().filter_map(|e| match &e.kind {
@@ -193,7 +193,7 @@ fn verdicts(events: &[Event], read: Read<'_>) -> BTreeMap<String, String> {
         prs.flatten().collect::<Vec<_>>()
     };
     let mut all = BTreeMap::new();
-    let lines = [journaled(before), read.prs.to_vec(), journaled(since)];
+    let lines = [journaled(before), read.prs.clone(), journaled(since)];
     for line in lines.iter().flatten() {
         // One that couldn't be read is no verdict.
         let verdict = if line.unread { "" } else { &line.verdict };
@@ -499,7 +499,7 @@ pub fn free(
     config: &Config,
     store: &Store,
     events: &[Event],
-    read: Read<'_>,
+    read: &Read,
     busy: &BTreeSet<String>,
 ) -> Result<(), String> {
     let folders = config.build_folders();

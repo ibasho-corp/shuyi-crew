@@ -60,10 +60,10 @@ fn goes(events: &[Event], now: u64) -> Option<bool> {
 fn goes_with(events: &[Event], now: u64, read: &[PrLine], busy: &BTreeSet<String>) -> Option<bool> {
     let runs = {
         let read = Read {
-            prs: read,
+            prs: read.to_vec(),
             after: events.len(),
         };
-        may_go(events, &verdicts(events, read), busy, now, |_| true)
+        may_go(events, &verdicts(events, &read), busy, now, |_| true)
     };
     assert!(runs.len() <= 1, "{runs:?}");
     runs.first().map(|r| r.if_clean)
@@ -131,8 +131,8 @@ fn the_verdict_the_step_read_stands_before_the_journals() {
         (100, "", said(crate::ready::WAITING)),
     ]);
     for (after, want) in [(2, "waiting"), (3, READY)] {
-        let prs = &[line(READY, false)];
-        assert_eq!(verdicts(&waits, Read { prs, after })[BRANCH], want);
+        let prs = vec![line(READY, false)];
+        assert_eq!(verdicts(&waits, &Read { prs, after })[BRANCH], want);
     }
 }
 
