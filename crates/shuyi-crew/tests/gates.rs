@@ -194,6 +194,33 @@ fn what_a_branch_changed_counts_though_the_worktree_undoes_it_or_moves_it() {
     assert!(gates(&dir, &[]).steps().contains(&"tests"));
 }
 
+/// A project that is a folder of its repository has its paths from that
+/// folder, and a submodule's new commit is a change whatever git is told.
+#[test]
+fn a_projects_own_folder_and_a_submodule_are_told_by_their_paths() {
+    let list = LIST.replace("src/**", "src/**\", \"vendor/**");
+    let dir = with("repository", &list);
+    let inner = dir.join("inner");
+    fs::create_dir_all(&inner).unwrap_or_else(|e| panic!("{e}"));
+    fs::copy(dir.join("shuyi-crew.ron"), inner.join("shuyi-crew.ron"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    git(&dir, &["config", "diff.ignoreSubmodules", "all"]);
+    commit(&dir);
+    git(&dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    assert_eq!(gates(&inner, &[]).steps(), ["fmt", "size"]);
+    write(&dir, "inner/src/a.rs", "a\n");
+    assert!(gates(&inner, &[]).steps().contains(&"tests"));
+    commit(&dir);
+    assert!(gates(&inner, &[]).steps().contains(&"tests"));
+
+    git(&dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let head = git(&dir, &["rev-parse", "HEAD"]);
+    let entry = format!("160000,{head},vendor/module");
+    git(&dir, &["update-index", "--add", "--cacheinfo", &entry]);
+    git(&dir, &["commit", "--quiet", "-m", "a submodule"]);
+    assert!(gates(&dir, &[]).steps().contains(&"tests"));
+}
+
 #[test]
 fn in_doubt_nothing_is_skipped_and_the_output_says_why() {
     let every = ["fmt", "size", "tests", "doctests", "lint"];
@@ -395,7 +422,7 @@ fn the_hook_of_the_docs_holds_a_push_and_lets_it_through_without_the_program() {
     }
     let push = |program: &str| {
         // The hook finds the program this test built, or none.
-        let text = format!("#!/bin/sh\n{hook}").replace("shuyi-crew", program);
+        let text = format!("#!/bin/sh\n{hook}").replace("shuyi-crew", &format!("'{program}'"));
         fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
         let mut push = Command::new("git");
         push.args(["push", "--quiet", "origin", "other"])

@@ -62,7 +62,9 @@ In a glob `*` is anything within a folder, `**` any folders.
 What the branch's commits change since it left the base, and what the
 worktree changes besides, files git doesn't track yet included. The base is
 `origin/<land.main>` as last fetched, or `--base`. A renamed file counts by
-both of its paths.
+both of its paths, and a submodule's new commit by its folder. Paths are from
+the project's root; where that is a folder of its repository, one outside it
+is from the repository's.
 
 `groups` is for a project whose CI already sorts paths into groups by a script
 of its own. It is given the changed paths on its standard input, one a line,
