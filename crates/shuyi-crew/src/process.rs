@@ -175,11 +175,32 @@ pub fn held_now(trees: &[String]) -> Option<Vec<Bytes>> {
 /// A process that runs in the worktree `tree` now: its folder or its program
 /// is in it (ticket 0215). An error when no process can be listed.
 pub fn running_in(tree: &Path) -> Result<Option<u32>, String> {
-    let table = crate::deadline::resident_table();
-    if table.is_empty() {
-        return Err("the running processes can't be listed".to_owned());
+    Ok(Running::now()?.first_in(tree))
+}
+
+/// The processes that run, listed once to ask of more than one worktree
+/// (ticket 0274).
+#[derive(Debug)]
+pub struct Running(Vec<Resident>);
+
+impl Running {
+    /// Those that run now. An error when none can be listed.
+    pub fn now() -> Result<Self, String> {
+        Self::of(crate::deadline::resident_table())
     }
-    Ok(first_in(&table, &key(tree)))
+
+    /// This process runs, so a `table` of none is one that couldn't be read.
+    fn of(table: Vec<Resident>) -> Result<Self, String> {
+        if table.is_empty() {
+            return Err("the running processes can't be listed".to_owned());
+        }
+        Ok(Self(table))
+    }
+
+    /// One whose folder or program is in the worktree `tree`.
+    pub fn first_in(&self, tree: &Path) -> Option<u32> {
+        first_in(&self.0, &key(tree))
+    }
 }
 
 /// The first process of `table` whose folder or program is in `tree`, a
@@ -326,6 +347,16 @@ mod tests {
         ] {
             assert_eq!(key(Path::new(verbatim)), key(Path::new(plain)));
         }
+    }
+
+    /// Ticket 0274: no listing is never taken for "nothing runs".
+    #[test]
+    fn processes_that_cant_be_listed_are_an_error() {
+        assert!(Running::of(Vec::new()).is_err());
+        let one = Running::of(vec![at(10, 1, 100, Some("/w/1/src"), 1)]);
+        let one = one.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(one.first_in(Path::new("/w/1")), Some(10));
+        assert_eq!(one.first_in(Path::new("/w/2")), None);
     }
 
     #[test]

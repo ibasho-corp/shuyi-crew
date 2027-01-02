@@ -48,7 +48,8 @@ pub struct Sizes {
     file: Option<PathBuf>,
     now: u64,
     rows: BTreeMap<String, Sized>,
-    read: bool,
+    /// They differ from the file's.
+    changed: bool,
 }
 
 impl Sizes {
@@ -66,7 +67,7 @@ impl Sizes {
             file: Some(file),
             now,
             rows,
-            read: false,
+            changed: false,
         }
     }
 
@@ -79,15 +80,24 @@ impl Sizes {
         let (size, at_least) = measure();
         let at = self.now;
         self.rows.insert(row, Sized { at, size, at_least });
-        self.read = true;
+        self.changed = true;
         (size, at_least)
     }
 
-    /// Writes them, when one was measured: beside, then renamed over, so a
+    /// Drops what is kept of the worktree `tree`, whose build folders are
+    /// gone (ticket 0274): every row ends in its key.
+    pub fn forget(&mut self, tree: &Path) {
+        let of = format!(" {}", key(tree));
+        let before = self.rows.len();
+        self.rows.retain(|row, _| !row.ends_with(&of));
+        self.changed |= self.rows.len() < before;
+    }
+
+    /// Writes them, when one was measured or dropped: beside, then renamed over, so a
     /// reader sees the old or the new. A write that fails only means the
     /// next call measures again.
     pub fn save(&self) {
-        let (true, Some(file)) = (self.read, &self.file) else {
+        let (true, Some(file)) = (self.changed, &self.file) else {
             return;
         };
         let new = file.with_extension(format!("{}.new", std::process::id()));

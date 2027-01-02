@@ -53,6 +53,7 @@ mod next;
 mod note;
 mod now;
 mod others;
+mod output;
 mod owed;
 mod patch;
 mod plan;
@@ -340,8 +341,11 @@ fn main() -> ExitCode {
     // A detached call's supervisor (ticket 0142): started by `land
     // --detach` from this very program, so it is never handed off.
     if args.len() == 1 && args[0] == detach::SUPERVISE {
-        // A preview's command, started the same way (ticket 0166).
-        return if preview::serves() {
+        return if output::deletes() {
+            // The deletion of finished work's build folders (ticket 0274).
+            output::delete()
+        } else if preview::serves() {
+            // A preview's command, started the same way (ticket 0166).
             preview::serve()
         } else if beside::runs() && !detach::supervises() {
             // The watcher beside a course of chats (ticket 0258).
