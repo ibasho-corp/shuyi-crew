@@ -129,6 +129,43 @@ export const NO_COURSE: Snapshot = {
   me: null,
 }
 
+/** `board` as the CLI gives it since 0281: each group with its place by when it was first named, `null` for no group. */
+export function withPlaces(board: Snapshot): Snapshot {
+  let count = 0
+  return { ...board, groups: board.groups.map(g => ({ ...g, named: g.name === null ? null : count++ })) }
+}
+
+/**
+ * The sketch (0282) with a fifth group that hasn't started, and a piece in
+ * no group: nothing marked, the order the groups were named in. Not
+ * exported, as its map is `MARKED`'s, which the tests of every board hold.
+ */
+const IN_ORDER: Snapshot = withPlaces({
+  ...SKETCH,
+  runs: [
+    ...SKETCH.runs,
+    run('0114', 'queued', 'Footsteps', 'Footsteps on gravel, on wet stone and on the old wooden stairs'),
+    run('0115', 'queued', 'Footsteps', 'Footsteps in snow'),
+    run('0116', 'queued', null, 'Tidy the samples'),
+  ],
+  groups: [
+    ...SKETCH.groups,
+    { name: 'Footsteps', ready: 2, running: 0, waiting: 0, landed: 0, line: null },
+    { name: null, ready: 1, running: 0, waiting: 0, landed: 0, line: null },
+  ],
+})
+
+/**
+ * The same course in a new order (0282), Footsteps, Tests, Shadows,
+ * Lighting, Materials, then no group, with marks: a ticket of Footsteps
+ * whose title is long, then the whole of Shadows.
+ */
+export const MARKED: Snapshot = {
+  ...IN_ORDER,
+  groups: [4, 3, 1, 0, 2, 5].map(i => IN_ORDER.groups[i]!),
+  next: [{ item: '0114' }, { group: 'Shadows' }],
+}
+
 /** A board whose words would leak an id, a branch and a path: the guard must fail it. */
 export const LEAKY: Snapshot = {
   ...SKETCH,
