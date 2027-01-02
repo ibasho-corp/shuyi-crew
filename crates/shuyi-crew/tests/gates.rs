@@ -322,7 +322,7 @@ fn inside_a_share_it_takes_no_other() {
 #[cfg(not(windows))]
 #[test]
 fn inside_a_share_its_priority_is_lowered_once() {
-    let step = r#"echo ran-$(ps -o nice= -p $$ | tr -d ' ')"#;
+    let step = "echo ran-$(ps -o nice= -p $$ | tr -d ' ')";
     let list = format!(r##"list: [(name: "a", run: [r#"{step}"#])]"##);
     let dir = with("priority", &list);
     let program = env!("CARGO_BIN_EXE_shuyi-crew");
