@@ -124,9 +124,9 @@ pub use pack::{
     item_text, pack, pack_digest, read_since, short,
 };
 pub use pane::{
-    Change, Group, GroupCount, Grouping, LastPlan, LineFor, Mark, NextMark, Pane, PaneInput,
-    PaneItem, PaneRun, Preview, PreviewState, Reorder, Reviews, Row, RunState, Signals, Tally,
-    Thread, UnwatchedPr, counts, merge, pane, run_state, tally, window,
+    Change, Group, GroupCount, Grouping, LastPlan, LineFor, Mark, MergePr, NextMark, Pane,
+    PaneInput, PaneItem, PaneRun, Preview, PreviewState, Reorder, Reviews, Row, RunState, Signals,
+    Tally, Thread, UnwatchedPr, counts, merge, pane, run_state, tally, window,
 };
 pub use plain::check as check_plain;
 pub use plan::{WHY_BYTES, no_footprint, plan};

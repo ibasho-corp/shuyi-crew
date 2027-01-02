@@ -1156,6 +1156,172 @@ fn the_pane_says_a_course_of_chats_and_no_other() {
     assert_eq!(pane(&dir, &[]).0["chats"], true);
 }
 
+/// A project that lands by pull request on github.com, every command of
+/// it failing, with `merge` as its `land.merge`, and a course of 0001 and
+/// 0002.
+fn hosted(name: &str, merge: bool) -> PathBuf {
+    let dir = folder(name);
+    git(&dir, &["init", "--quiet", "--initial-branch=main"]);
+    let origin = "git@github.com:o/r.git";
+    git(&dir, &["remote", "add", "origin", origin]);
+    let mut land = "to: PullRequest".to_owned();
+    if merge {
+        let f = failing("ran.txt");
+        let (ready, merge) = (ignoring(&f, "{branch}"), ignoring(&f, "{branch} {head}"));
+        land = format!("{land}, pr_ready: Some({ready:?}), merge: Some({merge:?})");
+    }
+    let ron = failing_ron().replace(
+        "    session:",
+        &format!("    land: ({land}),\n    session:"),
+    );
+    write(&dir, "shuyi-crew.ron", &ron);
+    course(&dir, &["0001", "0002"]);
+    dir
+}
+
+/// A run of `item` handed back, its pull request the only thing it waits for.
+fn handed_back(dir: &Path, item: &str) {
+    let branch = format!("t{item}-a");
+    let start = start(dir, item, &branch);
+    append(
+        dir,
+        &branch,
+        &json!({"kind": "finish", "item": item, "outcome": "ended-unfinished", "start": start,
+            "waits": "merge"}),
+    );
+}
+
+/// What the watcher journals: `ended`, and the verdict of each pull request.
+fn verdicts(dir: &Path, ended: &[&str], prs: &[(&str, u32, &str)]) {
+    let prs: Vec<Value> = prs
+        .iter()
+        .map(|(item, n, verdict)| {
+            let branch = if item.starts_with('#') {
+                "tickets-a".to_owned()
+            } else {
+                format!("t{item}-a")
+            };
+            json!({"item": item, "branch": branch, "pr": format!("#{n}"), "verdict": verdict,
+                "line": format!("{item} #{n}: {verdict}")})
+        })
+        .collect();
+    append(
+        dir,
+        "main",
+        &json!({"kind": "pull-requests", "ended": ended, "prs": prs}),
+    );
+}
+
+/// The numbers of the pane's pull requests that are the user's to merge.
+fn to_merge(dir: &Path) -> Vec<u64> {
+    let (snapshot, _) = pane(dir, &[]);
+    assert!(!dir.join("ran.txt").exists(), "a command ran: {snapshot}");
+    let prs = snapshot.get("to_merge").and_then(Value::as_array).cloned();
+    prs.unwrap_or_default()
+        .iter()
+        .filter_map(|pr| pr["number"].as_u64())
+        .collect()
+}
+
+/// `land` left 0001's merge to somebody: to the user, or to a later `land`.
+fn merge_left(dir: &Path, user: bool) {
+    let mut event = json!({"kind": "merge-held", "item": "0001", "item_branch": "t0001-a",
+        "why": "it changes `shuyi-crew.ron`"});
+    if user {
+        event["user"] = json!(true);
+    }
+    append(dir, "t0001-a", &event);
+}
+
+/// Ticket 0304: a change of `shuyi-crew.ron` is the user's to merge, and one
+/// that `land` merges by itself is never shown; each goes once it is red,
+/// waits, is worked on again, closed or merged.
+#[test]
+fn the_pane_has_a_ready_pull_request_land_leaves_to_the_user_until_it_isnt() {
+    let dir = hosted("pane-to-merge-config", true);
+    handed_back(&dir, "0001");
+    handed_back(&dir, "0002");
+    let both = |verdict| [("0001", 7, verdict), ("0002", 8, "ready")];
+    verdicts(&dir, &[], &both("ready"));
+    assert_eq!(to_merge(&dir), [0; 0], "`land` merges both");
+    merge_left(&dir, false);
+    assert_eq!(to_merge(&dir), [0; 0], "`land` runs again");
+    merge_left(&dir, true);
+    let (snapshot, _) = pane(&dir, &[]);
+    let pr = &snapshot["to_merge"][0];
+    assert_eq!(pr["url"], "https://github.com/o/r/pull/7");
+    assert_eq!(pr["why"], "it changes `shuyi-crew.ron`");
+    assert!(ok(&dir, &["status", "--pane"]).contains("Needs you: merge #7"));
+    for not in ["needs a fix", "waiting"] {
+        verdicts(&dir, &[], &both(not));
+        assert_eq!(to_merge(&dir), [0; 0], "{not}");
+        verdicts(&dir, &[], &both("ready"));
+        assert_eq!(to_merge(&dir), [7], "ready again after {not}");
+    }
+    // The host works out its merge anew after another's: it stays.
+    append(
+        &dir,
+        "main",
+        &json!({"kind": "pull-requests", "moved": true, "prs": [{"item": "0001",
+            "branch": "t0001-a", "pr": "#7", "verdict": "waiting", "line": "x", "settling": true}]}),
+    );
+    assert_eq!(to_merge(&dir), [7]);
+    verdicts(&dir, &["#7 merged"], &[("0002", 8, "ready")]);
+    assert_eq!(to_merge(&dir), [0; 0], "merged");
+    verdicts(&dir, &[], &both("ready"));
+    assert_eq!(to_merge(&dir), [7]);
+    start(&dir, "0001", "t0001-a");
+    assert_eq!(to_merge(&dir), [0; 0], "a worker is on it again");
+}
+
+/// Ticket 0304: with no `land.merge`, each that is ready is the user's.
+#[test]
+fn the_pane_has_every_ready_pull_request_of_a_project_with_no_land_merge() {
+    let dir = hosted("pane-to-merge-every", false);
+    handed_back(&dir, "0001");
+    handed_back(&dir, "0002");
+    verdicts(&dir, &[], &[("0001", 7, "ready"), ("0002", 8, "ready")]);
+    assert_eq!(to_merge(&dir), [7, 8]);
+    // A change shown to the user for their yes is that alone.
+    let shown = |action: &str| {
+        append(
+            &dir,
+            "t0001-a",
+            &json!({"kind": "preview", "item": "0001", "item_branch": "t0001-a", "action": action,
+                "patch": "p"}),
+        );
+    };
+    shown("loaded");
+    assert_eq!(to_merge(&dir), [8]);
+    shown("restored");
+    assert_eq!(to_merge(&dir), [7, 8]);
+    append(&dir, "main", &json!({"kind": "course-ended"}));
+    assert_eq!(to_merge(&dir), [0; 0], "no course");
+}
+
+/// Ticket 0304: one with no item is never `land`'s to merge.
+#[test]
+fn the_pane_has_a_ready_pull_request_with_no_item() {
+    let dir = hosted("pane-to-merge-no-item", true);
+    append(
+        &dir,
+        "main",
+        &json!({"kind": "pull-request-added", "number": 9, "title": "Ticket 0002: Faster shadows",
+            "pr_branch": "tickets-a"}),
+    );
+    assert_eq!(to_merge(&dir), [0; 0], "no verdict yet");
+    verdicts(&dir, &[], &[("#9", 9, "ready")]);
+    let (snapshot, _) = pane(&dir, &[]);
+    assert_eq!(snapshot["to_merge"][0]["title"], "Faster shadows");
+    assert_eq!(to_merge(&dir), [9]);
+    append(
+        &dir,
+        "main",
+        &json!({"kind": "pull-request-dropped", "number": 9, "title": "x", "ended": "closed"}),
+    );
+    assert_eq!(to_merge(&dir), [0; 0]);
+}
+
 #[test]
 fn the_pane_reads_the_store_alone_and_runs_no_project_command() {
     let dir = folder("pane-store-only");

@@ -43,7 +43,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Cli, FailedLook, Failure, HeldNotices, Install, LetThrough, LongChat, OldReading, Reason, Refusal, Run, Snapshot, Unopened, Unwatched, WhyThrough } from '../types'
+import type { Cli, FailedLook, Failure, HeldNotices, Install, LetThrough, LongChat, MergePr, OldReading, Reason, Refusal, Run, Snapshot, Unopened, Unwatched, WhyThrough } from '../types'
 import {
   BAR_HEIGHT,
   CHIP_HEIGHT,
@@ -79,6 +79,7 @@ import {
   LEVELS,
   LOCK_FILE,
   REFUSED,
+  BAND_MERGES,
   NO_PIECE_ASKS,
   SCHEMA,
   arrival,
@@ -111,6 +112,7 @@ import {
   signOffWords,
   OPEN_LINK,
   previewFolder,
+  questionCount,
   heldWords,
   installArgv,
   isOlder,
@@ -120,6 +122,9 @@ import {
   lookExit,
   longUnwatched,
   lookFailure,
+  mergeArrival,
+  mergeUrl,
+  mergeWords,
   mainCheckout,
   needsYou,
   nextAsking,
@@ -134,6 +139,7 @@ import {
   runFailure,
   runName,
   textColumns,
+  toMerge,
   unwatchedLine,
   whyClosed,
 } from './model'
@@ -979,6 +985,8 @@ async function readStudio($: any, mine: Reading, found: Cli, isAsked: boolean): 
     if (came.item !== null) arrived = came.item
     $.ui.toast(came.text, { timeoutMs: TOAST_MS })
   }
+  const merge = before === null || isOver() ? null : mergeArrival(before, answer)
+  if (merge !== null) $.ui.toast(merge, { timeoutMs: TOAST_MS })
   return null
 }
 
@@ -1200,11 +1208,17 @@ let arrived: string | null = null
  * A press on the "needs you" button (0208): the press on the desk of the
  * next piece that needs the person. Where that opened nothing, or no piece
  * holds the question, it opens the pane and says why in a toast too, as
- * the pane may be open already or scrolled.
+ * the pane may be open already or scrolled. With nothing but pull requests
+ * to merge (0304), it opens the pane, which lists them.
  */
 async function pressNeeds($: any, board: Snapshot, surface: string, canOpen: (run: Run) => boolean): Promise<void> {
   const run = nextAsking(board.runs, lastAsked, arrived)
   arrived = null
+  if (questionCount(board) === 0) {
+    await clearWhy($)
+    await $.ui.open({ id: PANE, title: 'Shuyi Studio' })
+    return
+  }
   let line: string | null = NO_PIECE_ASKS
   if (run === null) await clearWhy($)
   else {
@@ -1236,6 +1250,19 @@ function signOffRows(ui: { Box: any; Text: any; Button: any; Link: any }, $: any
           </Button>
         )}
         {url !== null && <Link href={url} label={OPEN_LINK} />}
+      </Box>
+    )
+  })
+}
+
+/** The pull requests that are the person's to merge (0304), a line each, which opens its page. */
+function mergeRows(ui: { Box: any; Text: any; Link: any }, prs: readonly MergePr[]) {
+  const { Box, Text, Link } = ui
+  return prs.map(pr => {
+    const url = mergeUrl(pr)
+    return (
+      <Box key={`merge-${pr.number}`} flexDirection="row">
+        {url === null ? <Text color={COLOR['needs-you']}>{mergeWords(pr)}</Text> : <Link href={url} label={mergeWords(pr)} />}
       </Box>
     )
   })
@@ -1798,7 +1825,8 @@ export const register: Register = on => {
       </Box>
     ) : null
     const signOffs = now === null ? [] : signOffRows({ Box, Text, Button, Link }, $, now.runs, false)
-    const notes = [...signOffs, longRow, crewRow, staleRow, askRow].filter((row): row is NonNullable<typeof row> => row != null)
+    const merges = now === null ? [] : mergeRows({ Box, Text, Link }, toMerge(now).slice(0, BAND_MERGES))
+    const notes = [...signOffs, ...merges, longRow, crewRow, staleRow, askRow].filter((row): row is NonNullable<typeof row> => row != null)
     // No course, no piece (0110): the band counts nothing, so draws only
     // its notes.
     if (now === null || !hasPieces(now)) {
@@ -1943,8 +1971,13 @@ export const register: Register = on => {
         {old !== null && <Text key="old" color={COLOR.waiting} wrap="wrap">{oldLine(old, true)}</Text>}
       </Box>
     )
-    const asks = needsYou(now)
-    const signOffs = signOffRows({ Box, Text, Button, Link }, $, now.runs, true)
+    const asks = questionCount(now)
+    // A change to sign off says "Needs you" itself; else the lines of the
+    // pull requests to merge come under those words (0304).
+    const changes = signOffRows({ Box, Text, Button, Link }, $, now.runs, true)
+    const merges = mergeRows({ Box, Text, Link }, toMerge(now))
+    const heading = merges.length > 0 && changes.length === 0 ? [<Text key="needs-you" color={COLOR['needs-you']}>Needs you</Text>] : []
+    const signOffs = [...changes, ...heading, ...merges]
     const canOpen = await openable($)
     // Why the last press on a desk opened nothing (0186), its desk marked (0208).
     const why: Unopened | null = await read($, unopened)

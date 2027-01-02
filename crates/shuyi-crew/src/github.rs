@@ -106,6 +106,18 @@ pub fn repo(root: &Path) -> Option<String> {
     (host == HOST || host == SSH_HOST).then(|| shuyi_crew::ids::repo_of(&url))
 }
 
+/// The address of pull request `number` of `origin`, on `origin`'s own host;
+/// `None` where that is a path.
+pub fn address(root: &Path, number: u64) -> Option<String> {
+    let url = git::text(root, &["remote", "get-url", refs::REMOTE]).ok()?;
+    let host = match host_of(&url)? {
+        host if host == SSH_HOST => HOST.to_owned(),
+        host => host,
+    };
+    let repo = shuyi_crew::ids::repo_of(&url);
+    Some(format!("https://{host}/{repo}/pull/{number}"))
+}
+
 /// Where a pull request stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {

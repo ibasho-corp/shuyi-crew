@@ -121,7 +121,7 @@ the conducting, so it stays fast and its compactions are rare:
   brief): the item and task, the exact error once, the action and whose
   it is, and the raw file's path.
 - **Silent unless it is the user's.** You write the user a message for
-  only four things: **a PR ready to merge**, **a decision or action that
+  only four things: **a PR ready to merge** (as said below), **a decision or action that
   is the user's**, **a failure that reached you** (as condensed), or
   **an answer to the user's own message** (what you owed them and is
   due counts as one, ticket 0136); and once, when the loop
@@ -132,6 +132,11 @@ the conducting, so it stays fast and its compactions are rare:
   not even "nothing new". Where the harness asks for some text, use its
   own no-reply tool if the session offers one, else the shortest reply.
 - **A pull request is ready only when Crew says so** (ticket 0185):
+  - Where Shuyi Studio draws (Claude Code), its "Needs you" lists each one
+    that is the user's to merge, and takes it away by itself (ticket
+    0304): say nothing of it unasked, unless its line says to tell the
+    user. The rest here is for their own question, and for a harness with
+    no studio.
   - Before you tell the user that one can be merged, run `shuyi-crew pr
     <item>` in the same turn, right before the message, and say it only
     on `ready`. Never judge it from checks, comments or reviews you read

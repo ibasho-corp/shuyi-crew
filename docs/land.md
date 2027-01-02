@@ -796,7 +796,8 @@ Every step is an event ([`live-state.md`](live-state.md)):
 - `merge-held`, `merge-done`, `merge-refused` and `merge-unknown` (ticket 0131), only where
   the project names `land.merge`: the item, its pull request's branch
   (`item_branch`), and `why`, or for a merge the `commit` on `main` that
-  has it, `null` when git shows none;
+  has it, `null` when git shows none. A `merge-held` whose merge is the
+  user's has `user: true` (ticket 0304);
 - `preview` (ticket 0166): what became of showing an item to the user:
   `loaded`, `waiting`, `conflict`, `none`, `restored` or `declined`, with
   its branch (`item_branch`), its `patch`, its `url` when it has one, and

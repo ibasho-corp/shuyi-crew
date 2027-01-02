@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 
 use shuyi_crew::deadline;
 use shuyi_crew::fix::{PrState, pr_word};
+use shuyi_crew_plan::{MergePr, Target};
 
 use crate::config::{Config, Land};
 use crate::fix_cmd::plain_branch;
@@ -1225,6 +1226,114 @@ pub fn head(ended: &[String], moved: bool) -> Option<String> {
     };
     let named: Vec<&str> = ended.iter().take(NAMES).map(String::as_str).collect();
     Some(format!("{}{more}", named.join(", ")))
+}
+
+/// Why the merge of `run`'s pull request is the user's, `None` where `land`
+/// merges it: the one place that says who merges (`AGENTS.md` rule 1).
+fn users_to_merge(config: &Config, events: &[Event], run: &Run) -> Option<String> {
+    if run.added.is_some() {
+        return Some("it has no item, and `land` merges only an item's".to_owned());
+    }
+    if config.land.merge.is_none() {
+        return Some("the project leaves every merge to the user".to_owned());
+    }
+    let changes = format!("it changes `{}`", crate::config::FILE);
+    events
+        .iter()
+        .rev()
+        .find_map(|e| match &e.kind {
+            Kind::MergeHeld {
+                item,
+                item_branch,
+                user,
+                ..
+            } if *item == run.item && *item_branch == run.branch => Some(*user),
+            Kind::MergeDone {
+                item, item_branch, ..
+            }
+            | Kind::MergeRefused {
+                item, item_branch, ..
+            }
+            | Kind::MergeUnknown {
+                item, item_branch, ..
+            } if *item == run.item && *item_branch == run.branch => Some(false),
+            _ => None,
+        })?
+        .then_some(changes)
+}
+
+/// The course's open pull requests that are ready and the user's to merge
+/// (ticket 0304), by number, as the journal and the watcher's record last had
+/// them: the host isn't asked. One the user has still to sign off isn't
+/// among them: its change is shown to them first.
+pub fn to_merge(root: &Path, config: &Config, store: &Store, events: &[Event]) -> Vec<MergePr> {
+    let Some(course) = crate::course::now(events).filter(|_| config.land.to == Target::PullRequest)
+    else {
+        return Vec::new();
+    };
+    // Each one's last verdict. One that waits only on the host to work out
+    // its merge keeps the one before, or each merge would take it away for a
+    // moment.
+    let mut last: BTreeMap<&str, &PrLine> = BTreeMap::new();
+    for event in events {
+        let Kind::PullRequests { ended, prs, .. } = &event.kind else {
+            continue;
+        };
+        let gone: Vec<&str> = ended.iter().filter_map(|e| e.split(' ').next()).collect();
+        last.retain(|_, line| line.pr.as_deref().is_none_or(|pr| !gone.contains(&pr)));
+        for line in prs {
+            if !(line.settling && last.contains_key(line.key())) {
+                last.insert(line.key(), line);
+            }
+        }
+    }
+    let open = crate::unwatched::last_open(&course, events, store.watcher_record().as_ref());
+    let previews = crate::preview::shown(events);
+    let plan = crate::plan::last_plan(store);
+    let unsigned = |item: &String| {
+        previews.contains_key(item)
+            || (crate::course::signed_off(events, item).is_none()
+                && plan.as_ref().is_some_and(|p| p.awaiting.contains(item)))
+    };
+    let mut found: BTreeMap<u64, MergePr> = BTreeMap::new();
+    // An item's comes first, and is that item's alone.
+    let mut items: BTreeSet<u64> = BTreeSet::new();
+    for run in runs(config, events) {
+        let Some(line) = last.get(run.key()) else {
+            continue;
+        };
+        let number = line.pr.as_deref().and_then(|pr| pr.strip_prefix('#'));
+        let Some(number) = number.and_then(|n| n.parse().ok()) else {
+            continue;
+        };
+        if run.added.is_none() {
+            items.insert(number);
+        } else if items.contains(&number) {
+            continue;
+        }
+        if line.verdict != READY
+            || run.worker.is_some()
+            || unsigned(&run.item)
+            || !open.iter().any(|o| o.item == run.item)
+        {
+            continue;
+        }
+        let Some(why) = users_to_merge(config, events, &run) else {
+            continue;
+        };
+        let title = match run.added {
+            Some((_, title)) => Some(title),
+            None => plan.as_ref().and_then(|p| p.titles.get(&run.item).cloned()),
+        };
+        let pr = MergePr {
+            number,
+            title,
+            url: github::address(root, number),
+            why,
+        };
+        found.insert(number, pr);
+    }
+    found.into_values().collect()
 }
 
 // ---- The watcher's part ---------------------------------------------------

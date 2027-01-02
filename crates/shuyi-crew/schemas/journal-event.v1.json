@@ -406,7 +406,8 @@
         "kind": { "const": "merge-held" },
         "item": { "type": "string" },
         "item_branch": { "type": "string" },
-        "why": { "type": "string" }
+        "why": { "type": "string" },
+        "user": { "type": "boolean", "description": "Its merge is the user's, not `land`'s (ticket 0304); left out when it isn't." }
       }
     },
     "merge-done": {

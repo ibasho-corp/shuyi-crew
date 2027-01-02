@@ -570,6 +570,22 @@ pub struct PaneInput {
     pub threads: Vec<Thread>,
     /// The course's open pull requests that aren't watched live (ticket 0257).
     pub unwatched: Vec<UnwatchedPr>,
+    /// The course's open pull requests that are ready and the user's to
+    /// merge (ticket 0304).
+    pub to_merge: Vec<MergePr>,
+}
+
+/// An open pull request that is ready and the user's to merge (ticket 0304).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MergePr {
+    /// Its number.
+    pub number: u64,
+    /// Its title, `null` when there is none or it isn't plain.
+    pub title: Option<String>,
+    /// Its address, on the repository's own host; `null` where it has none.
+    pub url: Option<String>,
+    /// Why `land` doesn't merge it.
+    pub why: String,
 }
 
 /// An open pull request of the course that isn't watched live (ticket 0257).
@@ -688,6 +704,10 @@ pub struct Pane {
     /// (ticket 0257); left out when there is none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unwatched: Vec<UnwatchedPr>,
+    /// The open pull requests that are ready and the user's to merge (ticket
+    /// 0304); left out when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub to_merge: Vec<MergePr>,
 }
 
 /// Whether a worker is at work on the item `s` says (tickets 0089, 0186):
@@ -705,6 +725,18 @@ const fn is_paused(s: Signals) -> bool {
 /// start's handle, while a session is at work on it ([`at_work`]).
 fn session(item: &PaneItem) -> Option<String> {
     item.session.clone().filter(|_| at_work(item.signals))
+}
+
+/// `title` without the ticket's number it starts with, as `[0042] ` or
+/// `Ticket 0042: `; `None` where it starts with none.
+fn unnumbered(title: &str) -> Option<&str> {
+    let (head, rest) = match title.strip_prefix('[') {
+        Some(inner) => inner.split_once(']')?,
+        None => title.split_once(": ")?,
+    };
+    head.chars()
+        .any(|c| c.is_ascii_digit())
+        .then(|| rest.trim_start())
 }
 
 /// The snapshot of `input`. Every user string (the goal, a title, a
@@ -796,6 +828,17 @@ pub fn pane(input: &PaneInput) -> Pane {
             .iter()
             .map(|pr| UnwatchedPr {
                 title: plain(pr.title.as_deref()),
+                ..pr.clone()
+            })
+            .collect(),
+        to_merge: input
+            .to_merge
+            .iter()
+            .map(|pr| MergePr {
+                title: pr
+                    .title
+                    .as_deref()
+                    .and_then(|t| plain(Some(t)).or_else(|| plain(unnumbered(t)))),
                 ..pr.clone()
             })
             .collect(),
@@ -1436,6 +1479,34 @@ mod tests {
         };
         assert!(field(&p));
         assert!(!field(&pane(&PaneInput::default())));
+    }
+
+    /// Ticket 0304: a title that starts with its ticket's number keeps the
+    /// rest, and one that isn't plain is none.
+    #[test]
+    fn a_pull_request_to_merge_has_a_plain_title_or_none() {
+        let pr = |title: &str| MergePr {
+            number: 253,
+            title: Some(title.to_owned()),
+            url: None,
+            why: "x".to_owned(),
+        };
+        let titles = [
+            "Faster shadows",
+            "[0042] Faster shadows",
+            "Tickets 0042 and 0043: Faster shadows",
+            "Split crates/plan/src/pane.rs",
+        ];
+        let p = pane(&PaneInput {
+            to_merge: titles.map(pr).to_vec(),
+            ids: vec!["0042".to_owned(), "0043".to_owned()],
+            ..PaneInput::default()
+        });
+        let said: Vec<Option<&str>> = p.to_merge.iter().map(|m| m.title.as_deref()).collect();
+        let plain = Some("Faster shadows");
+        assert_eq!(said, [plain, plain, plain, None]);
+        let none = serde_json::to_value(pane(&PaneInput::default()));
+        assert!(none.is_ok_and(|json| json.get("to_merge").is_none()));
     }
 
     /// Ticket 0086: a run's `session` is its open start's handle, and

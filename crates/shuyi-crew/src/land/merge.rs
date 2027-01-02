@@ -40,6 +40,8 @@ const LOOK_AGAIN: Duration = Duration::from_secs(1);
 enum Hold {
     /// It waits for a person, or a fix: the landing ended well.
     Waits(String),
+    /// Its merge is the user's: the landing ended well (ticket 0304).
+    Users(String),
     /// Its checks have not ended: `land` runs again then (exit 3).
     Pending(String),
     /// Its checks depend on what merged since: `land` run again takes the
@@ -244,6 +246,12 @@ impl Lander<'_> {
         };
         match held {
             Some(Hold::Queued(text)) => return Err(refusal::text(&text)),
+            Some(Hold::Users(why)) => {
+                self.merge_held_for(&why, true);
+                self.unlock("merge held");
+                println!("{item} isn't merged by `land`: {why}");
+                return Ok(ExitCode::SUCCESS);
+            }
             Some(Hold::Waits(why)) => {
                 self.merge_held(&why);
                 self.unlock("merge held");
@@ -310,10 +318,10 @@ impl Lander<'_> {
     fn hold(&mut self, every: Duration, wait: Option<Duration>) -> Result<Option<Hold>, String> {
         let waits = |why: String| Ok(Some(Hold::Waits(why)));
         if !self.is_a_runs()? {
-            return waits(format!(
+            return Ok(Some(Hold::Users(format!(
                 "no run of Shuyi Crew's started {} on `{}`: the user merges it",
                 self.item, self.branch
-            ));
+            ))));
         }
         if self.signs_off()? {
             return waits(
@@ -330,10 +338,10 @@ impl Lander<'_> {
         // (ticket 0212).
         let fork = self.known.merge_base(self.root, &self.onto, &head)?;
         if changes_config(self.root, &fork, &head)? {
-            return waits(format!(
+            return Ok(Some(Hold::Users(format!(
                 "it changes `{}`, which says what every landing runs: the user merges it",
                 config::FILE
-            ));
+            ))));
         }
         if !branch_name(&self.branch) {
             return waits(format!(
@@ -527,10 +535,16 @@ impl Lander<'_> {
     }
 
     fn merge_held(&self, why: &str) {
+        self.merge_held_for(why, false);
+    }
+
+    /// [`Self::merge_held`]; `user`, whether the merge is the user's.
+    fn merge_held_for(&self, why: &str, user: bool) {
         self.recorded(self.note(Kind::MergeHeld {
             item: self.item.to_owned(),
             item_branch: self.branch.clone(),
             why: why.to_owned(),
+            user,
         }));
     }
 
