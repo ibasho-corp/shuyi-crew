@@ -2105,6 +2105,7 @@ impl Lander<'_> {
         for (field, line) in &lines {
             // Made as it starts: its share is read then (ticket 0229).
             let command = ProjectCommand::new(field, line, &self.placeholders());
+            let command = command.judged_by(&self.onto);
             eprintln!("shuyi-crew: {name}: {}", command.line);
             let ran = capture(self.root, &command, None, Some(&log), None)?;
             code = ran.status.code();

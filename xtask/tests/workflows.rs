@@ -13,6 +13,7 @@
 //! parser: the `on:` block's events, and every `cancel-in-progress:` line
 //! (the workflow's `concurrency` and each job's).
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
@@ -253,4 +254,45 @@ fn a_debug_setting_of_another_profile_is_not_the_dev_one() {
     assert_eq!(dev("[profile.dev]\nopt-level = 0\n"), None);
     assert_eq!(dev("[profile.release]\ndebug = 1\n"), None);
     assert_eq!(dev("[profile.dev]\ndebug = 1 # why\n[lib]\n"), Some("1"));
+}
+
+/// The jobs of a workflow, by their ids.
+fn jobs(text: &str) -> BTreeSet<String> {
+    let lines = text.lines().map(strip_comment);
+    let lines = lines.skip_while(|line| line.trim_end() != "jobs:").skip(1);
+    lines
+        .take_while(|line| line.trim().is_empty() || indent(line) > 0)
+        .filter(|line| indent(line) == 2)
+        .filter_map(|line| line.trim().strip_suffix(':').map(str::to_owned))
+        .collect()
+}
+
+/// What `shuyi-crew gates` lists here stands for CI (ticket 0275): each of its
+/// jobs has a check, which runs before a push or says why only CI runs it, and
+/// no check names a job that is gone.
+#[test]
+fn each_job_of_ci_has_its_check_before_a_push() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let read =
+        |path: &str| fs::read_to_string(root.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let gates = shuyi_crew::gates::of_project(&read("shuyi-crew.ron"));
+    let gates = match gates {
+        Ok(Some(gates)) => gates,
+        other => panic!("shuyi-crew.ron has no `gates` that reads: {other:?}"),
+    };
+    let checked: BTreeSet<String> = gates.list.iter().filter_map(|c| c.job.clone()).collect();
+    let jobs = jobs(&read(".github/workflows/ci.yml"));
+    assert!(jobs.len() > 5, "{jobs:?}");
+    assert_eq!(
+        checked, jobs,
+        "left: the jobs `gates.list` of shuyi-crew.ron names; right: ci.yml's. Give a new job its \
+         check, or one with `ci_only` (docs/gates.md)"
+    );
+}
+
+#[test]
+fn the_jobs_of_a_workflow_are_its_second_level_alone() {
+    let text = "on:\n  push:\njobs:\n  # a note:\n  a:\n    steps:\n      - run: x\n\n  \
+                b-c: # why\n    name: d\nenv:\n  e:\n";
+    assert_eq!(jobs(text), ["a", "b-c"].map(str::to_owned).into());
 }

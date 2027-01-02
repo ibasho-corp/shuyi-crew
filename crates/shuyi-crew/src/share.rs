@@ -46,6 +46,10 @@ struct Project {
     priority: Priority,
 }
 
+/// Set to its cores on each command that gets a share, so that a `gates`
+/// among what it starts takes no second one (ticket 0275).
+const GIVEN: &str = "SHUYI_CREW_JOBS";
+
 static PROJECT: RwLock<Option<Project>> = RwLock::new(None);
 
 /// Sets this process's project, once its file is read; `land` sets it again
@@ -105,11 +109,30 @@ impl Share {
         }
     }
 
+    /// The share this process was given by the `shuyi-crew` it runs inside
+    /// (`run`, or a step of `land` or `checks`), else [`here`](Self::here).
+    /// A given one keeps the variables and the priority it came with.
+    pub fn given_or_here() -> Self {
+        let given = std::env::var(GIVEN).ok();
+        let given = given.and_then(|jobs| jobs.parse().ok());
+        let Some(jobs) = given.filter(|jobs| *jobs > 0) else {
+            return Self::here();
+        };
+        Self {
+            jobs,
+            cores: jobs,
+            others: 0,
+            jobs_env: Vec::new(),
+            priority: Priority::Normal,
+        }
+    }
+
     /// A command running `program` on this share: its variables set, but
     /// one the caller has set already, and its priority lowered, which
     /// every process it starts inherits.
     pub fn command(&self, program: impl AsRef<OsStr>) -> Command {
         let mut command = at_priority(program.as_ref(), self.priority);
+        command.env(GIVEN, self.jobs.to_string());
         for name in &self.jobs_env {
             if std::env::var_os(name).is_none() {
                 command.env(name, self.jobs.to_string());
@@ -248,7 +271,7 @@ pub fn main(rest: &[&str]) -> ExitCode {
 }
 
 /// `<secs>-<pid>`, for [`handoff::keep_name`].
-fn attempt() -> String {
+pub fn attempt() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -435,6 +458,7 @@ mod tests {
         assert_eq!(
             set,
             [
+                (GIVEN.into(), Some("6".into())),
                 ("SHUYI_TEST_A".into(), Some("6".into())),
                 ("SHUYI_TEST_B".into(), Some("6".into()))
             ]

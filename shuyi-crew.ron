@@ -82,6 +82,35 @@
     pr_size: Some((
         apart: ["tickets/**"],
     )),
+    // `AGENTS.md` rule 9: what a session runs before a push (ticket 0275,
+    // docs/gates.md). Each job of .github/workflows/ci.yml has its check
+    // here (xtask/tests/workflows.rs). The Rust ones go by what the
+    // workspace is built from, two files outside it that it takes in among
+    // that.
+    gates: Some((
+        list: [
+            (name: "fmt", run: ["cargo fmt --all --check"], fast: true, job: Some("lint"),
+             hint: Some("run `cargo fmt --all`")),
+            (name: "tickets", run: ["cargo xtask ticket-lint"], fast: true, job: Some("tickets")),
+            (name: "size", run: ["shuyi-crew pr-size"], fast: true, job: Some("tickets")),
+            (name: "deny", run: ["cargo deny check"], job: Some("lint"),
+             when: Paths(["**/Cargo.toml", "Cargo.lock", "deny.toml", ".cargo/**"])),
+            (name: "clippy", run: ["cargo clippy --workspace --all-targets -- -D warnings"],
+             job: Some("clippy"),
+             when: Paths(["crates/**", "xtask/**", "Cargo.*", "rust-toolchain.toml", ".cargo/**",
+                          "docs/profiles/**", "shuyi-crew.ron"])),
+            (name: "tests", run: ["cargo xtask test-touched"], job: Some("test"),
+             hint: Some("run the failing test alone with `cargo nextest run <its name>`")),
+            (name: "doctests", run: ["cargo test --workspace --doc"], job: Some("test"),
+             when: Paths(["crates/**", "xtask/**", "Cargo.*", "rust-toolchain.toml", ".cargo/**",
+                          "docs/profiles/**", "shuyi-crew.ron"])),
+            (name: "exhaustive", ci_only: Some("27 million plans, in release"), job: Some("exhaustive")),
+            (name: "no-std", ci_only: Some("needs a target of Rust's that has no `std`"),
+             job: Some("no-std")),
+            (name: "studio", ci_only: Some("needs the Claude Code that Shuyi Studio pins"),
+             job: Some("studio")),
+        ],
+    )),
     land: (
         to: PullRequest,
         // CI runs every check on each pull request, so finished tickets
@@ -97,7 +126,7 @@
             ".github/workflows/*",
             "shuyi-crew.ron",
         ],
-        checks: Some("cargo fmt --all --check && cargo xtask ticket-lint"),
+        checks: Some("shuyi-crew gates --fast"),
         // Whether a run's pull request can be merged now, for `shuyi-crew
         // pr`, the watcher, `step` and `status` (ticket 0185).
         pr_ready: Some("cargo xtask tickets pr-ready {branch}"),

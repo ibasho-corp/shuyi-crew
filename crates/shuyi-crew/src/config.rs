@@ -64,6 +64,10 @@ pub struct Config {
     /// `docs/pr-size.md`); without it none is measured.
     #[serde(default)]
     pub pr_size: Option<shuyi_crew::pr_size::Settings>,
+    /// The checks before a push (`shuyi-crew gates`, ticket 0275,
+    /// `docs/gates.md`); without it none is run.
+    #[serde(default)]
+    pub gates: Option<shuyi_crew::gates::Gates>,
 }
 
 /// `retry`: the fix attempts an item gets after its first run fails,
@@ -881,6 +885,9 @@ fn check(config: &Config) -> Result<(), (String, String)> {
     if let Some(pr_size) = &config.pr_size {
         pr_size.check(config.tickets.is_some())?;
     }
+    if let Some(gates) = &config.gates {
+        gates.check()?;
+    }
     let land = &config.land;
     check_land(land)?;
     let c = &config.commands;
@@ -1107,6 +1114,7 @@ mod tests {
                 course: CourseRules::default(),
                 tickets: None,
                 pr_size: None,
+                gates: None,
                 crew: None,
             }
         );
@@ -1614,6 +1622,21 @@ mod tests {
         assert_names(&with_size(reason), "pr_size.over_limit");
         let read = parse(&with_size(&format!("tickets: Some(()), {reason}")));
         assert!(read.is_ok(), "{read:?}");
+    }
+
+    /// Ticket 0275: as `tickets`.
+    #[test]
+    fn gates_is_read_left_out_is_none_and_its_errors_name_their_field() {
+        assert_eq!(parse(GOOD).map(|c| c.gates), Ok(None));
+        let with_gates = |list: &str| {
+            let section = format!("gates: Some((list: [{list}])), commands: (");
+            with("commands: (", &section)
+        };
+        let read = parse(&with_gates(r#"(name: "a", run: ["x"])"#));
+        let names = read.map(|c| c.gates.map(|g| g.list.len()));
+        assert_eq!(names, Ok(Some(1)));
+        assert_names(&with_gates(r#"(name: "a")"#), "gates.list[0]");
+        assert_names(&with_gates(r#"(name: "a", run: "x")"#), "gates.list[0].run");
     }
 
     #[test]

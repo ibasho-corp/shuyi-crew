@@ -30,6 +30,34 @@ pub fn left_base(root: &Path, base: &str, head: &str, merging: bool) -> Result<S
     git::text(root, &args)
 }
 
+/// Every path that the branch of the project at `root` changed since it left
+/// `base`: what its commits change, and what the worktree does besides, as the
+/// one may undo the other. A renamed file is both of its paths, and a
+/// submodule counts whatever git's settings say. A path is from `root`; one
+/// outside it, where the project is a folder of its repository, is from the
+/// repository's own root.
+///
+/// # Errors
+///
+/// Git can't tell: why.
+pub fn paths(root: &Path, base: &str) -> Result<BTreeSet<String>, String> {
+    const ALL: &[&str] = &["--ignore-submodules=none"];
+    let folder = git::text(root, &["rev-parse", "--show-prefix"])?;
+    let top = git::toplevel(root)?;
+    let top = Path::new(&top);
+    let committed = left_base(top, base, "HEAD", false)?;
+    let committed = Changed::to_commit(top, committed, "HEAD").files_with(ALL)?;
+    let here = left_base(top, base, "HEAD", true)?;
+    let here = Changed::to_worktree(top, here)?.files_with(ALL)?;
+    let files = committed.into_iter().chain(here);
+    let paths = files.flat_map(|file| [Some(file.path), file.was]).flatten();
+    let from_root = |path: String| match path.strip_prefix(&folder) {
+        Some(inside) => inside.to_owned(),
+        None => path,
+    };
+    Ok(paths.map(from_root).collect())
+}
+
 /// An index of its own beside a worktree's, and a folder for what a git that
 /// writes it stores, so that neither the worktree's index nor its objects
 /// change. Both go when it is dropped.
@@ -260,7 +288,13 @@ impl<'a> Changed<'a> {
     ///
     /// Git can't tell: why.
     pub fn files(&self) -> Result<Vec<File>, String> {
-        let out = self.diff(&[], &["--numstat", "-z"], &[])?;
+        self.files_with(&[])
+    }
+
+    /// [`files`](Self::files), by these options of `git diff` too.
+    fn files_with(&self, options: &[&str]) -> Result<Vec<File>, String> {
+        let options = [&["--numstat", "-z"], options].concat();
+        let out = self.diff(&[], &options, &[])?;
         Ok(numstat(&String::from_utf8_lossy(&out.stdout)))
     }
 

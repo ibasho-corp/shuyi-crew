@@ -31,6 +31,7 @@ mod effort;
 mod endreport;
 mod fix_cmd;
 mod game_cmd;
+mod gates_cmd;
 mod github;
 mod groups;
 mod grown;
@@ -134,7 +135,7 @@ usage:
                                   the newest that is (docs/releasing.md).
                                   Needs no shuyi-crew.ron; exit 0 whatever
                                   it finds, 1 only when GitHub can't answer
-{STATUS}{GAME}{CONTEXT}{CHARTER}{LIVE}{WORK}{LAND}{ID}{PROBLEM}{SCOPE}{REPORT}{TICKETS}{PR_SIZE}{ANNOUNCE}{FIX}{PR}{PREVIEW}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{MCP}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
+{STATUS}{GAME}{CONTEXT}{CHARTER}{LIVE}{WORK}{LAND}{ID}{PROBLEM}{SCOPE}{REPORT}{TICKETS}{PR_SIZE}{GATES}{ANNOUNCE}{FIX}{PR}{PREVIEW}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{MCP}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
                                   as <subcommand>, the project's commands'
                                   standard error shown as they write it.
                                   Without it, a command's standard error is
@@ -162,6 +163,7 @@ const SUBCOMMANDS: &[&str] = &[
     "conflicts",
     "plan",
     "checks",
+    "gates",
     "run",
     "pinned-by",
     "status",
@@ -284,6 +286,7 @@ fn help() -> String {
         .replace("{REPORT}", report::HELP)
         .replace("{TICKETS}", tickets_cmd::HELP)
         .replace("{PR_SIZE}", pr_size_cmd::HELP)
+        .replace("{GATES}", gates_cmd::HELP)
         .replace("{ANNOUNCE}", announce_cmd::HELP)
         .replace("{FIX}", fix_cmd::HELP)
         .replace("{PR}", &[ready::HELP, next::HELP].concat())
@@ -317,6 +320,7 @@ enum Subcommand {
     /// `tickets lint`, and what it checks.
     Tickets(tickets_cmd::Options),
     PrSize(pr_size_cmd::Options),
+    Gates(gates_cmd::Options),
     Announce(announce_cmd::Args),
     Fix(fix_cmd::Args),
     Pr(ready::Args),
@@ -445,6 +449,7 @@ fn main() -> ExitCode {
         Subcommand::Report(args) => report::run(root, &config, &args),
         Subcommand::Tickets(options) => tickets_cmd::run(root, &config, &options),
         Subcommand::PrSize(options) => Ok(pr_size_cmd::run(root, &config, &options)),
+        Subcommand::Gates(options) => gates_cmd::run(root, &config, &options),
         Subcommand::Announce(args) => announce_cmd::run(root, &config, &args),
         Subcommand::Fix(args) => fix_cmd::run(root, &config, &args),
         Subcommand::Pr(args) => ready::run(root, &config, &args),
@@ -459,10 +464,7 @@ fn main() -> ExitCode {
     };
     // Before the error, so a refusal's recovery stays the last line.
     stderr::print_summary();
-    match result {
-        Ok(code) => code,
-        Err(e) => error(&e),
-    }
+    result.unwrap_or_else(|e| error(&e))
 }
 
 /// Starts the landing of `item` detached: `args`, its words, less
@@ -640,6 +642,9 @@ fn module(words: &[&str]) -> Option<Result<Subcommand, String>> {
     if let Some(parsed) = pr_size_cmd::parse(words) {
         return Some(parsed.map(Subcommand::PrSize));
     }
+    if let Some(parsed) = gates_cmd::parse(words) {
+        return Some(parsed.map(Subcommand::Gates));
+    }
     if let Some(parsed) = announce_cmd::parse(words) {
         return Some(parsed.map(Subcommand::Announce));
     }
@@ -725,6 +730,7 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Report(_)
         | Subcommand::Tickets(_)
         | Subcommand::PrSize(_)
+        | Subcommand::Gates(_)
         | Subcommand::Announce(_)
         | Subcommand::Fix(_)
         | Subcommand::Preview(_)
@@ -949,6 +955,7 @@ mod tests {
             id::HELP,
             problem::HELP,
             report::HELP,
+            gates_cmd::HELP,
             announce_cmd::HELP,
             fix_cmd::HELP,
             usage_cmd::HELP,

@@ -16,6 +16,7 @@
 //! field, and [`ProjectCommand::shell`], the only way to start one, applies
 //! it, so no caller can leave it out.
 
+use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
@@ -23,6 +24,7 @@ use std::process::{Command, ExitStatus, Stdio};
 use shuyi_crew::cap::with_jobs;
 use shuyi_crew::deadline;
 
+use crate::handoff;
 use crate::share::Share;
 use crate::stderr;
 
@@ -36,13 +38,27 @@ pub struct ProjectCommand {
     pub line: String,
     /// What it may take of the machine, when it [`builds`].
     share: Option<Share>,
+    /// The commit whose `shuyi-crew.ron` judges the item it is a step of.
+    judge: Option<String>,
 }
+
+/// Names, to a step of a landing, the commit whose `shuyi-crew.ron` judges
+/// the item: a `gates` there takes its list from it, never from the item's
+/// branch, which could loosen it (tickets 0031 and 0275).
+pub const JUDGE: &str = "SHUYI_CREW_JUDGED_BY";
 
 impl ProjectCommand {
     /// `template`, from `field`, with each `(placeholder, value)` replaced,
     /// and `{jobs}` too when it [`builds`]: its share, read now.
     pub fn new(field: &str, template: &str, values: &[(&str, &str)]) -> Self {
-        Self::on(builds(field).then(Share::here), field, template, values)
+        let share = || {
+            if field.starts_with(GATE) {
+                Share::given_or_here()
+            } else {
+                Share::here()
+            }
+        };
+        Self::on(builds(field).then(share), field, template, values)
     }
 
     /// [`new`](Self::new), on `share`.
@@ -57,15 +73,28 @@ impl ProjectCommand {
             field: field.to_owned(),
             line,
             share,
+            judge: None,
         }
+    }
+
+    /// It as a step of a landing onto `commit` ([`JUDGE`]).
+    pub fn judged_by(mut self, commit: &str) -> Self {
+        self.judge = Some(commit.to_owned());
+        self
     }
 
     /// The shell command running it, on its share when it [`builds`].
     pub fn shell(&self) -> Command {
-        let shell = self.share.as_ref().map_or_else(
+        let mut shell = self.share.as_ref().map_or_else(
             || shuyi_crew::process::command(SHELL),
             |share| share.command(SHELL),
         );
+        // A `shuyi-crew` the line calls hands off as any other call: the
+        // installed one may not know this project's settings yet.
+        shell.env_remove(handoff::GUARD);
+        if let Some(commit) = &self.judge {
+            shell.env(JUDGE, commit);
+        }
         with_line(shell, &self.line)
     }
 
@@ -171,6 +200,30 @@ impl ProjectCommand {
         })
     }
 
+    /// Runs it in `dir` with the variables `env`, all it prints shown on our
+    /// standard error as it comes.
+    ///
+    /// # Errors
+    ///
+    /// It didn't pass: why, naming its line.
+    pub fn shown(&self, dir: &Path, env: &BTreeMap<String, String>) -> Result<(), String> {
+        let mut child = self
+            .shell()
+            .current_dir(dir)
+            .envs(env)
+            .stdin(Stdio::null())
+            .stdout(std::io::stderr())
+            .spawn()
+            .map_err(|e| format!("`{}` didn't start in {}: {e}", self.line, dir.display()))?;
+        let name = format!("`{}`", self.line);
+        let status = deadline::wait(&mut child, self.deadline(), &name)?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("{name} {}", failed(status)))
+        }
+    }
+
     /// Where its standard error goes: into the store ([`stderr::open`]),
     /// or to ours with `--verbose`, or when it can't be kept (said once
     /// a call), so none is lost.
@@ -221,12 +274,16 @@ fn ended(call: Option<stderr::Call>, passed: bool) -> String {
     call.map_or_else(String::new, |call| call.finish(passed))
 }
 
+/// How the field of a step of `gates` starts.
+const GATE: &str = "gates.list[";
+
 /// Whether the command of `field` builds, and so runs under the checks'
-/// deadline: `commands.checks` and `land`'s steps that rewrite or check
+/// deadline: `commands.checks`, the steps of `gates` and `land`'s steps that rewrite or check
 /// the tree. Every other command answers a question.
 pub fn builds(field: &str) -> bool {
     field == "commands.checks"
         || field.starts_with("commands.checks[")
+        || field.starts_with(GATE)
         || matches!(
             field,
             "land.renumber" | "land.regenerate" | "land.bless" | "land.checks"
@@ -397,10 +454,17 @@ mod tests {
             "land.regenerate",
             "land.bless",
             "land.checks",
+            "gates.list[3].run[0]",
         ] {
             assert!(builds(field), "{field}");
             let command = ProjectCommand::new(field, "make -j{jobs}", &[]);
-            let jobs = Share::here().jobs;
+            // These tests may run inside a `gates` too.
+            let share = if field.starts_with(GATE) {
+                Share::given_or_here()
+            } else {
+                Share::here()
+            };
+            let jobs = share.jobs;
             assert!(command.share.is_some(), "{field}");
             assert_eq!(command.line, format!("make -j{jobs}"), "{field}");
         }
@@ -415,6 +479,7 @@ mod tests {
             "ids.of",
             "context.item",
             "commands.checksum",
+            "gates.groups",
         ] {
             assert!(!builds(field), "{field}");
             assert_eq!(ProjectCommand::new(field, "x", &[]).share, None, "{field}");
