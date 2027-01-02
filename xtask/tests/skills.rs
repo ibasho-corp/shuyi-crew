@@ -1136,7 +1136,7 @@ fn a_forbidden_phrase_is_named_with_its_file_and_the_ticket() {
 }
 
 /// The rules of ticket 0185, each on a page of the conduct skill.
-const VERDICT: [(&str, &str); 9] = [
+const VERDICT: [(&str, &str); 10] = [
     (
         CONDUCT,
         "run `shuyi-crew pr <item>` in the same turn, right before the message, and say it only on `ready`",
@@ -1146,6 +1146,11 @@ const VERDICT: [(&str, &str); 9] = [
         "Never judge it from checks, comments or reviews you read yourself, nor from an earlier answer",
     ),
     (CONDUCT, "withdraw the ask in one line"),
+    // Ticket 0304: the pane has the ask where it draws.
+    (
+        CONDUCT,
+        "say nothing of it unasked, unless its line says to tell the user",
+    ),
     (
         CONDUCT,
         "Tell the user each of them **in the same turn**, unasked, \"still ready\" too",

@@ -4874,6 +4874,13 @@ fn only_a_runs_item_that_leaves_the_profile_alone_is_merged() {
     commit_file(&one, "shuyi-crew.ron", &ron);
     started(&one, "0003");
     merge_held(&one, &host, "0003", 0, "changes `shuyi-crew.ron`");
+    // Each says that its merge is the user's (ticket 0304).
+    let held: Vec<bool> = events(&one)
+        .into_iter()
+        .filter(|e| e["kind"] == "merge-held")
+        .map(|e| e["user"] == true)
+        .collect();
+    assert_eq!(held, [true; 3]);
     assert!(git(&one, &["ls-remote", "origin", "refs/heads/c"]).contains("refs/heads/c"));
 }
 

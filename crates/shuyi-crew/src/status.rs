@@ -947,7 +947,8 @@ fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
         ..r.pr
     };
     let rows = unwatched.rows.into_iter().map(with_since).collect();
-    let snapshot = pane_snapshot(root, cap, rows)?;
+    let to_merge = crate::ready::to_merge(root, config, &store, &events);
+    let snapshot = pane_snapshot(root, cap, rows, to_merge)?;
     if !args.json {
         let why = note.as_ref().map(|n| n.why.as_str());
         let has_course = crate::course::now(&events).is_some();
@@ -1074,6 +1075,16 @@ pub fn pane_prose(
             _ => {}
         }
     }
+    for pr in &snapshot.to_merge {
+        let title = pr
+            .title
+            .as_deref()
+            .map_or(String::new(), |t| format!(" {}", short(t, 80)));
+        lines.push(format!(
+            "Needs you: merge #{}{title}, as {}.",
+            pr.number, pr.why
+        ));
+    }
     if snapshot.questions > 0 {
         lines.push(format!(
             "{} questions wait for the user.",
@@ -1098,11 +1109,13 @@ pub fn pane_prose(
 /// The pane's snapshot (ticket 0045) from the store alone, with `cap` as
 /// measured by the caller (`None` for none): `status --pane` and the MCP
 /// server's status line (ticket 0048) read the same board. It runs no
-/// project command. `unwatched`: the open pull requests not watched live.
+/// project command. `unwatched`: the open pull requests not watched live;
+/// `to_merge`: those that are the user's to merge.
 pub fn pane_snapshot(
     root: &Path,
     cap: Option<CapLine>,
     unwatched: Vec<shuyi_crew_plan::UnwatchedPr>,
+    to_merge: Vec<shuyi_crew_plan::MergePr>,
 ) -> Result<shuyi_crew_plan::Pane, String> {
     let store = Store::open(root)?;
     let events = store.events()?;
@@ -1145,6 +1158,7 @@ pub fn pane_snapshot(
         conductor: crate::scope::conductor(&store),
         threads: crate::work::talks(&store, &events),
         unwatched,
+        to_merge,
     };
     Ok(shuyi_crew_plan::pane(&input))
 }

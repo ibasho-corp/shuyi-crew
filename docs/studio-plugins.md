@@ -201,6 +201,15 @@ a hold code: a test checks every string the pane draws.
   answer in time, answered with an error, or its answer couldn't be read.
   The next good read takes the line away. The last failure stays in the
   mod's session state (`readFailure`), and `/studio crew` shows it.
+- **A pull request that is the person's to merge is a line under "Needs
+  you"** (0304): "Merge #253: <its title>", a link to its page, from the
+  snapshot's `to_merge` ([`docs/status.md`](status.md)). The pill counts
+  each. The band lists the first three, the pane all, at its top under the
+  words "Needs you", which a change to sign off over them says already. One
+  that comes has one notice with the same words, and several at once are
+  counted in one. It goes by itself once it merged, closed or is no longer
+  ready. With no question waiting, a press on the pill opens the pane. An
+  address that is no `https` one is drawn as plain text.
 - **A pull request that isn't watched live is said in one row** under the
   map once it has gone unwatched for more than five minutes (0260): "Not
   watched live: #12", by count past three, where the numbers don't fit, or

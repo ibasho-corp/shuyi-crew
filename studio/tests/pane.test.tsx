@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, columnsFor, hitButtons, hitMap, knobProps, legendItems, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
-import { BAND_MIN, LEVELS, arrival, bandColumns, bandRow, canMeet, gitFolders, longUnwatched, nextAsking, ownFiles, peerNote, previewFolder, rowColumns, textColumns, unwatchedLine } from '../hooks/model'
+import { BAND_MIN, LEVELS, arrival, bandColumns, bandRow, canMeet, gitFolders, longUnwatched, mergeArrival, mergeUrl, needsYou, nextAsking, ownFiles, peerNote, previewFolder, rowColumns, textColumns, unwatchedLine } from '../hooks/model'
 import { BETWEEN, HELD, LARGEST, MARKED, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, unwatchedOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 import { register } from '../hooks/register'
@@ -3044,6 +3044,112 @@ test("only this chat's own copy of the plugin may be changed by a preview (0166)
   for (const shared of ['/home/n/.claude/plugins/cache/shuyi/shuyi-studio/0.3.1', '/work/shuyi-crew/studio', '/work/dev-mods/x']) {
     expect(previewFolder(shared)).toBe(null)
   }
+})
+
+// Pull requests that are the person's to merge (0304).
+
+/** The sketch with nothing asked, and `count` pull requests to merge. */
+function toMergeOf(count: number, url = (n: number): string | null => `https://github.com/o/r/pull/${n}`): Snapshot {
+  const calm = { ...SKETCH, questions: 0, runs: SKETCH.runs.map(r => (r.state === 'needs-you' ? { ...r, state: 'waiting' as const } : r)) }
+  if (count === 0) return calm
+  const prs = Array.from({ length: count }, (_, i) => ({ number: 253 + i, title: i === 1 ? null : `Faster shadows ${i + 1}`, url: url(253 + i), why: 'it has no item' }))
+  return { ...calm, digest: `sha256:merge-${count}`, to_merge: prs }
+}
+
+const MERGES = [
+  ['https://github.com/o/r/pull/253', 'Merge #253: Faster shadows 1'],
+  ['https://github.com/o/r/pull/254', 'Merge #254'],
+  ['https://github.com/o/r/pull/255', 'Merge #255: Faster shadows 3'],
+  ['https://github.com/o/r/pull/256', 'Merge #256: Faster shadows 4'],
+]
+
+const linksOf = async (ui: any) => (await ui.findAll({ type: 'Link' })).map((l: any) => [l.props.href, l.props.label])
+
+for (const surface of ['desktop', 'terminal', 'vscode'] as const) {
+  for (const count of [1, 3, 4]) {
+    test(`${count} to merge: a line each that opens it, under "Needs you", on ${surface} (0304)`, async ($, on) => {
+      const m = clicks({ board: toMergeOf(count), opened: [], toasts: [] })
+      machine(on, m)
+      await start($)
+      const band = await $.ui.mount({ ...BAND, surface } as any)
+      expect(await linksOf(band)).toEqual(MERGES.slice(0, Math.min(count, 3)))
+      expect(await band.find({ type: 'Text', text: count === 1 ? /^✋ 1 needs you$/ : new RegExp(`^✋ ${count} need you$`) })).not.toBe(undefined)
+      expect(leaks(strings(await band.drawn()))).toEqual([])
+      // The button has no question to go to: it opens the pane, and says nothing.
+      m.opened!.length = 0
+      await band.press({ key: 'needs' })
+      expect(m.opened).toEqual(['studio'])
+      expect(m.toasts).toEqual([])
+      await band.unmount()
+
+      const pane = await $.ui.mount({ ...PANE, surface } as any)
+      expect(await linksOf(pane)).toEqual(MERGES.slice(0, count))
+      expect(await pane.findAll({ type: 'Text', text: /^Needs you$/ })).toHaveLength(1)
+      expect(await pane.find({ type: 'Text', text: /asks? in its own session/ })).toBe(undefined)
+      expect(leaks(strings(await pane.drawn()))).toEqual([])
+      await pane.unmount()
+    })
+  }
+
+  test(`none to merge, or an older Crew: nothing of it is drawn, on ${surface} (0304)`, async ($, on) => {
+    const m = clicks({ board: toMergeOf(0) })
+    machine(on, m)
+    await start($)
+    for (const site of [BAND, PANE]) {
+      const ui = await $.ui.mount({ ...site, surface } as any)
+      expect(await linksOf(ui)).toEqual([])
+      expect(await ui.find({ type: 'Text', text: /^Needs you$|^Merge / })).toBe(undefined)
+      await ui.unmount()
+    }
+  })
+}
+
+test('one that comes has one notice, and goes by itself once it is merged (0304)', async ($, on) => {
+  const m = clicks({ board: toMergeOf(0), toasts: [] })
+  machine(on, m)
+  await start($)
+  m.board = toMergeOf(1)
+  await beat(m)
+  await untilPane($, /Needs you/)
+  await until(() => m.toasts!.length > 0, 'the notice')
+  await beats(m, 3)
+  expect(m.toasts).toEqual(['Merge #253: Faster shadows 1'])
+  m.board = { ...toMergeOf(0), digest: 'sha256:merged' }
+  await beat(m)
+  await untilPane($, /^(?![\s\S]*Needs you)/)
+  expect(m.toasts).toHaveLength(1)
+})
+
+test('the notice counts several, and a question beside them keeps its own (0304)', async () => {
+  expect(mergeArrival(toMergeOf(1), toMergeOf(4))).toBe('3 pull requests need you.')
+  expect(mergeArrival(toMergeOf(4), toMergeOf(1))).toBe(null)
+  expect(arrival(toMergeOf(0), toMergeOf(4))).toBe(null)
+  const both = { ...SKETCH, to_merge: toMergeOf(1).to_merge }
+  expect(arrival(toMergeOf(0), both)?.text).toBe('Jump shadow needs you: press "2 need you" above the message box.')
+  expect(needsYou(both)).toBe(2)
+})
+
+test('beside a change to sign off, "Needs you" is said once (0304)', async ($, on) => {
+  const m = clicks({ board: { ...toSignOff(null), to_merge: toMergeOf(1).to_merge } })
+  machine(on, m)
+  await start($)
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  await saysOnce(pane)
+  expect(await linksOf(pane)).toEqual(MERGES.slice(0, 1))
+  await pane.unmount()
+})
+
+test('only a web address is a link; with any other the line is plain text (0304)', async ($, on) => {
+  for (const url of [null, 'javascript:alert(1)', 'file:///C:/x', 'http://github.com/o/r/pull/253', 'https:///x']) {
+    expect(mergeUrl(toMergeOf(1, () => url).to_merge![0]!)).toBe(null)
+  }
+  const m = clicks({ board: toMergeOf(1, () => null) })
+  machine(on, m)
+  await start($)
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  expect(await linksOf(pane)).toEqual([])
+  expect(await pane.find({ type: 'Text', text: /^Merge #253: Faster shadows 1$/ })).not.toBe(undefined)
+  await pane.unmount()
 })
 
 /** Each place a Button is drawn, and how a test comes to it (0223). A new Button needs its line here. */

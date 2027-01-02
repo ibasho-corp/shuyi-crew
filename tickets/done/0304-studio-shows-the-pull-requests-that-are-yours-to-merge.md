@@ -5,10 +5,10 @@ type: feature
 milestone: "0.5.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: sign-off
-completed:
+completed: 2027-01-02
 ---
 
 # 0304 — Studio shows each pull request that is the user's to merge under Needs you, with one press that opens it
@@ -75,15 +75,15 @@ notice for each is too much.
 
 ## Acceptance criteria
 
-- [ ] **With a main chat that says nothing**, a ready pull request that is the
+- [x] **With a main chat that says nothing**, a ready pull request that is the
       user's shows in "Needs you", with one notice (a test from the journal to
       what the pane draws).
-- [ ] One `land` merges by itself is never shown; one that turned red goes.
-- [ ] It is shown for a change of `shuyi-crew.ron`, for one with no item, and
+- [x] One `land` merges by itself is never shown; one that turned red goes.
+- [x] It is shown for a change of `shuyi-crew.ron`, for one with no item, and
       for any in a project with no `land.merge` (a test each).
-- [ ] With none, Studio draws as today.
-- [ ] A press opens the address, and only one on the repository's own host.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] With none, Studio draws as today.
+- [x] A press opens the address, and only one on the repository's own host.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -93,11 +93,27 @@ notice for each is too much.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each already written and each item starting with its
-id, or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+`status --pane` has `to_merge`, and Studio counts each in the "needs you"
+pill, lists it as "Merge #253: <title>", a link to its page, and gives one
+notice when it comes. `ready::to_merge` picks them, and `users_to_merge` in
+the same file alone says whose the merge is.
+
+- **`merge-held` has a new optional field, `user`**, so that no wording is
+  parsed to tell a change of `shuyi-crew.ron`. One that an older `land` held
+  isn't shown until `land` runs on it again.
+- **A change the user has still to sign off isn't listed**: its own line has
+  it. It comes once it is signed off.
+- **One that only waits for GitHub to work out the merge stays listed**, or
+  every other merge would take it away and bring a second notice.
+- **The band lists three at most**, and the pane all. With no question
+  waiting, the pill opens the pane.
+- **The address is built from `origin`**, so it is always on its host. Studio
+  links no address that isn't `https`.
+- **A title that names a ticket, a branch or a file isn't drawn** (the pane's
+  own rule), but the ticket number it starts with is only cut off.
+- The reason (`why`) is in the answer and in the conductor's prose, and
+  isn't drawn.
+- How it looks in the app is for the sign-off: the tests see what is drawn,
+  never the app's own colours of a link.
+
+Follow-ups: none

@@ -4,7 +4,7 @@
 // or a fixed label of the pane's own: the mod counts and lays out, and
 // holds no rule (ADR-0187 §6). It never draws a run's `item`, a key.
 
-import type { Cap, CrewState, FailedLook, Failure, FailureKind, Group, OldReading, Reason, Run, RunState, Snapshot, Thread, Unwatched } from '../types'
+import type { Cap, CrewState, FailedLook, Failure, FailureKind, Group, MergePr, OldReading, Reason, Run, RunState, Snapshot, Thread, Unwatched } from '../types'
 
 export type { Cap, Group, Run, RunState, Snapshot, Thread }
 
@@ -65,12 +65,44 @@ export function countStates(runs: readonly Run[]): Record<RunState, number> {
 }
 
 /**
- * How many things wait for the person: the runs that need them, or the
+ * How many questions wait for the person: the runs that need them, or the
  * questions waiting, whichever the CLI counts more of. A change to sign off
  * has a line of its own (`signOffWords`, 0166), so it isn't counted again.
  */
-export function needsYou(snapshot: Snapshot): number {
+export function questionCount(snapshot: Snapshot): number {
   return Math.max(asking(snapshot.runs).length, snapshot.questions)
+}
+
+/** How many things wait for the person: the questions, and the pull requests that are theirs to merge (0304). */
+export function needsYou(snapshot: Snapshot): number {
+  return questionCount(snapshot) + toMerge(snapshot).length
+}
+
+/** The pull requests that are the person's to merge (0304); none from a CLI before it. */
+export function toMerge(snapshot: Snapshot): MergePr[] {
+  return snapshot.to_merge ?? []
+}
+
+/** How many of them the band lists (0304): its button counts the rest, and the pane has each. */
+export const BAND_MERGES = 3
+
+/** The line of a pull request to merge (0304): "Merge #253: Faster shadows". */
+export function mergeWords(pr: MergePr): string {
+  return pr.title === null ? `Merge #${pr.number}` : `Merge #${pr.number}: ${pr.title}`
+}
+
+/** Its address, where that is a web page. */
+export function mergeUrl(pr: MergePr): string | null {
+  return pr.url !== null && /^https:\/\/[^/]/.test(pr.url) ? pr.url : null
+}
+
+/** The notice of the pull requests to merge that came since `before` (0304), null where none did. */
+export function mergeArrival(before: Snapshot, now: Snapshot): string | null {
+  const had = new Set(toMerge(before).map(pr => pr.number))
+  const came = toMerge(now).filter(pr => !had.has(pr.number))
+  const [first] = came
+  if (first === undefined) return null
+  return came.length === 1 ? mergeWords(first) : `${came.length} pull requests need you.`
 }
 
 /** How a count of things that wait for the person is said, everywhere (0208): "1 needs you", "2 need you". */
@@ -143,7 +175,7 @@ export function arrival(before: Snapshot, now: Snapshot): { item: string | null;
   const had = new Set(asking(before.runs).map(run => run.item))
   const came = asking(now.runs).filter(run => !had.has(run.item))
   const [first] = came
-  if (first === undefined && needsYou(now) <= needsYou(before)) {
+  if (first === undefined && questionCount(now) <= questionCount(before)) {
     const shown = now.runs.find(run => isShown(run) && !before.runs.some(was => was.item === run.item && isShown(was)))
     return shown === undefined ? null : { item: null, text: `${runName(shown)} needs you.` }
   }

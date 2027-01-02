@@ -68,6 +68,9 @@ export type Cap = {
 /** An open pull request of the course that isn't watched live (0257): its number, null where nothing said it yet; why, in the CLI's words; and since when, in seconds since the epoch, absent where not known and from a CLI before 0260. */
 export type Unwatched = { number: number | null; title: string | null; why: string; since?: number }
 
+/** An open pull request that is ready and the person's to merge (0304): its title, null where it isn't plain; its address, null where it has none; and why `shuyi-crew land` doesn't merge it, never drawn. */
+export type MergePr = { number: number; title: string | null; url: string | null; why: string }
+
 /** The answer of `shuyi-crew status --pane --json` (`shuyi-crew/status-pane/v1`). */
 export type Snapshot = {
   schema: 'shuyi-crew/status-pane/v1'
@@ -92,6 +95,8 @@ export type Snapshot = {
   conductor?: string | null
   /** The course's open pull requests that aren't watched live (0257); absent when none, and from a CLI before it. */
   unwatched?: Unwatched[]
+  /** The course's pull requests that are the person's to merge (0304); absent when none, and from a CLI before it. */
+  to_merge?: MergePr[]
 }
 
 /**

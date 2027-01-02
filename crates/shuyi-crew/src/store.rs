@@ -415,6 +415,9 @@ pub enum Kind {
         item_branch: String,
         /// What it waits for.
         why: String,
+        /// Its merge is the user's, not `land`'s (ticket 0304).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        user: bool,
     },
     /// `land` merged `item`'s pull request with the project's `land.merge`,
     /// and `land.pr_state` says so (ticket 0131).
@@ -4731,6 +4734,7 @@ mod tests {
                 item: w(),
                 item_branch: w(),
                 why: w(),
+                user: false,
             },
             Kind::MergeDone {
                 item: w(),

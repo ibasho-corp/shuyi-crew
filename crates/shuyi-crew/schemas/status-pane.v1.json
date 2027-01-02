@@ -236,6 +236,22 @@
               "since": { "type": "integer", "minimum": 0, "description": "Since when it isn't, in seconds since the epoch, across the gap between two watchers (ticket 0260); absent where that isn't known." }
             }
           }
+        },
+        "to_merge": {
+          "description": "The course's open pull requests that are ready and the user's to merge (ticket 0304), by number, as the journal and the watcher's record last had them: the host isn't asked. Absent when none.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["number", "title", "url", "why"],
+            "properties": {
+              "number": { "type": "integer", "minimum": 1 },
+              "title": { "$ref": "#/$defs/words" },
+              "url": { "type": ["string", "null"], "pattern": "^https://", "description": "On the host of `origin`; null where that is a path." },
+              "why": { "type": "string", "description": "Why `land` doesn't merge it. Not drawn." }
+            }
+          }
         }
       }
     }
