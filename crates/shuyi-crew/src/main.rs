@@ -53,9 +53,11 @@ mod next;
 mod note;
 mod now;
 mod others;
+mod output;
 mod owed;
 mod patch;
 mod plan;
+mod pr_size_cmd;
 mod preview;
 mod problem;
 mod prose;
@@ -69,6 +71,7 @@ mod rerun;
 mod run;
 mod scope;
 mod share;
+mod size_hook;
 mod status;
 mod stderr;
 mod step;
@@ -97,7 +100,8 @@ shuyi-crew: run many agent sessions on one repository's tickets at once
 
 It reaches a project only through the commands its shuyi-crew.ron names
 (docs/shuyi-crew-ron.md), run in the current folder, the project's root,
-and checks its ticket files where that names their rules (`tickets`).
+and checks its ticket files where that names their rules (`tickets`), and
+a pull request's size where it names its limits (`pr_size`).
 Without a shuyi-crew.ron there, it says so and exits 0, doing nothing.
 
 usage:
@@ -130,7 +134,7 @@ usage:
                                   the newest that is (docs/releasing.md).
                                   Needs no shuyi-crew.ron; exit 0 whatever
                                   it finds, 1 only when GitHub can't answer
-{STATUS}{GAME}{CONTEXT}{CHARTER}{LIVE}{WORK}{LAND}{ID}{PROBLEM}{SCOPE}{REPORT}{TICKETS}{ANNOUNCE}{FIX}{PR}{PREVIEW}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{MCP}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
+{STATUS}{GAME}{CONTEXT}{CHARTER}{LIVE}{WORK}{LAND}{ID}{PROBLEM}{SCOPE}{REPORT}{TICKETS}{PR_SIZE}{ANNOUNCE}{FIX}{PR}{PREVIEW}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{MCP}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
                                   as <subcommand>, the project's commands'
                                   standard error shown as they write it.
                                   Without it, a command's standard error is
@@ -217,6 +221,7 @@ const SUBCOMMANDS: &[&str] = &[
     "preview --mod",
     "report",
     "tickets lint",
+    "pr-size",
     "announce",
     "announce --step",
     "fix claim",
@@ -278,6 +283,7 @@ fn help() -> String {
         .replace("{SCOPE}", scope::HELP)
         .replace("{REPORT}", report::HELP)
         .replace("{TICKETS}", tickets_cmd::HELP)
+        .replace("{PR_SIZE}", pr_size_cmd::HELP)
         .replace("{ANNOUNCE}", announce_cmd::HELP)
         .replace("{FIX}", fix_cmd::HELP)
         .replace("{PR}", &[ready::HELP, next::HELP].concat())
@@ -310,6 +316,7 @@ enum Subcommand {
     Report(report::Args),
     /// `tickets lint`, and what it checks.
     Tickets(tickets_cmd::Options),
+    PrSize(pr_size_cmd::Options),
     Announce(announce_cmd::Args),
     Fix(fix_cmd::Args),
     Pr(ready::Args),
@@ -340,8 +347,11 @@ fn main() -> ExitCode {
     // A detached call's supervisor (ticket 0142): started by `land
     // --detach` from this very program, so it is never handed off.
     if args.len() == 1 && args[0] == detach::SUPERVISE {
-        // A preview's command, started the same way (ticket 0166).
-        return if preview::serves() {
+        return if output::deletes() {
+            // The deletion of finished work's build folders (ticket 0274).
+            output::delete()
+        } else if preview::serves() {
+            // A preview's command, started the same way (ticket 0166).
             preview::serve()
         } else if beside::runs() && !detach::supervises() {
             // The watcher beside a course of chats (ticket 0258).
@@ -434,6 +444,7 @@ fn main() -> ExitCode {
         Subcommand::Scope(args) => scope::run(root, &config, &args),
         Subcommand::Report(args) => report::run(root, &config, &args),
         Subcommand::Tickets(options) => tickets_cmd::run(root, &config, &options),
+        Subcommand::PrSize(options) => Ok(pr_size_cmd::run(root, &config, &options)),
         Subcommand::Announce(args) => announce_cmd::run(root, &config, &args),
         Subcommand::Fix(args) => fix_cmd::run(root, &config, &args),
         Subcommand::Pr(args) => ready::run(root, &config, &args),
@@ -626,6 +637,9 @@ fn module(words: &[&str]) -> Option<Result<Subcommand, String>> {
     if let Some(parsed) = tickets_cmd::parse(words) {
         return Some(parsed.map(Subcommand::Tickets));
     }
+    if let Some(parsed) = pr_size_cmd::parse(words) {
+        return Some(parsed.map(Subcommand::PrSize));
+    }
     if let Some(parsed) = announce_cmd::parse(words) {
         return Some(parsed.map(Subcommand::Announce));
     }
@@ -710,6 +724,7 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Scope(_)
         | Subcommand::Report(_)
         | Subcommand::Tickets(_)
+        | Subcommand::PrSize(_)
         | Subcommand::Announce(_)
         | Subcommand::Fix(_)
         | Subcommand::Preview(_)

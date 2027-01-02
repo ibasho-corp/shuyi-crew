@@ -3133,3 +3133,237 @@ fn a_merge_that_commits_at_once_claims_nothing() {
     let own = journaled_of_b(&main);
     assert_eq!(own, [] as [Value; 0], "{own:#?}");
 }
+
+// ---- A pull request's size (ticket 0273) ----------------------------------
+
+/// A project whose `pr_size` warns past 100 lines and has a limit of 200,
+/// and its worktree on `a`.
+fn sized(name: &str) -> (PathBuf, PathBuf) {
+    let main = folder(&format!("{name}/repo"));
+    project(&main);
+    let path = main.join("shuyi-crew.ron");
+    let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+    let section = "version: 1,\n    pr_size: Some((warn: Some(100), limit: Some(200))),";
+    let text = text.replace("version: 1,", section);
+    fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+    git(&main, &["commit", "--quiet", "-am", "a limit"]);
+    git(&main, &["push", "--quiet", "origin", "main"]);
+    let a = worktree(&main, "a");
+    (main, a)
+}
+
+/// `n` lines in `path` of `dir`.
+fn big(dir: &Path, path: &str, n: usize) {
+    fs::write(dir.join(path), "line\n".repeat(n)).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn a_size_is_said_at_the_commit_that_crosses_a_number_and_never_refuses() {
+    let (main, a) = sized("size");
+    let steps = [
+        (100, ""),
+        (
+            101,
+            "this commit takes the branch to 101 counted lines, past 100",
+        ),
+        (150, ""),
+        (201, "past the limit of 200"),
+        (300, ""),
+    ];
+    for (n, want) in steps {
+        big(&a, "new.txt", n);
+        git(&a, &["add", "new.txt"]);
+        // Seen from the main checkout, as a worker's hook is.
+        for command in [
+            format!(
+                "git -C {} commit -m x",
+                a.to_string_lossy().replace('\\', "/")
+            ),
+            format!(
+                "cd {} && git commit -m x",
+                a.to_string_lossy().replace('\\', "/")
+            ),
+        ] {
+            let said = hook(
+                &main,
+                "claude-code",
+                "PreToolUse",
+                &bash_in(&main, &command),
+            );
+            assert_eq!(said.is_empty(), want.is_empty(), "{n}: {said}");
+            assert!(said.contains(want), "{n}: {said}");
+            if !want.is_empty() {
+                let v: Value = serde_json::from_str(&said).unwrap_or(Value::Null);
+                let answer = v["hookSpecificOutput"].as_object();
+                let answer = answer.unwrap_or_else(|| panic!("{said}"));
+                assert!(answer["additionalContext"].is_string(), "{said}");
+                assert_eq!(answer.len(), 2, "only context: {said}");
+                assert_eq!(v.as_object().map(serde_json::Map::len), Some(1), "{said}");
+            }
+        }
+        git(&a, &["commit", "--quiet", "-m", "x"]);
+    }
+    // The push is the first to take the branch past a number on origin.
+    let said = said_to(&a, "git push -u origin a");
+    assert!(said.contains("this push takes the branch to 300"), "{said}");
+    assert_eq!(said_to(&a, "git push origin other"), "");
+    for quiet in ["--dry-run", "-n", "--tags"] {
+        assert_eq!(said_to(&a, &format!("git push {quiet}")), "", "{quiet}");
+    }
+    let review = said_to(&a, "git push origin HEAD:review");
+    assert_eq!(review, "", "another name there");
+    git(&a, &["branch", "other", "main"]);
+    assert_eq!(said_to(&a, "git push origin other:a"), "", "what it takes");
+    for (key, value, silent) in [
+        ("remote.origin.push", "other:a", true),
+        ("remote.fork.push", "other:a", false),
+        ("push.default", "matching", true),
+        ("push.default", "upstream", true),
+        ("push.default", "current", false),
+    ] {
+        git(&a, &["config", key, value]);
+        let said = said_to(&a, "git push origin");
+        assert_eq!(said.is_empty(), silent, "{key} {value}: {said}");
+        git(&a, &["config", "--unset", key]);
+    }
+    git(&a, &["push", "--quiet", "origin", "a"]);
+    big(&a, "more.txt", 5);
+    assert_eq!(
+        said_to(&a, "git add more.txt && git commit -m x && git push"),
+        ""
+    );
+    // The project's own branch is no pull request.
+    big(&main, "new.txt", 300);
+    assert_eq!(said_to(&main, "git add new.txt && git commit -m x"), "");
+    let switched = "git switch -c b && git add new.txt && git commit -m x";
+    assert_eq!(said_to(&main, switched), "", "left to the push");
+
+    // A worktree's own section counts, whatever the checkout the call is from.
+    let ron = main.join("shuyi-crew.ron");
+    let text = fs::read_to_string(&ron).unwrap_or_else(|e| panic!("{e}"));
+    let none = text.replace("warn: Some(100), limit: Some(200)", "");
+    let none = none.replace("pr_size: Some(()),", "");
+    assert!(!none.contains("pr_size"), "{none}");
+    fs::write(&ron, none).unwrap_or_else(|e| panic!("{e}"));
+    let b = worktree(&main, "c");
+    big(&b, "new.txt", 150);
+    let b = b.to_string_lossy().replace('\\', "/");
+    let command = format!("cd {b} && git add new.txt && git commit -m x");
+    let said = hook(
+        &main,
+        "claude-code",
+        "PreToolUse",
+        &bash_in(&main, &command),
+    );
+    assert!(said.contains("to 150 counted"), "{said}");
+}
+
+#[test]
+fn a_size_is_of_what_the_commit_takes_alone() {
+    let (_, a) = sized("size-takes");
+    big(&a, "new.txt", 150);
+    big(&a, "free.txt", 120);
+    // `free.txt` takes one line out.
+    let index = git(&a, &["ls-files", "--stage"]);
+    for (command, want) in [
+        ("git commit --allow-empty -m x", 0),
+        ("git commit -am x", 121),
+        ("git commit -m x free.txt", 121),
+        ("git add new.txt && git commit -m x", 150),
+        ("git add . && git commit -m x", 271),
+        ("git add new.txt; git commit -m x -- free.txt", 121),
+        ("git add new.txt; git commit -im x -- free.txt", 271),
+        ("git commit -m x && git add new.txt", 0),
+        ("git commit --dry-run -am x", 0),
+        ("git add new.txt && git commit --only --amend -m x", 0),
+        ("git add . && git reset && git commit -am x", 0),
+        ("git rm free.txt && git commit -m x", 0),
+        (
+            "git add new.txt && git commit -m x -- free.txt && git commit -m y",
+            0,
+        ),
+        ("git commit -am x && git switch main", 121),
+        ("git add \"$f\" && git commit -m x", 0),
+        ("git add gone.txt && git commit -m x", 0),
+    ] {
+        let said = said_to(&a, command);
+        if want == 0 {
+            assert_eq!(said, "", "{command}");
+        } else {
+            let want = format!("takes the branch to {want} counted");
+            assert!(said.contains(&want), "{command}: {said}");
+        }
+    }
+    assert_eq!(git(&a, &["ls-files", "--stage"]), index, "its index stays");
+}
+
+#[test]
+fn a_size_that_cant_be_counted_says_nothing_and_the_commit_is_claimed() {
+    let (main, a) = sized("size-fails");
+    let b = worktree(&main, "b");
+    hold_all(&a);
+    // No `main` of origin's to count from.
+    git(&main, &["update-ref", "-d", "refs/remotes/origin/main"]);
+    big(&b, "new.txt", 300);
+    assert_eq!(said_to(&b, "git add new.txt && git commit -m x"), "");
+    assert!(
+        fs::read_to_string(store(&main).join("journal.jsonl"))
+            .unwrap_or_default()
+            .contains("path:new.txt"),
+        "claimed"
+    );
+    big(&b, "rules.txt", 300);
+    let said = said_to(&b, "git commit -am x");
+    assert!(
+        said.contains("this branch now waits") && !said.contains("counted lines"),
+        "{said}"
+    );
+}
+
+#[test]
+fn without_a_section_a_commit_and_a_push_are_answered_as_before() {
+    let main = folder("size-none/repo");
+    project(&main);
+    let a = worktree(&main, "a");
+    big(&a, "new.txt", 5000);
+    assert_eq!(said_to(&a, "git add new.txt && git commit -m x"), "");
+    assert_eq!(said_to(&a, "git push origin a"), "");
+}
+
+// The hook has 30 seconds. The size starts as many git processes for a
+// thousand files as for one, so its time doesn't grow with them; on a machine
+// too busy for its 10 seconds it says nothing.
+#[test]
+fn a_branch_of_a_thousand_files_is_measured_as_fast_as_one_of_a_few() {
+    let (main, a) = sized("size-many");
+    // The fixture's own `resources` command takes a process a path.
+    without_resources(&main);
+    git(&main, &["push", "--quiet", "origin", "main"]);
+    git(&a, &["reset", "--quiet", "--hard", "main"]);
+    let commit = |name: &str| {
+        let folder = a.with_file_name(format!("trace-{name}"));
+        let trace = Trace::new(&folder);
+        let input = bash_in(&a, "git add . && git commit -m x");
+        let env = [("GIT_TRACE2_EVENT", &*folder.to_string_lossy())];
+        let began = std::time::Instant::now();
+        let said = hook_env(&a, "claude-code", "PreToolUse", &input, &env);
+        let took = began.elapsed();
+        assert!(!said.is_empty() || took.as_secs() >= 8, "{took:?}");
+        let size = ["add ", "diff ", "merge-base "];
+        let own = trace.own().into_iter();
+        let own = own.filter(|line| size.iter().any(|sub| line.starts_with(sub)));
+        (said, own.count())
+    };
+    big(&a, "one.txt", 300);
+    let (few, processes) = commit("few");
+    assert!(few.is_empty() || few.contains("to 300 counted"), "{few}");
+    fs::create_dir_all(a.join("many")).unwrap_or_else(|e| panic!("{e}"));
+    for n in 0..1000 {
+        big(&a, &format!("many/{n}.txt"), 3);
+    }
+    let (many, more) = commit("many");
+    if !few.is_empty() && !many.is_empty() {
+        assert!(many.contains("to 3,300 counted"), "{many}");
+        assert_eq!(more, processes);
+    }
+}

@@ -617,14 +617,12 @@ impl Merging {
     /// The merge in progress in the worktree whose root is `root`; `None`
     /// without one, which starts no git process.
     pub fn of(root: &Path) -> Result<Option<Self>, String> {
-        let file = git_dir(root)?.join("MERGE_HEAD");
-        let heads = match std::fs::read_to_string(&file) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(format!("`{}` can't be read: {e}", file.display())),
-        };
+        let heads = merge_heads(root)?;
+        if heads.is_empty() {
+            return Ok(None);
+        }
         let mut differs = Vec::new();
-        for head in heads.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        for head in &heads {
             let args = [
                 "diff-index",
                 "--cached",
@@ -645,6 +643,22 @@ impl Merging {
     /// both, when that commit deleted it).
     pub fn brings(&self, path: &str) -> bool {
         self.differs.iter().any(|d| !d.contains(path))
+    }
+}
+
+/// The commits that the merge in progress in the worktree whose root is
+/// `root` brings; none without one. It starts no git process.
+pub fn merge_heads(root: &Path) -> Result<Vec<String>, String> {
+    let file = git_dir(root)?.join("MERGE_HEAD");
+    match std::fs::read_to_string(&file) {
+        Ok(text) => Ok(text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("`{}` can't be read: {e}", file.display())),
     }
 }
 

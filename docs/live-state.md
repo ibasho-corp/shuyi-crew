@@ -25,6 +25,8 @@ tracks and `cargo clean` doesn't touch:
 | `clone-id` | this clone's id, written once at its first use: a landing's attempt is `<clone>-<folder>`, so two clones' attempts never share a name (ticket 0031) |
 | `stderr/<run>/<field>.log` | what a project command wrote to standard error, each call under a `== <line>` header, `<run>` one call of `shuyi-crew` ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#standard-error)) |
 | `sizes.json` | the worktrees' sizes read in the last ten minutes, by worktree and by what asked, each with when: `status`, `plan`, `step` and `cap` walk none again before (ticket 0234) |
+| `removing/`, `removing.lock` | the build folders of finished work, moved here to be deleted, and the lock the one process that deletes them holds (ticket 0274). Nothing else is ever put here |
+| `freed` | what that process deleted and `step` hasn't said yet: a line a folder, its run's start and its bytes |
 | `effort.json` | what the last commands under `shuyi-crew run` took: the last 20 of each command line, of the 200 command lines run last ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#what-a-command-took), ticket 0230) |
 | `session-need.json`, `session-need.lock` | the memory each run's checks held at most on this machine, which the cap learns a session's need from, and the lock held while it is changed ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#the-memory-a-session-needs), ticket 0189); deleting it starts over |
 | `usage-window.json` | the harness's last usage-window reading, written whole by `shuyi-crew usage record`, read by the cap ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#the-usage-window)) |
@@ -254,7 +256,42 @@ Each line is a JSON object, its schema
   refuses while it is in use, then emptied, its `.git` last; elsewhere a
   read-only folder in it is refused before anything is deleted. One that
   fails all the same is moved back with its tracked files, and one cut off
-  is ended by the next step.
+  is ended by the next step. A worktree Shuyi Crew made doesn't wait for
+  ever for an end nobody journals: six hours after both the landing and the
+  run's last sign it goes, by the other rules (ticket 0274). Its build
+  folders are moved out first, as below, and then `step` doesn't wait for
+  their deletion; one that can't be moved (the worktree is on another volume,
+  say) is deleted with the rest, by `step` itself.
+- **When a finished run's build folders go** (ticket 0274), the ones
+  `session.build_folders` names. The worktree, its branch and every other
+  file stay. `step` looks at the worktrees that a `step` or `next` made and
+  git lists as linked ones of this clone: never the main checkout, the one
+  the call runs in, the app's, one a person made, or one a chat still sits
+  in. The run must be the worktree's last, its session ended, its branch
+  taken by no later run, and not launched or resumed by this very step.
+  - **At the next step:** a run that waits for its merge (`--waits merge`)
+    whose pull request's last verdict is `ready`, and an `abandoned` one. A
+    change in the worktree, or a sign since its end, gives it the six hours.
+  - **Six hours after its last sign:** any other run whose session ended.
+    A sign is any event of the run or of its branch: a handle, a question,
+    an answer, a claim, a `finish`.
+  - **The look.** No process may run in the worktree; where none can be
+    listed, nothing goes. The folder must be a real one, neither it nor a
+    part of its path in the worktree a link or a junction; git must ignore
+    it, track no file in it and have no worktree in it. Another clone's
+    worktree in it keeps it too: each `.git` file in the folder must name a
+    repository that is in the folder as well, as a test's does. An ordinary
+    clone in it is taken for the build's and goes. The journal is read again
+    under the store's lock right before the move.
+  - **Moved first, deleted after.** The folder goes to `removing/` in one
+    rename. Windows refuses that while a file in it is open, and so does
+    another volume: then nothing is touched, and the next step looks again.
+    A process in the background, one for the clone, at a priority below
+    normal, deletes what is there and follows no link. What it can't delete,
+    or a killed one left, is the next one's.
+  - **What is said:** `freed` in `step`'s answer, one line in its prose, by
+    the first step after the deletion and from 10 GiB on. Less is added to
+    the next. It wakes nobody.
 - **A landed run's kept claims are no run at work** (ticket 0183): a
   branch whose last run landed, with no start and no claim since, isn't
   among `status`'s running runs and pairs with no run for `conflict` or

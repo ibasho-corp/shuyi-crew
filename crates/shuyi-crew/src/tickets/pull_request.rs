@@ -108,6 +108,27 @@ impl PullRequests {
         Ok(())
     }
 
+    /// The kind of the pull request titled `title` from `branch`. Without a
+    /// title its branch alone says it, and with one a branch says only that
+    /// it has no ticket. `None` when neither has one of the forms.
+    pub fn kind(&self, title: Option<&str>, branch: Option<&str>) -> Option<Kind> {
+        let by_branch = branch.and_then(|branch| self.by_branch(branch));
+        match title {
+            Some(title) => self
+                .by_title(title)
+                .or_else(|| by_branch.filter(|kind| *kind == Kind::NoTicket)),
+            None => by_branch,
+        }
+    }
+
+    /// Whether `path` is one that a pull request that only writes tickets may
+    /// change.
+    pub fn is_ticket_path(&self, path: &str) -> bool {
+        self.ticket_paths
+            .iter()
+            .any(|glob| shuyi_crew_plan::glob_matches(glob, path))
+    }
+
     /// The kind `title` says, `None` when it has none of the forms.
     fn by_title(&self, title: &str) -> Option<Kind> {
         let any = |forms: &[String]| forms.iter().find_map(|form| ids(form, title));
@@ -166,7 +187,7 @@ impl PullRequests {
 
 /// What a pull request does with tickets.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Kind {
+pub enum Kind {
     /// It works the ticket of this id.
     Works(String),
     /// It only writes tickets.
@@ -227,6 +248,25 @@ impl Base {
             done: ids("done"),
         }
     }
+
+    /// The tickets of the commit `from`, in the checkout `root`.
+    ///
+    /// # Errors
+    ///
+    /// Git can't tell: why.
+    pub fn at(root: &Path, from: &str, rules: &Rules) -> Result<Self, String> {
+        let args = [
+            "ls-tree",
+            "-z",
+            "-r",
+            "--full-tree",
+            "--name-only",
+            from,
+            "--",
+            &rules.folder,
+        ];
+        Ok(Self::of(&names(root, &args)?, &rules.folder))
+    }
 }
 
 /// What a pull request changes since it left its base.
@@ -248,37 +288,30 @@ impl Change {
     /// Git can't tell: why.
     pub fn since(root: &Path, rev: &str, rules: &Rules) -> Result<Self, String> {
         let from = git::text(root, &["merge-base", "HEAD", rev])?;
-        let names = |args: &[&str]| -> Result<Vec<String>, String> {
-            let out = git::text(root, args)?;
-            let names = out.split('\0').filter(|name| !name.is_empty());
-            Ok(names.map(str::to_owned).collect())
-        };
-        let tree = names(&[
-            "ls-tree",
-            "-z",
-            "-r",
-            "--full-tree",
-            "--name-only",
-            &from,
-            "--",
-            &rules.folder,
-        ])?;
         let diff = ["diff", "--name-only", "--no-renames", "-z", &from];
-        let mut paths: BTreeSet<String> = names(&diff)?.into_iter().collect();
+        let mut paths: BTreeSet<String> = names(root, &diff)?.into_iter().collect();
         // What a commit changed counts even where the checkout undoes it.
-        paths.extend(names(&[&diff[..], &["HEAD"]].concat())?);
-        paths.extend(names(&[
+        paths.extend(names(root, &[&diff[..], &["HEAD"]].concat())?);
+        let untracked = [
             "ls-files",
             "--others",
             "--exclude-standard",
             "--full-name",
             "-z",
-        ])?);
+        ];
+        paths.extend(names(root, &untracked)?);
         Ok(Self {
-            base: Base::of(&tree, &rules.folder),
+            base: Base::at(root, &from, rules)?,
             paths: paths.into_iter().collect(),
         })
     }
+}
+
+/// The names `git args` prints in `root`, each ended by a NUL.
+fn names(root: &Path, args: &[&str]) -> Result<Vec<String>, String> {
+    let out = git::text(root, args)?;
+    let names = out.split('\0').filter(|name| !name.is_empty());
+    Ok(names.map(str::to_owned).collect())
 }
 
 /// How a pull request is named.
@@ -300,10 +333,8 @@ pub fn check(read: &[Ticket], rules: &Rules, change: &Change, named: Named<'_>) 
     let Some(forms) = &rules.pull_requests else {
         return report;
     };
-    let by_branch = named.branch.and_then(|branch| forms.by_branch(branch));
-    let kind = if let Some(title) = named.title {
-        let no_ticket = || by_branch.clone().filter(|kind| *kind == Kind::NoTicket);
-        let kind = forms.by_title(title).or_else(no_ticket);
+    let kind = forms.kind(named.title, named.branch);
+    if let Some(title) = named.title {
         if kind.is_none() {
             report.errors.push(format!(
                 "the pull request's title {title:?} starts with no form of this project's: write \
@@ -311,9 +342,8 @@ pub fn check(read: &[Ticket], rules: &Rules, change: &Change, named: Named<'_>) 
                 forms.forms()
             ));
         }
-        kind
     } else {
-        let what = match &by_branch {
+        let what = match &kind {
             Some(Kind::Works(id)) => format!("it works {id}"),
             Some(_) => "it has no ticket".to_owned(),
             None => "that names none, so what it must do isn't checked".to_owned(),
@@ -325,8 +355,7 @@ pub fn check(read: &[Ticket], rules: &Rules, change: &Change, named: Named<'_>) 
             "no `--title` was given, so the pull request's kind comes from its branch alone, \
              {branch}: {what}"
         ));
-        by_branch
-    };
+    }
     match kind {
         Some(Kind::Works(id)) => {
             if let Some(branch) = named.branch
@@ -385,17 +414,11 @@ const NAMED_PATHS: usize = 5;
 /// A pull request that only writes tickets changes nothing else, and
 /// finishes none.
 fn writes(read: &[Ticket], forms: &PullRequests, change: &Change, errors: &mut Vec<String>) {
-    let is_ticket = |path: &str| {
-        let globs = &forms.ticket_paths;
-        globs
-            .iter()
-            .any(|glob| shuyi_crew_plan::glob_matches(glob, path))
-    };
     let other: Vec<&str> = change
         .paths
         .iter()
         .map(String::as_str)
-        .filter(|path| !is_ticket(path))
+        .filter(|path| !forms.is_ticket_path(path))
         .collect();
     if !other.is_empty() {
         let more = match other.len().saturating_sub(NAMED_PATHS) {
@@ -420,7 +443,7 @@ fn writes(read: &[Ticket], forms: &PullRequests, change: &Change, errors: &mut V
 
 /// The tickets done in the checkout and not on the base: those a pull
 /// request finishes.
-fn finished<'a>(read: &'a [Ticket], base: &Base) -> impl Iterator<Item = &'a Ticket> {
+pub fn finished<'a>(read: &'a [Ticket], base: &Base) -> impl Iterator<Item = &'a Ticket> {
     read.iter().filter(|ticket| {
         let id = ticket.file_number.as_deref().unwrap_or_default();
         ticket.done && !base.done.contains(id)

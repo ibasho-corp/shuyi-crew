@@ -39,6 +39,9 @@
         // How cargo and the test runners hear a session's share of the
         // cores (ticket 0229).
         jobs_env: ["CARGO_BUILD_JOBS", "NEXTEST_TEST_THREADS", "RUST_TEST_THREADS"],
+        // Deleted from a finished run's worktree; work that comes back
+        // builds once from nothing (ticket 0274).
+        build_folders: ["target"],
     )),
     // The ticket's text and acceptance in its worker's pack (ticket 0150,
     // docs/context.md).
@@ -72,6 +75,12 @@
         )),
         ready_on_landing: true,
         written_follow_ups: true,
+    )),
+    // A pull request's size is shown and has no limit: a line count alone is
+    // no reason to cut (tickets/README.md, *Splitting*; ticket 0273,
+    // docs/pr-size.md).
+    pr_size: Some((
+        apart: ["tickets/**"],
     )),
     land: (
         to: PullRequest,

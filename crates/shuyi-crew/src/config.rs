@@ -60,6 +60,10 @@ pub struct Config {
     /// ticket 0271, `docs/tickets.md`); without it no ticket file is read.
     #[serde(default)]
     pub tickets: Option<shuyi_crew::tickets::Rules>,
+    /// How big a pull request may be (`shuyi-crew pr-size`, ticket 0273,
+    /// `docs/pr-size.md`); without it none is measured.
+    #[serde(default)]
+    pub pr_size: Option<shuyi_crew::pr_size::Settings>,
 }
 
 /// `retry`: the fix attempts an item gets after its first run fails,
@@ -257,6 +261,11 @@ impl Config {
         self.session.as_ref().and_then(|s| s.need().ok())
     }
 
+    /// The folders a build writes again, `session.build_folders`.
+    pub fn build_folders(&self) -> &[String] {
+        self.session.as_ref().map_or(&[], |s| &s.build_folders)
+    }
+
     /// Whether the file itself says what memory a session needs.
     pub fn sets_memory(&self) -> bool {
         self.session
@@ -288,6 +297,10 @@ pub struct Session {
     /// the cores in (ticket 0229); one already set stays.
     #[serde(default)]
     pub jobs_env: Vec<String>,
+    /// The folders of a worktree that a build writes again, such as
+    /// `target`: a finished run's are deleted (ticket 0274).
+    #[serde(default)]
+    pub build_folders: Vec<String>,
     /// The priority of a command that builds.
     #[serde(default)]
     pub priority: Priority,
@@ -690,6 +703,34 @@ fn check_crew(config: &Config) -> Result<(), (String, String)> {
     Ok(())
 }
 
+/// Refuses a `session.build_folders` entry that is no plain path inside a
+/// worktree: what it names is deleted (ticket 0274).
+fn check_build_folder(folder: &str) -> Result<(), &'static str> {
+    if folder.trim().is_empty() {
+        return Err("is empty");
+    }
+    if folder.starts_with('/') || folder.contains(':') {
+        return Err("is no relative path");
+    }
+    if folder.contains('\\') {
+        return Err("has a `\\`, and its parts are parted by `/`");
+    }
+    if folder.contains(['*', '?', '[', ']', '{', '}', '!']) {
+        return Err("is a glob");
+    }
+    for part in folder.split('/') {
+        // Windows drops the dots and spaces a name ends in.
+        let name = part.trim_end_matches(['.', ' ']).to_ascii_lowercase();
+        if name.is_empty() {
+            return Err("has a part that is empty, `.` or `..`");
+        }
+        if name == ".git" || name == "git~1" {
+            return Err("is git's own");
+        }
+    }
+    Ok(())
+}
+
 /// `session` and `deadlines`: each amount at least 1.
 fn check_amounts(config: &Config) -> Result<(), (String, String)> {
     if let Some(session) = &config.session {
@@ -712,6 +753,13 @@ fn check_amounts(config: &Config) -> Result<(), (String, String)> {
                     session.jobs_env[i]
                 ),
             ));
+        }
+        for (i, folder) in session.build_folders.iter().enumerate() {
+            if let Err(why) = check_build_folder(folder) {
+                let why =
+                    format!("`{folder}` {why}: a folder inside the worktree, such as `target`");
+                return Err((format!("session.build_folders[{i}]"), why));
+            }
         }
     }
     let d = config.deadlines;
@@ -829,6 +877,9 @@ fn check(config: &Config) -> Result<(), (String, String)> {
     check_crew(config)?;
     if let Some(tickets) = &config.tickets {
         tickets.check()?;
+    }
+    if let Some(pr_size) = &config.pr_size {
+        pr_size.check(config.tickets.is_some())?;
     }
     let land = &config.land;
     check_land(land)?;
@@ -1055,6 +1106,7 @@ mod tests {
                 retry: Retry::default(),
                 course: CourseRules::default(),
                 tickets: None,
+                pr_size: None,
                 crew: None,
             }
         );
@@ -1161,6 +1213,45 @@ mod tests {
             assert_names(&text, "session.jobs_env[1]");
         }
         assert_names(&with_session("Some((priority: Low))"), "session.priority");
+    }
+
+    /// Ticket 0274: what a `build_folders` entry names is deleted.
+    #[test]
+    fn a_build_folder_is_a_plain_path_inside_the_worktree() {
+        let none = parse(GOOD).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(none.build_folders(), Vec::<String>::new());
+        let good = with_session("Some((build_folders: [\"target\", \"web/.cache\"]))");
+        let good = parse(&good).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(good.build_folders(), ["target", "web/.cache"]);
+        for bad in [
+            "",
+            " ",
+            "/target",
+            "C:/target",
+            "C:target",
+            "a\\b",
+            "..",
+            "../x",
+            "a/../..",
+            ".",
+            "a/./b",
+            "a//b",
+            "target/",
+            ".git",
+            ".GIT",
+            ".git.",
+            "a/.git",
+            ".git/worktrees",
+            "git~1",
+            "*",
+            "tar?et",
+            "[t]arget",
+            "{a,b}",
+            "...",
+        ] {
+            let text = with_session(&format!("Some((build_folders: [\"ok\", {bad:?}]))"));
+            assert_names(&text, "session.build_folders[1]");
+        }
     }
 
     #[test]
@@ -1503,6 +1594,26 @@ mod tests {
         assert_names(&with_tickets("Some((blocks: 3))"), "tickets.blocks");
         let error = error(&with_tickets("Some((block: true))"));
         assert!(error.contains("`block`"), "{error}");
+    }
+
+    /// Ticket 0273: as `tickets`, and one setting of it needs that section.
+    #[test]
+    fn pr_size_is_read_left_out_is_none_and_its_errors_name_their_field() {
+        assert_eq!(parse(GOOD).map(|c| c.pr_size), Ok(None));
+        let with_size = |size: &str| with("commands: (", &format!("{size}, commands: ("));
+        let read = parse(&with_size("pr_size: Some((warn: Some(5)))"));
+        let read = read.map(|c| c.pr_size.map(|s| (s.warn, s.limit, s.moved_once)));
+        assert_eq!(read, Ok(Some((Some(5), None, false))));
+        let below = with_size("pr_size: Some((warn: Some(5), limit: Some(4)))");
+        assert_names(&below, "pr_size.limit");
+        assert_names(
+            &with_size("pr_size: Some((left_out: 3))"),
+            "pr_size.left_out",
+        );
+        let reason = "pr_size: Some((over_limit: NeedsReason))";
+        assert_names(&with_size(reason), "pr_size.over_limit");
+        let read = parse(&with_size(&format!("tickets: Some(()), {reason}")));
+        assert!(read.is_ok(), "{read:?}");
     }
 
     #[test]

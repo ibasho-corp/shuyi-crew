@@ -74,6 +74,10 @@ on standard error and exits 0, doing nothing, but those that need none:
         // The environment variables a command that builds hears its share
         // of the cores in, default none (ticket 0229).
         jobs_env: [String, ...],
+        // The folders of a worktree that a build writes again, such as
+        // "target", default none: a finished run's are deleted (ticket
+        // 0274, *The build folders of finished work*).
+        build_folders: [String, ...],
         // Its priority, default `BelowNormal`.
         priority: Normal | BelowNormal,
     )>,
@@ -177,6 +181,11 @@ on standard error and exits 0, doing nothing, but those that need none:
     // Left out, Shuyi Crew reads no ticket file. A `shuyi-crew` from before
     // this section refuses a file that has it.
     tickets: Option<(...)>,
+    // How big a pull request may be, for `shuyi-crew pr-size` and Shuyi
+    // Studio's hook: its settings and their defaults are docs/pr-size.md's
+    // (ticket 0273). Left out, none is measured. A `shuyi-crew` from before
+    // this section refuses a file that has it.
+    pr_size: Option<(...)>,
     // The commands behind `shuyi-crew context`'s sections (docs/context.md),
     // each optional. Left out, `decisions`, `outlines` or `docs` is the
     // item's paths only, and `item` is the item's id and a line to read it
@@ -245,6 +254,8 @@ What the program checks when it reads the file:
   `<owner>/<repository>`; each `since` is a date;
   `types`, `nick_input` and `models.now` aren't empty; each form of
   `pull_requests.works`, and its `branch`, has one `{id}`.
+- `pr_size.limit` isn't below `warn`; `over_limit: NeedsReason` goes with a
+  `tickets` section; no glob is empty.
 - No `read_id_uses`, at any level: a read id's uses are an eval arm's
   setting, never a project's ([`charter.md`](charter.md)).
 - `items_none`, `doubts`, `new_id`, `resources`, `charter`, `brief`,
@@ -940,6 +951,25 @@ folder above; a `shuyi-crew.ron` that doesn't read is an error, and the
 command doesn't run. Commands that answer a question (`items`,
 `land.pr_state`) take no share: someone waits on them.
 
+### The build folders of finished work
+
+Finished work that waits for its merge needs its code, not what it built.
+`session.build_folders` names the folders a build writes again, and `step`
+deletes them from the worktrees of finished runs (ticket 0274). Without it
+none is deleted before its worktree goes.
+
+- **What it names** is a folder inside the worktree, a relative path with
+  `/`: `target`, `web/node_modules`. An absolute path, `..`, `.git`, an
+  empty one and a glob are refused. It is read from the conductor's
+  checkout, never from an item's branch.
+- **When** a folder goes, and what keeps it, is in
+  [`live-state.md`](live-state.md) (*When a finished run's build folders
+  go*).
+- **What it costs.** Work that comes back to such a worktree builds once
+  from nothing. Whatever else a worker left in a build folder is gone, so a
+  file to keep doesn't belong there.
+- A `shuyi-crew` older than this field refuses a file that has it.
+
 ### What a command took
 
 After each command under `shuyi-crew run`, one row goes to the store's
@@ -1111,6 +1141,12 @@ by this rule.
 as CI runs it, it also holds the pull request to its title (ticket 0272):
 `[NNNN] …` finishes that ticket, `Ticket NNNN: …` and `Tickets NNNN, NNNN:
 …` change only tickets, `Release …` and the bots' branches have none.
+
+**A pull request's size is only shown here** (ticket 0273,
+[`pr-size.md`](pr-size.md)): the `pr_size` section names no number, as
+`tickets/README.md`'s *Splitting* says a line count alone is no reason to
+cut, and counts the tickets apart. CI's `tickets` job prints it. It is
+another count than `tickets pr-ready`'s, which says whether a review is due.
 
 ### Feedback outside the threads
 

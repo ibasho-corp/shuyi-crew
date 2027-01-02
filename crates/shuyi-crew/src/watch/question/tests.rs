@@ -678,6 +678,7 @@ fn the_steps_answer_holds_something_only_to_do() {
     for (name, answer) in to_do {
         assert!(answer.asks(), "{name}");
     }
+    let freed = Some(crate::output::Freed::new(["E1".to_owned()].into(), 2));
     let quiet = StepV1 {
         kept: vec![Kept {
             item: "0001".to_owned(),
@@ -686,6 +687,7 @@ fn the_steps_answer_holds_something_only_to_do() {
             why: "busy".to_owned(),
         }],
         notes: vec!["a".to_owned()],
+        freed,
         ..step()
     };
     assert!(!quiet.asks());
@@ -714,16 +716,34 @@ fn the_steps_answer_holds_something_only_to_do() {
         };
         assert_eq!(detached.asks(), want, "{state}");
     }
-    // What a step that ended nothing noted is said by the next, once.
+}
+
+/// What a step that ended nothing noted is said by the next, once.
+#[test]
+fn what_an_earlier_step_noted_or_freed_is_said_by_the_next() {
+    let step = StepV1::default;
+    let freed = |starts: &[&str], bytes| {
+        let starts = starts.iter().map(|&s| s.to_owned()).collect();
+        Some(crate::output::Freed::new(starts, bytes))
+    };
     let later = StepV1 {
         notes: vec!["a".to_owned(), "b".to_owned()],
+        freed: freed(&["E1", "E2"], 4),
         ..step()
     };
     let earlier = StepV1 {
         notes: vec!["c".to_owned(), "a".to_owned()],
+        freed: freed(&["E1"], 2),
         ..step()
     };
-    assert_eq!(later.after(earlier).notes, ["c", "a", "b"]);
+    let alone = StepV1 {
+        freed: freed(&["E1"], 2),
+        ..step()
+    };
+    assert!(alone.did_any());
+    let both = later.after(earlier);
+    assert_eq!(both.notes, ["c", "a", "b"]);
+    assert_eq!(both.freed, freed(&["E1", "E2"], 6), "a run counts once");
 }
 
 /// Ticket 0295: one with no item, at a commit, and whether the user was told

@@ -63,6 +63,16 @@
         }
       }
     },
+    "freed": {
+      "description": "What the build folders of finished work (`session.build_folders`) held that were deleted since this was last said (ticket 0274): how many runs', and their files' bytes. Left out under 10 GiB, which a later step adds up. It asks for nothing.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runs", "bytes"],
+      "properties": {
+        "runs": { "type": "integer", "minimum": 1 },
+        "bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
     "launches": {
       "description": "Each item this call started (its worktree and branch made, its start journaled): launch each, side by side, with its `prompt` as it is, then record its handle.",
       "type": "array",

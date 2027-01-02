@@ -22,6 +22,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -32,6 +33,7 @@ use crate::git;
 use crate::joined;
 use crate::live;
 use crate::rehydrate;
+use crate::size_hook;
 use crate::stophook;
 use crate::store::{Store, Writer};
 
@@ -342,6 +344,7 @@ pub fn folder_named(bytes: &[u8]) -> Option<PathBuf> {
 /// The answer of `harness`'s `event` hook to `input` (its bytes, or why
 /// they can't be read), `here` the process's folder.
 pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here: &Path) -> Answer {
+    let began = Instant::now();
     let parsed = input.and_then(|bytes| parse_input(&bytes));
     // `grok` runs Claude Code's plugins too (its docs, 2026-12-20): there
     // the Grok Build plugin's hook answers, and this one says nothing, so
@@ -399,7 +402,8 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
         place: &place,
         root: &root,
         cwd: &cwd,
-        commands: &config.commands,
+        config: &config,
+        began,
     };
     let shell = |command: &str, shell| call.noted(&config, &session, command, shell);
     let done = match event {
@@ -732,8 +736,23 @@ struct Call<'a> {
     root: &'a Path,
     /// The folder the call runs in.
     cwd: &'a Path,
-    /// The project's commands.
-    commands: &'a config::Commands,
+    /// The project's settings.
+    config: &'a config::Config,
+    /// When the hook began.
+    began: Instant,
+}
+
+/// The longest the count of a pull request's size may take of a hook's 30
+/// seconds (`studio/hooks/claude-code.json`), and when it is given up at the
+/// latest, from the hook's start: the claim is made before it, and is
+/// answered whatever becomes of it (ticket 0273).
+const SIZE_TAKES: Duration = Duration::from_secs(10);
+const SIZE_ENDS: Duration = Duration::from_secs(20);
+
+/// When the count that starts at `now`, in a hook that `began` then, is given
+/// up.
+fn size_end(began: Instant, now: Instant) -> Instant {
+    (now + SIZE_TAKES).min(began + SIZE_ENDS)
 }
 
 impl Call<'_> {
@@ -761,13 +780,79 @@ impl Call<'_> {
         answer
     }
 
-    /// A `shell` command: each `git commit` in it, and each `git merge
+    /// A `shell` command: what its commits claim ([`Call::claims_in`]), and,
+    /// where the project has limits, the size of a pull request it takes past
+    /// one (ticket 0273). That never changes another answer: a refusal and a
+    /// check that failed stand as they are.
+    fn shell_in(&self, command: &str, shell: Shell) -> Result<Answer, String> {
+        let calls = git_calls_in(command, shell);
+        let answer = self.claims_in(&calls)?;
+        if matches!(answer, Answer::Deny { .. }) {
+            return Ok(answer);
+        }
+        let sizes = self.sizes(&calls);
+        if sizes.is_empty() {
+            return Ok(answer);
+        }
+        let claimed = match answer {
+            Answer::Context { agent, .. } => Some(agent),
+            _ => None,
+        };
+        let lines: Vec<String> = claimed.into_iter().chain(sizes).collect();
+        Ok(Answer::Context {
+            agent: lines.join("\n"),
+            user: None,
+        })
+    }
+
+    /// A line for each worktree whose pull request a commit or a push of
+    /// `calls` takes past a limit. What can't be measured, or not in time,
+    /// says nothing.
+    fn sizes(&self, calls: &[GitCall]) -> Vec<String> {
+        let _ends = shuyi_crew::deadline::share(size_end(self.began, Instant::now()));
+        let mut seen: Vec<PathBuf> = Vec::new();
+        let mut lines = Vec::new();
+        for call in calls.iter().filter(|c| c.commits() || c.sub == "push") {
+            // One that runs elsewhere is measured by the section there.
+            if call.dirs.is_empty() && self.config.pr_size.is_none() {
+                continue;
+            }
+            let Ok(Some((place, config))) = self.commit_place(call) else {
+                continue;
+            };
+            if seen.contains(&place.root) {
+                continue;
+            }
+            let config = config.as_ref().unwrap_or(self.config);
+            let root = place.root;
+            if config.pr_size.is_none() {
+                seen.push(root);
+                continue;
+            }
+            let here = |c: &&GitCall| {
+                let top = || toplevel_and_prefix(&self.base(c));
+                !c.lost && (c.dirs == call.dirs || matches!(top(), Ok(Some((r, _))) if r == root))
+            };
+            let here: Vec<size_hook::Here<'_>> = calls
+                .iter()
+                .filter(here)
+                .map(|call| size_hook::Here {
+                    dir: self.base(call),
+                    call,
+                })
+                .collect();
+            lines.extend(size_hook::line(&root, config, &here).ok().flatten());
+            seen.push(root);
+        }
+        lines
+    }
+
+    /// The `calls` of a command: each `git commit` in it, and each `git merge
     /// --continue` (ticket 0200), claims, in process, every path its
     /// worktree would commit, and the first refusal denies the command
     /// (ticket 0139). The claims made before it stand. What another run
     /// holds refuses none: each new wait is context (ticket 0151).
-    fn shell_in(&self, command: &str, shell: Shell) -> Result<Answer, String> {
-        let calls = git_calls_in(command, shell);
+    fn claims_in(&self, calls: &[GitCall]) -> Result<Answer, String> {
         // The worktrees claimed for: a claim takes every path the whole
         // command could commit there, so a second commit in one adds none.
         let mut seen: Vec<PathBuf> = Vec::new();
@@ -781,8 +866,10 @@ impl Call<'_> {
                 Some((place, _)) if seen.contains(&place.root) => Ok(Answer::Nothing),
                 Some((place, config)) => {
                     seen.push(place.root.clone());
-                    let commands = config.as_ref().map_or(self.commands, |c| &c.commands);
-                    self.claim_commit(&place, commands, &calls)
+                    let commands = config
+                        .as_ref()
+                        .map_or(&self.config.commands, |c| &c.commands);
+                    self.claim_commit(&place, commands, calls)
                 }
                 None => Ok(Answer::Nothing),
             });
@@ -965,7 +1052,7 @@ impl Call<'_> {
         paths.dedup();
         let other;
         let commands = if root == self.root {
-            self.commands
+            &self.config.commands
         } else {
             // Another clone's checkout: its `shuyi-crew.ron` isn't this
             // session's to run (CodeRabbit on PR #102).
@@ -1603,7 +1690,7 @@ fn here_string(rest: &Chars) -> Option<char> {
 
 /// A `git add`'s pathspecs: the words of `args` that aren't options, and
 /// every word after `--`.
-fn pathspecs(args: &[String]) -> Vec<String> {
+pub fn pathspecs(args: &[String]) -> Vec<String> {
     let mut specs = Vec::new();
     let mut options = true;
     for a in args {
@@ -1631,13 +1718,13 @@ fn added(args: &[String]) -> Vec<String> {
 
 /// Whether a `git add`'s `args` force it (`-f`, `--force`, or `f` in a
 /// cluster of short options).
-fn forced(args: &[String]) -> bool {
+pub fn forced(args: &[String]) -> bool {
     short_or_long(args, 'f', "--force")
 }
 
 /// Whether `args`, before any `--`, give the option `long`, or `short` alone
 /// or in a cluster of short options.
-fn short_or_long(args: &[String], short: char, long: &str) -> bool {
+pub fn short_or_long(args: &[String], short: char, long: &str) -> bool {
     args.iter().take_while(|a| *a != "--").any(|a| {
         a == long || (a.starts_with('-') && !a.starts_with("--") && a[1..].contains(short))
     })
@@ -2059,6 +2146,21 @@ mod tests {
             ])),
             ["100%.md"]
         );
+    }
+
+    /// Ticket 0273: after a slow claim the size has what is left, or nothing,
+    /// and its git is then stopped before the harness stops the hook.
+    #[test]
+    fn the_size_is_given_up_before_the_hooks_time_is_over() {
+        let began = Instant::now();
+        let end = |after: u64| {
+            let end = size_end(began, began + Duration::from_secs(after));
+            end.duration_since(began).as_secs()
+        };
+        assert_eq!([end(0), end(3), end(15), end(25)], [10, 13, 20, 20]);
+        let _ends = shuyi_crew::deadline::share(began);
+        let git = git::run(Path::new("."), &["--version"]);
+        assert!(git.is_err_and(|e| shuyi_crew::deadline::is_timed_out(&e)));
     }
 
     #[test]

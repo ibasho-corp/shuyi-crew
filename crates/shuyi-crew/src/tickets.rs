@@ -547,18 +547,28 @@ fn section(body: &str, is_heading: impl Fn(&str) -> bool) -> impl Iterator<Item 
         .take_while(|(_, line)| !line.starts_with("## "))
 }
 
+/// What the lines of the completion notes that are read start with.
+const LABELS: [&str; 3] = ["Follow-ups:", "Guard:", "Size:"];
+
 /// The text of the completion notes' line starting `prefix`, such as
 /// `Follow-ups:` (after any list marker or emphasis), after it, with the
-/// lines that continue it up to a blank line, joined by spaces.
+/// lines that continue it up to a blank line or another of [`LABELS`], joined
+/// by spaces.
 pub fn notes_line(body: &str, prefix: &str) -> Option<String> {
     let mut lines = section(body, |line| line == "## Completion notes").map(|(_, line)| line);
-    let first = lines.by_ref().find_map(|line| {
-        line.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '*' | '_'))
-            .strip_prefix(prefix)
-            .map(str::to_owned)
-    })?;
+    let unmarked = |line: &'_ str| {
+        let marks = |c: char| c.is_whitespace() || matches!(c, '-' | '*' | '_');
+        line.trim_start_matches(marks).to_owned()
+    };
+    let first = lines
+        .by_ref()
+        .find_map(|line| unmarked(line).strip_prefix(prefix).map(str::to_owned))?;
+    let ends = |line: &str| {
+        let line = unmarked(line);
+        line.is_empty() || LABELS.iter().any(|label| line.starts_with(label))
+    };
     let mut text = first;
-    for line in lines.take_while(|line| !line.trim().is_empty()) {
+    for line in lines.take_while(|line| !ends(line)) {
         text.push(' ');
         text.push_str(line.trim());
     }
@@ -574,6 +584,21 @@ mod tests {
             "(version: 1, commands: (items: \"a\", checks: [\"b\"]), land: (to: PullRequest), \
              crew: Some((path: \"x\")), {tickets})"
         ))
+    }
+
+    #[test]
+    fn a_notes_line_ends_at_a_label_that_starts_a_line_and_not_at_one_inside() {
+        let notes = "## Completion notes\n\n- **Size:** 9 lines, as the\n  Guard: of it, and \
+                     Follow-ups: too\nFollow-ups: none\n- **Guard:** a test,\n  wrapped\n\nx\n";
+        let inside = notes.replace("as the\n  Guard:", "as the Guard:");
+        let line = |body: &str, prefix| notes_line(body, prefix).unwrap_or_default();
+        assert_eq!(line(notes, "Size:"), "** 9 lines, as the");
+        assert_eq!(
+            line(&inside, "Size:"),
+            "** 9 lines, as the Guard: of it, and Follow-ups: too"
+        );
+        assert_eq!(line(&inside, "Follow-ups:"), "none");
+        assert_eq!(line(&inside, "Guard:"), "** a test, wrapped");
     }
 
     #[test]

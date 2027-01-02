@@ -36,8 +36,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use shuyi_crew_plan::read_number;
 
+use crate::config::Priority;
 use crate::process;
 use crate::refusal;
+use crate::share::at_priority;
 use crate::store::{Event, Kind, Store, Writer, finish_closes, open_starts, start_item};
 
 /// The supervisor's own argument: `shuyi-crew detached-supervise`. Never
@@ -451,13 +453,18 @@ pub fn start(
     Ok(ExitCode::SUCCESS)
 }
 
+/// [`launch_at`] this process's own priority.
+pub(crate) fn launch(env: &[(&str, &str)]) -> Result<(), String> {
+    launch_at(env, Priority::Normal)
+}
+
 /// Starts the supervisor, holding none of this process's streams, so the
 /// caller's tool call ends when this process does.
 #[cfg(not(windows))]
-pub(crate) fn launch(env: &[(&str, &str)]) -> Result<(), String> {
+pub(crate) fn launch_at(env: &[(&str, &str)], priority: Priority) -> Result<(), String> {
     use std::os::unix::process::CommandExt as _;
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut command = process::command(me);
+    let mut command = at_priority(me.as_os_str(), priority);
     command
         .arg(SUPERVISE)
         .envs(env.iter().copied())
@@ -477,14 +484,15 @@ pub(crate) fn launch(env: &[(&str, &str)]) -> Result<(), String> {
 /// A child the standard library starts on Windows inherits every
 /// inheritable handle of its parent, the caller's pipes among them, and a
 /// harness waits on those pipes. `Start-Process` starts one that inherits
-/// none (measured, ticket 0142), so the supervisor starts through it.
+/// none (measured, ticket 0142), so the supervisor starts through it, at
+/// the priority it was started at itself.
 #[cfg(windows)]
-pub(crate) fn launch(env: &[(&str, &str)]) -> Result<(), String> {
+pub(crate) fn launch_at(env: &[(&str, &str)], priority: Priority) -> Result<(), String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let script = format!(
         "Start-Process -WindowStyle Hidden -FilePath $env:{SELF} -ArgumentList '{SUPERVISE}'"
     );
-    let mut command = process::command("powershell.exe");
+    let mut command = at_priority("powershell.exe".as_ref(), priority);
     command
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .envs(env.iter().copied())

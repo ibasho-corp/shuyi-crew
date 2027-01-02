@@ -164,7 +164,7 @@ fn moved(root: &Path, from: &Path, to: &Path) -> Result<(), String> {
 
 /// Refuses the worktree at `dir` when it holds changes: any, or, once
 /// `emptied` was begun, any but deleted files.
-fn clean(dir: &Path, emptied: bool) -> Result<(), String> {
+pub fn clean(dir: &Path, emptied: bool) -> Result<(), String> {
     let args = [
         "status",
         "--porcelain",
