@@ -2223,14 +2223,14 @@ test('the pane draws a ticket marked next first, then the marked group, then the
     const tree = elements(await ui.drawn())
     const drawn = tree.filter(el => el.type === 'Svg' && el.path.at(-1) === 'chips')
     expect(drawn.map(el => el.props.alt)).toEqual([
-      'Footsteps on gravel, on wet stone and on the old wooden stairs · first',
-      'Shadows · 3 next · first · after your answer',
+      'Footsteps on gravel, on wet stone and on the old wooden stairs',
+      'Shadows · 3 next · after your answer',
       'Footsteps · 2 next',
       'Tests · 1 next · after your answer',
       'Lighting · 1 next',
       'Other · 1 next',
     ])
-    expect(String(drawn[0]?.props.source)).toContain('>Footsteps on gravel, on wet… · first</text>')
+    expect(String(drawn[0]?.props.source)).toContain('>Footsteps on gravel, on wet…</text>')
     for (const chip of drawn) expect(Number(chip.props.width)).toBeLessThanOrEqual(mapWidthFor(60))
     expect(leaks(strings(await ui.drawn()))).toEqual([])
     await ui.unmount()

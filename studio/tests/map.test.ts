@@ -180,21 +180,24 @@ test('up next follows the course\'s order, a group not started included, then Ot
   expect(chips(fewer).map(chip => chip.index)).toEqual(chips(IN_ORDER).slice(1).map(chip => chip.index))
 })
 
-test('what is marked next comes first, in the snapshot\'s order, and says "first" (0282)', () => {
+test('what is marked next comes first, in the snapshot\'s order, and only the order says so (0282)', () => {
   expect(chips(MARKED).map(chip => chip.words)).toEqual([
-    'Footsteps on gravel, on wet… · first',
-    'Shadows · 3 next · first · after your answer',
+    'Footsteps on gravel, on wet…',
+    'Shadows · 3 next · after your answer',
     'Footsteps · 2 next',
     'Tests · 1 next · after your answer',
     'Lighting · 1 next',
     'Other · 1 next',
   ])
+  // A marked group's chip is its usual one, moved; no chip or hover says "first" (Nick's review).
+  expect(chips(MARKED)[1]).toEqual(chips(REORDERED).find(chip => chip.words.startsWith('Shadows')))
+  for (const { words, said } of chips(MARKED)) expect(`${words} ${said}`).not.toMatch(/\bfirst\b/i)
   // The ticket is in its group's colour, and its title whole for the hover and a reader.
   const [ticket, , group] = chips(MARKED)
   expect(ticket!.index).toBe(group!.index)
-  expect(ticket!.said).toBe('Footsteps on gravel, on wet stone and on the old wooden stairs · first')
+  expect(ticket!.said).toBe('Footsteps on gravel, on wet stone and on the old wooden stairs')
   expect(upNextAlt(MARKED)).toBe(
-    'Up next: Footsteps on gravel, on wet stone and on the old wooden stairs · first; Shadows · 3 next · first · after your answer; ' +
+    'Up next: Footsteps on gravel, on wet stone and on the old wooden stairs; Shadows · 3 next · after your answer; ' +
       'Footsteps · 2 next; Tests · 1 next · after your answer; Lighting · 1 next; Materials · 0 next; Other · 1 next',
   )
   // Its piece is its own segment, off its group's: eight pieces to come, each drawn once.
@@ -213,8 +216,9 @@ test('a marked ticket\'s chip fits the narrowest map, whatever its title (0282)'
     const board = { ...MARKED, runs: MARKED.runs.map(r => (r.item === '0114' ? { ...r, title } : r)) }
     const first = chips(board)[0]!
     expect([title, chipSvg(first).width <= MAP_MIN]).toEqual([title, true])
-    expect(first.words).toMatch(/ · first$/)
-    expect(first.said).toBe(`${title} · first`)
+    // The title alone, whole or cut.
+    expect(title.startsWith(first.words.replace(/…$/, ''))).toBe(true)
+    expect(first.said).toBe(title)
   }
 })
 

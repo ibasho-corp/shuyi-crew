@@ -1339,9 +1339,6 @@ export function mapSvg(snapshot: Snapshot, mapWidth: number, marked: string | nu
   )
 }
 
-/** What a chip says of a mark (0282): not "next", which counts what is to come. */
-const FIRST = ' · first'
-
 /** The widest a marked ticket's title is drawn on its chip, in CSS pixels (0282): with it the chip fits the narrowest map, `MAP_MIN`. */
 const CHIP_TITLE = 150
 
@@ -1357,10 +1354,10 @@ function toCome(group: Group): number {
   return group.ready + group.waiting
 }
 
-/** A group's chip's words: the group, how many of its pieces come next, whether it is marked next, and the conductor's line. */
-function groupWords(group: Group, isFirst: boolean): string {
+/** A group's chip's words: the group, how many of its pieces come next, and the conductor's line. */
+function groupWords(group: Group): string {
   const line = group.line === null ? '' : ` · ${group.line}`
-  return `${groupName(group.name)} · ${toCome(group)} next${isFirst ? FIRST : ''}${line}`
+  return `${groupName(group.name)} · ${toCome(group)} next${line}`
 }
 
 /**
@@ -1373,7 +1370,8 @@ export type Next = { words: string; said: string; index: number; share: number; 
 
 /**
  * "Up next" in the order workers are given (0282): what is marked next,
- * in the snapshot's order, then the other groups in the course's. A marked
+ * in the snapshot's order, then the other groups in the course's. The order
+ * alone says what is first: no chip says so in words (Nick's review). A marked
  * ticket's piece is its own segment of the bar, taken off its group's, so
  * the bar still stands for each piece once; the group's chip counts it.
  */
@@ -1391,20 +1389,20 @@ export function upNext(snapshot: Snapshot): Next[] {
     const at = run === undefined ? -1 : indexOf(run.group)
     if (run !== undefined && at >= 0) marked.push({ run, at })
   }
-  const ofGroup = (at: number, isFirst: boolean): Next => {
+  const ofGroup = (at: number): Next => {
     const group = snapshot.groups[at]!
-    const words = groupWords(group, isFirst)
+    const words = groupWords(group)
     const apart = marked.filter(m => 'run' in m && m.at === at).length
     return { words, said: words, index: places[at]!, share: Math.max(0, toCome(group) - apart), hasChip: toCome(group) > 0 }
   }
   const isMarked = (at: number) => marked.some(m => !('run' in m) && m.at === at)
   return [
     ...marked.map(m => {
-      if (!('run' in m)) return ofGroup(m.at, true)
+      if (!('run' in m)) return ofGroup(m.at)
       const title = runName(m.run)
-      return { words: `${chipTitle(title)}${FIRST}`, said: `${title}${FIRST}`, index: places[m.at]!, share: 1, hasChip: true }
+      return { words: chipTitle(title), said: title, index: places[m.at]!, share: 1, hasChip: true }
     }),
-    ...snapshot.groups.flatMap((_, at) => (isMarked(at) ? [] : [ofGroup(at, false)])),
+    ...snapshot.groups.flatMap((_, at) => (isMarked(at) ? [] : [ofGroup(at)])),
   ]
 }
 
