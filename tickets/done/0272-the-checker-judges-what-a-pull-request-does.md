@@ -5,10 +5,10 @@ type: feature
 milestone: "0.5.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: ["0271"]
 nick_input: none
-completed:
+completed: 2027-01-01
 ---
 
 # 0272 — The checker judges what a pull request does
@@ -55,7 +55,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/tickets.rs`, `crates/shuyi-crew/src/tickets/lint.rs`, `crates/shuyi-crew/src/tickets/pull_request.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/tests/tickets_lint.rs`, `xtask/src/ticket_lint.rs`, `xtask/src/main.rs`, `xtask/tests/ticket_lint.rs`, `.github/workflows/ci.yml`, `shuyi-crew.ron`, `docs/tickets.md`, `docs/shuyi-crew-ron.md`, `changelog/0272.md`
+**Touches:** `crates/shuyi-crew/src/tickets.rs`, `crates/shuyi-crew/src/tickets/lint.rs`, `crates/shuyi-crew/src/tickets/pull_request.rs`, `crates/shuyi-crew/src/tickets_cmd.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/tests/tickets_lint.rs`, `xtask/src/ticket_lint.rs`, `xtask/src/main.rs`, `xtask/tests/ticket_lint.rs`, `.github/workflows/ci.yml`, `shuyi-crew.ron`, `docs/tickets.md`, `docs/shuyi-crew-ron.md`, `docs/releasing.md`, `tickets/README.md`, `changelog/0272.md`
 
 **In:**
 - `shuyi-crew tickets lint --base <rev> [--title <t>] [--branch <b>]
@@ -120,17 +120,17 @@ None.
 
 ## Acceptance criteria
 
-- [ ] Each kind has a passing and a failing case for each thing it must
+- [x] Each kind has a passing and a failing case for each thing it must
       do, with the engine's section and with the game's.
-- [ ] A title of no form fails and lists the forms.
-- [ ] A branch `t0001-x` under a title `[0002] …` fails and names both.
-- [ ] `--wip` passes a ticket still in `open/` with a warning, and still
+- [x] A title of no form fails and lists the forms.
+- [x] A branch `t0001-x` under a title `[0002] …` fails and names both.
+- [x] `--wip` passes a ticket still in `open/` with a warning, and still
       fails every other error.
-- [ ] With no `pull_requests` section, `--base` checks what 0271 checks
+- [x] With no `pull_requests` section, `--base` checks what 0271 checks
       and says nothing about the pull request.
-- [ ] This repository's fixtures for 0079 and 0135 still fail as before.
-- [ ] CI's `tickets` job checks the title on a pull request.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] This repository's fixtures for 0079 and 0135 still fail as before.
+- [x] CI's `tickets` job checks the title on a pull request.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -143,10 +143,28 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each already written and each item starting with its
-id, or saying `Follow-ups: none`. A criterion that wasn't done stays
-unticked, `- [ ] ~~…~~ (not done: moved to NNNN)` or `(not done:
-dropped, <why>)`.)*
+`shuyi-crew tickets lint --base` judges the branch checked out since it left
+the base (git's merge base), uncommitted files included: the settings, the
+matcher, the three kinds and the two rules are in
+`crates/shuyi-crew/src/tickets/pull_request.rs`, the command in
+`tickets_cmd.rs`. `cargo xtask ticket-lint --base` runs the same through the
+library, with `--pr-title`, which CI passes through `env`.
+
+Choices a reader wouldn't expect:
+
+- This repository has one title form more than Scope names, `Release `, for a
+  pull request with no ticket. A release here takes two pull requests, and
+  the first leaves the release's ticket open, so as `[NNNN] …` it would fail.
+  `docs/releasing.md` and `tickets/README.md` say so.
+- `cargo xtask ticket-lint` without `--base` doesn't ask what the branch's
+  kind asks: it runs when a ticket starts too, before it can be done.
+- A ticket written and finished by one pull request passes: it has to be in
+  `done/` here and not on the base. One done on the base already fails.
+- That there is no title, or that it is a draft's open ticket, is a warning,
+  so `--json` has it too.
+- The two moved rules name the project's own `siblings` in their messages,
+  and no longer the `write-ticket` skill, which not every project has.
+- CI doesn't pass `--wip`: a draft made ready starts no new run. A title
+  changed later is read at the next push.
+
+Follow-ups: none

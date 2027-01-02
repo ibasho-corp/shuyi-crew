@@ -26,7 +26,8 @@ on the tickets that change a published crate or the Studio it ships.
 
 ## The order of a release
 
-1. **The version and the changelog.** One PR sets the shared version in
+1. **The version and the changelog.** One PR, titled `Release <version>:
+   …` as it leaves the release's ticket open (ticket 0272), sets the shared version in
    the workspace's `Cargo.toml`, the `shuyi-crew-plan` requirement in
    `crates/shuyi-crew/Cargo.toml` to the same version (it doesn't follow
    the workspace's), and the same version in Studio's three plugin
@@ -61,6 +62,7 @@ on the tickets that change a published crate or the Studio it ships.
    marketplace, `.claude-plugin/marketplace.json`, names the plugin at
    the newest release tag whose tree holds `studio/`, as a `git-subdir`
    source (`"ref": "v<version>"`). Right after the tag is pushed, a PR
+   titled `[NNNN] …`, which also closes the release's ticket `NNNN`,
    sets that `ref` to it; until then the ticket lint fails on every
    branch, so the release isn't left half done. Never before the tag: a
    `ref` naming a tag that doesn't exist breaks every teammate's update.

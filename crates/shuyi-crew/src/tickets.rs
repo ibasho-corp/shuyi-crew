@@ -1,7 +1,7 @@
 //! A project's tickets, one Markdown file each in `open/` and `done/`, and
 //! the settings their checker takes from the `tickets` section of
 //! `shuyi-crew.ron` (ticket 0271, `docs/tickets.md`). [`lint`] is the
-//! checker.
+//! checker, and [`pull_request`] its checks of what a branch does to them.
 //!
 //! This is the second exception to `AGENTS.md` rule 4, within the limits
 //! Nick set (`docs/decisions.md`, 2026-12-30): only the ticket files are
@@ -9,11 +9,14 @@
 //! project only its ticket numbers, on GitHub.
 
 pub mod lint;
+pub mod pull_request;
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
+
+use pull_request::PullRequests;
 
 /// The fields every ticket's front matter has.
 pub const FIELDS: [&str; 10] = [
@@ -70,6 +73,14 @@ pub struct Rules {
     pub boxes: Option<Since>,
     /// The size line of an open feature or infra ticket of high effort.
     pub estimate: Option<Estimate>,
+    /// What a pull request must do, by its title and its branch.
+    pub pull_requests: Option<PullRequests>,
+    /// Whether a ticket a pull request adds, and that is ready the moment it
+    /// lands, says so ([`pull_request::landing`]).
+    pub ready_on_landing: bool,
+    /// Whether the `Follow-ups:` of a ticket a pull request finishes name
+    /// only written tickets ([`pull_request::landing`]).
+    pub written_follow_ups: bool,
 }
 
 impl Default for Rules {
@@ -89,6 +100,9 @@ impl Default for Rules {
             notes: None,
             boxes: None,
             estimate: None,
+            pull_requests: None,
+            ready_on_landing: false,
+            written_follow_ups: false,
         }
     }
 }
@@ -211,6 +225,9 @@ impl Rules {
                 "estimate.let_off",
                 format!("`{id}` isn't a ticket's id, NNNN"),
             );
+        }
+        if let Some(Err((field, why))) = self.pull_requests.as_ref().map(PullRequests::check) {
+            return wrong(&format!("pull_requests.{field}"), why);
         }
         Ok(())
     }
@@ -607,6 +624,34 @@ mod tests {
             (
                 "estimate: Some((split_over: 1, let_off: [\"x\"]))",
                 "tickets.estimate.let_off",
+            ),
+            (
+                "pull_requests: Some((works: []))",
+                "tickets.pull_requests.works",
+            ),
+            (
+                "pull_requests: Some((works: [\"[{ids}] \"]))",
+                "tickets.pull_requests.works",
+            ),
+            (
+                "pull_requests: Some((works: [\"[{id}] \"], writes: [\"T \"]))",
+                "tickets.pull_requests.ticket_paths",
+            ),
+            (
+                "pull_requests: Some((works: [\"[{id}] \"], writes: [\"\"]))",
+                "tickets.pull_requests.writes",
+            ),
+            (
+                "pull_requests: Some((works: [\"[{id}] \"], none: (titles: [\"P {id}\"])))",
+                "tickets.pull_requests.none.titles",
+            ),
+            (
+                "pull_requests: Some((works: [\"[{id}] \"], none: (branches: [\"\"])))",
+                "tickets.pull_requests.none.branches",
+            ),
+            (
+                "pull_requests: Some((works: [\"[{id}] \"], branch: Some(\"t-\")))",
+                "tickets.pull_requests.branch",
             ),
         ] {
             let error = section_of(&format!("tickets: Some(({setting}))")).err();
