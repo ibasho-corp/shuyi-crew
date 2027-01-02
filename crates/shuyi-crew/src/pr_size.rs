@@ -13,7 +13,7 @@ use serde::de::{Error as _, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use shuyi_crew_plan::glob_matches;
 
-use crate::changed::{ALL_BUT_GENERATED, Changed, all_but};
+use crate::changed::{Changed, File, all_but};
 use crate::tickets::pull_request::{Base, Kind, finished};
 use crate::tickets::{Rules, Ticket, lint, notes_line};
 
@@ -137,9 +137,9 @@ impl Settings {
     ///
     /// Git can't tell: why.
     pub fn measure(&self, changed: &Changed<'_>) -> Result<Size, String> {
-        let files = changed.lines()?;
+        let files = changed.files()?;
         let generated = if self.generated {
-            let paths: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
+            let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
             changed.generated(&paths)?
         } else {
             BTreeSet::new()
@@ -147,28 +147,33 @@ impl Settings {
         let moved = if self.moved_once {
             // A block that went to a file not counted isn't counted there.
             let globs = self.left_out.iter().chain(&self.apart);
-            let mut but: Vec<String> = globs.map(|glob| all_but(glob)).collect();
-            if self.generated {
-                but.extend(ALL_BUT_GENERATED.map(str::to_owned));
-            }
-            changed.moved(&but)?
+            let globs: Vec<&str> = globs.map(String::as_str).collect();
+            let paths = files.iter().map(|file| file.path.as_str());
+            let not_counted = |path: &&str| {
+                generated.contains(*path) || any(&self.left_out, path) || any(&self.apart, path)
+            };
+            let but: Vec<&str> = paths.filter(not_counted).collect();
+            changed.moved(&all_but(&but, &globs, self.generated))?
         } else {
             BTreeMap::new()
         };
         Ok(self.count(files, &generated, &moved))
     }
 
-    /// The size of `files`, each with its changed lines, of which `generated`
-    /// are marked made, and `moved` says how many removed lines only moved.
+    /// The size of `files`, of which `generated` are marked made, and `moved` says how many removed lines only moved.
     fn count(
         &self,
-        files: Vec<(String, u64)>,
+        files: Vec<File>,
         generated: &BTreeSet<String>,
         moved: &BTreeMap<String, u64>,
     ) -> Size {
         let mut size = Size::default();
-        for (path, lines) in files {
+        for File { path, was, lines } in files {
+            size.paths.extend(was);
             size.paths.push(path.clone());
+            let Some(lines) = lines else {
+                continue;
+            };
             if any(&self.left_out, &path) || generated.contains(&path) {
                 size.left_out += lines;
             } else if any(&self.apart, &path) {
@@ -280,7 +285,7 @@ pub struct Size {
     pub moved: u64,
     /// The counted files, the largest first.
     pub files: Vec<Counted>,
-    /// Every changed file but a binary one.
+    /// Every path it changes: a binary file's too, and a renamed one's both.
     pub paths: Vec<String>,
 }
 
@@ -342,6 +347,10 @@ pub fn reason(
     };
     let said = tickets.iter().find_map(|ticket| {
         let line = notes_line(&ticket.body, "Size:")?;
+        // The notes' other lines may follow with no blank one between.
+        let next = ["Follow-ups:", "Guard:"];
+        let end = next.iter().filter_map(|label| line.find(label)).min();
+        let line = line[..end.unwrap_or(line.len())].to_owned();
         Some((ticket, line))
     });
     let Some((ticket, line)) = said else {
@@ -469,12 +478,21 @@ mod tests {
             ("t/made/2.md", 16),
             ("g.rs", 32),
         ];
-        let files = files.map(|(path, lines)| (path.to_owned(), lines)).into();
+        let file = |path: &str, was: Option<&str>, lines| File {
+            path: path.to_owned(),
+            was: was.map(str::to_owned),
+            lines,
+        };
+        let mut files = files
+            .map(|(path, lines)| file(path, None, Some(lines)))
+            .to_vec();
+        files.push(file("b.png", Some("a.png"), None));
         let generated = BTreeSet::from(["g.rs".to_owned()]);
         let moved = BTreeMap::from([("a/z.rs".to_owned(), 3)]);
         let size = settings.count(files, &generated, &moved);
         assert_eq!((size.counted, size.apart, size.left_out), (4, 8, 48));
         assert_eq!(size.moved, 3);
+        assert_eq!(size.paths[6..], ["a.png", "b.png"]);
         let kinds = [("tests", 1), ("docs", 2), ("other", 1)];
         assert_eq!(size.by_kind(&settings), kinds);
         let largest: Vec<&str> = size.largest().iter().map(|f| f.path.as_str()).collect();

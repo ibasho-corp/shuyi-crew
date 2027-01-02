@@ -267,7 +267,7 @@ fn is_in(dir: &Path, top: &Path) -> bool {
 
 /// The branches a `git push` with `args` names, as `origin` will have them,
 /// and whether it pushes the one checked out too.
-pub fn pushed(args: &[String]) -> (Vec<Option<String>>, bool) {
+fn pushed(args: &[String]) -> (Vec<Option<String>>, bool) {
     let mut names = Vec::new();
     let mut words = args.iter();
     while let Some(word) = words.next() {

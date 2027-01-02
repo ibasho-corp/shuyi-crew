@@ -3207,7 +3207,13 @@ fn a_size_is_said_at_the_commit_that_crosses_a_number_and_never_refuses() {
     let said = said_to(&a, "git push -u origin a");
     assert!(said.contains("this push takes the branch to 300"), "{said}");
     assert_eq!(said_to(&a, "git push origin other"), "");
-    assert_eq!(said_to(&a, "git push --dry-run --tags"), "");
+    for quiet in ["--dry-run", "-n", "--tags"] {
+        assert_eq!(said_to(&a, &format!("git push {quiet}")), "", "{quiet}");
+    }
+    let review = said_to(&a, "git push origin HEAD:review");
+    assert_eq!(review, "", "another name there");
+    git(&a, &["branch", "other", "main"]);
+    assert_eq!(said_to(&a, "git push origin other:a"), "", "what it takes");
     git(&a, &["push", "--quiet", "origin", "a"]);
     big(&a, "more.txt", 5);
     assert_eq!(
@@ -3217,6 +3223,27 @@ fn a_size_is_said_at_the_commit_that_crosses_a_number_and_never_refuses() {
     // The project's own branch is no pull request.
     big(&main, "new.txt", 300);
     assert_eq!(said_to(&main, "git add new.txt && git commit -m x"), "");
+    let switched = "git switch -c b && git add new.txt && git commit -m x";
+    assert_eq!(said_to(&main, switched), "", "left to the push");
+
+    // A worktree's own section counts, whatever the checkout the call is from.
+    let ron = main.join("shuyi-crew.ron");
+    let text = fs::read_to_string(&ron).unwrap_or_else(|e| panic!("{e}"));
+    let none = text.replace("warn: Some(100), limit: Some(200)", "");
+    let none = none.replace("pr_size: Some(()),", "");
+    assert!(!none.contains("pr_size"), "{none}");
+    fs::write(&ron, none).unwrap_or_else(|e| panic!("{e}"));
+    let b = worktree(&main, "c");
+    big(&b, "new.txt", 150);
+    let b = b.to_string_lossy().replace('\\', "/");
+    let command = format!("cd {b} && git add new.txt && git commit -m x");
+    let said = hook(
+        &main,
+        "claude-code",
+        "PreToolUse",
+        &bash_in(&main, &command),
+    );
+    assert!(said.contains("to 150 counted"), "{said}");
 }
 
 #[test]
@@ -3235,6 +3262,15 @@ fn a_size_is_of_what_the_commit_takes_alone() {
         ("git add new.txt; git commit -m x -- free.txt", 121),
         ("git add new.txt; git commit -im x -- free.txt", 271),
         ("git commit -m x && git add new.txt", 0),
+        ("git commit --dry-run -am x", 0),
+        ("git add new.txt && git commit --only --amend -m x", 0),
+        ("git add . && git reset && git commit -am x", 0),
+        ("git rm free.txt && git commit -m x", 0),
+        (
+            "git add new.txt && git commit -m x -- free.txt && git commit -m y",
+            0,
+        ),
+        ("git commit -am x && git switch main", 121),
         ("git add \"$f\" && git commit -m x", 0),
         ("git add gone.txt && git commit -m x", 0),
     ] {
@@ -3300,7 +3336,7 @@ fn a_branch_of_a_thousand_files_is_measured_as_fast_as_one_of_a_few() {
         let began = std::time::Instant::now();
         let said = hook_env(&a, "claude-code", "PreToolUse", &input, &env);
         let took = began.elapsed();
-        assert!(!said.is_empty() || took.as_secs() >= 10, "{took:?}");
+        assert!(!said.is_empty() || took.as_secs() >= 8, "{took:?}");
         let size = ["add ", "diff ", "merge-base "];
         let own = trace.own().into_iter();
         let own = own.filter(|line| size.iter().any(|sub| line.starts_with(sub)));

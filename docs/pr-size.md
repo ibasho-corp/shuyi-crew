@@ -103,8 +103,12 @@ branch past `warn` or `limit` ([`studio-hooks.md`](studio-hooks.md)).
   commit is measured against the commit before it, a push against what
   `origin` has of the branch.
 - A commit is measured as it would be recorded: the index, with what the
-  command's own `git add`s, `-a` and named paths put in it. A command whose
-  words don't say that (`git add -p`, a variable) is measured at the push.
+  command's own `git add`s, `-a` and named paths put in it.
+- Only plain commands are foretold: `git add`s, then one commit, one push of
+  the branch checked out under its own name, or both. Before any other (a
+  `git switch`, `git rm` or `git reset` in the same command, `git add -p`,
+  `--only`, a variable, a second commit, `HEAD:other`) it says nothing:
+  `shuyi-crew pr-size` and CI count the commits themselves.
 - The worktree is the one the call names, by its `cd` and `-C`.
 - It never refuses a call and says nothing to the user. What can't be
   measured, or not within 10 seconds, says nothing: the commit's claim is

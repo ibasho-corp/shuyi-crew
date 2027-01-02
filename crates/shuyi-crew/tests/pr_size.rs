@@ -180,6 +180,11 @@ fn the_same_two_thousand_lines_fail_the_engine_without_a_reason_and_pass_the_gam
             "it says 1,500",
         ),
         ("Size: 2000 counted lines, sorry", false, "say why"),
+        (
+            "Size: 2000 counted lines\nFollow-ups: none, as it is whole",
+            false,
+            "say why",
+        ),
     ] {
         write(&engine, "tickets/done/0007-x.md", &done(notes));
         let (ok, text) = said(&size(&engine, &args));
@@ -317,6 +322,16 @@ fn a_moved_block_counts_once_only_with_moved_once() {
         commit(&dir);
         assert_eq!(counted(&dir), want, "{name}: committed");
     }
+    // A glob that names a folder names none of its files, and a path may hold
+    // what git quotes.
+    let dir = with(
+        "once-folder",
+        "moved_once: true, left_out: [\"foo\"]",
+        &[("é.rs", &both)],
+    );
+    write(&dir, "é.rs", &lines("stays", 5));
+    write(&dir, "foo/b.rs", &block);
+    assert_eq!(counted(&dir), 10);
     // Where it went to a file that is left out, its going counts.
     let dir = with("once-out", settings, &[("a.rs", &both)]);
     write(&dir, "a.rs", &lines("stays", 5));
@@ -349,8 +364,11 @@ fn an_exempt_branch_and_a_pull_request_without_a_ticket_have_no_limit() {
         ok && text.contains("no limit: it only writes tickets"),
         "{text}"
     );
-    write(&writes, "src/a.rs", "a\n");
-    assert!(!said(&size(&writes, &["--strict"])).0);
+    write(&writes, "image.bin", "a\0b\n");
+    assert!(
+        !said(&size(&writes, &["--strict"])).0,
+        "a binary file is no ticket"
+    );
 }
 
 #[test]

@@ -188,8 +188,10 @@ Choices a reader wouldn't expect:
   Scope would allow: git counts those too, through a copy of the index in
   the temporary folder. A block moved into such a file is so found as well.
 - The hook measures what the commit will record: the command's own `git add`,
-  `-a` and named paths are done on that copy. Where the words don't say it
-  (`git add -p`, a variable), it says nothing, and the push is measured.
+  `-a` and named paths are done on that copy. It foretells
+  plain commands only (`git add`s, one commit, one push of the branch under
+  its own name); before any other it says nothing, and `pr-size` and CI
+  count the commits themselves.
 - A push is measured against what `origin` has of the branch, so the first
   push of a branch past a number is told again, once, after the commit was.
 - On the project's main branch the hook says nothing.
@@ -203,3 +205,10 @@ Choices a reader wouldn't expect:
   left, or it would count nowhere.
 
 Follow-ups: none
+
+## Progress
+
+Done: the code, and the fixes for the one CodeRabbit round on pull request
+273. Left: its CI on the last push, then `shuyi-crew land 0273`, which
+leaves the merge to the user, as `shuyi-crew.ron` changes. Pull request 271
+changes that file too: whichever merges second merges `origin/main` first.

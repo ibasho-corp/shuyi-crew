@@ -787,22 +787,21 @@ impl Call<'_> {
     fn shell_in(&self, command: &str, shell: Shell) -> Result<Answer, String> {
         let calls = git_calls_in(command, shell);
         let answer = self.claims_in(&calls)?;
-        if self.config.pr_size.is_none() {
+        if matches!(answer, Answer::Deny { .. }) {
+            return Ok(answer);
+        }
+        let sizes = self.sizes(&calls);
+        if sizes.is_empty() {
             return Ok(answer);
         }
         let claimed = match answer {
-            Answer::Nothing => None,
             Answer::Context { agent, .. } => Some(agent),
-            other => return Ok(other),
+            _ => None,
         };
-        let lines: Vec<String> = claimed.into_iter().chain(self.sizes(&calls)).collect();
-        Ok(if lines.is_empty() {
-            Answer::Nothing
-        } else {
-            Answer::Context {
-                agent: lines.join("\n"),
-                user: None,
-            }
+        let lines: Vec<String> = claimed.into_iter().chain(sizes).collect();
+        Ok(Answer::Context {
+            agent: lines.join("\n"),
+            user: None,
         })
     }
 
@@ -814,13 +813,22 @@ impl Call<'_> {
         let mut seen: Vec<PathBuf> = Vec::new();
         let mut lines = Vec::new();
         for call in calls.iter().filter(|c| c.commits() || c.sub == "push") {
+            // One that runs elsewhere is measured by the section there.
+            if call.dirs.is_empty() && self.config.pr_size.is_none() {
+                continue;
+            }
             let Ok(Some((place, config))) = self.commit_place(call) else {
                 continue;
             };
             if seen.contains(&place.root) {
                 continue;
             }
+            let config = config.as_ref().unwrap_or(self.config);
             let root = place.root;
+            if config.pr_size.is_none() {
+                seen.push(root);
+                continue;
+            }
             let here = |c: &&GitCall| {
                 let top = || toplevel_and_prefix(&self.base(c));
                 !c.lost && (c.dirs == call.dirs || matches!(top(), Ok(Some((r, _))) if r == root))
@@ -833,7 +841,6 @@ impl Call<'_> {
                     call,
                 })
                 .collect();
-            let config = config.as_ref().unwrap_or(self.config);
             lines.extend(size_hook::line(&root, config, &here).ok().flatten());
             seen.push(root);
         }

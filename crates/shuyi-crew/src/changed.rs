@@ -66,7 +66,7 @@ impl Scratch {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         // Never one that is there: it would be another's.
-        std::fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        private_folder(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let scratch = Self { dir, objects };
         let made = std::fs::create_dir(scratch.dir.join("objects"))
             .and_then(|()| std::fs::copy(index, scratch.index()));
@@ -116,6 +116,20 @@ impl Scratch {
     }
 }
 
+/// Makes the folder `dir`, for this user alone: on Unix others can read the
+/// temporary folder it is in.
+fn private_folder(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        std::fs::DirBuilder::new().mode(0o700).create(dir)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir(dir)
+    }
+}
+
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
@@ -151,6 +165,17 @@ pub struct Changed<'a> {
     root: &'a Path,
     from: String,
     side: Side,
+}
+
+/// A changed file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct File {
+    /// Its path, a renamed file's new one.
+    pub path: String,
+    /// The path a renamed file had.
+    pub was: Option<String>,
+    /// Its lines added and removed, together; none for a binary file.
+    pub lines: Option<u64>,
 }
 
 /// How git is told to paint a removed line that it finds elsewhere too.
@@ -229,20 +254,19 @@ impl<'a> Changed<'a> {
         }
     }
 
-    /// Each changed file and its lines, added and removed together: a
-    /// renamed one under its new path, a binary one left out.
+    /// Each changed file.
     ///
     /// # Errors
     ///
     /// Git can't tell: why.
-    pub fn lines(&self) -> Result<Vec<(String, u64)>, String> {
+    pub fn files(&self) -> Result<Vec<File>, String> {
         let out = self.diff(&[], &["--numstat", "-z"], &[])?;
         Ok(numstat(&String::from_utf8_lossy(&out.stdout)))
     }
 
     /// The removed lines of each file that only moved, in the same file or to
     /// another, re-indented or not, as `git diff --color-moved` finds them.
-    /// `but`, [`all_but`]'s pathspecs, says which files are no part of it.
+    /// `but`, [`all_but`]'s pathspecs, says which are no part of it.
     ///
     /// # Errors
     ///
@@ -302,28 +326,49 @@ impl<'a> Changed<'a> {
     }
 }
 
-/// The pathspec of everything but what `glob` names, as
-/// [`shuyi_crew_plan::glob_matches`] reads it: only `*` is special there.
-pub fn all_but(glob: &str) -> String {
-    let mut spec = ":(top,exclude,glob)".to_owned();
-    for c in glob.chars() {
-        if matches!(c, '?' | '[' | '\\') {
-            spec.push('\\');
-        }
-        spec.push(c);
-    }
-    spec
-}
+/// The most bytes of pathspecs a command line is given: Windows takes 32,767
+/// characters in all.
+const SPECS: usize = 20_000;
 
-/// The pathspecs of everything but what [`Changed::generated`] finds.
-pub const ALL_BUT_GENERATED: [&str; 2] = [
-    ":(top,exclude,attr:linguist-generated)",
-    ":(top,exclude,attr:linguist-generated=true)",
-];
+/// The pathspecs of everything but the files `paths`. Where those are too many
+/// for a command line, `globs` name them, which
+/// [`shuyi_crew_plan::glob_matches`] reads as git does but for a folder's own
+/// name, with `generated` those [`Changed::generated`] finds too.
+pub fn all_but(paths: &[&str], globs: &[&str], generated: bool) -> Vec<String> {
+    let literal = ":(top,exclude,literal)";
+    if paths
+        .iter()
+        .map(|p| literal.len() + p.len() + 3)
+        .sum::<usize>()
+        <= SPECS
+    {
+        return paths.iter().map(|p| format!("{literal}{p}")).collect();
+    }
+    let mut specs: Vec<String> = globs
+        .iter()
+        .map(|glob| {
+            let mut spec = ":(top,exclude,glob)".to_owned();
+            for c in glob.chars() {
+                // Only `*` is special in the project's globs.
+                if matches!(c, '?' | '[' | '\\') {
+                    spec.push('\\');
+                }
+                spec.push(c);
+            }
+            spec
+        })
+        .collect();
+    if generated {
+        for value in ["", "=true"] {
+            specs.push(format!(":(top,exclude,attr:linguist-generated{value})"));
+        }
+    }
+    specs
+}
 
 /// `git diff --numstat -z`'s files: `<added>\t<removed>\t<path>`, a renamed
 /// one's two paths in the next two fields, a binary one's numbers `-`.
-fn numstat(text: &str) -> Vec<(String, u64)> {
+fn numstat(text: &str) -> Vec<File> {
     let mut files = Vec::new();
     let mut fields = text.split('\0');
     while let Some(entry) = fields.next() {
@@ -332,15 +377,18 @@ fn numstat(text: &str) -> Vec<(String, u64)> {
         else {
             continue;
         };
-        let path = if path.is_empty() {
-            fields.next();
-            fields.next().unwrap_or_default()
+        let (was, path) = if path.is_empty() {
+            let was = fields.next().map(str::to_owned);
+            (was, fields.next().unwrap_or_default())
         } else {
-            path
+            (None, path)
         };
-        if let (Ok(added), Ok(removed)) = (added.parse::<u64>(), removed.parse::<u64>()) {
-            files.push((path.to_owned(), added + removed));
-        }
+        let lines = || Some(added.parse::<u64>().ok()? + removed.parse::<u64>().ok()?);
+        files.push(File {
+            path: path.to_owned(),
+            was,
+            lines: lines(),
+        });
     }
     files
 }
@@ -354,6 +402,45 @@ fn plain(line: &str) -> String {
         rest = after.split_once('m').map_or("", |(_, rest)| rest);
     }
     text + rest
+}
+
+/// The path of a diff's header line, `side` its start and the folder git puts
+/// before the path: git quotes one with a control character, a quote or a
+/// backslash in it, as C does.
+fn header_path(line: &str, side: &str, folder: &str) -> Option<String> {
+    let name = line.strip_prefix(side)?;
+    let Some(quoted) = name.strip_prefix('"') else {
+        let name = name.strip_prefix(folder)?;
+        return Some(name.trim_end_matches('\t').to_owned());
+    };
+    let mut bytes = Vec::new();
+    let mut rest = quoted.bytes().peekable();
+    while let Some(byte) = rest.next() {
+        bytes.push(match byte {
+            b'"' => break,
+            b'\\' => match rest.next()? {
+                b'a' => 7,
+                b'b' => 8,
+                b't' => b'\t',
+                b'n' => b'\n',
+                b'v' => 11,
+                b'f' => 12,
+                b'r' => b'\r',
+                digit @ b'0'..=b'3' => {
+                    let mut value = digit - b'0';
+                    for _ in 0..2 {
+                        let next = rest.next_if(|b| matches!(b, b'0'..=b'7'))?;
+                        value = value * 8 + (next - b'0');
+                    }
+                    value
+                }
+                other => other,
+            },
+            other => other,
+        });
+    }
+    let name = String::from_utf8_lossy(&bytes);
+    name.strip_prefix(folder).map(str::to_owned)
 }
 
 /// How many lines of each file a colored diff paints [`MOVED`], under the
@@ -371,14 +458,12 @@ fn moved_lines(diff: &str) -> BTreeMap<String, u64> {
         let line = plain(line);
         if line.starts_with("diff --git ") {
             header = true;
+            path.clear();
         } else if header && line.starts_with("@@") {
             header = false;
         } else if header {
-            let named = |side: &str| {
-                let name = line.strip_prefix(side)?;
-                Some(name.trim_end_matches('\t').to_owned())
-            };
-            if let Some(name) = named("--- a/").or_else(|| named("+++ b/")) {
+            let old = header_path(&line, "--- ", "a/");
+            if let Some(name) = old.or_else(|| header_path(&line, "+++ ", "b/")) {
                 path = name;
             }
         }
@@ -391,10 +476,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn numstat_reads_a_rename_under_its_new_path_and_no_binary_file() {
+    fn numstat_reads_a_renames_two_paths_and_a_binary_file_without_lines() {
         let text = "3\t1\ta b.rs\0-\t-\timage.png\x000\t2\t\0old.rs\0new.rs\x005\t0\tlast.md\0";
-        let want = [("a b.rs", 4), ("new.rs", 2), ("last.md", 5)];
-        assert_eq!(numstat(text), want.map(|(p, n)| (p.to_owned(), n)));
+        let want = [
+            ("a b.rs", None, Some(4)),
+            ("image.png", None, None),
+            ("new.rs", Some("old.rs"), Some(2)),
+            ("last.md", None, Some(5)),
+        ];
+        let want = want.map(|(path, was, lines)| File {
+            path: path.to_owned(),
+            was: was.map(str::to_owned),
+            lines,
+        });
+        assert_eq!(numstat(text), want);
         assert_eq!(numstat(""), []);
     }
 
@@ -412,8 +507,32 @@ mod tests {
     }
 
     #[test]
-    fn a_glob_is_gits_with_only_its_stars_special() {
-        assert_eq!(all_but("a/**/b*"), ":(top,exclude,glob)a/**/b*");
-        assert_eq!(all_but("a[1]?"), ":(top,exclude,glob)a\\[1]\\?");
+    fn a_quoted_header_is_read_as_git_wrote_it() {
+        let read = |line: &str| header_path(line, "--- ", "a/");
+        let some = |path: &str| Some(path.to_owned());
+        assert_eq!(read("--- a/x y.rs\t"), some("x y.rs"));
+        assert_eq!(
+            read(r#"--- "a/t\tq\"b\\s\001.rs""#),
+            some("t\tq\"b\\s\u{1}.rs")
+        );
+        assert_eq!(read("--- /dev/null"), None);
+        assert_eq!(read("+++ b/x"), None);
+    }
+
+    #[test]
+    fn what_is_left_out_is_named_by_path_and_by_glob_only_where_it_is_too_much() {
+        let few = all_but(&["a[1].rs", "b"], &["**/b*"], true);
+        let want = [":(top,exclude,literal)a[1].rs", ":(top,exclude,literal)b"];
+        assert_eq!(few, want);
+        let many = vec!["a/long/path/to/a/file.snap"; 1000];
+        let globs = all_but(&many, &["a/**/b*", "a[1]?"], true);
+        let want = [
+            ":(top,exclude,glob)a/**/b*",
+            ":(top,exclude,glob)a\\[1]\\?",
+            ":(top,exclude,attr:linguist-generated)",
+            ":(top,exclude,attr:linguist-generated=true)",
+        ];
+        assert_eq!(globs, want);
+        assert_eq!(all_but(&many, &["x"], false), [":(top,exclude,glob)x"]);
     }
 }
