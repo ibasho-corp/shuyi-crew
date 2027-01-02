@@ -8,9 +8,10 @@ use std::process::ExitCode;
 
 use shuyi_crew::changed;
 use shuyi_crew::gates::{Asked, Changes, Check, Choice, Gates, On, When, named};
+use shuyi_crew::git;
 
-use crate::config::{Config, FILE};
-use crate::run::ProjectCommand;
+use crate::config::{self, Config, FILE};
+use crate::run::{JUDGE, ProjectCommand};
 use crate::{handoff, share};
 
 /// The help lines of this subcommand.
@@ -86,8 +87,10 @@ fn options(words: &[&str]) -> Result<Options, String> {
 ///
 /// # Errors
 ///
-/// A name is no check's.
+/// A name is no check's, or the file that judges a landing doesn't read.
 pub fn run(root: &Path, config: &Config, options: &Options) -> Result<ExitCode, String> {
+    let judge = judge(root)?;
+    let config = judge.as_ref().unwrap_or(config);
     let Some(gates) = &config.gates else {
         eprintln!("shuyi-crew: `{FILE}` names no `gates` section: no check is run");
         return Ok(ExitCode::SUCCESS);
@@ -155,6 +158,16 @@ pub fn run(root: &Path, config: &Config, options: &Options) -> Result<ExitCode, 
         println!("Not run: {}", named(left));
     }
     Ok(ExitCode::FAILURE)
+}
+
+/// In a step of a landing, the `shuyi-crew.ron` of the commit it lands on.
+fn judge(root: &Path) -> Result<Option<Config>, String> {
+    let Ok(commit) = std::env::var(JUDGE) else {
+        return Ok(None);
+    };
+    let text = git::text(root, &["cat-file", "blob", &format!("{commit}:./{FILE}")])?;
+    let config = config::parse(&text).map_err(|e| format!("{commit}'s {e}"))?;
+    Ok(Some(config))
 }
 
 /// What the branch changed since it left `base`, and, where a check that may

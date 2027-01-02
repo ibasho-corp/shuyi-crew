@@ -956,6 +956,32 @@ fn on_a_local_main_the_users_sign_off_unlocks_an_item_changing_the_config() {
     assert!(main.join("notes/a").exists());
 }
 
+/// Ticket 0275: a landing's `shuyi-crew gates` runs the list of the main it
+/// lands on, so an item can't drop the check that would stop it.
+#[test]
+fn an_item_cant_loosen_the_gates_its_landing_runs() {
+    let main = folder("gates-judged/repo");
+    repo(&main, "LocalMain");
+    let gates = format!("\"{}\" gates --fast", env!("CARGO_BIN_EXE_shuyi-crew"));
+    let check = "(name: \"held\", run: [\"exit 9\"], fast: true)";
+    let land = format!(
+        "    gates: Some((list: [{check}])),\n    land: (\n        checks: Some({gates:?}),\n"
+    );
+    let ron = read(&main, "shuyi-crew.ron").replace("    land: (\n", &land);
+    fs::write(main.join("shuyi-crew.ron"), &ron).unwrap_or_else(|e| panic!("{e}"));
+    git(&main, &["commit", "--quiet", "--all", "-m", "a list"]);
+    let a = worktree(&main, "a");
+    let loose = ron.replace(check, "");
+    assert_ne!(loose, ron);
+    fs::write(a.join("shuyi-crew.ron"), loose).unwrap_or_else(|e| panic!("{e}"));
+    commit(&a, &Change::default());
+    ok(&a, &["sign-off", "0001", "--branch", "a"]);
+    let out = crew(&a, &["land", "0001"]);
+    let said = stderr(&out);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("`exit 9` exited with 9"), "{said}");
+}
+
 // ---- A project landing on its local `main` --------------------------------
 
 #[test]

@@ -96,7 +96,10 @@ share that one was given.
 
 `shuyi-crew checks` and `land` know nothing of the list: they run the command
 lines `commands.checks` and `land.checks` name. A project that wants its list
-there names `shuyi-crew gates --fast`.
+there names `shuyi-crew gates --fast`. In a landing the list is that of the
+main the item lands on, as all that judges an item is
+([`land.md`](land.md#the-targets-shuyi-crewron-judges-the-item)), so no branch
+loosens its own.
 
 Shuyi Crew installs no git hook, as a clone's settings are its owner's. For a
 project's own `pre-push` hook these two lines are enough. The first lets the

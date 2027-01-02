@@ -38,7 +38,14 @@ pub struct ProjectCommand {
     pub line: String,
     /// What it may take of the machine, when it [`builds`].
     share: Option<Share>,
+    /// The commit whose `shuyi-crew.ron` judges the item it is a step of.
+    judge: Option<String>,
 }
+
+/// Names, to a step of a landing, the commit whose `shuyi-crew.ron` judges
+/// the item: a `gates` there takes its list from it, never from the item's
+/// branch, which could loosen it (tickets 0031 and 0275).
+pub const JUDGE: &str = "SHUYI_CREW_JUDGED_BY";
 
 impl ProjectCommand {
     /// `template`, from `field`, with each `(placeholder, value)` replaced,
@@ -66,7 +73,14 @@ impl ProjectCommand {
             field: field.to_owned(),
             line,
             share,
+            judge: None,
         }
+    }
+
+    /// It as a step of a landing onto `commit` ([`JUDGE`]).
+    pub fn judged_by(mut self, commit: &str) -> Self {
+        self.judge = Some(commit.to_owned());
+        self
     }
 
     /// The shell command running it, on its share when it [`builds`].
@@ -78,6 +92,9 @@ impl ProjectCommand {
         // A `shuyi-crew` the line calls hands off as any other call: the
         // installed one may not know this project's settings yet.
         shell.env_remove(handoff::GUARD);
+        if let Some(commit) = &self.judge {
+            shell.env(JUDGE, commit);
+        }
         with_line(shell, &self.line)
     }
 

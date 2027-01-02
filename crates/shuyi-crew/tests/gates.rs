@@ -81,7 +81,8 @@ fn crew(dir: &Path, args: &[&str]) -> Command {
     command
         .args(args)
         .current_dir(dir)
-        .env_remove("SHUYI_CREW_JOBS");
+        .env_remove("SHUYI_CREW_JOBS")
+        .env_remove("SHUYI_CREW_JUDGED_BY");
     command
 }
 
@@ -427,7 +428,8 @@ fn the_hook_of_the_docs_holds_a_push_and_lets_it_through_without_the_program() {
         let mut push = Command::new("git");
         push.args(["push", "--quiet", "origin", "other"])
             .current_dir(&linked)
-            .env_remove("SHUYI_CREW_JOBS");
+            .env_remove("SHUYI_CREW_JOBS")
+            .env_remove("SHUYI_CREW_JUDGED_BY");
         output(&mut push)
     };
     let built = env!("CARGO_BIN_EXE_shuyi-crew").replace('\\', "/");

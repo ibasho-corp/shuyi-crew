@@ -66,7 +66,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/gates.rs`, `crates/shuyi-crew/src/gates_cmd.rs`, `crates/shuyi-crew/src/run.rs`, `crates/shuyi-crew/src/share.rs`, `README.md`, `crates/shuyi-crew/src/changed.rs`, `crates/shuyi-crew/src/lib.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/tests/gates.rs`, `xtask/tests/workflows.rs`, `shuyi-crew.ron`, `AGENTS.md`, `docs/gates.md`, `docs/shuyi-crew-ron.md`, `changelog/0275.md`
+**Touches:** `crates/shuyi-crew/src/gates.rs`, `crates/shuyi-crew/src/gates_cmd.rs`, `crates/shuyi-crew/src/run.rs`, `crates/shuyi-crew/src/share.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/tests/land.rs`, `README.md`, `crates/shuyi-crew/src/changed.rs`, `crates/shuyi-crew/src/lib.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/tests/gates.rs`, `xtask/tests/workflows.rs`, `shuyi-crew.ron`, `AGENTS.md`, `docs/gates.md`, `docs/shuyi-crew-ron.md`, `changelog/0275.md`
 
 **In:**
 - `shuyi-crew gates [--fast] [--push] [--all] [--list] [--base <rev>]
@@ -185,6 +185,8 @@ Choices a reader wouldn't expect:
 - Every command of a project now runs without the hand-off's mark. Without
   that, `land.checks` here would have run the installed `shuyi-crew`, which
   doesn't know the section.
+- A `gates` in a landing takes its list from the main the item lands on
+  (`SHUYI_CREW_JUDGED_BY`), as 0031 has it for all that judges an item.
 - The hook of `docs/gates.md` also drops the variables git gives a hook: in
   a linked worktree they led a check's own git calls back to the clone.
 - `deny`, `clippy` and `doctests` are skipped here where nothing they read
