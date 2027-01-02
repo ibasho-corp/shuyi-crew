@@ -259,8 +259,9 @@ Each line is a JSON object, its schema
   is ended by the next step. A worktree Shuyi Crew made doesn't wait for
   ever for an end nobody journals: six hours after both the landing and the
   run's last sign it goes, by the other rules (ticket 0274). Its build
-  folders are moved out first, as below, so `step` waits for no deletion of
-  gigabytes.
+  folders are moved out first, as below, and then `step` doesn't wait for
+  their deletion; one that can't be moved (the worktree is on another volume,
+  say) is deleted with the rest, by `step` itself.
 - **When a finished run's build folders go** (ticket 0274), the ones
   `session.build_folders` names. The worktree, its branch and every other
   file stay. `step` looks at the worktrees that a `step` or `next` made and
@@ -277,8 +278,11 @@ Each line is a JSON object, its schema
   - **The look.** No process may run in the worktree; where none can be
     listed, nothing goes. The folder must be a real one, neither it nor a
     part of its path in the worktree a link or a junction; git must ignore
-    it, track no file in it and have no worktree in it. The journal is read
-    again under the store's lock right before the move.
+    it, track no file in it and have no worktree in it. Another clone's
+    worktree in it keeps it too: each `.git` file in the folder must name a
+    repository that is in the folder as well, as a test's does. An ordinary
+    clone in it is taken for the build's and goes. The journal is read again
+    under the store's lock right before the move.
   - **Moved first, deleted after.** The folder goes to `removing/` in one
     rename. Windows refuses that while a file in it is open, and so does
     another volume: then nothing is touched, and the next step looks again.

@@ -55,17 +55,28 @@ const ROOT: &str = "SHUYI_CREW_REMOVING_ROOT";
 const HELD: &str = "SHUYI_CREW_REMOVING_HELD";
 
 /// What was freed, as the step's answer says it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Freed {
     /// How many runs' build folders.
-    pub runs: usize,
+    runs: usize,
     /// Their files' bytes.
-    pub bytes: u64,
+    bytes: u64,
+    /// The runs, by their starts, so that none counts twice.
+    #[serde(skip)]
+    starts: BTreeSet<String>,
 }
 
 impl Freed {
+    pub fn new(starts: BTreeSet<String>, bytes: u64) -> Self {
+        Self {
+            runs: starts.len(),
+            bytes,
+            starts,
+        }
+    }
+
     /// Its line in the step's prose.
-    pub fn line(self) -> String {
+    pub fn line(&self) -> String {
         format!(
             "Freed {}: the build folders of {} finished item{}.",
             crate::kept::size(self.bytes),
@@ -75,11 +86,9 @@ impl Freed {
     }
 
     /// Both, as one.
-    pub fn and(self, other: Self) -> Self {
-        Self {
-            runs: self.runs + other.runs,
-            bytes: self.bytes.saturating_add(other.bytes),
-        }
+    pub fn and(mut self, other: Self) -> Self {
+        self.starts.extend(other.starts);
+        Self::new(self.starts, self.bytes.saturating_add(other.bytes))
     }
 }
 
@@ -96,8 +105,8 @@ struct Run {
 
 /// When `start`'s run last gave a sign, and whether that was the end of its
 /// session: any event of the run or of its branch is one. A usage is
-/// journaled after the end it belongs to, so it starts nothing anew but the
-/// time.
+/// journaled after the end it belongs to, and a change of the pull request by
+/// the watcher, so they start nothing anew but the time.
 pub fn last_sign(events: &[Event], start: &Event) -> (u64, bool) {
     let Some(from) = events.iter().position(|e| e.id == start.id) else {
         return (u64::MAX, false);
@@ -130,7 +139,8 @@ pub fn last_sign(events: &[Event], start: &Event) -> (u64, bool) {
         last = last.max(e.at);
         match &e.kind {
             Kind::Finish { .. } => is_end = true,
-            Kind::Usage { .. } => {}
+            // The watcher's word, not the run's.
+            Kind::Usage { .. } | Kind::PullRequestChanged { .. } => {}
             _ => is_end = false,
         }
     }
@@ -163,15 +173,28 @@ fn closed_as(events: &[Event], start: &Event) -> Option<Outcome> {
     })
 }
 
-/// The verdict last journaled on the pull request of each branch, the lines
-/// of `read` (the step's own look) in its place.
-fn verdicts(events: &[Event], read: &[PrLine]) -> BTreeMap<String, String> {
-    let journaled = events.iter().filter_map(|e| match &e.kind {
-        Kind::PullRequests { prs, .. } => Some(prs),
-        _ => None,
-    });
+/// The pull requests a step read itself.
+#[derive(Debug, Clone, Copy)]
+pub struct Read<'a> {
+    pub prs: &'a [PrLine],
+    /// How many events the journal had before: a verdict after them is newer.
+    pub after: usize,
+}
+
+/// The last verdict on the pull request of each branch, the journal's or the
+/// step's own `read`.
+fn verdicts(events: &[Event], read: Read<'_>) -> BTreeMap<String, String> {
+    let (before, since) = events.split_at(read.after.min(events.len()));
+    let journaled = |events: &'_ [Event]| {
+        let prs = events.iter().filter_map(|e| match &e.kind {
+            Kind::PullRequests { prs, .. } => Some(prs.clone()),
+            _ => None,
+        });
+        prs.flatten().collect::<Vec<_>>()
+    };
     let mut all = BTreeMap::new();
-    for line in journaled.flatten().chain(read) {
+    let lines = [journaled(before), read.prs.to_vec(), journaled(since)];
+    for line in lines.iter().flatten() {
         // One that couldn't be read is no verdict.
         let verdict = if line.unread { "" } else { &line.verdict };
         all.insert(line.key().to_owned(), verdict.to_owned());
@@ -299,6 +322,50 @@ fn real_folder(tree: &Path, folder: &str) -> Result<PathBuf, String> {
     Ok(at)
 }
 
+/// Refuses the build folder `folder` when it holds the worktree of a
+/// repository outside it, another clone's say: its work would be lost for
+/// good. One whose repository is in the folder too, as a test makes them, is
+/// a build's. Only the listings are read, and each `.git` file; what can't be
+/// read is a refusal.
+fn no_ones_worktree(folder: &Path) -> Result<(), String> {
+    let mut left = vec![folder.to_owned()];
+    while let Some(dir) = left.pop() {
+        let failed = |e: std::io::Error| format!("{} can't be read: {e}", dir.display());
+        for entry in fs::read_dir(&dir).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            let kind = entry.file_type().map_err(failed)?;
+            if kind.is_dir() {
+                left.push(entry.path());
+            } else if entry.file_name().eq_ignore_ascii_case(".git")
+                && !repository_is_in(&entry.path(), folder)
+            {
+                return Err(format!("{} has another's worktree in it", dir.display()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether the `.git` file `file` names a repository in `folder`.
+fn repository_is_in(file: &Path, folder: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(file) else {
+        return false;
+    };
+    let (Some(to), Some(dir)) = (text.trim().strip_prefix("gitdir:"), file.parent()) else {
+        return false;
+    };
+    let to = dir.join(to.trim());
+    match fs::canonicalize(&to) {
+        Ok(real) => is_within(&key(&real), &real_key(folder)),
+        // It is gone: by its name, which mustn't lead out again.
+        Err(_) => {
+            !to.components()
+                .any(|part| part == std::path::Component::ParentDir)
+                && (is_within(&key(&to), &key(folder)) || is_within(&key(&to), &real_key(folder)))
+        }
+    }
+}
+
 /// The clone's worktrees, as git lists them.
 struct Trees {
     /// Each one's path as [`real_key`] gives it, and whether it is locked;
@@ -339,8 +406,8 @@ impl Trees {
     }
 
     /// The build folder `folder` of `tree`, or why it stays: it is a link or
-    /// behind one, git doesn't ignore it, tracks a file in it, or has a
-    /// worktree there.
+    /// behind one, git doesn't ignore it, tracks a file in it, or a worktree
+    /// is in it.
     fn fit(&self, tree: &Path, folder: &str) -> Result<PathBuf, String> {
         let path = real_folder(tree, folder)?;
         let inside = real_key(&path);
@@ -360,6 +427,7 @@ impl Trees {
         if !tracked.stdout.is_empty() {
             return Err(format!("git tracks a file in {}", path.display()));
         }
+        no_ones_worktree(&path)?;
         Ok(path)
     }
 
@@ -431,7 +499,7 @@ pub fn free(
     config: &Config,
     store: &Store,
     events: &[Event],
-    read: &[PrLine],
+    read: Read<'_>,
     busy: &BTreeSet<String>,
 ) -> Result<(), String> {
     let folders = config.build_folders();
@@ -448,9 +516,12 @@ pub fn free(
         return Ok(());
     }
     let trees = Trees::of(root)?;
+    // Asked again below: here it spares the look at each folder's files.
+    let running = Running::now()?;
     let mut ready = Vec::new();
     for run in found {
-        if trees.linked(&run.worktree).is_none()
+        if is_running_in(&running, &run.worktree)
+            || trees.linked(&run.worktree).is_none()
             || (run.if_clean && removal::clean(&run.worktree, false).is_err())
         {
             continue;
@@ -548,15 +619,14 @@ pub fn freed(store: &Store) -> Result<Option<Freed>, String> {
     let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     let (mut runs, mut bytes) = (BTreeSet::new(), 0u64);
     for (start, size) in text.lines().filter_map(|l| l.split_once(' ')) {
-        runs.insert(start);
+        runs.insert(start.to_owned());
         bytes = bytes.saturating_add(size.parse().unwrap_or(0));
     }
     if bytes < SAID_FROM {
         return Ok(None);
     }
-    let runs = runs.len();
     fs::remove_file(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    Ok(Some(Freed { runs, bytes }))
+    Ok(Some(Freed::new(runs, bytes)))
 }
 
 /// Whether this process was started to delete.

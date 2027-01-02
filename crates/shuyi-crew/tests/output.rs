@@ -266,6 +266,13 @@ impl Project {
     }
 }
 
+/// A test that failed leaves no deletion waiting.
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.held);
+    }
+}
+
 /// A process that runs in `dir` until it is dropped.
 struct Runs(Child);
 

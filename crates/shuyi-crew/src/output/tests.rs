@@ -58,7 +58,13 @@ fn goes(events: &[Event], now: u64) -> Option<bool> {
 }
 
 fn goes_with(events: &[Event], now: u64, read: &[PrLine], busy: &BTreeSet<String>) -> Option<bool> {
-    let runs = may_go(events, &verdicts(events, read), busy, now, |_| true);
+    let runs = {
+        let read = Read {
+            prs: read,
+            after: events.len(),
+        };
+        may_go(events, &verdicts(events, read), busy, now, |_| true)
+    };
     assert!(runs.len() <= 1, "{runs:?}");
     runs.first().map(|r| r.if_clean)
 }
@@ -118,6 +124,16 @@ fn the_verdict_the_step_read_stands_before_the_journals() {
     assert_eq!(with(line(crate::ready::FIX, false)), None);
     // One that couldn't be read is no verdict.
     assert_eq!(with(line(READY, true)), None);
+    // The watcher's since is newer.
+    let waits = journal(&[
+        (0, BRANCH, start_in(TREE)),
+        (100, BRANCH, merge_wait()),
+        (100, "", said(crate::ready::WAITING)),
+    ]);
+    for (after, want) in [(2, "waiting"), (3, READY)] {
+        let prs = &[line(READY, false)];
+        assert_eq!(verdicts(&waits, Read { prs, after })[BRANCH], want);
+    }
 }
 
 #[test]
@@ -150,6 +166,16 @@ fn a_sign_after_the_end_starts_the_six_hours_again_or_says_it_is_at_work() {
         assert_eq!(goes(&events, 700), None, "{events:?}");
         assert_eq!(goes(&events, 600 + 10 * QUIET), None, "{events:?}");
     }
+    // What the watcher hears of its pull request is none.
+    let heard = json!({"kind": "pull-request-changed", "item": ITEM, "start": "E1", "pr": "u",
+        "commit": "a1", "change": "checks-finished", "what": "x"});
+    let events = journal(&[
+        (0, BRANCH, start_in(TREE)),
+        (100, BRANCH, merge_wait()),
+        (100, "", said(READY)),
+        (500, BRANCH, heard),
+    ]);
+    assert_eq!(goes(&events, 501), AT_ONCE);
     // Another event of its branch is a sign, its session still ended.
     let ack = json!({"kind": "compacted", "worker": BRANCH});
     let events = journal(&[
@@ -248,7 +274,8 @@ fn a_worktree_without_a_build_folder_is_passed_over() {
 
 #[test]
 fn what_was_freed_is_one_line() {
-    let freed = |runs, bytes| Freed { runs, bytes }.line();
+    let freed =
+        |runs: u32, bytes| Freed::new((0..runs).map(|n| format!("E{n}")).collect(), bytes).line();
     assert_eq!(
         freed(17, 412 << 30),
         "Freed 412 GiB: the build folders of 17 finished items."
@@ -430,6 +457,46 @@ fn a_build_folder_with_a_worktree_in_it_stays() {
     assert!(it.stays("target").contains("has a worktree in it"));
 }
 
+/// One git doesn't list, as its repository is another: its work would be gone.
+#[test]
+fn a_build_folder_with_another_clones_worktree_in_it_stays() {
+    let it = Scratch::new("foreign");
+    let other = it.top.join("other");
+    let clones = |from: &Path, to: &Path| {
+        let (from, to) = (from.to_string_lossy(), to.to_string_lossy());
+        it.git(&["clone", "--quiet", &from, &to]);
+    };
+    let adds = |clone: &Path, at: &Path| {
+        let add = [
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            &at.to_string_lossy(),
+        ];
+        git::text(clone, &add).unwrap_or_else(|e| panic!("{e}"));
+    };
+    // A build's own repository, and its worktree: both are the build's.
+    let inner = it.tree.join("target/tmp/repo");
+    clones(&it.root, &inner);
+    adds(&inner, &it.tree.join("target/tmp/wt"));
+    assert!(it.trees().fit(&it.tree, "target").is_ok());
+    fs::remove_dir_all(&inner).unwrap_or_else(|e| panic!("{e}"));
+    assert!(it.trees().fit(&it.tree, "target").is_ok(), "left behind");
+
+    clones(&it.root, &other);
+    let nested = it.tree.join("target/deep/nested");
+    adds(&other, &nested);
+    assert!(it.stays("target").contains("another's worktree"));
+    // Its repository is gone, its files are not.
+    fs::remove_dir_all(&other).unwrap_or_else(|e| panic!("{e}"));
+    assert!(it.stays("target").contains("another's worktree"));
+    for text in ["gitdir: ../../../out/.git/worktrees/x", "?"] {
+        write(&nested.join(".git"), text);
+        assert!(it.stays("target").contains("another's worktree"), "{text}");
+    }
+}
+
 #[test]
 fn a_deletion_follows_no_link_and_counts_the_bytes_it_freed() {
     let it = Scratch::new("delete");
@@ -487,10 +554,7 @@ fn what_was_freed_is_said_once_from_ten_gibibytes_on_and_with_no_deletion() {
     assert!(running.is_some());
     assert_eq!(freed(), None, "one still deletes");
     drop(running);
-    let all = Freed {
-        runs: 2,
-        bytes: 10 << 30,
-    };
+    let all = Freed::new(["E1".to_owned(), "E2".to_owned()].into(), 10 << 30);
     assert_eq!(freed(), Some(all));
     assert_eq!(freed(), None);
 }

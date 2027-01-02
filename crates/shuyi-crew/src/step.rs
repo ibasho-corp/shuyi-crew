@@ -638,7 +638,7 @@ pub fn prose(answer: &StepV1, rows: &str) -> String {
         )]
     });
     let watching = answer.watching.clone();
-    let freed = answer.freed.map(Freed::line).into_iter().collect();
+    let freed = answer.freed.as_ref().map(Freed::line).into_iter().collect();
     let mut lines = [rows_prose(answer, rows), landed, freed, prs, watching].concat();
     // What is owed (ticket 0136) takes the room they leave, or is a count.
     let used: usize = lines.iter().map(|l| l.len() + 1).sum();
@@ -937,7 +937,8 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
 
     // Read before the plan: a run whose pull request needs the base taken
     // in has work again (ticket 0212).
-    let (again, prs) = pull_requests(root, config, &store.events()?, args.answered, &mut answer);
+    let before = store.events()?;
+    let (again, prs) = pull_requests(root, config, &before, args.answered, &mut answer);
     over.extend(again.keys().cloned());
 
     let planned = plan::wave_again(root, config, args.agents, None, Some(&over), &again)?;
@@ -1027,19 +1028,23 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
     let next: Vec<&str> = answer.launches.iter().map(|l| l.item.as_str()).collect();
     answer.landed = landing::rows(&landings, since, &next);
     watched(root, config, &store, &events, &mut answer);
-    free_build_folders(root, config, &store, &prs, &mut answer);
+    let read = output::Read {
+        prs: &prs,
+        after: before.len(),
+    };
+    free_build_folders(root, config, &store, read, &mut answer);
     Ok((answer, planned))
 }
 
 /// Says what was freed since the last step, moves away the build folders of
 /// the runs finished with by now, none that `answer` launches or resumes
-/// (`prs` the pull requests it read), and starts their deletion (ticket
+/// (`read` the pull requests it read), and starts their deletion (ticket
 /// 0274). What fails is the next step's, and stops no launch.
 fn free_build_folders(
     root: &Path,
     config: &Config,
     store: &Store,
-    prs: &[PrLine],
+    read: output::Read<'_>,
     answer: &mut StepV1,
 ) {
     let rows = answer.launches.iter().chain(&answer.resume);
@@ -1050,7 +1055,7 @@ fn free_build_folders(
     let said = output::freed(store).map(|freed| answer.freed = freed);
     let moved = store
         .events()
-        .and_then(|events| output::free(root, config, store, &events, prs, &busy));
+        .and_then(|events| output::free(root, config, store, &events, read, &busy));
     for done in [said, moved, output::start(root, store)] {
         if let Err(e) = done {
             eprintln!("shuyi-crew: warning: finished work's build folders: {e}");
