@@ -116,4 +116,5 @@ the same file alone says whose the merge is.
 - How it looks in the app is for the sign-off: the tests see what is drawn,
   never the app's own colours of a link.
 
-Follow-ups: none
+Follow-ups: 0319 (two tests of the size hook failed once on a busy machine, and
+passed alone)
