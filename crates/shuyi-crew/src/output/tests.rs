@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+#[cfg(windows)]
 use shuyi_crew::process;
 
 use super::*;
@@ -281,9 +282,9 @@ fn link(to: &Path, at: &Path) {
     #[cfg(windows)]
     {
         let native = |p: &Path| p.to_string_lossy().replace('/', "\\");
-        let out = process::command("cmd")
-            .args(["/C", "mklink", "/J", &native(at), &native(to)])
-            .output();
+        let mut command = process::command("cmd");
+        command.args(["/C", "mklink", "/J", &native(at), &native(to)]);
+        let out = shuyi_crew::deadline::output(&mut command, 60, "`mklink`");
         let out = out.unwrap_or_else(|e| panic!("{e}"));
         assert!(out.status.success(), "{out:?}");
     }

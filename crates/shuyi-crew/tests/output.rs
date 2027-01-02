@@ -228,7 +228,8 @@ impl Project {
         let mut text = String::new();
         for mut e in self.events() {
             e["at"] = json!(e["at"].as_u64().unwrap_or_default().saturating_sub(secs));
-            text += &format!("{e}\n");
+            text.push_str(&e.to_string());
+            text.push('\n');
         }
         write(&self.store().join("journal.jsonl"), &text);
     }

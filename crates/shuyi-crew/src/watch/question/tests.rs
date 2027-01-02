@@ -716,7 +716,13 @@ fn the_steps_answer_holds_something_only_to_do() {
         };
         assert_eq!(detached.asks(), want, "{state}");
     }
-    // What a step that ended nothing noted is said by the next, once.
+}
+
+/// What a step that ended nothing noted is said by the next, once.
+#[test]
+fn what_an_earlier_step_noted_or_freed_is_said_by_the_next() {
+    let step = StepV1::default;
+    let freed = |runs, bytes| Some(crate::output::Freed { runs, bytes });
     let later = StepV1 {
         notes: vec!["a".to_owned(), "b".to_owned()],
         freed: freed(3, 4),
