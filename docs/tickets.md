@@ -20,6 +20,9 @@ limits ([`decisions.md`](decisions.md), 2026-12-30):
   the names of the files in `tickets/open` and `tickets/done` on the `main`
   of its GitHub repository, through `gh` with the sign-in it has.
 
+With `--base`, git is asked for the names of the files a branch changes and
+of the base's tickets (ticket 0272), never for what is in one.
+
 ## What it answers
 
 One line a finding, `error: ` or `warning: ` first, then the file, from the
@@ -76,6 +79,9 @@ tickets: Some((
     notes: None,            // or Some(()), or Some((since: Some("2026-12-31")))
     boxes: None,            // as `notes`
     estimate: None,         // or Some((split_over: 1000, let_off: ["0009"]))
+    pull_requests: None,    // or Some((works: [...], ...)), below
+    ready_on_landing: false,
+    written_follow_ups: false,
 )),
 ```
 
@@ -112,6 +118,67 @@ Those are the defaults: `tickets: Some(())` has the rules above alone.
   itself: a list in a file of its own would be one more file to read. An id
   there that needs no letting off is a warning.
 
+- `pull_requests`, `ready_on_landing` and `written_follow_ups` are checked
+  only with `--base`, as the next part says.
+
+## What a pull request does: `--base`
+
+`shuyi-crew tickets lint --base <rev> [--title <title>] [--branch <branch>]
+[--wip]` checks the tickets as above, then what the branch checked out does
+to them since it left `<rev>` (ticket 0272). What isn't committed yet counts
+too. Shuyi Crew never asks GitHub for the title: CI passes it, and a run on
+your own computer does without. `pull_requests` names the project's title
+forms:
+
+```ron
+pull_requests: Some((
+    works: ["[{id}] "],
+    writes: ["Ticket {ids}: ", "Tickets {ids}: "],
+    none: (titles: ["Release "], branches: ["dependabot/**"]),
+    branch: Some("t{id}-"),
+    ticket_paths: ["tickets/**", "docs/decisions.md"],
+)),
+```
+
+A form is the start of a title. `{id}` is one ticket's id, `{ids}` a list of
+them with commas or `and`; all else is as written. Only `works` is required.
+The title says which of three kinds the pull request is:
+
+- **It works a ticket** (`works`): that ticket is in `done/`, and wasn't on
+  the base. Where its branch has the form `branch`, that names the same id.
+  `--wip`, for a draft, makes "isn't in `done/` yet" a warning, and nothing
+  else.
+- **It only writes tickets** (`writes`): it changes no path outside
+  `ticket_paths`, and finishes no ticket.
+- **It has none** (`none`, by its title, or by its branch when the title has
+  no form): nothing is asked of it.
+
+A title of no form is an error that lists the forms. With no `--title`, the
+kind comes from the branch alone, and a warning says so; with no `--branch`,
+the branch is the one checked out.
+
+Two rules stand on their own, each off until the project turns it on:
+
+- `ready_on_landing`: an open ticket the branch adds, whose every blocker is
+  done on the base or finished by the branch, would be ready the moment it
+  lands. Its Context says why it may on a `**Ready on landing:**` line.
+- `written_follow_ups`: the `Follow-ups:` line of a ticket the branch
+  finishes says `none`, or starts each item with the id of a written ticket.
+
+In a workflow, pass the title through `env`, never into the script, as
+anyone who opens a pull request writes it:
+
+```yaml
+run: shuyi-crew tickets lint --base HEAD^1 --title "$PR_TITLE" --branch "$PR_BRANCH"
+env:
+  PR_TITLE: ${{ github.event.pull_request.title }}
+  PR_BRANCH: ${{ github.head_ref }}
+```
+
+`HEAD^1` is the base of the merge commit GitHub checks out; fetch the
+history with it (`fetch-depth: 0`). A title changed later is read at the
+next push: a run started again keeps the old one.
+
 ## Taking it over
 
 The section is optional and the version of `shuyi-crew.ron` stays 1, but a
@@ -123,4 +190,4 @@ A rule that reads other files of the project, or that only it has, stays in
 its own command, which runs `shuyi-crew tickets lint` first. This repository
 does: `cargo xtask ticket-lint` calls the same checker through the library
 (`shuyi_crew::tickets`), then adds the release kinds, `CHANGELOG.md`, the
-reserved ids and what a pull request must do.
+reserved ids and the sign-off of a change to how Shuyi Studio looks.

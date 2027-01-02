@@ -308,8 +308,8 @@ enum Subcommand {
     Problem(problem::Args),
     Scope(scope::Args),
     Report(report::Args),
-    /// `tickets lint`, and whether as JSON.
-    Tickets(bool),
+    /// `tickets lint`, and what it checks.
+    Tickets(tickets_cmd::Options),
     Announce(announce_cmd::Args),
     Fix(fix_cmd::Args),
     Pr(ready::Args),
@@ -433,7 +433,7 @@ fn main() -> ExitCode {
         Subcommand::Problem(args) => problem::run(root, args),
         Subcommand::Scope(args) => scope::run(root, &config, &args),
         Subcommand::Report(args) => report::run(root, &config, &args),
-        Subcommand::Tickets(json) => tickets_cmd::run(root, &config, json),
+        Subcommand::Tickets(options) => tickets_cmd::run(root, &config, &options),
         Subcommand::Announce(args) => announce_cmd::run(root, &config, &args),
         Subcommand::Fix(args) => fix_cmd::run(root, &config, &args),
         Subcommand::Pr(args) => ready::run(root, &config, &args),

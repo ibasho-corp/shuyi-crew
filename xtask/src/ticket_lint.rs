@@ -11,18 +11,15 @@
 //!
 //! [`reservations`] is the guard of ticket 0032: a PR that adds a ticket
 //! whose id is new needs that id reserved for it by `cargo xtask next-id`.
-//! [`landing`] is ticket 0079's: a ticket the PR adds that is ready only
-//! because the PR finished its blockers says so, and the `Follow-ups:` of
-//! a ticket the PR finishes name what they leave, each by the id of a
-//! written ticket (ticket 0135).
+//! [`landing`] and [`pull_request`] are Shuyi Crew's checks of what a PR
+//! does to its tickets (ticket 0272), by the same section.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use shuyi_crew::tickets::lint::{Report, Siblings, read};
-use shuyi_crew::tickets::{
-    Folder, Rules, Ticket, file_number, is_number, list_items, notes_line, of_project, placeholder,
-};
+use shuyi_crew::tickets::pull_request::{self, Base, Change as Changed, Named};
+use shuyi_crew::tickets::{Folder, Rules, Ticket, file_number, list_items, of_project};
 
 use crate::changelog;
 use crate::ids::{self, Origin};
@@ -317,82 +314,39 @@ pub fn reservations(origin: &dyn Origin, pr: &Pr) -> Report {
     }
 }
 
-/// The line in a ticket's Context that says it may start the moment the
-/// PR that adds it lands (ticket 0079).
-pub const READY_ON_LANDING: &str = "**Ready on landing:**";
+pub use shuyi_crew::tickets::pull_request::READY_ON_LANDING;
 
-/// Ticket 0079's checks of a PR, against the paths of its base's tree
-/// (`base`, each from the repository's root, `tickets/open/0074-….md`):
-///
-/// - **A split's leftovers.** An open `status: todo` ticket the PR adds
-///   (its id in neither `tickets/open/` nor `tickets/done/` on the base),
-///   not `Parked:`, whose `blocked_by` names at least one blocker and
-///   whose every blocker is this repository's id done on the base or
-///   moved to `done/` by the PR, is ready the moment the PR lands. That
-///   fails unless its Context has a [`READY_ON_LANDING`] line saying why.
-/// - **Follow-ups that name what they leave.** Each ticket in `done/`
-///   that isn't done on the base (moved there, or added there, by the PR)
-///   has a `Follow-ups:` line whose every item starts with an id
-///   (`NNNN`, a ticket in `open/` or `done/`; `engine#NNNN`;
-///   `game#NNNN`), or that says `none`. A [`placeholder`] is refused:
-///   nothing reads a done ticket's notes again (ticket 0135). Done
-///   tickets already on the base aren't read.
+/// What a pull request adds and finishes, against the paths of its base's
+/// tree (`base`, each from the repository's root): Shuyi Crew's
+/// `ready_on_landing` (ticket 0079) and `written_follow_ups` (ticket 0135),
+/// by this repository's rules.
 ///
 /// A file or folder that can't be read is [`lint`]'s error, not this one's.
 pub fn landing(tickets: &Path, base: &[String]) -> Vec<String> {
-    let mut unread = Vec::new();
-    let read = Folder::at(tickets).map_or_else(|_| Vec::new(), |at| read(&at, &mut unread));
-    let on_base = |folder: &str| -> BTreeSet<String> {
-        let prefix = format!("tickets/{folder}/");
-        base.iter()
-            .filter_map(|path| path.strip_prefix(&prefix))
-            .filter(|file| !file.contains('/'))
-            .filter_map(|file| file_number(file).map(str::to_owned))
-            .collect()
+    let Ok((rules, read)) = ruled(tickets) else {
+        return Vec::new();
     };
-    let (base_open, base_done) = (on_base("open"), on_base("done"));
-    let id_of = |t: &Ticket| t.file_number.clone().unwrap_or_default();
-    // Done here and not on the base: what this PR finishes.
-    let finished: BTreeSet<String> = read
-        .iter()
-        .filter(|t| t.done && !base_done.contains(&id_of(t)))
-        .map(id_of)
-        .collect();
-    let written: BTreeSet<String> = read.iter().map(id_of).collect();
-    let mut errors = Vec::new();
-    for ticket in &read {
-        let id = id_of(ticket);
-        if ticket.done {
-            if finished.contains(&id) {
-                check_follow_ups(ticket, &written, &mut errors);
-            }
-            continue;
-        }
-        let field = |key: &str| ticket.fields.get(key).map_or("", String::as_str);
-        let added = !base_open.contains(&id) && !base_done.contains(&id);
-        if !added || field("status") != "todo" || field("title").starts_with("Parked:") {
-            continue;
-        }
-        let Some(blockers) = list_items(field("blocked_by")) else {
-            continue;
-        };
-        let all_done = !blockers.is_empty()
-            && blockers
-                .iter()
-                .all(|b| base_done.contains(*b) || finished.contains(*b));
-        if all_done && !context_has(&ticket.body, READY_ON_LANDING) {
-            errors.push(format!(
-                "{}: this pull request adds it, and it is ready the moment it lands: its every \
-                 blocker ({}) is done on the base or moved to done/ here. Name what it really \
-                 waits on in `blocked_by` (a ticket's id, or `engine#?<slug>`, `game#?<slug>` \
-                 or `?<slug>` for one not yet written), or say why it may start at once on a \
-                 `{READY_ON_LANDING}` line in its Context",
-                ticket.name,
-                blockers.join(", ")
-            ));
-        }
-    }
-    errors
+    pull_request::landing(&read, &rules, &Base::of(base, &rules.folder))
+}
+
+/// Whether the pull request `named`, of the repository `root` against the
+/// revision `base`, does with its tickets what its title and branch say
+/// (ticket 0272).
+pub fn pull_request(root: &Path, tickets: &Path, base: &str, named: Named<'_>) -> Report {
+    let checked = ruled(tickets).and_then(|(rules, read)| {
+        let change = Changed::since(root, base, &rules)?;
+        Ok(pull_request::check(&read, &rules, &change, named))
+    });
+    checked.unwrap_or_else(|e| Report {
+        errors: vec![format!("what the pull request does can't be told: {e}")],
+        ..Report::default()
+    })
+}
+
+/// This repository's rules, and the tickets that can be read.
+fn ruled(tickets: &Path) -> Result<(Rules, Vec<Ticket>), String> {
+    let read = read(&Folder::at(tickets)?, &mut Vec::new());
+    Ok((rules()?, read))
 }
 
 /// The tickets a branch works, against the paths of its base's tree
@@ -428,117 +382,4 @@ pub(crate) fn worked(
                 && changed.iter().any(|p| *p == format!("tickets/{}", t.name))
         })
         .collect())
-}
-
-/// Whether the body's `## Context` section has a line starting `prefix`
-/// (after any list marker).
-fn context_has(body: &str, prefix: &str) -> bool {
-    body.lines()
-        .skip_while(|line| line.trim() != "## Context")
-        .skip(1)
-        .take_while(|line| !line.starts_with("## "))
-        .any(|line| {
-            line.trim_start_matches([' ', '\t', '-'])
-                .starts_with(prefix)
-        })
-}
-
-/// A finished ticket's `Follow-ups:` line names what it leaves: `none`,
-/// or items that each start with the id of a written ticket (`written`
-/// holds this repository's; another's is taken by its form). The line
-/// runs to a blank line; its list ends at its first sentence's end, so a
-/// sentence after the list isn't read as items ([`follow_up_items`]).
-fn check_follow_ups(ticket: &Ticket, written: &BTreeSet<String>, errors: &mut Vec<String>) {
-    let Some(text) = notes_line(&ticket.body, "Follow-ups:") else {
-        // [`lint`] asks for the line.
-        return;
-    };
-    if text
-        .trim_start_matches(['`', '*', '_', ' '])
-        .to_ascii_lowercase()
-        .starts_with("none")
-    {
-        return;
-    }
-    for item in follow_up_items(&text) {
-        let head = item.trim_start_matches(['`', '*', '_', '[']);
-        let token: &str = head
-            .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '#' | '?' | '-')))
-            .next()
-            .unwrap_or_default();
-        let token = token.trim_end_matches('-');
-        let name = &ticket.name;
-        if placeholder(token).is_some() {
-            errors.push(format!(
-                "{name}: the Follow-ups item \"{item}\" is a placeholder, and nothing reads a \
-                 done ticket's notes again: write the ticket with `write-ticket` and start the \
-                 item with its id (for one Shuyi Engine or the game has yet to write, a ticket \
-                 here `blocked_by` the placeholder)"
-            ));
-        } else if is_number(token) {
-            if !written.contains(token) {
-                errors.push(format!(
-                    "{name}: the Follow-ups item \"{item}\" names {token}, no ticket in open/ or \
-                     done/: write the ticket with `write-ticket` and start the item with its id"
-                ));
-            }
-        } else if !["engine#", "game#"]
-            .iter()
-            .any(|prefix| token.strip_prefix(prefix).is_some_and(is_number))
-        {
-            errors.push(format!(
-                "{name}: the Follow-ups item \"{item}\" names no ticket: start each item with its \
-                 id (NNNN, engine#NNNN, game#NNNN), or write `Follow-ups: none`"
-            ));
-        }
-    }
-}
-
-/// The items of a `Follow-ups:` list: its text up to the first sentence's
-/// end outside parentheses, split outside them at semicolons when it has
-/// one (an item may then hold a comma), else at commas and at ` and `.
-fn follow_up_items(text: &str) -> Vec<String> {
-    let mut depth = 0usize;
-    let semicolons = text.chars().any(|c| {
-        match c {
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-        c == ';' && depth == 0
-    });
-    let mut items = Vec::new();
-    let mut current = String::new();
-    let mut depth = 0usize;
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            '.' if depth == 0 && chars.peek().is_none_or(|n| n.is_whitespace()) => break,
-            ';' if depth == 0 => {
-                items.push(std::mem::take(&mut current));
-                continue;
-            }
-            ',' if depth == 0 && !semicolons => {
-                items.push(std::mem::take(&mut current));
-                continue;
-            }
-            _ => {}
-        }
-        current.push(c);
-        if depth == 0 && !semicolons && current.ends_with(" and ") {
-            current.truncate(current.len() - " and ".len());
-            items.push(std::mem::take(&mut current));
-        }
-    }
-    items.push(current);
-    items
-        .into_iter()
-        .map(|item| {
-            let item = item.trim();
-            item.strip_prefix("and ").unwrap_or(item).trim().to_owned()
-        })
-        .filter(|item| !item.is_empty())
-        .collect()
 }

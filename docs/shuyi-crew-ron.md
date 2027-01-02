@@ -243,7 +243,8 @@ What the program checks when it reads the file:
 - `session`'s fields, when given, are at least 1; so are `deadlines`'.
 - `tickets.folder` is a folder inside the project; a sibling's `LookUp` is
   `<owner>/<repository>`; each `since` is a date;
-  `types`, `nick_input` and `models.now` aren't empty.
+  `types`, `nick_input` and `models.now` aren't empty; each form of
+  `pull_requests.works`, and its `branch`, has one `{id}`.
 - No `read_id_uses`, at any level: a read id's uses are an eval arm's
   setting, never a project's ([`charter.md`](charter.md)).
 - `items_none`, `doubts`, `new_id`, `resources`, `charter`, `brief`,
@@ -1106,7 +1107,10 @@ by this rule.
 
 **The ticket lint is Shuyi Crew's own checker** (ticket 0271,
 [`tickets.md`](tickets.md)): `cargo xtask ticket-lint` runs it by the
-`tickets` section, then the rules only this repository has.
+`tickets` section, then the rules only this repository has. With `--base`,
+as CI runs it, it also holds the pull request to its title (ticket 0272):
+`[NNNN] …` finishes that ticket, `Ticket NNNN: …` and `Tickets NNNN, NNNN:
+…` change only tickets, `Release …` and the bots' branches have none.
 
 ### Feedback outside the threads
 

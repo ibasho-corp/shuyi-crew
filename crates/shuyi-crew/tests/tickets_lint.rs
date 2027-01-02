@@ -1,6 +1,8 @@
 //! `shuyi-crew tickets lint` (ticket 0271): each shared rule and each
 //! setting over a ticket that breaks it and one that keeps it, the shapes
 //! of three projects, and the command itself with a stand-in for `gh`.
+//! Then what a pull request does to them (ticket 0272), each in a scratch
+//! repository with a base and a branch.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -8,7 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use shuyi_crew::tickets::lint::{Gh, Numbers, Report, Siblings, lint};
+use shuyi_crew::tickets::lint::{Gh, Numbers, Report, Siblings, lint, read};
+use shuyi_crew::tickets::pull_request::{self, Change, Named};
 use shuyi_crew::tickets::{Folder, Rules, of_project};
 
 /// The sections of the ticket, as Shuyi Engine and the game would write them.
@@ -1106,4 +1109,388 @@ fn a_linked_file_is_refused_and_never_read() {
     std::os::unix::fs::symlink(&other, dir.0.join("tickets/open/0001-a.md"))
         .unwrap_or_else(|e| panic!("{e}"));
     one_error("file", &dir.lint(""), ("open/0001-a.md: ", "is a link"));
+}
+
+/// The `pull_requests` of the ticket 0272, as Shuyi Engine and the game
+/// would write them, and a title of each one's forms: one that works 0001,
+/// one that writes 0001 and 0004, one with no ticket.
+struct Project {
+    name: &'static str,
+    section: &'static str,
+    works: &'static str,
+    writes: &'static str,
+    none: &'static str,
+    /// A path beside `tickets/` that one that writes tickets may change.
+    beside: &'static str,
+}
+
+const PROJECTS: [Project; 2] = [
+    Project {
+        name: "engine",
+        section: r#"pull_requests: Some((
+            works: ["[{id}] "],
+            writes: ["Ticket {ids}: ", "Tickets {ids}: "],
+            none: (titles: ["Crew pin: ", "Post: "], branches: ["dependabot/**", "sonar/**"]),
+            branch: Some("t{id}-"),
+            ticket_paths: ["tickets/**", "docs/ROADMAP.md", "docs/decisions.md"],
+        ))"#,
+        works: "[0001] A title",
+        writes: "Tickets 0001 and 0004: two of them",
+        none: "Crew pin: v0.5.0",
+        beside: "docs/ROADMAP.md",
+    },
+    Project {
+        name: "game",
+        section: r#"pull_requests: Some((
+            works: ["[{id}] "],
+            writes: ["[ticket] {ids}: ", "[tickets] "],
+            none: (titles: ["Engine pin: "], branches: ["engine-pin/**", "sonar/**"]),
+            branch: Some("t{id}-"),
+            ticket_paths: ["tickets/**", "docs/research/**"],
+        ))"#,
+        works: "[0001] A title",
+        writes: "[ticket] 0001, 0004: two of them",
+        none: "Engine pin: 54df538",
+        beside: "docs/research/a/b.md",
+    },
+];
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap_or_else(|e| panic!("git didn't run: {e}"));
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+/// A repository whose `main` has 0001 and 0002 in `open/`, 0003 in `done/`
+/// and a file of code.
+fn repository(name: &str) -> Tickets {
+    let dir = tickets(
+        name,
+        &[
+            ("open/0001-a.md", "", ""),
+            ("open/0002-b.md", "", ""),
+            ("done/0003-c.md", "", ""),
+        ],
+    );
+    put(&dir.0, "src/a.rs");
+    git(&dir.0, &["init", "-q", "-b", "main"]);
+    git(&dir.0, &["add", "-A"]);
+    git(&dir.0, &["commit", "-q", "-m", "base"]);
+    dir
+}
+
+/// Writes something new to the file `path` under `root`.
+fn put(root: &Path, path: &str) {
+    let path = root.join(path);
+    let folder = path.parent().unwrap_or(root);
+    fs::create_dir_all(folder).unwrap_or_else(|e| panic!("{e}"));
+    let was = fs::read_to_string(&path).unwrap_or_default();
+    fs::write(&path, was + "x\n").unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Moves a ticket of `open/` to `done/`.
+fn finish(dir: &Tickets, file: &str) {
+    fs::remove_file(dir.0.join("tickets/open").join(file)).unwrap_or_else(|e| panic!("{e}"));
+    dir.ticket(&format!("done/{file}"), "", "");
+}
+
+/// A branch off `main` with `work` committed.
+fn branch(dir: &Tickets, work: impl Fn(&Tickets)) {
+    git(&dir.0, &["switch", "-q", "-C", "work", "main"]);
+    work(dir);
+    git(&dir.0, &["add", "-A"]);
+    git(&dir.0, &["commit", "-q", "--allow-empty", "-m", "work"]);
+}
+
+fn judged(dir: &Tickets, section: &str, named: Named<'_>) -> Report {
+    let rules = rules(section);
+    let change = Change::since(&dir.0, "main", &rules).unwrap_or_else(|e| panic!("{e}"));
+    pull_request::check(
+        &read(&dir.folder(), &mut Vec::new()),
+        &rules,
+        &change,
+        named,
+    )
+}
+
+fn titled(title: &str) -> Named<'_> {
+    Named {
+        title: Some(title),
+        ..Named::default()
+    }
+}
+
+#[test]
+fn a_pull_request_that_works_a_ticket_moves_it_to_done() {
+    for project in &PROJECTS {
+        let (name, section) = (project.name, project.section);
+        let dir = repository(&format!("works-{name}"));
+        let named = titled(project.works);
+
+        branch(&dir, |dir| {
+            finish(dir, "0001-a.md");
+            put(&dir.0, "src/a.rs");
+        });
+        assert_eq!(judged(&dir, section, named), Report::default(), "{name}");
+        let same = Named {
+            branch: Some("t0001-a"),
+            ..named
+        };
+        assert_eq!(judged(&dir, section, same), Report::default(), "{name}");
+        let other = Named {
+            branch: Some("t0002-b"),
+            ..named
+        };
+        let report = judged(&dir, section, other);
+        one_error(
+            name,
+            &report,
+            ("the pull request's title names 0001", "names 0002"),
+        );
+        // No title: the branch says it, and the output says so.
+        let bare = Named {
+            title: None,
+            ..other
+        };
+        let report = judged(&dir, section, bare);
+        one_error(name, &report, ("open/0002-b.md: ", "isn't in `done/` yet"));
+        let [warning] = report.warnings.as_slice() else {
+            panic!("{name}: {report:?}");
+        };
+        assert!(
+            warning.contains("its branch alone, \"t0002-b\": it works 0002"),
+            "{warning}"
+        );
+
+        branch(&dir, |dir| put(&dir.0, "src/a.rs"));
+        let report = judged(&dir, section, named);
+        one_error(name, &report, ("open/0001-a.md: ", "isn't in `done/` yet"));
+        // One that was done before, and one that is no ticket.
+        let report = judged(&dir, section, titled("[0003] C"));
+        one_error(name, &report, ("done/0003-c.md: ", "it was done before"));
+        let report = judged(&dir, section, titled("[0009] None"));
+        one_error(name, &report, ("the pull request works 0009", "no ticket"));
+    }
+}
+
+#[test]
+fn wip_lets_the_open_ticket_pass_with_a_warning_and_nothing_else() {
+    for project in &PROJECTS {
+        let dir = repository(&format!("wip-{}", project.name));
+        branch(&dir, |dir| put(&dir.0, "src/a.rs"));
+        let wip = Named {
+            wip: true,
+            ..titled(project.works)
+        };
+        let report = judged(&dir, project.section, wip);
+        assert!(report.passes(), "{report:?}");
+        assert!(
+            report.warnings.len() == 1 && report.warnings[0].starts_with("open/0001-a.md: "),
+            "{report:?}"
+        );
+        for (title, branch, start) in [
+            ("[0003] C", None, "done/0003-c.md: "),
+            ("[0009] None", None, "the pull request works 0009"),
+            ("No form", None, "the pull request's title \"No form\""),
+            (
+                project.works,
+                Some("t0002-b"),
+                "the pull request's title names 0001",
+            ),
+            (project.writes, None, "the pull request only writes tickets"),
+        ] {
+            let named = Named {
+                branch,
+                wip: true,
+                ..titled(title)
+            };
+            let report = judged(&dir, project.section, named);
+            one_error(title, &report, (start, ""));
+        }
+    }
+}
+
+#[test]
+fn a_pull_request_that_only_writes_tickets_changes_nothing_else() {
+    for project in &PROJECTS {
+        let (name, section) = (project.name, project.section);
+        let dir = repository(&format!("writes-{name}"));
+        let named = titled(project.writes);
+
+        let write = |dir: &Tickets| {
+            dir.ticket("open/0001-a.md", "effort: high", "");
+            dir.ticket("open/0004-d.md", "", "");
+            put(&dir.0, project.beside);
+        };
+        branch(&dir, write);
+        assert_eq!(judged(&dir, section, named), Report::default(), "{name}");
+
+        branch(&dir, |dir| {
+            write(dir);
+            put(&dir.0, "src/a.rs");
+            put(&dir.0, "docs/other.md");
+        });
+        let report = judged(&dir, section, named);
+        let holds = "changes docs/other.md, src/a.rs: change only tickets/**";
+        one_error(name, &report, ("the pull request only writes", holds));
+
+        branch(&dir, |dir| finish(dir, "0001-a.md"));
+        let report = judged(&dir, section, named);
+        one_error(name, &report, ("done/0001-a.md: ", "it finishes this one"));
+    }
+}
+
+#[test]
+fn a_pull_request_with_no_ticket_is_asked_for_nothing_and_a_title_of_no_form_fails() {
+    for project in &PROJECTS {
+        let (name, section) = (project.name, project.section);
+        let dir = repository(&format!("none-{name}"));
+        branch(&dir, |dir| put(&dir.0, "src/a.rs"));
+        let bot = Some("sonar/a/b");
+        let by_branch = Named {
+            branch: bot,
+            ..titled("Anything at all")
+        };
+        for named in [titled(project.none), by_branch] {
+            assert_eq!(judged(&dir, section, named), Report::default(), "{name}");
+        }
+        let untitled = Named {
+            branch: bot,
+            ..Named::default()
+        };
+        let report = judged(&dir, section, untitled);
+        assert!(
+            report.passes() && report.warnings[0].ends_with("it has no ticket"),
+            "{report:?}"
+        );
+
+        let report = judged(&dir, section, titled("Anything at all"));
+        let all = rules(section)
+            .pull_requests
+            .unwrap_or_else(|| panic!("{name}"));
+        let forms = [
+            &all.works,
+            &all.writes,
+            &all.none.titles,
+            &all.none.branches,
+        ];
+        for form in forms.into_iter().flatten() {
+            one_error(
+                name,
+                &report,
+                ("the pull request's title ", &format!("`{form}`")),
+            );
+        }
+    }
+}
+
+/// A base that moved on is no change of the branch's.
+#[test]
+fn a_branch_is_judged_from_where_it_left_its_base() {
+    let dir = repository("behind");
+    branch(&dir, |dir| finish(dir, "0001-a.md"));
+    git(&dir.0, &["switch", "-q", "main"]);
+    finish(&dir, "0002-b.md");
+    put(&dir.0, "src/a.rs");
+    git(&dir.0, &["add", "-A"]);
+    git(&dir.0, &["commit", "-q", "-m", "on"]);
+    git(&dir.0, &["switch", "-q", "work"]);
+    let engine = &PROJECTS[0];
+    let report = judged(&dir, engine.section, titled(engine.works));
+    assert_eq!(report, Report::default());
+    let report = judged(&dir, engine.section, titled(engine.writes));
+    one_error("behind", &report, ("done/0001-a.md: ", "finishes"));
+}
+
+/// The command: the branch is git's own, `--base` without a section says
+/// nothing of the pull request, and the two rules run with no other.
+#[test]
+fn the_command_judges_the_branch_checked_out() {
+    let dir = repository("command-base");
+    let root = &dir.0;
+    let gh = stand_in(root);
+    let ron = |settings: &str| {
+        fs::write(
+            root.join("shuyi-crew.ron"),
+            format!("({COMMANDS}, tickets: Some(({settings})))"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    };
+    git(root, &["switch", "-q", "-c", "t0002-b"]);
+    let lint = |flags: &[&str]| {
+        let out = crew(root, &gh, &[&["tickets", "lint"], flags].concat());
+        (out.status.code(), text(&out.stdout), text(&out.stderr))
+    };
+    let clean = "3 tickets in tickets: 0 errors, 0 warnings\n";
+
+    ron("");
+    let title = ["--base", "main", "--title", "[0001] A title"];
+    assert_eq!(lint(&title), (Some(0), clean.to_owned(), String::new()));
+
+    ron(PROJECTS[0].section);
+    assert_eq!(lint(&[]), (Some(0), clean.to_owned(), String::new()));
+    let (code, said, _) = lint(&title);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(
+        said.contains("names 0001, and its branch \"t0002-b\" names 0002")
+            && said.contains("error: open/0001-a.md: "),
+        "{said}"
+    );
+    let (code, said, _) = lint(&["--base", "main", "--branch", "t0001-a", "--wip"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("warning: open/0001-a.md: "), "{said}");
+    let (code, said, _) = lint(&["--base", "nowhere"]);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("since `nowhere` can't be told"), "{said}");
+    for wrong in [
+        &["--title", "x"][..],
+        &["--wip"],
+        &["--base"],
+        &["--base", ""],
+        &["--base", "--wip"],
+        &["--base", "a", "--base", "b"],
+        &["--strict"],
+    ] {
+        assert_eq!(lint(wrong).0, Some(2), "{wrong:?}");
+    }
+
+    finish(&dir, "0001-a.md");
+    dir.ticket("open/0004-d.md", "blocked_by: [\"0001\"]", "");
+    dir.ticket(
+        "done/0005-e.md",
+        "",
+        "## Completion notes\n\nFollow-ups: the rest of it\n",
+    );
+    ron("");
+    assert_eq!(lint(&["--base", "main"]).0, Some(0));
+    for (setting, start) in [
+        (
+            "ready_on_landing: true",
+            "error: open/0004-d.md: this pull request adds it",
+        ),
+        (
+            "written_follow_ups: true",
+            "error: done/0005-e.md: the Follow-ups item \"the rest of it\" names no ticket",
+        ),
+    ] {
+        ron(setting);
+        assert_eq!(lint(&[]).0, Some(0), "{setting}");
+        let (code, said, _) = lint(&["--base", "main"]);
+        assert_eq!(code, Some(1), "{said}");
+        assert!(
+            said.starts_with(start) && said.contains(" 1 errors, 0 warnings"),
+            "{said}"
+        );
+    }
 }

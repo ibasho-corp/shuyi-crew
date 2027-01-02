@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use shuyi_crew::tickets::lint::Gh;
+use shuyi_crew::tickets::pull_request::Named;
 use xtask::ids::{self, Origin as _, Outcome};
 use xtask::ticket_lint::{self, Pr};
 
@@ -21,7 +22,7 @@ usage:
       reserve an id chosen by hand for this branch, or for the PR head
       named (a fork's PR: a maintainer runs it from a clone whose origin
       is this repository), or fail naming who holds it
-  cargo xtask ticket-lint [<tickets dir>] [--base <rev>]
+  cargo xtask ticket-lint [<tickets dir>] [--base <rev>] [--pr-title <title>]
                           [--pr-branch <branch>] [--pr-head-repo <owner>/<repo>]
       lint tickets/open/ and tickets/done/ (default: this repository's
       tickets/); engine# blockers are checked on GitHub with `gh`. Each
@@ -29,7 +30,9 @@ usage:
       for the PR's head: with --base (CI) an error, else a warning. A
       ticket it adds that its finished tickets alone unblock needs a
       **Ready on landing:** line, and each finished ticket's Follow-ups
-      items start with a written ticket's id, or say none. In the
+      items start with a written ticket's id, or say none. With --base it
+      also holds the PR to its title and branch (`pull_requests` of
+      shuyi-crew.ron, 0272): `[NNNN] …` finishes that ticket. In the
       repository it also checks CHANGELOG.md: a section `## X.Y.Z` whose tag
       vX.Y.Z exists reads as it did at that tag, and `## Unreleased` comes
       first while the newest section is tagged, and is empty: each entry is
@@ -778,6 +781,7 @@ struct LintArgs {
     /// The tickets folder, when one is named.
     dir: Option<PathBuf>,
     base: Option<String>,
+    title: Option<String>,
     branch: Option<String>,
     head_repo: Option<String>,
 }
@@ -787,6 +791,7 @@ impl LintArgs {
         let mut lint = Self {
             dir: None,
             base: None,
+            title: None,
             branch: None,
             head_repo: None,
         };
@@ -794,6 +799,7 @@ impl LintArgs {
         while let Some(word) = words.next() {
             let slot = match *word {
                 "--base" => &mut lint.base,
+                "--pr-title" => &mut lint.title,
                 "--pr-branch" => &mut lint.branch,
                 "--pr-head-repo" => &mut lint.head_repo,
                 dir if !dir.starts_with("--") && lint.dir.is_none() => {
@@ -854,6 +860,20 @@ fn ticket_lint(lint: &LintArgs) -> ExitCode {
                 match base.and_then(|rev| Ok((origin.tree(&rev)?, rev))) {
                     Ok((tree, rev)) => {
                         report.errors.extend(ticket_lint::landing(&tickets, &tree));
+                        // What its title and branch say it does (ticket
+                        // 0272). A local run without `--base` comes before
+                        // the ticket is done, and isn't asked.
+                        if lint.base.is_some() {
+                            let branch = lint.branch.clone().or_else(|| origin.branch().ok());
+                            let named = Named {
+                                title: lint.title.as_deref(),
+                                branch: branch.as_deref(),
+                                wip: false,
+                            };
+                            let found = ticket_lint::pull_request(root, &tickets, &rev, named);
+                            report.errors.extend(found.errors);
+                            report.warnings.extend(found.warnings);
+                        }
                         // A change to how Studio looks is Nick's to see
                         // (ticket 0132).
                         match xtask::looks::check(root, &rev, &tree) {

@@ -442,7 +442,7 @@ fn a_follow_up_not_yet_written_fails() {
             "{errors:?}"
         );
         assert!(
-            error.contains("write the ticket with `write-ticket` and start the item with its id"),
+            error.contains("write the ticket and start the item with its id"),
             "{errors:?}"
         );
     }

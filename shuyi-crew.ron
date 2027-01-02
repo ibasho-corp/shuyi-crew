@@ -61,6 +61,17 @@
         placeholders: true,
         either_order: true,
         notes: Some(()),
+        // What a pull request must do, by its title (ticket 0272). A
+        // release's first one leaves its ticket open (docs/releasing.md).
+        pull_requests: Some((
+            works: ["[{id}] "],
+            writes: ["Ticket {ids}: ", "Tickets {ids}: "],
+            none: (titles: ["Release "], branches: ["dependabot/**"]),
+            branch: Some("t{id}-"),
+            ticket_paths: ["tickets/**", "docs/decisions.md"],
+        )),
+        ready_on_landing: true,
+        written_follow_ups: true,
     )),
     land: (
         to: PullRequest,
