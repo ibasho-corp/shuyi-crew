@@ -53,7 +53,6 @@ import {
   atDesk,
   cardSvg,
   chipSvg,
-  chipWords,
   chips,
   columnsFor,
   gapSvg,
@@ -2095,11 +2094,11 @@ export const register: Register = on => {
           <Box key="next" flexDirection="column" rowGap={NEXT_GAP}>
             <Svg source={nextBarSvg(now)} alt={upNextAlt(now)} isInteractive width={mapWidth} height={BAR_HEIGHT} />
             <Box key="chips" flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={CHIP_ROW_GAP} {...edge}>
-              {chips(now).map(({ group, index }) => {
+              {chips(now).map((one, i) => {
                 // A still Svg keeps the width it is given: each chip stays
                 // its own small size, and the row wraps at the map's right edge.
-                const chip = chipSvg(group, index)
-                return <Svg key={`chip-${index}`} source={chip.source} alt={chipWords(group)} width={chip.width} height={CHIP_HEIGHT} />
+                const chip = chipSvg(one)
+                return <Svg key={`chip-${i}`} source={chip.source} alt={one.said} width={chip.width} height={CHIP_HEIGHT} />
               })}
             </Box>
           </Box>

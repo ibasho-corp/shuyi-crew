@@ -45,7 +45,12 @@ export type Group = {
   waiting: number
   landed: number
   line: string | null
+  /** Its place by when it was first named, which no new order changes (0281); `null` for the items in no group, absent from a CLI before it. */
+  named?: number | null
 }
+
+/** What is marked next (0281): an item, a key never drawn, or a group by name. */
+export type NextMark = { item: string } | { group: string }
 
 /** Two runs that talk (3730). */
 export type Thread = { runs: string[]; unread: number }
@@ -76,7 +81,10 @@ export type Snapshot = {
   threads: Thread[]
   questions: number
   reviews: { waiting: number; batch: number }
+  /** In the course's order of priority (0281). */
   groups: Group[]
+  /** What is marked next and hasn't started, the first first (0281); absent when nothing is, and from a CLI before it. */
+  next?: NextMark[]
   plan_age: number | null
   /** The `item` of this worktree's run, a key never drawn (0080); absent from a CLI before it. */
   me?: string | null

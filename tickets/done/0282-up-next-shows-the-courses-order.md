@@ -5,10 +5,10 @@ type: feature
 milestone: "0.5.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: ["0281"]
 nick_input: sign-off
-completed:
+completed: 2027-01-01
 ---
 
 # 0282 — "Up next" shows the course's order
@@ -45,7 +45,7 @@ ticket stands.
 
 ## Scope
 
-**Touches:** `studio/hooks/map.ts`, `studio/hooks/model.ts`, `studio/hooks/register.tsx`, `studio/tests/fixtures.ts`, `studio/tests/map.test.ts`, `studio/tests/pane.test.tsx`, `docs/studio-plugins.md`, `changelog/0282.md`
+**Touches:** `studio/hooks/map.ts`, `studio/hooks/model.ts`, `studio/hooks/register.tsx`, `studio/types/index.d.ts`, `studio/tests/fixtures.ts`, `studio/tests/map.test.ts`, `studio/tests/pane.test.tsx`, `docs/studio-plugins.md`, `changelog/0282.md`
 
 **In:**
 
@@ -53,13 +53,13 @@ ticket stands.
   and its chips alike: what is marked next, then the groups in the course's
   order, then "Other". No new section and no new heading.
 - **A ticket marked next has a chip of its own, first**, in its group's
-  colour and icon: its title, cut to fit, then "· first". This is the one
+  colour and icon: its title, cut to fit, and nothing more. This is the one
   title "Up next" draws, since the group's name wouldn't say which ticket
   the user asked for. Its group still counts it.
-- **A group marked next** has its usual chip, moved to the front, with
-  "· first": "Shadows · 3 next · first".
-- **"first", not "next"**, on the chip: "3 next" already counts what is to
-  come.
+- **A group marked next** has its usual chip, moved to the front:
+  "Shadows · 3 next".
+- **The order alone says what is first**, and no chip says it in words
+  (Nick's review, in the completion notes).
 - **A group that hasn't started** has its chip in its place, as today.
 - **Once a marked ticket has started or landed**, its chip goes.
 - **A new order moves only "Up next".** Each room keeps its colour, its icon
@@ -87,19 +87,20 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] The bar and the chips stand in the course's order, a group with
+- [x] The bar and the chips stand in the course's order, a group with
       nothing started included, and follow a new order at the next refresh.
-- [ ] A ticket marked next has the first chip, with its title and "· first";
-      a marked group's chip comes first with "· first"; with several marks
+- [x] A ticket marked next has the first chip, with its title alone;
+      a marked group's usual chip comes first; with several marks
       they stand in the snapshot's order. The chip is gone once the ticket
       has started.
-- [ ] After a reorder every room has the colour, the icon and the place it
+- [x] After a reorder every room has the colour, the icon and the place it
       had, and each chip the colour of its room.
-- [ ] A long title is cut, and the chips still wrap at the map's right edge.
-- [ ] With no mark and no reorder the pane draws what it drew before.
-- [ ] No chip shows an item id, a branch, a path or a hold code.
-- [ ] Nick's sign-off on the pane.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] A long title is cut, and the chips still wrap at the map's right edge.
+- [x] With no mark and no reorder the pane draws what it drew before.
+- [x] No chip shows an item id, a branch, a path or a hold code.
+- [ ] Nick's sign-off on the pane. (`shuyi-crew land` shows it to him
+      once the pull request is green.)
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -110,11 +111,34 @@ A suggested plan.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each already written and each item starting with its
-id, or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+"Up next" draws one list, `upNext` in `studio/hooks/map.ts`, which the
+bar, the chips and the words for a reader all read, so their orders can't
+differ: the marks in the snapshot's order, then the course's groups. A
+room's colour, icon and turn on the map come from `named`, and "Other"
+follows every named group.
+
+Choices past the Scope's words:
+
+- A marked ticket's piece is its own segment of the bar, in its group's
+  colour, taken off its group's segment, so the bar still stands for each
+  piece once. The group's chip counts it, as the Scope says.
+- A title is cut by its width, to fit the narrowest map; the hover of its
+  segment and the words for a reader have it whole.
+- A group removed in the middle of a course leaves the others their
+  colours too, as `named` keeps its gap.
+- `studio/types/index.d.ts` was missing from Touches; `model.ts` needed no
+  change. `MARKED` is left out of the talk tests, which measure every
+  board: its rooms are `SKETCH`'s, and one came near its 5 s limit.
+
+The terminal's pane has no "Up next": its line per group follows the
+course's order, and shows no mark.
+
+Nick's review, 2027-01-01, took the words "· first" off the marked chips:
+"I think it should just be implied by the order of the chips themselves
+the first chip is the first up next and we don't need the * first part".
+
+Left for Nick: his look at it in the pane, which the main chat records.
+
+Coordinated: 0272 only waits, not told.
+
+Follow-ups: none
