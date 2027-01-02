@@ -362,6 +362,27 @@ fn only_a_linked_worktree_of_the_clone_that_the_call_isnt_in_is_looked_at() {
 }
 
 #[test]
+fn an_open_run_that_reached_the_folder_by_a_link_keeps_it() {
+    let it = Scratch::new("alias");
+    let alias = it.top.join("alias");
+    link(&it.tree, &alias);
+    let abandoned = [
+        (0, BRANCH, start_in(&it.tree.to_string_lossy())),
+        (1, BRANCH, finish("abandoned")),
+    ];
+    assert_eq!(goes(&journal(&abandoned), 2), AT_ONCE);
+    let mut other = start_in(&alias.to_string_lossy());
+    other["item"] = json!("0002");
+    let [start, end] = abandoned;
+    for events in [
+        journal(&[start.clone(), end.clone(), (2, "t0002-x", other.clone())]),
+        journal(&[start, (1, "t0002-x", other), end]),
+    ] {
+        assert_eq!(goes(&events, 100 * QUIET), None, "{events:?}");
+    }
+}
+
+#[test]
 fn a_build_folder_that_is_a_link_or_lies_behind_one_stays() {
     let it = Scratch::new("link");
     let outside = it.top.join("outside");

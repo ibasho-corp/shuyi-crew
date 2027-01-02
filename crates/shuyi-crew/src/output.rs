@@ -197,8 +197,10 @@ fn may_go(
     let starts: Vec<(String, &Event)> = events
         .iter()
         .filter_map(|e| match &e.kind {
+            // As the disk has it: a run that reached the folder by a link or
+            // another drive's letter is in the same one.
             Kind::Start { worktree, .. } if !worktree.is_empty() => {
-                Some((key(Path::new(worktree)), e))
+                Some((real_key(Path::new(worktree)), e))
             }
             _ => None,
         })
