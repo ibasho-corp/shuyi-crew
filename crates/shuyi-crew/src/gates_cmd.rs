@@ -222,10 +222,13 @@ fn list(gates: &Gates) -> String {
                 When::Paths(globs) => named(globs),
                 When::Groups(groups) => format!("the groups {}", named(groups)),
             };
-            let marks = [(check.fast, "fast"), (check.on == On::Push, "push")];
-            let marks = marks.iter().filter(|(is, _)| *is).map(|(_, mark)| *mark);
-            let marks = marks.collect::<Vec<_>>().join(", ");
-            [check.name.clone(), runs, on, marks, job(check)]
+            let marks = match (check.fast, check.on) {
+                (true, On::Push) => "fast, push",
+                (true, On::Any) => "fast",
+                (false, On::Push) => "push",
+                (false, On::Any) => "",
+            };
+            [check.name.clone(), runs, on, marks.to_owned(), job(check)]
         })
         .collect();
     table(
