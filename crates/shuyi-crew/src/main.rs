@@ -464,10 +464,7 @@ fn main() -> ExitCode {
     };
     // Before the error, so a refusal's recovery stays the last line.
     stderr::print_summary();
-    match result {
-        Ok(code) => code,
-        Err(e) => error(&e),
-    }
+    result.unwrap_or_else(|e| error(&e))
 }
 
 /// Starts the landing of `item` detached: `args`, its words, less
