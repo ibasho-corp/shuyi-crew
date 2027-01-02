@@ -48,8 +48,8 @@ pub fn line(root: &Path, config: &Config, calls: &[Here<'_>]) -> Result<Option<S
     let push = taken().find(|c| c.call.sub == "push");
     let remote = match push {
         Some(push) => match pushed_to(&push.call.args, branch) {
-            Some(remote) => Some(remote),
-            None => return Ok(None),
+            Some(remote) if !redirected(root, &remote)? => Some(remote),
+            _ => return Ok(None),
         },
         None => None,
     };
@@ -155,6 +155,31 @@ fn pushed_to(args: &[String], branch: Option<&str>) -> Option<String> {
         _ => return None,
     };
     Some(remote.to_owned())
+}
+
+/// Whether git's settings may have a push to `remote` take something else than
+/// the branch checked out, or take it under another name.
+fn redirected(root: &Path, remote: &str) -> Result<bool, String> {
+    let args = [
+        "config",
+        "-z",
+        "--get-regexp",
+        r"^(push\.default|remote\..*\.push)$",
+    ];
+    let out = git::run(root, &args)?;
+    // 1 is that none is set.
+    if !matches!(out.status.code(), Some(0 | 1)) {
+        return Err("git's settings for a push can't be read".to_owned());
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let set = || {
+        text.split_terminator('\0')
+            .filter_map(|s| s.split_once('\n'))
+    };
+    let refspec = format!("remote.{remote}.push");
+    let default = set().rfind(|(key, _)| *key == "push.default");
+    Ok(set().any(|(key, _)| key == refspec)
+        || default.is_some_and(|(_, how)| !matches!(how, "simple" | "current")))
 }
 
 /// What is said of a `what` that takes the pull request to `counted` lines.

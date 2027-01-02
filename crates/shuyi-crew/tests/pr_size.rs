@@ -185,6 +185,11 @@ fn the_same_two_thousand_lines_fail_the_engine_without_a_reason_and_pass_the_gam
             false,
             "say why",
         ),
+        (
+            "Size: 2000 counted lines, the Guard: line's table",
+            true,
+            "",
+        ),
     ] {
         write(&engine, "tickets/done/0007-x.md", &done(notes));
         let (ok, text) = said(&size(&engine, &args));
@@ -331,6 +336,19 @@ fn a_moved_block_counts_once_only_with_moved_once() {
     );
     write(&dir, "é.rs", &lines("stays", 5));
     write(&dir, "foo/b.rs", &block);
+    assert_eq!(counted(&dir), 10);
+    // Nor where the files left out are too many to name to git.
+    let dir = with(
+        "once-many",
+        "moved_once: true, left_out: [\"foo\", \"out/**\"]",
+        &[("é.rs", &both)],
+    );
+    write(&dir, "é.rs", &lines("stays", 5));
+    write(&dir, "foo/b.rs", &block);
+    let long = "long".repeat(25);
+    for n in 0..200 {
+        write(&dir, &format!("out/{long}{n}"), &block);
+    }
     assert_eq!(counted(&dir), 10);
     // Where it went to a file that is left out, its going counts.
     let dir = with("once-out", settings, &[("a.rs", &both)]);

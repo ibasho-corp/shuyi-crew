@@ -266,12 +266,12 @@ impl<'a> Changed<'a> {
 
     /// The removed lines of each file that only moved, in the same file or to
     /// another, re-indented or not, as `git diff --color-moved` finds them.
-    /// `but`, [`all_but`]'s pathspecs, says which are no part of it.
+    /// `paths`, [`all_but`]'s pathspecs, says which files are part of it.
     ///
     /// # Errors
     ///
     /// Git can't tell: why.
-    pub fn moved(&self, but: &[String]) -> Result<BTreeMap<String, u64>, String> {
+    pub fn moved(&self, paths: &[String]) -> Result<BTreeMap<String, u64>, String> {
         let painted = [
             format!("color.diff.oldMoved={MOVED}"),
             format!("color.diff.oldMovedAlternative={MOVED}"),
@@ -296,9 +296,7 @@ impl<'a> Changed<'a> {
             "--src-prefix=a/",
             "--dst-prefix=b/",
         ];
-        let mut paths = vec![".".to_owned()];
-        paths.extend_from_slice(but);
-        let out = self.diff(&before, &options, &paths)?;
+        let out = self.diff(&before, &options, paths)?;
         Ok(moved_lines(&String::from_utf8_lossy(&out.stdout)))
     }
 
@@ -330,40 +328,21 @@ impl<'a> Changed<'a> {
 /// characters in all.
 const SPECS: usize = 20_000;
 
-/// The pathspecs of everything but the files `paths`. Where those are too many
-/// for a command line, `globs` name them, which
-/// [`shuyi_crew_plan::glob_matches`] reads as git does but for a folder's own
-/// name, with `generated` those [`Changed::generated`] finds too.
-pub fn all_but(paths: &[&str], globs: &[&str], generated: bool) -> Vec<String> {
-    let literal = ":(top,exclude,literal)";
-    if paths
-        .iter()
-        .map(|p| literal.len() + p.len() + 3)
-        .sum::<usize>()
-        <= SPECS
-    {
-        return paths.iter().map(|p| format!("{literal}{p}")).collect();
+/// The pathspecs of everything but the files `out`, or, where those are too
+/// many for a command line, of the files `of` alone. `None` where both are. It
+/// names each file itself: git reads a glob otherwise than the count does.
+pub fn all_but(out: &[&str], of: &[&str]) -> Option<Vec<String>> {
+    let named = |magic: &str, paths: &[&str]| {
+        let bytes = paths.iter().map(|p| magic.len() + p.len() + 3);
+        (bytes.sum::<usize>() <= SPECS)
+            .then(|| paths.iter().map(|p| format!("{magic}{p}")).collect())
+    };
+    if let Some(specs) = named(":(top,exclude,literal)", out) {
+        let specs: Vec<String> = specs;
+        return Some([vec![".".to_owned()], specs].concat());
     }
-    let mut specs: Vec<String> = globs
-        .iter()
-        .map(|glob| {
-            let mut spec = ":(top,exclude,glob)".to_owned();
-            for c in glob.chars() {
-                // Only `*` is special in the project's globs.
-                if matches!(c, '?' | '[' | '\\') {
-                    spec.push('\\');
-                }
-                spec.push(c);
-            }
-            spec
-        })
-        .collect();
-    if generated {
-        for value in ["", "=true"] {
-            specs.push(format!(":(top,exclude,attr:linguist-generated{value})"));
-        }
-    }
-    specs
+    // No pathspec at all would be every file.
+    named(":(top,literal)", of).filter(|specs: &Vec<String>| !specs.is_empty())
 }
 
 /// `git diff --numstat -z`'s files: `<added>\t<removed>\t<path>`, a renamed
@@ -520,19 +499,18 @@ mod tests {
     }
 
     #[test]
-    fn what_is_left_out_is_named_by_path_and_by_glob_only_where_it_is_too_much() {
-        let few = all_but(&["a[1].rs", "b"], &["**/b*"], true);
-        let want = [":(top,exclude,literal)a[1].rs", ":(top,exclude,literal)b"];
-        assert_eq!(few, want);
-        let many = vec!["a/long/path/to/a/file.snap"; 1000];
-        let globs = all_but(&many, &["a/**/b*", "a[1]?"], true);
+    fn what_is_left_out_is_named_by_path_and_what_counts_where_that_is_too_much() {
+        let few = all_but(&["a[1].rs", "b"], &["c"]);
         let want = [
-            ":(top,exclude,glob)a/**/b*",
-            ":(top,exclude,glob)a\\[1]\\?",
-            ":(top,exclude,attr:linguist-generated)",
-            ":(top,exclude,attr:linguist-generated=true)",
+            ".",
+            ":(top,exclude,literal)a[1].rs",
+            ":(top,exclude,literal)b",
         ];
-        assert_eq!(globs, want);
-        assert_eq!(all_but(&many, &["x"], false), [":(top,exclude,glob)x"]);
+        assert_eq!(few, Some(want.map(str::to_owned).to_vec()));
+        let many = vec!["a/long/path/to/a/file.snap"; 1000];
+        let of = all_but(&many, &["foo/b.rs"]);
+        assert_eq!(of, Some(vec![":(top,literal)foo/b.rs".to_owned()]));
+        assert_eq!(all_but(&many, &many), None);
+        assert_eq!(all_but(&many, &[]), None);
     }
 }

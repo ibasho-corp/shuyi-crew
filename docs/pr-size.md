@@ -50,7 +50,7 @@ pr_size: Some((
 | `left_out` | empty | files not counted |
 | `generated` | `false` | files that `.gitattributes` marks `linguist-generated` aren't counted either |
 | `apart` | empty | files counted apart, so they are shown and not held to the limits |
-| `moved_once` | `false` | a block of lines moved, in one file or to another, re-indented or not, counts once: its removed side isn't counted. One moved to a file that isn't counted counts where it left |
+| `moved_once` | `false` | a block of lines moved, in one file or to another, re-indented or not, counts once: its removed side isn't counted. One moved to a file that isn't counted counts where it left. In a change of so many files that git can't be given their names, both sides count |
 | `exempt` | empty | branches with no limit |
 | `kinds` | empty | the kinds the counted lines are shown by; a file is of the first that names it, as written, and `other` where none does |
 
@@ -107,7 +107,8 @@ branch past `warn` or `limit` ([`studio-hooks.md`](studio-hooks.md)).
 - Only plain commands are foretold: `git add`s, then one commit, one push of
   the branch checked out under its own name, or both. Before any other (a
   `git switch`, `git rm` or `git reset` in the same command, `git add -p`,
-  `--only`, a variable, a second commit, `HEAD:other`) it says nothing:
+  `--only`, a variable, a second commit, `HEAD:other`), or where
+  `remote.<name>.push` or `push.default` may send something else, it says nothing:
   `shuyi-crew pr-size` and CI count the commits themselves.
 - The worktree is the one the call names, by its `cd` and `-C`.
 - It never refuses a call and says nothing to the user. What can't be

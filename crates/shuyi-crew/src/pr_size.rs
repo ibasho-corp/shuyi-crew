@@ -146,14 +146,21 @@ impl Settings {
         };
         let moved = if self.moved_once {
             // A block that went to a file not counted isn't counted there.
-            let globs = self.left_out.iter().chain(&self.apart);
-            let globs: Vec<&str> = globs.map(String::as_str).collect();
-            let paths = files.iter().map(|file| file.path.as_str());
-            let not_counted = |path: &&str| {
-                generated.contains(*path) || any(&self.left_out, path) || any(&self.apart, path)
-            };
-            let but: Vec<&str> = paths.filter(not_counted).collect();
-            changed.moved(&all_but(&but, &globs, self.generated))?
+            let (out, of): (Vec<&File>, Vec<&File>) = files.iter().partition(|file| {
+                let path = &file.path;
+                generated.contains(path) || any(&self.left_out, path) || any(&self.apart, path)
+            });
+            let out: Vec<&str> = out.iter().map(|file| file.path.as_str()).collect();
+            // A renamed file is one only beside its old path.
+            let of = of
+                .iter()
+                .flat_map(|file| file.was.iter().chain([&file.path]));
+            let of: Vec<&str> = of.map(String::as_str).collect();
+            match all_but(&out, &of) {
+                Some(paths) => changed.moved(&paths)?,
+                // Too many files to name: every line counts.
+                None => BTreeMap::new(),
+            }
         } else {
             BTreeMap::new()
         };
@@ -345,14 +352,9 @@ pub fn reason(
             size_line(counted)
         ));
     };
-    let said = tickets.iter().find_map(|ticket| {
-        let line = notes_line(&ticket.body, "Size:")?;
-        // The notes' other lines may follow with no blank one between.
-        let next = ["Follow-ups:", "Guard:"];
-        let end = next.iter().filter_map(|label| line.find(label)).min();
-        let line = line[..end.unwrap_or(line.len())].to_owned();
-        Some((ticket, line))
-    });
+    let said = tickets
+        .iter()
+        .find_map(|ticket| Some((ticket, notes_line(&ticket.body, "Size:")?)));
     let Some((ticket, line)) = said else {
         return Err(format!(
             "the notes of {} have no `Size:` line: add {}",

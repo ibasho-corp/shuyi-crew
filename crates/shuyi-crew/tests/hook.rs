@@ -3214,6 +3214,18 @@ fn a_size_is_said_at_the_commit_that_crosses_a_number_and_never_refuses() {
     assert_eq!(review, "", "another name there");
     git(&a, &["branch", "other", "main"]);
     assert_eq!(said_to(&a, "git push origin other:a"), "", "what it takes");
+    for (key, value, silent) in [
+        ("remote.origin.push", "other:a", true),
+        ("remote.fork.push", "other:a", false),
+        ("push.default", "matching", true),
+        ("push.default", "upstream", true),
+        ("push.default", "current", false),
+    ] {
+        git(&a, &["config", key, value]);
+        let said = said_to(&a, "git push origin");
+        assert_eq!(said.is_empty(), silent, "{key} {value}: {said}");
+        git(&a, &["config", "--unset", key]);
+    }
     git(&a, &["push", "--quiet", "origin", "a"]);
     big(&a, "more.txt", 5);
     assert_eq!(
