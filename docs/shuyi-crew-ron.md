@@ -186,6 +186,11 @@ on standard error and exits 0, doing nothing, but those that need none:
     // (ticket 0273). Left out, none is measured. A `shuyi-crew` from before
     // this section refuses a file that has it.
     pr_size: Option<(...)>,
+    // The checks before a push, for `shuyi-crew gates`: its settings and
+    // their defaults are docs/gates.md's (ticket 0275). Left out, none is
+    // run. A `shuyi-crew` from before this section refuses a file that has
+    // it.
+    gates: Option<(...)>,
     // The commands behind `shuyi-crew context`'s sections (docs/context.md),
     // each optional. Left out, `decisions`, `outlines` or `docs` is the
     // item's paths only, and `item` is the item's id and a line to read it
@@ -256,6 +261,9 @@ What the program checks when it reads the file:
   `pull_requests.works`, and its `branch`, has one `{id}`.
 - `pr_size.limit` isn't below `warn`; `over_limit: NeedsReason` goes with a
   `tickets` section; no glob is empty.
+- Each check of `gates.list` has a `name` of its own, and either `run` or
+  `ci_only`; `when` names something, and `Groups` goes with `gates.groups`;
+  `dir` is a folder inside the project.
 - No `read_id_uses`, at any level: a read id's uses are an eval arm's
   setting, never a project's ([`charter.md`](charter.md)).
 - `items_none`, `doubts`, `new_id`, `resources`, `charter`, `brief`,
@@ -321,6 +329,7 @@ line (ticket 0018).
 | `shuyi-crew announce --step` | nothing | | the step a project's `work-ticket` follows to announce; needs no `shuyi-crew.ron` |
 | `shuyi-crew pr <item>` | `land.pr_state`, then `land.pr_ready`, `{branch}` the run's branch, the second not while its worker is at work; on `github.com`, `gh` for each one not named | *The verdict of a pull request*, below | one line, at most 300 bytes: the item, its pull request, and `ready` (with the command's note), `waiting: <on what>`, `needs a fix: <what>`, `merged` (with its commit) or `closed` |
 | `shuyi-crew checks` | each of `checks`, on this session's share of the machine (*A build's share of the machine*, below), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
+| `shuyi-crew gates` | `gates.groups`, the changed paths on its standard input; then the steps of each check of `gates.list` that the call and the changes ask for, until one fails, what they print on standard error | `groups`: words; the steps: exit codes only | a table of the checks; exit 1 when one failed; [`gates.md`](gates.md) |
 | `shuyi-crew run -- <command> [<argument>...]` | nothing | | runs the command on this session's share of the machine (*A build's share of the machine*, below), in the folder it is called in; its streams and its exit code are the command's own; needs no `shuyi-crew.ron` |
 | `shuyi-crew run --report` | nothing | | the commands `run` kept, by the CPU they took, biggest first (*What a command took*, below) |
 | `shuyi-crew init game` | nothing | | writes a game's `shuyi-crew.ron` naming Shuyi Crew's own game commands, and its `work/` and `decisions/` folders; needs no `shuyi-crew.ron`, and refuses (exit 1, writing nothing) when one is there ([`game-items.md`](game-items.md), ticket 0111) |
@@ -911,9 +920,9 @@ print what they did before.
 
 ### A build's share of the machine
 
-A command that builds (each of `checks`, `land`'s `renumber`,
-`regenerate`, `bless` and `checks`, and whatever `shuyi-crew run --`
-starts) takes this session's share of the machine (ticket 0229), so ten
+A command that builds (each of `checks`, each step of `gates`, `land`'s
+`renumber`, `regenerate`, `bless` and `checks`, and whatever `shuyi-crew
+run --` starts) takes this session's share of the machine (ticket 0229), so ten
 builds don't each claim every core:
 
 - **The cores** divided by the runs at work in the journal, this
@@ -932,6 +941,10 @@ builds don't each claim every core:
   process the command starts inherits it; `Normal` leaves it at that of
   the `shuyi-crew` that starts it. A project whose tests fail for their
   time windows on a busy machine may need `Normal`.
+
+Inside one of these, `shuyi-crew gates` keeps the share it was given, and
+takes no second one (ticket 0275): `SHUYI_CREW_JOBS`, set for each command
+that gets a share, tells it the cores.
 
 `shuyi-crew run -- <command>` takes a program and its arguments, not a
 shell line: for one, `shuyi-crew run -- sh -c '<line>'`. It has no
@@ -1016,7 +1029,7 @@ timed out after 600s: `commands.items` (`cargo xtask tickets ready`)
 | A network git call: every `push`, `fetch` and `ls-remote` Shuyi Crew runs (a claim's ref, a release, `land`'s fetches, `id`'s reservations), but the next row's | `network_git_secs` |
 | A push that runs the project's pre-push hook: `land`'s and `push-main`'s, in a clone where git finds one (`core.hooksPath` counts). With no such hook they are the row above's, as is every push with `--no-verify` (ticket 0198) | `push_secs` |
 | A project command that answers a question: `items`, `footprint`, `conflicts`, `resources`, `new_id`, `charter`, `brief`, `sessions`, `done`, `ids.*`, `context.*`, `land.mechanical`, `land.pr_ready` (all of a course's at once, one deadline) | `command_secs` |
-| A project command that builds: each of `checks`, and `land.renumber`, `land.regenerate`, `land.bless` and `land.checks` | `checks_secs` |
+| A project command that builds: each of `checks`, each step of `gates`, and `land.renumber`, `land.regenerate`, `land.bless` and `land.checks` | `checks_secs` |
 | The wait for the store's lock ([`live-state.md`](live-state.md)) | `lock_wait_secs` |
 
 `land.pr_state` keeps its own limit, `land --wait` ([`land.md`](land.md));
@@ -1112,8 +1125,9 @@ nightly job says so in a notice and runs neither `footprint` nor
 Shuyi Crew plans its own tickets (ticket 0022): its root's
 [`shuyi-crew.ron`](../shuyi-crew.ron) names `cargo xtask tickets`
 commands and `AGENTS.md` rule 9's checks, and lands by pull request, side
-by side (`host_checks`, ticket 0211): `land` runs the format check and the
-ticket lint, and CI the rest.
+by side (`host_checks`, ticket 0211): `land` runs `shuyi-crew gates --fast`
+(the format check, the ticket lint and the size, ticket 0275), and CI the
+rest.
 
 It names `land.merge` (ticket 0132), so `land` merges a run's pull request
 once GitHub says it is open and no draft, which Shuyi Crew reads itself (it

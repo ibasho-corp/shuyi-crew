@@ -78,14 +78,16 @@ course with the `conduct` skill.
    ticket is written `engine#NNNN`, the game's `game#NNNN`. An
    `engine#` id may be a blocker here; a `crew#` id is never one in the
    engine.
-9. **Tests are the review.** Before pushing: `cargo fmt --all --check`,
-   `cargo clippy --workspace --all-targets -- -D warnings`, `cargo
-   xtask test-touched`, `cargo test --workspace --doc`, `cargo deny
-   check` and `cargo xtask ticket-lint`. cargo-nextest is the test
-   runner (`cargo install cargo-nextest --locked`); it runs no doctests,
-   so `cargo test --doc` runs them. `test-touched` runs the tests your
-   change touches and says which (ticket 0231); CI runs the whole suite
-   on every PR, on three systems, and builds the planner without `std`.
+9. **Tests are the review.** Before pushing: `shuyi-crew gates`. It runs
+   the `gates` list of `shuyi-crew.ron` (format, tickets, size, licenses,
+   clippy, tests, doctests) on your share of the machine, skips what your
+   change can't affect, and stops at the first failure
+   ([`docs/gates.md`](docs/gates.md), ticket 0275); `shuyi-crew gates
+   <name>` runs one of them. cargo-nextest is the test runner (`cargo
+   install cargo-nextest --locked`). Its `tests` check, `cargo xtask
+   test-touched`, runs the tests your change touches and says which
+   (ticket 0231); CI runs the whole suite on every PR, on three systems,
+   and builds the planner without `std`.
    Run it all yourself (`cargo nextest run --workspace`, about half an
    hour of CPU) only for a change whose reach you can't tell. Never
    weaken a gate to pass it.

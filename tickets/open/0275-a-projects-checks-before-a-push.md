@@ -66,7 +66,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/gates.rs`, `crates/shuyi-crew/src/changed.rs`, `crates/shuyi-crew/src/lib.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/tests/gates.rs`, `xtask/tests/workflows.rs`, `shuyi-crew.ron`, `AGENTS.md`, `docs/gates.md`, `docs/shuyi-crew-ron.md`, `changelog/0275.md`
+**Touches:** `crates/shuyi-crew/src/gates.rs`, `crates/shuyi-crew/src/gates_cmd.rs`, `crates/shuyi-crew/src/run.rs`, `crates/shuyi-crew/src/share.rs`, `README.md`, `crates/shuyi-crew/src/changed.rs`, `crates/shuyi-crew/src/lib.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/tests/gates.rs`, `xtask/tests/workflows.rs`, `shuyi-crew.ron`, `AGENTS.md`, `docs/gates.md`, `docs/shuyi-crew-ron.md`, `changelog/0275.md`
 
 **In:**
 - `shuyi-crew gates [--fast] [--push] [--all] [--list] [--base <rev>]

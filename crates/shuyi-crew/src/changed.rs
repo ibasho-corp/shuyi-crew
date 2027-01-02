@@ -30,6 +30,25 @@ pub fn left_base(root: &Path, base: &str, head: &str, merging: bool) -> Result<S
     git::text(root, &args)
 }
 
+/// Every path that the branch at `root` changed since it left `base`: what
+/// its commits change, and what the worktree does besides, as the one may
+/// undo the other. A renamed file is both of its paths.
+///
+/// # Errors
+///
+/// Git can't tell: why.
+pub fn paths(root: &Path, base: &str) -> Result<BTreeSet<String>, String> {
+    let committed = left_base(root, base, "HEAD", false)?;
+    let committed = Changed::to_commit(root, committed, "HEAD").files()?;
+    let here = left_base(root, base, "HEAD", true)?;
+    let here = Changed::to_worktree(root, here)?.files()?;
+    let files = committed.into_iter().chain(here);
+    Ok(files
+        .flat_map(|file| [Some(file.path), file.was])
+        .flatten()
+        .collect())
+}
+
 /// An index of its own beside a worktree's, and a folder for what a git that
 /// writes it stores, so that neither the worktree's index nor its objects
 /// change. Both go when it is dropped.
