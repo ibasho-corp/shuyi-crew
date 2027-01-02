@@ -559,7 +559,11 @@ first call gave, ticket 0134):
    and tried again at the next step. Before that it lets go of the claims
    of every landed run, and after it deletes the run's local branch once
    its tip is out, and runs the project's `land.landed` once
-   (ticket 0134, [`live-state.md`](live-state.md)).
+   (ticket 0134, [`live-state.md`](live-state.md)). Last, once the
+   launches are known, it moves the build folders of finished runs away,
+   which a process in the background deletes (ticket 0274,
+   [`live-state.md`](live-state.md), *When a finished run's build folders
+   go*): work that comes back builds once from nothing.
 3. It plans, and for each item admitted makes its worktree,
    `.worktrees/<item>` in the conductor's checkout (the folder ignores
    itself), on the branch the project's `graph` names (`crew/<id>`

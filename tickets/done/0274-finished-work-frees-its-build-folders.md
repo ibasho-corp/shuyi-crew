@@ -5,10 +5,10 @@ type: feature
 milestone: "0.5.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2027-01-02
 ---
 
 # 0274 — Finished work frees its build folders
@@ -88,7 +88,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/output.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/removal.rs`, `crates/shuyi-crew/src/kept.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/schemas/step.v1.json`, `crates/shuyi-crew/tests/output.rs`, `crates/shuyi-crew/tests/course.rs`, `docs/shuyi-crew-ron.md`, `docs/live-state.md`, `docs/course.md`, `shuyi-crew.ron`, `changelog/0274.md`
+**Touches:** `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/output.rs`, `crates/shuyi-crew/src/output/tests.rs`, `crates/shuyi-crew/src/detach.rs`, `crates/shuyi-crew/src/share.rs`, `crates/shuyi-crew/src/process.rs`, `crates/shuyi-crew/src/watch/question/tests.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/removal.rs`, `crates/shuyi-crew/src/kept.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/schemas/step.v1.json`, `crates/shuyi-crew/tests/output.rs`, `docs/shuyi-crew-ron.md`, `docs/live-state.md`, `docs/course.md`, `shuyi-crew.ron`, `changelog/0274.md`
 
 `output.rs` (both) is new.
 
@@ -196,37 +196,37 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] A run that `step` made, ended with `--waits merge`, its pull request
+- [x] A run that `step` made, ended with `--waits merge`, its pull request
       `ready`: after one step its build folder is gone, and its worktree,
       branch, commits, untracked files and claims are as they were.
-- [ ] The folder stays while the pull request is `waiting` or `needs a fix`,
+- [x] The folder stays while the pull request is `waiting` or `needs a fix`,
       a process runs in the worktree, the session shows a sign after its
       `finish`, the run is resumed by this very step, or the processes can't
       be listed.
-- [ ] `abandoned` frees at once; `capped`, `errored` and `ended-unfinished`
+- [x] `abandoned` frees at once; `capped`, `errored` and `ended-unfinished`
       free after six hours without a sign, not before; a new sign starts
       the six hours again.
-- [ ] Never touched, each a test: the main checkout as an abandoned run's
+- [x] Never touched, each a test: the main checkout as an abandoned run's
       worktree, the app's folder, one a chat sits in, one a person made, an
       open run with no `finish`.
-- [ ] Never touched, each a test: a build folder that is a link or a
+- [x] Never touched, each a test: a build folder that is a link or a
       junction, or lies behind one; one git doesn't ignore; one with a
       tracked file; one with a worktree inside. A link inside a build folder
       goes, and what it points to stays (on Windows with a junction).
-- [ ] On Windows, a file held open in the folder leaves all of it in place,
+- [x] On Windows, a file held open in the folder leaves all of it in place,
       and the next step after it is closed frees it.
-- [ ] `step` returns while the deletion still runs; a second step starts no
+- [x] `step` returns while the deletion still runs; a second step starts no
       second one; one killed halfway is finished after the next step.
-- [ ] A landed run closed by Crew with no end of its session loses its
+- [x] A landed run closed by Crew with no end of its session loses its
       worktree six hours after its last sign, and keeps it before that, and
       with a change or a process in it.
-- [ ] The line is said once, from 10 GiB on, and never wakes the conductor;
+- [x] The line is said once, from 10 GiB on, and never wakes the conductor;
       what is below is in a later line.
-- [ ] A project that names no `build_folders` gets the same answers and
+- [x] A project that names no `build_folders` gets the same answers and
       keeps the same folders as before, but for the landed worktree's rule.
-- [ ] The completion notes give, for one real build folder, the seconds of
+- [x] The completion notes give, for one real build folder, the seconds of
       CPU of the step and of the deletion.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -242,11 +242,33 @@ worktree's rule stands alone, should it be split.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each already written and each item starting with its
-id, or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+`output.rs` has all of it: whose folders may go (`may_go`, over the journal
+alone), the look at a folder (`Trees::fit`), the move into the store's
+`removing/`, and the process that deletes what is there. `step` calls it
+last, once it knows what it launches and resumes, and `remove_landed` calls
+it before a landed worktree is removed.
+
+**Measured** on a test repository whose worktree held a copy of this
+ticket's own `target/debug` (3,994 files, 2.3 GiB): the step took 0.11
+seconds of CPU (git's calls not counted), 1.3 seconds of time, most of it
+PowerShell starting the deletion. The deletion took 1.1 seconds of CPU at
+the below-normal priority. The next step took 0.08.
+
+Choices a reader wouldn't expect:
+
+- The steps' tests are in `tests/output.rs`, none in `tests/course.rs`: they
+  share one fixture, a worktree with a build folder.
+- A usage journaled after the end is no new sign for a run that may go at
+  once, and neither is the watcher's word that its pull request changed. Any
+  other event of the run or its branch is, and then the six hours count.
+- A run whose branch a later run took is left alone for good, as nobody can
+  say whose its folder is.
+- `freed` counts a run once in a line, however many folders it had. A
+  deletion killed halfway doesn't say what it had deleted by then.
+- The deletion is started as the supervisor of `land --detach` is, which now
+  takes a priority (`detach::launch_at`). `SHUYI_CREW_REMOVING_HELD` holds it
+  back for the tests.
+- "One killed halfway" is tested by what it leaves, half a folder and a free
+  lock, not by killing one.
+
+Follow-ups: none

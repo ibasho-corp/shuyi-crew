@@ -678,6 +678,7 @@ fn the_steps_answer_holds_something_only_to_do() {
     for (name, answer) in to_do {
         assert!(answer.asks(), "{name}");
     }
+    let freed = |runs, bytes| Some(crate::output::Freed { runs, bytes });
     let quiet = StepV1 {
         kept: vec![Kept {
             item: "0001".to_owned(),
@@ -686,6 +687,7 @@ fn the_steps_answer_holds_something_only_to_do() {
             why: "busy".to_owned(),
         }],
         notes: vec!["a".to_owned()],
+        freed: freed(1, 2),
         ..step()
     };
     assert!(!quiet.asks());
@@ -717,13 +719,18 @@ fn the_steps_answer_holds_something_only_to_do() {
     // What a step that ended nothing noted is said by the next, once.
     let later = StepV1 {
         notes: vec!["a".to_owned(), "b".to_owned()],
+        freed: freed(3, 4),
         ..step()
     };
     let earlier = StepV1 {
         notes: vec!["c".to_owned(), "a".to_owned()],
+        freed: freed(1, 2),
         ..step()
     };
-    assert_eq!(later.after(earlier).notes, ["c", "a", "b"]);
+    assert!(earlier.did_any());
+    let both = later.after(earlier);
+    assert_eq!(both.notes, ["c", "a", "b"]);
+    assert_eq!(both.freed, freed(4, 6));
 }
 
 /// Ticket 0295: one with no item, at a commit, and whether the user was told

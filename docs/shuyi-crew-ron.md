@@ -74,6 +74,10 @@ on standard error and exits 0, doing nothing, but those that need none:
         // The environment variables a command that builds hears its share
         // of the cores in, default none (ticket 0229).
         jobs_env: [String, ...],
+        // The folders of a worktree that a build writes again, such as
+        // "target", default none: a finished run's are deleted (ticket
+        // 0274, *The build folders of finished work*).
+        build_folders: [String, ...],
         // Its priority, default `BelowNormal`.
         priority: Normal | BelowNormal,
     )>,
@@ -939,6 +943,25 @@ Windows `run` first makes the hard link `land` makes
 folder above; a `shuyi-crew.ron` that doesn't read is an error, and the
 command doesn't run. Commands that answer a question (`items`,
 `land.pr_state`) take no share: someone waits on them.
+
+### The build folders of finished work
+
+Finished work that waits for its merge needs its code, not what it built.
+`session.build_folders` names the folders a build writes again, and `step`
+deletes them from the worktrees of finished runs (ticket 0274). Without it
+none is deleted before its worktree goes.
+
+- **What it names** is a folder inside the worktree, a relative path with
+  `/`: `target`, `web/node_modules`. An absolute path, `..`, `.git`, an
+  empty one and a glob are refused. It is read from the conductor's
+  checkout, never from an item's branch.
+- **When** a folder goes, and what keeps it, is in
+  [`live-state.md`](live-state.md) (*When a finished run's build folders
+  go*).
+- **What it costs.** Work that comes back to such a worktree builds once
+  from nothing. Whatever else a worker left in a build folder is gone, so a
+  file to keep doesn't belong there.
+- A `shuyi-crew` older than this field refuses a file that has it.
 
 ### What a command took
 
