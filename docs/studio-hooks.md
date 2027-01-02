@@ -63,7 +63,8 @@ name stays an alias.
   past env assignments (`A=b`) and `git`'s own options (`-C <dir>`, `-c
   <k=v>`, `--no-pager`). A segment whose first word isn't `git` is no git
   call: `echo git commit` isn't a commit. A `git push` claims nothing,
-  and is noted (*The main chat's branches*, below). A segment that changes folder (`cd`, `chdir`, `pushd`,
+  is noted (*The main chat's branches*, below) and may be told its size (*A
+  pull request's size*). A segment that changes folder (`cd`, `chdir`, `pushd`,
   `Set-Location`, `sl`, `Push-Location`) moves the git calls after it
   that run only where it ran, and their `-C` is taken from there (ticket
   0101). `&&` and `||` are read left to right at one precedence, as a
@@ -242,6 +243,14 @@ is (ticket 0200); any other `git merge` claims nothing. The claim is
 made, as the commit would make it. A claim that made nothing (a push that
 timed out, a pending claim that never finished) denies the call: `claim
 --staged` refuses the commit then too.
+
+**A pull request's size** (ticket 0273). In a project with a `pr_size`
+section, a `git commit` or a `git push` that takes its branch past `warn` or
+`limit` gets one line of context, after the claim's own if there is one
+([`pr-size.md`](pr-size.md#told-before-the-commit)). It is counted after the
+claim, for 10 seconds at most and never past the hook's twentieth, so the
+size is given up before the claim is: what can't be counted says nothing. It
+never denies.
 
 **The main chat's branches** (ticket 0295). On Claude Code, a `git commit`
 or a `git push` of the session that conducts, its sub-agents' included as

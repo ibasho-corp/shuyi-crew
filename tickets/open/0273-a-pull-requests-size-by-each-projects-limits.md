@@ -75,7 +75,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/pr_size.rs`, `crates/shuyi-crew/src/changed.rs`, `crates/shuyi-crew/src/lib.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/tests/pr_size.rs`, `crates/shuyi-crew/tests/hook.rs`, `.github/workflows/ci.yml`, `shuyi-crew.ron`, `docs/pr-size.md`, `docs/shuyi-crew-ron.md`, `docs/studio-hooks.md`, `changelog/0273.md`
+**Touches:** `crates/shuyi-crew/src/pr_size.rs`, `crates/shuyi-crew/src/pr_size_cmd.rs`, `crates/shuyi-crew/src/size_hook.rs`, `crates/shuyi-crew/src/changed.rs`, `crates/shuyi-crew/src/git.rs`, `crates/shuyi-crew/src/joined.rs`, `crates/shuyi-crew/src/tickets/pull_request.rs`, `crates/shuyi-crew/src/lib.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/tests/pr_size.rs`, `crates/shuyi-crew/tests/hook.rs`, `.github/workflows/ci.yml`, `shuyi-crew.ron`, `docs/pr-size.md`, `docs/shuyi-crew-ron.md`, `docs/studio-hooks.md`, `changelog/0273.md`, `README.md`
 
 **In:**
 - `shuyi-crew pr-size [--base <rev>] [--title <t>] [--branch <b>]
@@ -152,21 +152,21 @@ None.
 
 ## Acceptance criteria
 
-- [ ] One branch of 2,000 counted lines: with the engine's section and no
+- [x] One branch of 2,000 counted lines: with the engine's section and no
       reason, `--strict` exits 1; with a `Size:` line it passes; with the
       game's section it passes with no warning, and warns at 2,001.
-- [ ] Each setting has a case with it and one without.
-- [ ] A block moved between two files counts once with `moved_once` and
+- [x] Each setting has a case with it and one without.
+- [x] A block moved between two files counts once with `moved_once` and
       twice without.
-- [ ] The hook speaks at the commit that crosses a number and not at the
+- [x] The hook speaks at the commit that crosses a number and not at the
       next one, and never denies.
-- [ ] Broken git, or no `origin`: the command says in one line that it
+- [x] Broken git, or no `origin`: the command says in one line that it
       couldn't measure; the hook says nothing, and the commit goes ahead.
-- [ ] No `pr_size` section: the command exits 0 with one line, and the
+- [x] No `pr_size` section: the command exits 0 with one line, and the
       hook's answers are byte for byte today's.
-- [ ] The hook stays within its 30-second timeout on a branch of 1,000
+- [x] The hook stays within its 30-second timeout on a branch of 1,000
       changed files, and gives up on the size, not on the claim, first.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -177,10 +177,29 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each already written and each item starting with its
-id, or saying `Follow-ups: none`. A criterion that wasn't done stays
-unticked, `- [ ] ~~…~~ (not done: moved to NNNN)` or `(not done:
-dropped, <why>)`.)*
+`shuyi-crew pr-size` and the hook's line, by the `pr_size` section: what git
+says a branch changed is in `crates/shuyi-crew/src/changed.rs`, the settings,
+the count and the `Size:` line in `pr_size.rs`, the command in
+`pr_size_cmd.rs`, and the hook's part in `size_hook.rs`.
+
+Choices a reader wouldn't expect:
+
+- No file is opened to count it, not even one git doesn't track yet, which
+  Scope would allow: git counts those too, through a copy of the index in
+  the temporary folder. A block moved into such a file is so found as well.
+- The hook measures what the commit will record: the command's own `git add`,
+  `-a` and named paths are done on that copy. Where the words don't say it
+  (`git add -p`, a variable), it says nothing, and the push is measured.
+- A push is measured against what `origin` has of the branch, so the first
+  push of a branch past a number is told again, once, after the commit was.
+- On the project's main branch the hook says nothing.
+- A hook knows no title, so a branch of no known kind that changes only
+  `ticket_paths` counts as one that only writes tickets.
+- What can't be measured exits 1 with `--strict` and 0 without, as CI must
+  not pass what it couldn't count.
+- `NeedsReason` without a `tickets` section is a config error: no ticket is
+  read there.
+- A block moved to a file that is left out or counted apart counts where it
+  left, or it would count nowhere.
+
+Follow-ups: none

@@ -60,6 +60,10 @@ pub struct Config {
     /// ticket 0271, `docs/tickets.md`); without it no ticket file is read.
     #[serde(default)]
     pub tickets: Option<shuyi_crew::tickets::Rules>,
+    /// How big a pull request may be (`shuyi-crew pr-size`, ticket 0273,
+    /// `docs/pr-size.md`); without it none is measured.
+    #[serde(default)]
+    pub pr_size: Option<shuyi_crew::pr_size::Settings>,
 }
 
 /// `retry`: the fix attempts an item gets after its first run fails,
@@ -830,6 +834,9 @@ fn check(config: &Config) -> Result<(), (String, String)> {
     if let Some(tickets) = &config.tickets {
         tickets.check()?;
     }
+    if let Some(pr_size) = &config.pr_size {
+        pr_size.check(config.tickets.is_some())?;
+    }
     let land = &config.land;
     check_land(land)?;
     let c = &config.commands;
@@ -1055,6 +1062,7 @@ mod tests {
                 retry: Retry::default(),
                 course: CourseRules::default(),
                 tickets: None,
+                pr_size: None,
                 crew: None,
             }
         );
@@ -1503,6 +1511,26 @@ mod tests {
         assert_names(&with_tickets("Some((blocks: 3))"), "tickets.blocks");
         let error = error(&with_tickets("Some((block: true))"));
         assert!(error.contains("`block`"), "{error}");
+    }
+
+    /// Ticket 0273: as `tickets`, and one setting of it needs that section.
+    #[test]
+    fn pr_size_is_read_left_out_is_none_and_its_errors_name_their_field() {
+        assert_eq!(parse(GOOD).map(|c| c.pr_size), Ok(None));
+        let with_size = |size: &str| with("commands: (", &format!("{size}, commands: ("));
+        let read = parse(&with_size("pr_size: Some((warn: Some(5)))"));
+        let read = read.map(|c| c.pr_size.map(|s| (s.warn, s.limit, s.moved_once)));
+        assert_eq!(read, Ok(Some((Some(5), None, false))));
+        let below = with_size("pr_size: Some((warn: Some(5), limit: Some(4)))");
+        assert_names(&below, "pr_size.limit");
+        assert_names(
+            &with_size("pr_size: Some((left_out: 3))"),
+            "pr_size.left_out",
+        );
+        let reason = "pr_size: Some((over_limit: NeedsReason))";
+        assert_names(&with_size(reason), "pr_size.over_limit");
+        let read = parse(&with_size(&format!("tickets: Some(()), {reason}")));
+        assert!(read.is_ok(), "{read:?}");
     }
 
     #[test]
