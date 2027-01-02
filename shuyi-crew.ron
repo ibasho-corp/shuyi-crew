@@ -76,6 +76,12 @@
         ready_on_landing: true,
         written_follow_ups: true,
     )),
+    // A pull request's size is shown and has no limit: a line count alone is
+    // no reason to cut (tickets/README.md, *Splitting*; ticket 0273,
+    // docs/pr-size.md).
+    pr_size: Some((
+        apart: ["tickets/**"],
+    )),
     land: (
         to: PullRequest,
         // CI runs every check on each pull request, so finished tickets

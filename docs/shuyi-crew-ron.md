@@ -181,6 +181,11 @@ on standard error and exits 0, doing nothing, but those that need none:
     // Left out, Shuyi Crew reads no ticket file. A `shuyi-crew` from before
     // this section refuses a file that has it.
     tickets: Option<(...)>,
+    // How big a pull request may be, for `shuyi-crew pr-size` and Shuyi
+    // Studio's hook: its settings and their defaults are docs/pr-size.md's
+    // (ticket 0273). Left out, none is measured. A `shuyi-crew` from before
+    // this section refuses a file that has it.
+    pr_size: Option<(...)>,
     // The commands behind `shuyi-crew context`'s sections (docs/context.md),
     // each optional. Left out, `decisions`, `outlines` or `docs` is the
     // item's paths only, and `item` is the item's id and a line to read it
@@ -249,6 +254,8 @@ What the program checks when it reads the file:
   `<owner>/<repository>`; each `since` is a date;
   `types`, `nick_input` and `models.now` aren't empty; each form of
   `pull_requests.works`, and its `branch`, has one `{id}`.
+- `pr_size.limit` isn't below `warn`; `over_limit: NeedsReason` goes with a
+  `tickets` section; no glob is empty.
 - No `read_id_uses`, at any level: a read id's uses are an eval arm's
   setting, never a project's ([`charter.md`](charter.md)).
 - `items_none`, `doubts`, `new_id`, `resources`, `charter`, `brief`,
@@ -1134,6 +1141,12 @@ by this rule.
 as CI runs it, it also holds the pull request to its title (ticket 0272):
 `[NNNN] …` finishes that ticket, `Ticket NNNN: …` and `Tickets NNNN, NNNN:
 …` change only tickets, `Release …` and the bots' branches have none.
+
+**A pull request's size is only shown here** (ticket 0273,
+[`pr-size.md`](pr-size.md)): the `pr_size` section names no number, as
+`tickets/README.md`'s *Splitting* says a line count alone is no reason to
+cut, and counts the tickets apart. CI's `tickets` job prints it. It is
+another count than `tickets pr-ready`'s, which says whether a review is due.
 
 ### Feedback outside the threads
 

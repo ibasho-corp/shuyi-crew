@@ -138,6 +138,16 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BRANCH: ${{ github.head_ref }}
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      # How big the pull request is (ticket 0273, docs/pr-size.md). This
+      # repository has no limit, so it only shows.
+      - name: The pull request's size
+        if: ${{ github.event_name == 'pull_request' }}
+        run: >-
+          cargo run --quiet --locked -p shuyi-crew -- pr-size --base HEAD^1
+          --title "$PR_TITLE" --branch "$PR_BRANCH"
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BRANCH: ${{ github.head_ref }}
       - name: The ticket lint
         if: ${{ github.event_name != 'pull_request' }}
         run: cargo xtask ticket-lint
