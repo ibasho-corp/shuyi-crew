@@ -1,5 +1,5 @@
 ---
-id: "0312"
+id: "0313"
 title: "A wait for one's own merge starts no second listener while the watcher hears the pull request, and its test says who started one"
 type: bug
 change: fix
@@ -12,7 +12,7 @@ nick_input: none
 completed:
 ---
 
-# 0312 — A wait starts no second listener
+# 0313 — A wait starts no second listener
 
 ## Context
 
@@ -54,7 +54,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/unwatched.rs`, `crates/shuyi-crew/tests/hosted.rs`, `changelog/0312.md`
+**Touches:** `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/unwatched.rs`, `crates/shuyi-crew/tests/hosted.rs`, `changelog/0313.md`
 
 **In:**
 - Find which of the two started it, by having the stand-in listener write the
