@@ -205,10 +205,3 @@ Choices a reader wouldn't expect:
   left, or it would count nowhere.
 
 Follow-ups: none
-
-## Progress
-
-Done: the code, and the fixes for the one CodeRabbit round on pull request
-273. Left: its CI on the last push, then `shuyi-crew land 0273`, which
-leaves the merge to the user, as `shuyi-crew.ron` changes. Pull request 271
-changes that file too: whichever merges second merges `origin/main` first.
