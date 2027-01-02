@@ -5,10 +5,10 @@ type: feature
 milestone: "0.5.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: ["0272"]
 nick_input: none
-completed:
+completed: 2027-01-02
 ---
 
 # 0273 — A pull request's size, by each project's own limits
