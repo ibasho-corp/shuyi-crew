@@ -240,6 +240,27 @@ A suggested plan.
 **Estimated size:** large, about 900 lines, half of them tests. The landed
 worktree's rule stands alone, should it be split.
 
+## Progress
+
+- Done: the code, its tests, the docs and the archive. Pull request #271
+  is open, not a draft, Auto-fix on, every check green at `b85717c3`.
+  The report is written and recorded, and `land` ran once: it pushed the
+  branch and said the user merges this one (it changes `shuyi-crew.ron`).
+- Under way: CodeRabbit's one review, asked for once the checks were
+  green and still pending at this note. Never ask for it again.
+- Next: read that review, fix what is real, answer the rest once and
+  resolve its threads; then a fresh read id and `shuyi-crew land 0274`,
+  which says again that the user merges it. Stop there.
+- This note is a commit made after the push, so origin lacks it: `land`
+  pushes it, and the checks run again.
+- Learned: `cargo xtask tickets pr-ready` kept saying `settling` for
+  minutes with GitHub's own answer `CLEAN`, after `main` moved to
+  `afaced62`. The size of the change was counted by hand instead: about
+  1,000 lines of shipping code, so a review was due.
+- Learned: `test-touched` stopped here at a timed test of `hosted`
+  (`a_remote_that_hangs_holds_up_nothing_already_found`) on a full
+  machine. Alone it passed, and so did CI.
+
 ## Completion notes
 
 `output.rs` has all of it: whose folders may go (`may_go`, over the journal
