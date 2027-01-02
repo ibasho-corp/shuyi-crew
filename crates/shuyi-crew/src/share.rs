@@ -121,7 +121,7 @@ impl Share {
 
 /// `program` at `priority`. `Normal` leaves it at this process's own.
 #[cfg(windows)]
-fn at_priority(program: &OsStr, priority: Priority) -> Command {
+pub fn at_priority(program: &OsStr, priority: Priority) -> Command {
     /// `BELOW_NORMAL_PRIORITY_CLASS`: a process started without a class of
     /// its own by one of this class gets it too.
     const BELOW_NORMAL: u32 = 0x0000_4000;
@@ -137,7 +137,7 @@ fn at_priority(program: &OsStr, priority: Priority) -> Command {
 /// `nice` becomes the program it runs, so its process and its exit are the
 /// program's.
 #[cfg(not(windows))]
-fn at_priority(program: &OsStr, priority: Priority) -> Command {
+pub fn at_priority(program: &OsStr, priority: Priority) -> Command {
     if priority == Priority::Normal {
         return process::command(program);
     }

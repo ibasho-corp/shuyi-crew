@@ -257,6 +257,11 @@ impl Config {
         self.session.as_ref().and_then(|s| s.need().ok())
     }
 
+    /// The folders a build writes again, `session.build_folders`.
+    pub fn build_folders(&self) -> &[String] {
+        self.session.as_ref().map_or(&[], |s| &s.build_folders)
+    }
+
     /// Whether the file itself says what memory a session needs.
     pub fn sets_memory(&self) -> bool {
         self.session
@@ -288,6 +293,10 @@ pub struct Session {
     /// the cores in (ticket 0229); one already set stays.
     #[serde(default)]
     pub jobs_env: Vec<String>,
+    /// The folders of a worktree that a build writes again, such as
+    /// `target`: a finished run's are deleted (ticket 0274).
+    #[serde(default)]
+    pub build_folders: Vec<String>,
     /// The priority of a command that builds.
     #[serde(default)]
     pub priority: Priority,
@@ -690,6 +699,34 @@ fn check_crew(config: &Config) -> Result<(), (String, String)> {
     Ok(())
 }
 
+/// Refuses a `session.build_folders` entry that is no plain path inside a
+/// worktree: what it names is deleted (ticket 0274).
+fn check_build_folder(folder: &str) -> Result<(), &'static str> {
+    if folder.trim().is_empty() {
+        return Err("is empty");
+    }
+    if folder.starts_with('/') || folder.contains(':') {
+        return Err("is no relative path");
+    }
+    if folder.contains('\\') {
+        return Err("has a `\\`, and its parts are parted by `/`");
+    }
+    if folder.contains(['*', '?', '[', ']', '{', '}', '!']) {
+        return Err("is a glob");
+    }
+    for part in folder.split('/') {
+        // Windows drops the dots and spaces a name ends in.
+        let name = part.trim_end_matches(['.', ' ']).to_ascii_lowercase();
+        if name.is_empty() {
+            return Err("has a part that is empty, `.` or `..`");
+        }
+        if name == ".git" || name == "git~1" {
+            return Err("is git's own");
+        }
+    }
+    Ok(())
+}
+
 /// `session` and `deadlines`: each amount at least 1.
 fn check_amounts(config: &Config) -> Result<(), (String, String)> {
     if let Some(session) = &config.session {
@@ -712,6 +749,13 @@ fn check_amounts(config: &Config) -> Result<(), (String, String)> {
                     session.jobs_env[i]
                 ),
             ));
+        }
+        for (i, folder) in session.build_folders.iter().enumerate() {
+            if let Err(why) = check_build_folder(folder) {
+                let why =
+                    format!("`{folder}` {why}: a folder inside the worktree, such as `target`");
+                return Err((format!("session.build_folders[{i}]"), why));
+            }
         }
     }
     let d = config.deadlines;
@@ -1161,6 +1205,45 @@ mod tests {
             assert_names(&text, "session.jobs_env[1]");
         }
         assert_names(&with_session("Some((priority: Low))"), "session.priority");
+    }
+
+    /// Ticket 0274: what a `build_folders` entry names is deleted.
+    #[test]
+    fn a_build_folder_is_a_plain_path_inside_the_worktree() {
+        let none = parse(GOOD).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(none.build_folders(), Vec::<String>::new());
+        let good = with_session("Some((build_folders: [\"target\", \"web/.cache\"]))");
+        let good = parse(&good).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(good.build_folders(), ["target", "web/.cache"]);
+        for bad in [
+            "",
+            " ",
+            "/target",
+            "C:/target",
+            "C:target",
+            "a\\b",
+            "..",
+            "../x",
+            "a/../..",
+            ".",
+            "a/./b",
+            "a//b",
+            "target/",
+            ".git",
+            ".GIT",
+            ".git.",
+            "a/.git",
+            ".git/worktrees",
+            "git~1",
+            "*",
+            "tar?et",
+            "[t]arget",
+            "{a,b}",
+            "...",
+        ] {
+            let text = with_session(&format!("Some((build_folders: [\"ok\", {bad:?}]))"));
+            assert_names(&text, "session.build_folders[1]");
+        }
     }
 
     #[test]

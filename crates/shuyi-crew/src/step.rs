@@ -30,6 +30,7 @@ use crate::config::Config;
 use crate::course;
 use crate::git;
 use crate::landing::{self, LandedRow, Landing};
+use crate::output::{self, Freed};
 use crate::plan;
 use crate::report;
 use crate::run::check_id;
@@ -238,6 +239,10 @@ pub struct StepV1 {
     pub removed: Vec<Removed>,
     /// The landed items' worktrees kept, each with why (git's reason).
     pub kept: Vec<Kept>,
+    /// What the build folders of finished work held that were deleted since
+    /// this was last said (ticket 0274). Left out under 10 GiB.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub freed: Option<Freed>,
     /// The workers to launch: each item this call started.
     pub launches: Vec<LaunchRow>,
     /// The idle runs the plan offers again (a session ended with the start
@@ -297,6 +302,7 @@ impl StepV1 {
             branches: _,
             removed: _,
             kept: _,
+            freed: _,
             launches,
             resume,
             waiting: _,
@@ -327,6 +333,7 @@ impl StepV1 {
     /// Whether it cleaned up or noted anything.
     pub fn did_any(&self) -> bool {
         !(self.removed.is_empty() && self.branches.is_empty() && self.notes.is_empty())
+            || self.freed.is_some()
     }
 
     /// Takes in what only `earlier`, a step that ended no wait, can say: what
@@ -338,6 +345,10 @@ impl StepV1 {
         self.notes = notes;
         self.removed.splice(0..0, earlier.removed);
         self.branches.splice(0..0, earlier.branches);
+        self.freed = match (earlier.freed, self.freed) {
+            (Some(a), Some(b)) => Some(a.and(b)),
+            (a, b) => a.or(b),
+        };
         self
     }
 }
@@ -627,7 +638,8 @@ pub fn prose(answer: &StepV1, rows: &str) -> String {
         )]
     });
     let watching = answer.watching.clone();
-    let mut lines = [rows_prose(answer, rows), landed, prs, watching].concat();
+    let freed = answer.freed.as_ref().map(Freed::line).into_iter().collect();
+    let mut lines = [rows_prose(answer, rows), landed, freed, prs, watching].concat();
     // What is owed (ticket 0136) takes the room they leave, or is a count.
     let used: usize = lines.iter().map(|l| l.len() + 1).sum();
     let left = crate::prose::limit()
@@ -925,7 +937,7 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
 
     // Read before the plan: a run whose pull request needs the base taken
     // in has work again (ticket 0212).
-    let again = pull_requests(root, config, &store.events()?, args.answered, &mut answer);
+    let (again, read) = pull_requests(root, config, &store.events()?, args.answered, &mut answer);
     over.extend(again.keys().cloned());
 
     let planned = plan::wave_again(root, config, args.agents, None, Some(&over), &again)?;
@@ -1015,7 +1027,35 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
     let next: Vec<&str> = answer.launches.iter().map(|l| l.item.as_str()).collect();
     answer.landed = landing::rows(&landings, since, &next);
     watched(root, config, &store, &events, &mut answer);
+    free_build_folders(root, config, &store, &read, &mut answer);
     Ok((answer, planned))
+}
+
+/// Says what was freed since the last step, moves away the build folders of
+/// the runs finished with by now, none that `answer` launches or resumes
+/// (`read` the pull requests it read), and starts their deletion (ticket
+/// 0274). What fails is the next step's, and stops no launch.
+fn free_build_folders(
+    root: &Path,
+    config: &Config,
+    store: &Store,
+    read: &output::Read,
+    answer: &mut StepV1,
+) {
+    let rows = answer.launches.iter().chain(&answer.resume);
+    let busy = rows
+        .chain(&answer.unlaunched)
+        .map(|r| r.start.clone())
+        .collect();
+    let said = output::freed(store).map(|freed| answer.freed = freed);
+    let moved = store
+        .events()
+        .and_then(|events| output::free(root, config, store, &events, read, &busy));
+    for done in [said, moved, output::start(root, store)] {
+        if let Err(e) = done {
+            eprintln!("shuyi-crew: warning: finished work's build folders: {e}");
+        }
+    }
 }
 
 /// Names in `answer` the open pull requests that aren't watched live (ticket
@@ -1100,10 +1140,13 @@ pub fn one(
     let since = events.last().map_or(0, landing::number);
     let mut answer = StepV1::default();
     let (_, mut over) = finish_landings(root, config, &store, since, &mut answer)?;
+    if let Err(e) = output::start(root, &store) {
+        eprintln!("shuyi-crew: warning: finished work's build folders: {e}");
+    }
     // As the step has it: a run whose pull request needs the base taken in
     // has work again, and a place (ticket 0212). The chat's own comes first.
     let events = store.events()?;
-    let again = pull_requests(root, config, &events, true, &mut answer);
+    let (again, _) = pull_requests(root, config, &events, true, &mut answer);
     let own = open_starts(&events).into_iter().find_map(|s| {
         let line = again.get(&s.id)?;
         (session_of(&events, s).as_ref() == Some(&asker.session))
@@ -1210,20 +1253,20 @@ fn still_open(
 /// The line of each open pull request, in `answer` unless the caller said
 /// them (`answered`): the runs that wait for their merge and need the base
 /// taken in, each start with its line. Read all the same where items land
-/// side by side, as those are offered again.
+/// side by side, as those are offered again. And the lines themselves.
 fn pull_requests(
     root: &Path,
     config: &Config,
     events: &[Event],
     answered: bool,
     answer: &mut StepV1,
-) -> BTreeMap<String, String> {
+) -> (BTreeMap<String, String>, output::Read) {
     let merging: Vec<&Event> = open_starts(events)
         .into_iter()
         .filter(|s| waits(events, s) == Some(Waits::Merge))
         .collect();
     if answered && (merging.is_empty() || !config.land.side_by_side()) {
-        return BTreeMap::new();
+        return (BTreeMap::new(), output::Read::default());
     }
     let prs = crate::ready::lines(root, config, events);
     let again = prs
@@ -1237,9 +1280,10 @@ fn pull_requests(
         })
         .collect();
     if !answered {
-        answer.prs = prs;
+        answer.prs.clone_from(&prs);
     }
-    again
+    let after = events.len();
+    (again, output::Read { prs, after })
 }
 
 /// What `step` does of each landing before it plans, so the plan sees
@@ -1800,10 +1844,18 @@ fn remove_landed(
         {
             continue;
         }
-        let removed = match at_work(&events, worktree) {
-            Some(why) => Err(why),
-            None => crate::removal::remove(root, Path::new(worktree)),
-        };
+        let path = Path::new(worktree);
+        let removed = at_work(&events, worktree)
+            .map_or(Ok(()), Err)
+            .and_then(|()| {
+                // Not one whose removal was cut off: git may not know it. What
+                // stops this stops the removal, which says why.
+                if !crate::removal::begun(path) {
+                    let is_done = |events: &[Event]| is_still_done(events, start);
+                    let _ = output::free_landed(root, config, store, path, &start.id, is_done);
+                }
+                crate::removal::remove(root, path)
+            });
         match removed {
             Ok(()) => {
                 answer.removed.push(Removed {
@@ -1889,25 +1941,11 @@ fn landings<'e>(events: &'e [Event], start: &'e Event) -> impl Iterator<Item = O
 
 /// Why a worker may still be at work in the landed `worktree` (ticket 0215),
 /// `None` when each run there is known to have ended and no process runs in
-/// it. A run's worker or conductor that wrote its `finish` said so. Shuyi
-/// Crew itself closes a run at its merge without asking its worker, so then
-/// the session's own end must be journaled. A worker between two commands
-/// has no process, so that look alone proves nothing.
+/// it. A worker between two commands has no process, so that look alone
+/// proves nothing: [`unended`] comes first.
 fn at_work(events: &[Event], worktree: &str) -> Option<String> {
-    let unended = events.iter().find(|s| {
-        matches!(&s.kind, Kind::Start { worktree: w, .. } if w == worktree)
-            && landed(events, s)
-            && landings(events, s).all(crate::merged::closed_here)
-            && !session_ended(events, s)
-    });
-    if let Some(start) = unended {
-        let item = start_item(start).map_or("", String::as_str);
-        return Some(format!(
-            "its run {id} was closed at its merge and no end of its worker's session is \
-             journaled, so it may still be at work; once it has ended, journal its usage \
-             (`shuyi-crew journal usage {item} --start {id} ...`)",
-            id = start.id
-        ));
+    if let Some(why) = unended(events, worktree) {
+        return Some(why);
     }
     // Where a removal cut off left it, too: that is what would be emptied.
     let worktree = Path::new(worktree);
@@ -1921,11 +1959,65 @@ fn at_work(events: &[Event], worktree: &str) -> Option<String> {
         })
 }
 
+/// Why the journal doesn't say that each landed run of `worktree` has ended.
+/// A run's worker or conductor that wrote its `finish` said so. Shuyi Crew
+/// itself closes a run at its merge without asking its worker, so then the
+/// session's own end must be journaled. Of a worktree it made, none is waited
+/// for past six hours since the landing and the run's last sign (ticket
+/// 0274).
+fn unended(events: &[Event], worktree: &str) -> Option<String> {
+    let now = crate::detach::now();
+    let is_past = |s: &Event| {
+        matches!(
+            &s.kind,
+            Kind::Start {
+                harness: Some(_),
+                ..
+            }
+        ) && output::is_quiet(events, s, now)
+    };
+    let unended = events.iter().find(|s| {
+        matches!(&s.kind, Kind::Start { worktree: w, .. } if w == worktree)
+            && landed(events, s)
+            && landings(events, s).all(crate::merged::closed_here)
+            && !session_ended(events, s)
+            && !is_past(s)
+    });
+    if let Some(start) = unended {
+        let item = start_item(start).map_or("", String::as_str);
+        return Some(format!(
+            "its run {id} was closed at its merge and no end of its worker's session is \
+             journaled, so it may still be at work; once it has ended, journal its usage \
+             (`shuyi-crew journal usage {item} --start {id} ...`){or}",
+            or = match &start.kind {
+                Kind::Start {
+                    harness: Some(_), ..
+                } => "; else it goes six hours after its last sign",
+                _ => "",
+            },
+            id = start.id
+        ));
+    }
+    None
+}
+
+/// Whether the worktree of the landed `start` is still nobody's, by the
+/// journal's `events` read again.
+fn is_still_done(events: &[Event], start: &Event) -> bool {
+    let Kind::Start { worktree, .. } = &start.kind else {
+        return false;
+    };
+    let on_it = |s: &&Event| matches!(&s.kind, Kind::Start { worktree: w, .. } if w == worktree);
+    landed(events, start)
+        && !open_starts(events).iter().any(on_it)
+        && unended(events, worktree).is_none()
+}
+
 /// Whether the journal says the last session of `start`'s run ended: a
 /// `finish` that ends a session, or that session's usage, with no sign of a
 /// session after it (a new handle, a question or its answer, a claim of its
 /// branch).
-fn session_ended(events: &[Event], start: &Event) -> bool {
+pub fn session_ended(events: &[Event], start: &Event) -> bool {
     let Some(from) = events.iter().position(|e| e.id == start.id) else {
         return false;
     };
