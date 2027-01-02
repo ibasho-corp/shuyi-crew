@@ -441,7 +441,13 @@ mod tests {
         ] {
             assert!(builds(field), "{field}");
             let command = ProjectCommand::new(field, "make -j{jobs}", &[]);
-            let jobs = Share::here().jobs;
+            // These tests may run inside a `gates` too.
+            let share = if field.starts_with(GATE) {
+                Share::given_or_here()
+            } else {
+                Share::here()
+            };
+            let jobs = share.jobs;
             assert!(command.share.is_some(), "{field}");
             assert_eq!(command.line, format!("make -j{jobs}"), "{field}");
         }
