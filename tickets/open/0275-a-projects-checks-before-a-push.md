@@ -144,20 +144,20 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A run stops at the first failure, prints its hint, names the checks
+- [x] A run stops at the first failure, prints its hint, names the checks
       left, and exits 1.
-- [ ] A change to a document alone skips the checks whose paths or groups
+- [x] A change to a document alone skips the checks whose paths or groups
       it isn't in, and the summary says each was skipped and why.
-- [ ] A `groups` command that fails skips nothing.
-- [ ] `--fast`, `--push`, `--all` and a name each run what they say, and
+- [x] A `groups` command that fails skips nothing.
+- [x] `--fast`, `--push`, `--all` and a name each run what they say, and
       `--list` runs nothing.
-- [ ] Inside `shuyi-crew run` and `land` it uses the share it was given.
-- [ ] No `gates` section: exit 0 with one line, and `checks` and `land`
+- [x] Inside `shuyi-crew run` and `land` it uses the share it was given.
+- [x] No `gates` section: exit 0 with one line, and `checks` and `land`
       answer as before.
-- [ ] `shuyi-crew gates` in this repository runs all that rule 9 asked
+- [x] `shuyi-crew gates` in this repository runs all that rule 9 asked
       for by hand, and a new CI job with no check in the list fails a
       test.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -169,10 +169,28 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each already written and each item starting with its
-id, or saying `Follow-ups: none`. A criterion that wasn't done stays
-unticked, `- [ ] ~~…~~ (not done: moved to NNNN)` or `(not done:
-dropped, <why>)`.)*
+`shuyi-crew gates` is in `gates_cmd.rs`; the section and which checks run
+are in the library's `gates.rs`, which `xtask` reads too.
+
+Choices a reader wouldn't expect:
+
+- A check given by name runs whatever changed, and takes no flag. A check
+  that `--fast` or the lack of `--push` leaves out is in the table as
+  skipped, with that reason.
+- The `groups` command gets the changed paths on its standard input, one a
+  line, and its output is words. With nothing changed it isn't run.
+- What the commits change counts even where the worktree undoes it.
+- Each command that gets a share is given `SHUYI_CREW_JOBS`; `gates` alone
+  reads it, so `checks` and `land` take theirs as before.
+- Every command of a project now runs without the hand-off's mark. Without
+  that, `land.checks` here would have run the installed `shuyi-crew`, which
+  doesn't know the section.
+- The hook of `docs/gates.md` also drops the variables git gives a hook: in
+  a linked worktree they led a check's own git calls back to the clone.
+- `deny`, `clippy` and `doctests` are skipped here where nothing they read
+  changed; CI runs them on every pull request.
+
+Notes for Nick: `shuyi-crew.ron` changes, so this pull request's merge is
+yours.
+
+Follow-ups: none
